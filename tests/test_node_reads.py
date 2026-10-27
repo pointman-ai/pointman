@@ -96,10 +96,10 @@ def board(env) -> dict:
         conn.close()
     run = open_run(env["data"], "scene", int(thr[4:]), "s1")
     ok(c.post(f"{W}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
-    task = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"key": "MB"},
+    task = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"name": "MB"},
                                                          "task": {"work": {"title": "Launch"}}}), 201)["task"]
-    dm = ok(c.post(f"{W}/dms:open", headers=james, json={"members": [{"handle": "scene"}]}))["channel"]
-    private = ok(c.post(f"{W}/threads", headers=james, json={"channel": dm["id"], "title": "Just us",
+    dm = ok(c.post(f"{W}/dms:open", headers=james, json={"members": [{"name": "scene"}]}))["channel"]
+    private = ok(c.post(f"{W}/threads", headers=james, json={"channel": {"id": dm["id"]}, "title": "Just us",
                                                              "blocks": words("between us")}), 201)["thread"]
     data = png()
     sha = hashlib.sha256(data).hexdigest()

@@ -213,7 +213,7 @@ def test_an_agent_asks_for_an_mcp_server_through_the_typed_route(env):  # noqa: 
     assert r.json() == {"post": r.json()["post"], "server": "linear"}
     ask = ok(c.get(f"{NEXT}/posts", params={"thread": f"thr_{root}"}, headers=james))["posts"][-1]
     [card] = [b["ask"] for b in ask["blocks"] if "ask" in b]
-    assert ask["id"] == r.json()["post"] and card["choice"]["options"] == ["Allow linear", "Not now"]
+    assert ask["id"] == r.json()["post"]["id"] and card["choice"]["options"] == ["Allow linear", "Not now"]
     assert "@james" in text_of(ask) and "to file the bugs" in text_of(ask)
     # a claude.ai connector by its name, as its machine lists it
     c.post("/v1/node/health", json={"machine": "studio", "parts": [
