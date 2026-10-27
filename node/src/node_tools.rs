@@ -11,7 +11,7 @@
 use std::sync::{Arc, OnceLock};
 
 use buffa_descriptor::{DescriptorPool, DynamicMessage, FieldDescriptor, FieldKind, MessageDescriptor, ScalarType};
-use buffa_descriptor::{SingularKind, Value as Reflected};
+use buffa_descriptor::{ReflectMessage, SingularKind, Value as Reflected};
 use serde_json::{json, Map, Value};
 
 use crate::call_sight::{self, Region};
