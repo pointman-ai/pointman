@@ -12,23 +12,18 @@ terminal tools that drive a shell through its node) or act on its person's panes
 them; a test holds the server to it.
 """
 
-import asyncio
 import json
 import logging
-import re
-import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import PurePosixPath
 
-import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from ..typed import jobparams
-from . import (audit, board, db, deliveries, design, ext_commands, node_binding, pane_agents, panes, sessions, terminals,
-               vault)
+from . import board, db, ext_commands, sessions
+from .v1.common import ApiError
 
 INSTRUCTIONS = """\
 Pointman is where James and his agents talk: channels (one per project, plus
@@ -109,23 +104,9 @@ REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 # rather than go out as @claude. Reading needs no one, so those calls carry on regardless.
 SURE_WAIT = float(env("SURE_WAIT", "30"))
 
-MAX_SEND = 4096           # characters terminal_send types at once
-MAX_WAIT = 50             # seconds terminal_wait waits at most (a tool call's own limit is about a minute)
-OPEN_WAIT = 8.0           # seconds a terminal tool waits for a shell just put on their screen to open
-DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to answer
-NOT_RUST_REGEX = re.compile(r"\(\?<?[=!]|\\[1-9]")
-DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # tmux's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
 # create_job's commands, after its own description (describe_commands)
 COMMANDS = "\nCommands an extension's job may be (kind, and what its params take):\n"
-
-
-def seen_channel(conn, channel_id: int, p) -> sqlite3.Row:
-    """A thread's channel, if the caller may read and post in it: not deleted, and not someone else's DM."""
-    ch = board.channel(conn, channel_id)
-    if not board.can_see(conn, ch, p.member_id):
-        raise ToolError(board.unseen(ch))
-    return ch
 
 
 def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
@@ -181,6 +162,11 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
 
 def build(ctx) -> MCPServer:
     mcp = MCPServer(name="message-board", title="Pointman", instructions=INSTRUCTIONS)
+    # the hand-written tools' work, which their typed calls do too (TYPES-14)
+    from ..typed import files as typed_files, panes as typed_panes, secrets as typed_secrets
+    from ..typed import terminals as typed_terminals
+    from ..typed.mcp import http_request, said
+    from ..typed.routes import Call
 
     def refresh_instructions() -> None:
         """The instructions carry the board's directory (see directory), kept current as members
@@ -407,184 +393,60 @@ def build(ctx) -> MCPServer:
         agent's (or machine's) inbox, node to node, and post it there @mentioning them, which wakes them. path is
         then on your machine (absolute or ~/…); into="renders/C0028" is a folder under their inbox. With no
         thread_id or channel it's posted in your DM with them."""
-        if to is not None:
-            return await deliver(context, path, to, into, text, thread_id, channel, title, wait_seconds)
-        async with session(context) as (conn, p, url):
-            if thread_id is not None:
-                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
-            elif channel:
-                ch = board.resolve_channel(conn, channel, p.member_id)
-            else:
-                raise ToolError("Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
-            index = conn.execute("SELECT root FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
-            root = (index["root"] if index else "") or ""
-            rel = path.strip()
-            if root and rel.startswith(root.rstrip("/") + "/"):
-                rel = rel[len(root.rstrip("/")) + 1:]
-            elif rel.startswith("~/Documents/youtube/"):
-                rel = rel[len("~/Documents/youtube/"):]
-            if rel.startswith("/") or ".." in PurePosixPath(rel).parts:
-                raise ToolError(f"{path} isn't under the Mac's watched folder ({root or '~/Documents/youtube'}). "
-                                "Copy it somewhere under there first.")
-            t = db.now()
-            if thread_id is not None:
-                board.in_thread(conn, p.member_id, thread_id, "sharing a file")
-            try:
-                opens = design.link(link)
-            except design.LinkError as e:
-                raise ToolError(str(e)) from None
-            params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
-                      "title": title if thread_id is None else None, **({"as_is": True} if as_is else {}),
-                      **({"link": opens} if opens else {})}
-            rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
-                                  VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
-                               (db.dumps(jobparams.params("publish", params)), p.handle, p.member_id, t, t)).fetchone()[0]
-            agent = conn.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
-            mac_online = bool(agent and db.now() - agent["last_seen"] < 90)
-            label = channel_label(conn, ch, p.member_id)
-        deadline = time.monotonic() + max(0, min(wait_seconds, 300))
-        changes = getattr(ctx, "changes", None)
-        while mac_online and time.monotonic() < deadline and not (changes and changes.closing):
-            if getattr(ctx, "changes", None):      # woken as soon as the Mac updates the request
-                await ctx.changes.wait(ctx.changes.version, min(deadline - time.monotonic(), 5))
-            else:
-                await anyio.sleep(1.5)
-            async with session(context) as (conn, p, url):
-                r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
-                if r["status"] == "failed":
-                    raise ToolError(f"The Mac couldn't share it: {r['message']}")
-                if r["status"] == "done":
-                    result = db.loads(r["result"], {}) or {}
-                    mid = result.get("message_id")
-                    if mid:
-                        root = board.message(conn, mid)["thread_id"] or mid
-                        return (f"Shared as post_{mid} in {label} (pointman://thread/{root}?post={mid}): get_post shows "
-                                "it, get_file its versions and notes.")
-                    return f"Done: {r['message']}"
-        if not mac_online:
-            return f"Queued (request {rid}), but the Mac agent is offline: it'll be posted in {label} when it's back."
-        return f"Still processing on the Mac (request {rid}); it'll appear in {label} when ready."
-
-    async def deliver(context: Context, path: str, to: str, into: str | None, text: str, thread_id: int | None,
-                      channel: str | None, title: str | None, wait_seconds: int) -> str:
-        """share_file(to=…): a delivery from the caller's machine (deliveries.py), followed up to wait_seconds."""
-        async with session(context) as (conn, p, url):
-            machine = caller_machine(conn, p, context)
-            if not machine:
-                raise ToolError("The board can't tell which machine you're on (no session on a node, and you're not "
-                                "registered on one), so there's nowhere to send from.")
-            if not path.strip().startswith(("/", "~/")):
-                raise ToolError(f"path: {path!r} is a file on {machine}: give it absolute or as ~/…")
-            channel_id = None
-            if thread_id is None and channel:
-                try:
-                    channel_id = board.resolve_channel(conn, channel, p.member_id)["id"]
-                except board.BoardError as e:
-                    raise ToolError(str(e)) from None
-                if not (title or "").strip():
-                    raise ToolError("A new thread needs a short title (or pass thread_id to post in one).")
-            deadline = time.monotonic() + max(0, min(wait_seconds, 300))
-            try:
-                with db.transaction(conn):
-                    started = deliveries.start(conn, ctx.streams, member_id=p.member_id, handle=p.handle,
-                                               machine=machine, workspace_id=audit.workspace_of(conn, p.member_id),
-                                               path=path, to=to, into=into, thread_id=thread_id,
-                                               channel_id=channel_id, title=title, text=text)
-                    if wait_seconds > 0:
-                        deliveries.follow(conn, started["id"], True)
-            except deliveries.Refused as e:
-                raise ToolError(str(e)) from None
-        whom = f"@{started['to_agent']} on {started['to_machine']}" if started["to_agent"] else started["to_machine"]
-        name = PurePosixPath(path.strip()).name
-        changes = getattr(ctx, "changes", None)
-        while True:
-            seen = changes.jobs if changes else None
-            left = deadline - time.monotonic()
-            async with session(context) as (conn, p, url):
-                with db.transaction(conn):
-                    d = deliveries.out(conn, conn.execute("SELECT * FROM requests WHERE id = ?",
-                                                          (started["id"],)).fetchone())
-                    if d["status"] not in ("done", "failed") and wait_seconds > 0:
-                        # a failure while this waits is said here, not posted; once it stops waiting, it's posted
-                        deliveries.follow(conn, started["id"], left > 0 and not (changes and changes.closing))
-                if d["status"] == "done":
-                    got = d["delivered"]
-                    out = f"Delivered {name} to {whom} ({got['via']}): {got['path']}"
-                    if got.get("message_id"):
-                        mid = got["message_id"]
-                        root = board.message(conn, mid)["thread_id"] or mid
+        async with called(context) as x:
+            channel_id = board.resolve_channel(x.c, channel, x.p.member_id)["id"] \
+                if thread_id is None and channel else None
+            if to is not None:
+                got = await typed_files.send(x, path=path, to=to, into=into, thread_id=thread_id,
+                                             channel_id=channel_id, title=title, text=text, wait=wait_seconds)
+                name = PurePosixPath(path.strip()).name
+                if got.get("delivered"):
+                    d = got["delivered"]
+                    out = f"Delivered {name} to {got['whom']} ({d['via']}): {d['path']}"
+                    if mid := d.get("message_id"):
+                        root = board.message(x.c, mid)["thread_id"] or mid
                         return out + f", posted as post_{mid} (pointman://thread/{root}?post={mid})"
                     return out
-            if d["status"] == "failed":
-                raise ToolError(f"Couldn't deliver {name} to {whom}: {d['job']['message'] or 'it failed'}")
-            if left <= 0 or (changes and changes.closing):
-                job = d["job"]
+                job = got["job"]
                 now = f"{job['kind']} {job['status']}" + (f": {job['message']}" if job["message"] else "")
-                return (f"Sending {name} from {machine} to {whom} (delivery {started['id']}; now {now}). It's posted "
-                        "when it lands, and a failure is posted too.")
-            if changes:
-                await changes.until(lambda: changes.jobs > seen, min(left, 5))   # the job list alone (pg.JOBS)
-            else:
-                await anyio.sleep(min(left, 1))
+                return (f"Sending {name} from {got['machine']} to {got['whom']} (delivery {got['delivery']}; now "
+                        f"{now}). It's posted when it lands, and a failure is posted too.")
+            got = await typed_files.share(x, path=path, thread_id=thread_id, channel_id=channel_id, title=title,
+                                          text=text, as_is=as_is, link=link, wait=wait_seconds)
+            label = channel_label(x.c, board.channel(x.c, got["channel"]), x.p.member_id)
+        if got.get("post"):
+            mid = got["post"]
+            return (f"Shared as post_{mid} in {label} (pointman://thread/{got['thread']}?post={mid}): get_post shows "
+                    "it, get_file its versions and notes.")
+        if got["done"]:
+            return f"Done: {got['said']}"
+        if not got["online"]:
+            return (f"Queued (request {got['job']}), but the Mac agent is offline: it'll be posted in {label} when it's "
+                    "back.")
+        return f"Still processing on the Mac (request {got['job']}); it'll appear in {label} when ready."
 
-    def caller_machine(conn, p, context: Context) -> str | None:
-        """The machine a call comes from, as the board can be sure of it: its session's (secret_origin), else the
-        one the agent is registered on."""
-        try:
-            return secret_origin(conn, p, context)[0]
-        except ToolError:
-            row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (p.member_id,)).fetchone()
-            return row["machine"] if row else None
-
-    def secret_origin(conn, p, context: Context) -> tuple[str, str | None]:
-        """The computer (and folder) a secrets call comes from, when the board can be sure of it: a
-        session the Mac identified, or one the Mac started. A header alone isn't enough: whoever
-        could claim to be on the Mac could have it read one file and write it somewhere else."""
-        m = board.member(conn, p.member_id)
-        if m["session_id"] and m["machine"]:
-            return m["machine"], m["cwd"]
-        headers = context.headers or {}
-        started = headers.get("x-mb-session")
-        # the machine is the one the vouching node is bound to (node_binding.py), never a header: an
-        # agent knows its own token and session, and could otherwise point a share or save at another
-        # machine (security review, 4 October, H4)
-        node = ctx.principal_for_token(conn, headers.get("x-mb-node") or "")
-        machine = node_binding.machine_of(conn, getattr(node, "token_id", None)) \
-            if node is not None and node_binding.is_node(node) else None
-        if started and machine and sessions.run_member(conn, started) == p.member_id:
-            row = conn.execute("SELECT cwd FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
-                               (started,)).fetchone()
-            return machine, row["cwd"] if row else None
-        raise ToolError("Secrets only move between Claude Code sessions on machines running the board's agent, "
-                        "and the board can't tell which machine this call comes from (is its agent running?).")
-
-    def owner_ref(conn) -> str:
-        return "@" + board.member(conn, db.owner_member(conn))["handle"]
-
-    def queue_on(conn, machine: str, kind: str, params: dict, p) -> int:
-        t = db.now()
-        return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
-                                                     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, t, t)).fetchone()[0]
-
-    async def finished(rid: int, wait_seconds: int):
-        """The request once its Mac has finished it, or as it stands after wait_seconds."""
-        deadline = time.monotonic() + max(0, min(wait_seconds, 120))
-        changes = getattr(ctx, "changes", None)
-        while True:
-            seen = changes.jobs if changes else None
-            conn = db.connect(ctx.db_path)
+    @asynccontextmanager
+    async def called(context: Context):
+        """A tool's call as a typed implementation gets it (typed/routes.Call), its refusals said as the typed tools
+        say them: the hand-written tools' work is typed/*.py's (TYPES-14)."""
+        async with session(context) as (conn, p, url):
             try:
-                r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
-            finally:
-                conn.close()
-            left = deadline - time.monotonic()
-            if r["status"] in ("done", "failed") or left <= 0 or (changes and changes.closing):
-                return r
-            if changes:
-                await changes.until(lambda: changes.jobs > seen, min(left, 5))   # the job list alone (pg.JOBS)
-            else:
-                await anyio.sleep(min(left, 1))
+                yield Call(http_request(context, ctx), conn, None, p)
+            except ApiError as e:
+                raise ToolError(said(e)) from None
+
+    def handles_to_ids(conn, handles: list[str] | str | None) -> list[int]:
+        out = []
+        for handle in ([handles] if isinstance(handles, str) else handles or []):
+            m = board.member_by_handle(conn, handle.strip())
+            if m is None:
+                raise ToolError(f"Nobody here is called @{handle.strip().lstrip('@')} (list_available lists who's "
+                                "here).")
+            out.append(m["id"])
+        return list(dict.fromkeys(out))
+
+    def at_handles(conn, ids) -> str:
+        return ", ".join("@" + board.member(conn, m)["handle"] for m in ids)
 
     @mcp.tool()
     async def share_secret(path: str, to: list[str] | str, context: Context, thread_id: int | None = None,
@@ -600,106 +462,22 @@ def build(ctx) -> MCPServer:
         to: handles that may save it, e.g. ["@scene"] (list_available lists them).
         thread_id=<id>, or channel='#…' and a title for a new thread. text: an optional note.
         expires_hours: for a quick one-off share (1 is plenty); left out, it lasts until revoked."""
-        async with session(context) as (conn, p, url):
-            machine, cwd = secret_origin(conn, p, context)
-            if thread_id is not None:
-                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
-            elif channel:
-                ch = board.resolve_channel(conn, channel, p.member_id)
-                if not (title or "").strip():
-                    raise ToolError("A new thread needs a short title (or pass thread_id to post in one).")
-            else:
-                raise ToolError("Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
-            if not board.can_see(conn, ch, p.member_id):
-                raise ToolError("That's someone else's DM.")
-            people = []
-            for handle in ([to] if isinstance(to, str) else to):
-                m = board.member_by_handle(conn, handle.strip())
-                if m is None:
-                    raise ToolError(f"Nobody here is called @{handle.strip().lstrip('@')} "
-                                    "(list_available lists who's here).")
-                people.append(m["id"])
-            if not people:
-                raise ToolError("Say who may save it: to=['@handle'].")
-            names = [k.strip() for k in keys or [] if k.strip()]
-            if bad := [k for k in names if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]:
-                raise ToolError(f"keys are variable names, like OPENAI_API_KEY (not {bad[0]!r}).")
-            with db.transaction(conn):
-                vault.forget_expired(conn)
-                sid = vault.create(conn, shared_by=p.member_id, machine=machine, recipients=list(dict.fromkeys(people)),
-                                   channel_id=ch["id"], thread_id=thread_id,
-                                   title=title.strip() if thread_id is None else None, text=text, hours=expires_hours)
-                rid = queue_on(conn, machine, "secret_read", {
-                    "secret_id": sid, "path": path, "cwd": cwd, "keys": names,
-                    "machines": vault.machines(conn, vault.get(conn, sid))}, p)
-            label = channel_label(conn, ch, p.member_id)
-        r = await finished(rid, wait_seconds)
-        if r["status"] == "failed":
-            raise ToolError(f"The Mac couldn't share it: {r['message']}")
-        if r["status"] != "done":
-            return f"The Mac hasn't read it yet (request {rid}). Secret {sid} is announced in {label} once it has."
-        conn = db.connect(ctx.db_path)
-        try:
-            s = vault.get(conn, sid)
-            who = ", ".join(f"@{board.member(conn, m)['handle']}" for m in vault.recipients(s))
-            unapproved = [m for m in vault.machines(conn, s) if m not in vault.machine_keys(conn, [m])]
-            note = (f" Not sealed for {', '.join(unapproved)}: not approved for secrets yet ({owner_ref(conn)} "
-                    "approves machines in the app), so share it again once it is." if unapproved else "")
-        finally:
-            conn.close()
-        return (f"Shared secret {sid} ({s['name']}) as [{s['message_id']}] in {label} (thread {s['thread_id']}). "
-                f"{who} can save it with save_secret({sid}, path). Its value never comes back to you or them.{note}")
-
-    def find_secret(conn, ref: int | str, p) -> sqlite3.Row:
-        """A one-off share by its number, or a vault item's current version by name, if this
-        member may use it now."""
-        ref = ref.strip().lstrip("#") if isinstance(ref, str) else ref
-        if isinstance(ref, int) or ref.isdigit():
-            s = vault.get(conn, int(ref))
-            label = f"secret {ref}"
-        else:
-            s = vault.current(conn, ref)
-            label = ref
-            it = vault.item(conn, ref)
-            if it is None:
-                raise ToolError(f"There's no {ref} in the vault (list_secrets shows what you can use).")
-            if it["revoked_at"] is not None:
-                raise ToolError(f"{ref} was revoked ({it['revoked_by']}): ask for it to be stored again.")
-        if s is None or s["status"] != "ready":
-            raise ToolError(f"There's no {label} ready to use.")
-        if not vault.may_use(conn, s, p.member_id):
-            if s["item"]:
-                raise ToolError(f"{label} isn't shared with you (@{p.handle}): ask someone with access to add you "
-                                f"(store_secret(\"{label}\", access=[\"@{p.handle}\"])).")
-            raise ToolError(f"Secret {s['id']} wasn't shared with you (@{p.handle}): ask whoever shared it.")
-        if vault.expired(s):
-            raise ToolError(f"{label} has expired: ask for it again.")
-        return s
-
-    async def sealed_here(s, machine: str, p, wait_seconds: int) -> None:
-        """Make sure there's a seal for this machine: if there isn't, one that holds the secret (and
-        is online) seals it for this one. Nothing is opened on the board."""
-        conn = db.connect(ctx.db_path)
-        try:
-            if vault.seal_for(conn, s["id"], machine) is not None:
-                return
-            if machine not in vault.machine_keys(conn, [machine]):
-                raise ToolError(f"{machine} isn't approved for secrets yet: {owner_ref(conn)} approves it in the "
-                                "app (Settings → Machines).")
-            source = vault.reseal_source(conn, s["id"])
-            if source is None:
-                held = ", ".join(vault.holders(conn, s["id"])) or "no machine"
-                raise ToolError(f"It isn't sealed for {machine} yet, and the machines that hold it ({held}) aren't "
-                                "online to seal it for you. Try again when one is.")
-            with db.transaction(conn):
-                rid = queue_on(conn, source, "secret_reseal", {"secret_id": s["id"], "machines": [machine]}, p)
-        finally:
-            conn.close()
-        r = await finished(rid, wait_seconds)
-        if r["status"] == "failed":
-            raise ToolError(f"{source} couldn't seal it for {machine}: {r['message']}")
-        if r["status"] != "done":
-            raise ToolError(f"{source} is still sealing it for {machine} (request {rid}); try again in a minute.")
+        async with called(context) as x:
+            channel_id = board.resolve_channel(x.c, channel, x.p.member_id)["id"] \
+                if thread_id is None and channel else None
+            got = await typed_secrets.share(x, path=path, to=handles_to_ids(x.c, to), thread_id=thread_id,
+                                            channel_id=channel_id, title=title, text=text, keys=keys,
+                                            expires_hours=expires_hours, wait=wait_seconds)
+            label = channel_label(x.c, board.channel(x.c, got["channel"]), x.p.member_id)
+            if not got["done"]:
+                return (f"The Mac hasn't read it yet (request {got['job']}). Secret {got['secret']} is announced in "
+                        f"{label} once it has.")
+            note = (f" Not sealed for {', '.join(got['unsealed'])}: not approved for secrets yet "
+                    f"({typed_secrets.owner_ref(x.c)} approves machines in the app), so share it again once it is."
+                    if got["unsealed"] else "")
+            return (f"Shared secret {got['secret']} ({got['name']}) as [{got['post']}] in {label} (thread "
+                    f"{got['thread']}). {at_handles(x.c, got['recipients'])} can save it with save_secret("
+                    f"{got['secret']}, path). Its value never comes back to you or them.{note}")
 
     @mcp.tool()
     async def save_secret(secret_id: int | str, path: str, context: Context, overwrite: bool = False,
@@ -712,24 +490,12 @@ def build(ctx) -> MCPServer:
         path: absolute, ~, or relative to your folder; a folder gets .env (variables) or the file's name.
         Variables are added to that file; ones it already sets differently, and an existing file for a
         whole-file secret, are only replaced with overwrite=True."""
-        async with session(context) as (conn, p, url):
-            machine, cwd = secret_origin(conn, p, context)
-            s = find_secret(conn, secret_id, p)
-        await sealed_here(s, machine, p, wait_seconds)
-        conn = db.connect(ctx.db_path)
-        try:
-            with db.transaction(conn):
-                rid = queue_on(conn, machine, "secret_save",
-                               {"secret_id": s["id"], "path": path, "cwd": cwd, "overwrite": overwrite}, p)
-        finally:
-            conn.close()
-        r = await finished(rid, wait_seconds)
-        if r["status"] == "failed":
-            raise ToolError(f"Your machine couldn't save it: {r['message']}")
-        if r["status"] != "done":
-            return f"Still saving on {machine} (request {rid})."
-        version = f" (v{s['version']})" if s["item"] else ""
-        return f"{r['message']}{version}. Use the file as it is; don't print it."
+        async with called(context) as x:
+            got = await typed_secrets.save(x, secret=secret_id, path=path, overwrite=overwrite, wait=wait_seconds)
+        if not got["done"]:
+            return f"Still saving on {got['machine']} (request {got['job']})."
+        version = f" (v{got['version']})" if got["version"] is not None else ""
+        return f"{got['said']}{version}. Use the file as it is; don't print it."
 
     @mcp.tool()
     async def store_secret(name: str, context: Context, path: str | None = None, keys: list[str] | None = None,
@@ -747,44 +513,30 @@ def build(ctx) -> MCPServer:
         access: handles that may use it besides you, e.g. ["@scene", "@linux"] (added to the list).
         expires_hours: only for something short-lived; left out, it lasts until revoked.
         thread_id: also announce it there, mentioning who has access."""
-        async with session(context) as (conn, p, url):
+        async with called(context) as x:
+            people = handles_to_ids(x.c, access)
             if not path:
-                return grant(conn, name.strip(), handles_to_ids(conn, access), p)
-            machine, cwd = secret_origin(conn, p, context)
-            people = handles_to_ids(conn, access)
-            names = variable_names(keys)
-            ch = None
-            if thread_id is not None:
-                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
-            before = vault.current(conn, name.strip())
-            old_paths = vault.saved_at(conn, secret_id=before["id"]) if before else []
-            with db.transaction(conn):
-                vault.forget_expired(conn)
-                sid = vault.store(conn, name=name.strip(), member_id=p.member_id, machine=machine, grant=people,
-                                  hours=expires_hours, note=note, channel_id=ch["id"] if ch else None,
-                                  thread_id=thread_id, title=None, text="")
-                s = vault.get(conn, sid)
-                rid = queue_on(conn, machine, "secret_read", {
-                    "secret_id": sid, "path": path, "cwd": cwd, "keys": names, "machines": vault.machines(conn, s)}, p)
-        r = await finished(rid, wait_seconds)
-        if r["status"] == "failed":
-            raise ToolError(f"Your machine couldn't read it: {r['message']}")
-        if r["status"] != "done":
-            return f"Your machine hasn't read it yet (request {rid}). It's v{s['version']} of {s['item']} once it has."
-        conn = db.connect(ctx.db_path)
-        try:
-            s = vault.get(conn, sid)
-            who = ", ".join("@" + board.member(conn, m)["handle"] for m in vault.access(conn, s["item"]))
-            waiting = [m for m in vault.machines(conn, s) if m not in vault.machine_keys(conn, [m])]
-        finally:
-            conn.close()
-        out = [f"Stored {s['item']} v{s['version']} in the vault, for {who}. They use it by name: "
-               f"save_secret(\"{s['item']}\", path) or use_secret(\"{s['item']}\"). Its value never comes back."]
-        if old_paths:
-            out.append(f"v{before['version']} was saved at: " + "; ".join(old_paths[:10])
-                       + f". To update those, save_secret(\"{s['item']}\", path, overwrite=True) there.")
-        if waiting:
-            out.append(f"Not sealed for {', '.join(waiting)} until approved (the app, Settings → Machines); "
+                got = typed_secrets.give(x.c, name.strip(), people, x.p)
+                who = at_handles(x.c, got["access"])
+                if not got["added"]:
+                    return f"They already have {name.strip()}. Access: {who}."
+                return (f"Gave {at_handles(x.c, got['added'])} {name.strip()}. Access now: {who}. "
+                        "It's sealed for their machine the first time they use it there.")
+            got = await typed_secrets.store(x, name=name.strip(), path=path, keys=keys, access=people,
+                                            expires_hours=expires_hours, note=note, thread_id=thread_id,
+                                            wait=wait_seconds)
+            item = got["item"]
+            if not got["done"]:
+                return (f"Your machine hasn't read it yet (request {got['job']}). It's v{got['version']} of {item} "
+                        "once it has.")
+            out = [f"Stored {item} v{got['version']} in the vault, for {at_handles(x.c, got['access'])}. They use it "
+                   f"by name: save_secret(\"{item}\", path) or use_secret(\"{item}\"). Its value never comes back."]
+        if got["before"]:
+            version, paths = got["before"]
+            out.append(f"v{version} was saved at: " + "; ".join(paths[:10])
+                       + f". To update those, save_secret(\"{item}\", path, overwrite=True) there.")
+        if got["unsealed"]:
+            out.append(f"Not sealed for {', '.join(got['unsealed'])} until approved (the app, Settings → Machines); "
                        "it's sealed for them when they first use it after that.")
         return " ".join(out)
 
@@ -795,97 +547,24 @@ def build(ctx) -> MCPServer:
         are set for that command only; a whole-file secret is written to a private temporary file whose
         path is in $MB_SECRET_FILE (or `--file-var NAME`) and deleted afterwards. secret_id: a vault
         item's name, or a one-off share's number. Don't run commands that print it."""
-        async with session(context) as (conn, p, url):
-            machine, cwd = secret_origin(conn, p, context)
-            s = find_secret(conn, secret_id, p)
-        await sealed_here(s, machine, p, wait_seconds)
-        conn = db.connect(ctx.db_path)
-        try:
-            with db.transaction(conn):
-                t = vault.ticket(conn, s["id"], p.member_id, machine)
-            info = db.loads(s["info"], {}) or {}
-        finally:
-            conn.close()
-        # as `pointman secrets run` hands each over: variables for env and value items (a value's is its name),
-        # a file for the rest (its path in $MB_SECRET_FILE)
-        what = (f"sets {', '.join(info.get('keys') or [s['name']])}"
-                if info.get("kind") in ("env", "value") else "puts the file's path in $MB_SECRET_FILE")
-        return (f"Ticket for {s['name']}: `pointman secrets run {t} -- <command>` on {machine} {what} for that command "
-                "only. One use, within 5 minutes.")
+        async with called(context) as x:
+            got = await typed_secrets.use(x, secret=secret_id, wait=wait_seconds)
+        what = f"sets {', '.join(got['sets'])}" if got["sets"] else "puts the file's path in $MB_SECRET_FILE"
+        return (f"Ticket for {got['name']}: `pointman secrets run {got['ticket']} -- <command>` on {got['machine']} "
+                f"{what} for that command only. One use, within 5 minutes.")
 
 
-    def grant(conn, name: str, people: list[int], p) -> str:
-        it = vault.item(conn, name)
-        if it is None or it["revoked_at"] is not None:
-            raise ToolError(f"There's no {name} in the vault: store it with a path first.")
-        if not vault.may_use_item(conn, name, p.member_id):
-            raise ToolError(f"Only someone with access to {name} can give it to others.")
-        if not people:
-            raise ToolError("Say who to give it to: access=['@handle'] (or a path, to store a new version).")
-        with db.transaction(conn):
-            added = [m for m in people if vault.give(conn, name, m, p.member_id)]
-        who = ", ".join("@" + board.member(conn, m)["handle"] for m in vault.access(conn, name))
-        if not added:
-            return f"They already have {name}. Access: {who}."
-        return (f"Gave {', '.join('@' + board.member(conn, m)['handle'] for m in added)} {name}. Access now: {who}. "
-                "It's sealed for their machine the first time they use it there.")
+    # ------------------------------------------------------------ the person's panes (typed/panes.py, pane_agents.py)
 
-    def handles_to_ids(conn, handles: list[str] | str | None) -> list[int]:
-        out = []
-        for handle in ([handles] if isinstance(handles, str) else handles or []):
-            m = board.member_by_handle(conn, handle.strip())
-            if m is None:
-                raise ToolError(f"Nobody here is called @{handle.strip().lstrip('@')} (list_available lists who's "
-                                "here).")
-            out.append(m["id"])
-        return list(dict.fromkeys(out))
-
-    def variable_names(keys: list[str] | None) -> list[str]:
-        names = [k.strip() for k in keys or [] if k.strip()]
-        if bad := [k for k in names if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]:
-            raise ToolError(f"keys are variable names, like OPENAI_API_KEY (not {bad[0]!r}).")
-        return names
-
-
-    # ------------------------------------------------------------ the person's panes (pane_agents.py)
-
-    def _open_now(person: int) -> set:
-        """The tokens of the person's apps open now (a device's is its token_id)."""
-        streams = getattr(ctx, "streams", None)
-        return {a.token_id for a in list(streams.apps.values()) if a.member_id == person} if streams else set()
-
-    def _seen(person: int, device: dict | None = None) -> str:
+    def seen_words(device: dict | None, open_now: bool) -> str:
         """Whether the person has an app open now, on that device, so a pane shows at once (James, 5179 [5376])."""
         if device is not None:
-            if device["token_id"] in _open_now(person):
+            if open_now:
                 return f"Their {device['slug']} app is open: they see it now."
             return f"Their {device['slug']} app isn't open now: it's there the next time they open it."
-        if _open_now(person):
+        if open_now:
             return "Their app is open: they see it now."
         return "No app of theirs is open now: it's there the next time they open one."
-
-    def _device(conn, person: int, device: str | None, *addresses: str | None) -> tuple[dict | None, list]:
-        """(the device of theirs the agent means, its addresses without it): pane_agents.on_device."""
-        try:
-            return pane_agents.on_device(pane_agents.devices_of(conn, person), device, *addresses,
-                                         open_now=_open_now(person))
-        except pane_agents.Refused as e:
-            raise ToolError(e.message) from None
-
-    def _for_person(conn, p) -> tuple[int, int, str]:
-        """(the person you're working for, the workspace, their handle), if they let agents arrange their
-        panes (pane_agents.py)."""
-        person = pane_agents.person_for(conn, p.member_id)
-        if person is None:
-            raise ToolError("there's nobody whose panes you can arrange: no run, recent mention or spawner, and "
-                            "your workspace has no owner")
-        handle = board.member(conn, person)["handle"]
-        if not pane_agents.allowed(conn, person, p.handle):
-            raise ToolError(f"@{handle} has turned off agents arranging their panes")
-        ws = pane_agents.workspace_for(conn, p.member_id, person)
-        if ws is None:
-            raise ToolError(f"you and @{handle} share no workspace")
-        return person, ws, handle
 
     @mcp.tool()
     async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
@@ -908,93 +587,39 @@ def build(ctx) -> MCPServer:
         they have more than one. It goes beside `at` (iphone:w1:t2:p3, or a tab: iphone:t2), else beside the
         thread you're working in; split h or v; new_tab: in a new tab with that title. They see it at once,
         marked as yours, with an Undo. Returns its address."""
-        async with session(context) as (conn, p, url):
-            person, ws, handle = _for_person(conn, p)
-            on, (at,) = _device(conn, person, device, at)
-            working = pane_agents.working_in(conn, p.member_id)
-            if machine and not extension:
-                raise ToolError("machine names which node opens an extension's pane: give extension too (a shell "
-                                "names its machine in shell)")
-            if extension:
-                spec = {"extension": extension.strip().lower(), "open": (pane or "view").strip().lower(),
-                        "target": target or {}}
-                if machine:
-                    if not sessions.MACHINE_NAME.fullmatch(name := machine.strip()):
-                        raise ToolError(f"machine: {machine!r} isn't a machine's name (letters, digits, - and _)")
-                    spec["machine"] = name
-            elif thread_id:
-                m = board.message(conn, thread_id)
-                spec = {"kind": "thread", "thread": f"thr_{m['thread_id'] or m['id']}"}
-            elif terminal_of:
-                spec = {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
-            elif project:
-                spec = {"kind": "project", "project": project.strip().upper()}
-            elif list:                          # an inbox pane's list (FLOW-6): the workflows, your pins, Needs you…
-                if (name := list.strip().lower()) not in panes.LISTS:
-                    raise ToolError(f"list: one of {', '.join(panes.LISTS)}")
-                spec = {"kind": "inbox"} | ({"list": name} if name != "inbox" else {})
-            elif page:
-                if not pane_agents.pages_in_panes(conn, person):
-                    raise ToolError(f"@{handle} opens web links in their browser (app.links.open): post the link instead")
-                # with the thread it's for, as a link opened from a thread is: the Mac draws a page with its
-                # thread, where Add to Chat goes (thread 6914)
-                spec = {"kind": "page", "url": page.strip()} | ({"thread": working} if working else {})
-            elif shell is not None:
-                machine = sessions.clean_machine(str(shell.get("machine") or ""))
-                folder = str(shell.get("folder") or "").strip() or None
-                if not machine:
-                    raise ToolError('shell: name the machine, like {"machine": "studio", "folder": "~/x"}')
-                if folder and ("\x00" in folder or "\n" in folder or len(folder) > 1024):
-                    raise ToolError("shell: that folder isn't one")
-                spec = {"kind": "terminal", "terminal": {"kind": "shell", "machine": machine, "folder": folder}}
-                if (command := shell.get("command")) is not None:     # their app signs it with the open (EXT-16)
-                    if why := terminals.command_problem(command):
-                        raise ToolError(f"shell: command, {why}")
-                    spec["terminal"]["command"] = command
-            else:
-                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project, list, "
-                                "page or shell")
-            try:
-                version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
-                                                         thread=working, tab=new_tab, device=on)
-            except (pane_agents.Refused, panes.Refused) as e:
-                raise ToolError(e.message) from None
-            if shell is not None and spec["terminal"].get("command"):
-                return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
-                        f"starts {spec['terminal']['command']} in it on {spec['terminal']['machine']}, with you let "
-                        f"type in it. {_seen(person, on)} terminal_read({address!r}) shows its screen.")
-            if shell is not None:
-                return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
-                        f"starts it on {spec['terminal']['machine']}, with you let type in it. {_seen(person, on)} "
-                        f"terminal_wait({address!r}, '[$%#>] *$') waits for its prompt; then terminal_send.")
-            return f"Opened at {address} on @{handle}'s screen (layout version {version}). " + _seen(person, on)
+        async with called(context) as x:
+            got = typed_panes.open_pane(x, device=device, at=at, split=split, new_tab=new_tab, extension=extension,
+                                        pane=pane, target=target, thread_id=thread_id, terminal_of=terminal_of,
+                                        project=project, list_=list, page=page, shell=shell, machine=machine)
+        address, handle, version, term = got["address"], got["handle"], got["version"], got["spec"].get("terminal")
+        seen = seen_words(got["device"], got["open_now"])
+        if shell is not None and term.get("command"):
+            return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
+                    f"starts {term['command']} in it on {term['machine']}, with you let type in it. {seen} "
+                    f"terminal_read({address!r}) shows its screen.")
+        if shell is not None:
+            return (f"Opened a shell at {address} on @{handle}'s screen (layout version {version}): their app "
+                    f"starts it on {term['machine']}, with you let type in it. {seen} "
+                    f"terminal_wait({address!r}, '[$%#>] *$') waits for its prompt; then terminal_send.")
+        return f"Opened at {address} on @{handle}'s screen (layout version {version}). " + seen
 
     @mcp.tool()
     async def move_pane(pane: str, to: str, context: Context, split: str = "h") -> str:
         """Move a pane on a screen of the person you're working for: `pane` its address (iphone:w1:t2:p3,
         from read_layout), `to` beside another pane's address on that device, or into a tab (iphone:t2).
         split h or v."""
-        async with session(context) as (conn, p, url):
-            person, ws, handle = _for_person(conn, p)
-            on, (place, to_place) = _device(conn, person, None, pane, to)
-            try:
-                version = pane_agents.move_pane(conn, p, person, ws, place, to_place, split=split, device=on)
-            except (pane_agents.Refused, panes.Refused) as e:
-                raise ToolError(e.message) from None
-            return f"Moved {pane} beside {to} on @{handle}'s screen (version {version}); read_layout for the new addresses."
+        async with called(context) as x:
+            got = typed_panes.move_pane(x, address=pane, to=to, split=split)
+        return (f"Moved {pane} beside {to} on @{got['handle']}'s screen (version {got['version']}); read_layout "
+                "for the new addresses.")
 
     @mcp.tool()
     async def close_pane(pane: str, context: Context) -> str:
         """Close a pane on a screen of the person you're working for, by its address (iphone:w1:t2:p3, from
         read_layout). They can undo it."""
-        async with session(context) as (conn, p, url):
-            person, ws, handle = _for_person(conn, p)
-            on, (place,) = _device(conn, person, None, pane)
-            try:
-                version = pane_agents.close_pane(conn, p, person, ws, place, device=on)
-            except (pane_agents.Refused, panes.Refused) as e:
-                raise ToolError(e.message) from None
-            return f"Closed {pane} on @{handle}'s screen (version {version})."
+        async with called(context) as x:
+            got = typed_panes.close_pane(x, address=pane)
+        return f"Closed {pane} on @{got['handle']}'s screen (version {got['version']})."
 
     @mcp.tool()
     async def update_pane(pane: str, state: dict, context: Context) -> str:
@@ -1004,25 +629,19 @@ def build(ctx) -> MCPServer:
         [...]}}. A thread: {"post": 7320} (scrolled to it). Their app follows at once, and writes the same
         state back as they move around, so read_layout says where they are: go through tasks with them,
         one card at a time."""
-        async with session(context) as (conn, p, url):
-            person, ws, handle = _for_person(conn, p)
-            on, (place,) = _device(conn, person, None, pane)
-            try:
-                version, now = pane_agents.update_pane(conn, p, person, ws, place, state, device=on)
-            except (pane_agents.Refused, panes.Refused) as e:
-                raise ToolError(e.message) from None
-            return (f"{pane} on @{handle}'s screen is now {json.dumps(now, separators=(',', ':'))} "
-                    f"(version {version}). {_seen(person, on)}")
+        async with called(context) as x:
+            got = typed_panes.set_pane(x, address=pane, state=state)
+        return (f"{pane} on @{got['handle']}'s screen is now {json.dumps(got['state'], separators=(',', ':'))} "
+                f"(version {got['version']}). {seen_words(got['device'], got['open_now'])}")
 
-    def _pane_lines(conn, ws: int, person: int, found: list[dict]) -> list[str]:
+    def pane_lines(found: list[dict]) -> list[str]:
         lines = []
         for x in found:
             term = x.get("terminal") or {}
             what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}"
                     + (f" on {x['machine']}" if x.get("machine") else "") if x.get("extension")
                     else x.get("thread") if x.get("kind") == "thread"
-                    else _shell_line(conn, ws, person, term, x.get("ref"))
-                    if x.get("kind") == "terminal" and term.get("kind") == "shell"
+                    else shell_line(term, x["shell"]) if x.get("shell") is not None
                     else f"terminal on @{term.get('handle')}" if x.get("kind") == "terminal"
                     else "the Roadmap (every project's plan)" if x.get("kind") == "project" and x.get("roadmap")
                     else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
@@ -1030,10 +649,10 @@ def build(ctx) -> MCPServer:
                     else x.get("kind"))
             by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
             lines.append(f"- {x['address']} ({x['tab']}{', in front' if x['front'] else ''}): {what}"
-                         f"{_state_words(x.get('kind'), x.get('state'))}{by}")
+                         f"{state_words(x.get('kind'), x.get('state'))}{by}")
         return lines
 
-    def _state_words(kind, state) -> str:
+    def state_words(kind, state) -> str:
         """Where a pane is at (its state, which the person's app keeps up to date), as read_layout says it."""
         if not state:
             return ""
@@ -1046,117 +665,52 @@ def build(ctx) -> MCPServer:
             return f" · at post {state['post']}"
         return f" · {json.dumps(state, separators=(',', ':'))[:200]}"
 
+    def shell_line(term: dict, shell: dict) -> str:
+        """A shell pane as read_layout says it: where, and who may read or type in it now."""
+        line = f"shell on {term.get('machine') or '?'} in {term.get('folder') or '~'}"
+        if term.get("command"):
+            line += f" running {term['command']}"
+        if not shell["open"]:
+            return line + " (not open yet)"
+        if shell["driver"]:
+            return line + f" · @{shell['driver']} may {'type in' if shell['mode'] == 'type' else 'read'} it"
+        return line + " · no agent may use it"
+
     @mcp.tool()
     async def read_layout(context: Context) -> str:
         """The panes of the person you're working for, device by device (each has its own, unless it shares
         them): each device's name and whether its app is open now, then each pane's address
         (iphone:w1:t2:p3), tab and what it is, never what's in it. Addresses are what open_pane, move_pane and
         close_pane take."""
-        async with session(context) as (conn, p, url):
-            person, ws, handle = _for_person(conn, p)
-            devices = pane_agents.devices_of(conn, person)
-            if not devices:
-                version, layout = pane_agents.current(conn, person, ws)
-                found = pane_agents.places(layout)
-                if not found:
-                    return f"@{handle} has no panes open (layout version {version}). " + _seen(person)
-                return "\n".join([f"@{handle}'s panes (layout version {version}). {_seen(person)}", *_pane_lines(conn, ws, person, found)])
-            open_now, shared = _open_now(person), None
-            lines = [f"@{handle}'s devices, each with its own panes unless it shares them. Addresses start with "
-                     f"the device ({devices[0]['slug']}:w1:t1:p1); open_pane takes device=."]
-            for d in devices:
-                head = (f"{d['slug']} ({d['name']}): app {'open now' if d['token_id'] in open_now else 'not open'}"
-                        + (", shares its panes" if d["share_panes"] else ""))
-                if d["share_panes"] and shared is not None:
-                    lines.append(f"{head}: the same panes as {shared['slug']}")
-                    continue
-                shared = d if d["share_panes"] else shared
-                version, layout = pane_agents.current(conn, person, ws, d)
-                found = pane_agents.places(layout, d)
-                lines.append(f"{head}, layout version {version}" + ("" if found else ", no panes"))
-                lines += _pane_lines(conn, ws, person, found)
-            return "\n".join(lines)
+        async with called(context) as x:
+            got = typed_panes.read_layout(x)
+        handle = got["handle"]
+        if "devices" not in got:
+            if not got["panes"]:
+                return f"@{handle} has no panes open (layout version {got['version']}). " + seen_words(None, got["open_now"])
+            return "\n".join([f"@{handle}'s panes (layout version {got['version']}). "
+                              f"{seen_words(None, got['open_now'])}", *pane_lines(got["panes"])])
+        lines = [f"@{handle}'s devices, each with its own panes unless it shares them. Addresses start with "
+                 f"the device ({got['devices'][0]['device']['slug']}:w1:t1:p1); open_pane takes device=."]
+        for one in got["devices"]:
+            d = one["device"]
+            head = (f"{d['slug']} ({d['name']}): app {'open now' if one['open'] else 'not open'}"
+                    + (", shares its panes" if d["share_panes"] else ""))
+            if one["same_as"] is not None:
+                lines.append(f"{head}: the same panes as {one['same_as']['slug']}")
+                continue
+            lines.append(f"{head}, layout version {one['version']}" + ("" if one["panes"] else ", no panes"))
+            lines += pane_lines(one["panes"])
+        return "\n".join(lines)
 
-    def _shell_line(conn, ws: int, person: int, term: dict, ref: str | None) -> str:
-        """A shell pane as read_layout says it: where, and who may read or type in it now."""
-        line = f"shell on {term.get('machine') or '?'} in {term.get('folder') or '~'}"
-        if term.get("command"):
-            line += f" running {term['command']}"
-        t = terminals.driven(conn, ws, person, ref)
-        if t is None:
-            return line + " (not open yet)"
-        if t["driver"] and (t["driver_until"] or 0) > db.now():
-            return line + f" · @{t['driver']} may {'type in' if t['driver_mode'] == 'type' else 'read'} it"
-        return line + " · no agent may use it"
-
-    def _terminal_for(conn, p, address: str):
-        person, ws, handle = _for_person(conn, p)
-        on, (address,) = _device(conn, person, None, address)
-        try:
-            pane = pane_agents.pane_at(conn, person, ws, address, on)
-        except pane_agents.Refused as e:
-            raise ToolError(e.message) from None
-        if pane.get("kind") != "terminal" or (pane.get("terminal") or {}).get("kind") != "shell":
-            raise ToolError(f"{address} isn't a shell: read_layout says which panes are")
-        term = terminals.driven(conn, ws, person, pane.get("ref"))
-        if term is None:
-            raise ToolError(f"the shell at {address} isn't open yet: @{handle}'s app opens it once it's on their "
-                            "screen (terminal_wait gives it a moment)")
-        return term
-
-    async def _drive(context: Context, address: str, op: str, params: dict, wait: float) -> str:
-        """terminal.drive on the node holding the shell, and what it answers."""
-        async with session(context) as (conn, p, url):
-            changes = ctx.changes
-            deadline = time.monotonic() + OPEN_WAIT
-            while True:                         # a shell just put on their screen takes the app a moment to open
-                seen = changes.version
-                try:
-                    term = _terminal_for(conn, p, address)
-                    break
-                except ToolError as e:
-                    if "isn't open yet" not in str(e) or time.monotonic() > deadline:
-                        raise
-                    await changes.wait(seen, min(deadline - time.monotonic(), 0.5))
-            try:
-                rid = terminals.drive(conn, term, p, op, params)
-            except terminals.Refused as e:
-                raise ToolError(e.message) from None
-            # straight to the node and back, in this process: the node's claim is woken now, and its report
-            # wakes this wait, neither waiting on the change feed's burst window (James, 7347 [7420]: fast)
-            answered = terminals.drive_waits.add(rid)
-            try:
-                if kick := getattr(getattr(ctx, "streams", None), "kick_jobs", None):
-                    await kick()
-                deadline = time.monotonic() + wait + DRIVE_GRACE
-                while True:
-                    seen = changes.jobs
-                    r = conn.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()
-                    if r["status"] in ("done", "failed", "cancelled"):
-                        break
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        conn.execute("""UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ?
-                                        AND status IN ('queued', 'running')""", (db.now(), rid))
-                        terminals.forget_drive(conn, rid)
-                        raise ToolError(f"{term['machine']}'s node didn't answer in time: is it online?")
-                    feed = asyncio.ensure_future(changes.until(lambda: changes.jobs > seen, min(left, 1.0)))
-                    direct = asyncio.ensure_future(answered.wait())
-                    _, pending = await asyncio.wait({feed, direct}, return_when=asyncio.FIRST_COMPLETED)
-                    for task in pending:
-                        task.cancel()
-            finally:
-                terminals.drive_waits.drop(rid)
-            terminals.forget_drive(conn, rid)        # what was typed and read goes no further than this answer
-            if r["status"] != "done":
-                raise ToolError(r["message"] or f"the node couldn't {op} there")
-            result = db.loads(r["result"], {}) or {}
-            text = str(result.get("text") or "").rstrip()
-            if op == "send":
-                return "Sent." + (f" The screen now:\n{text}" if text else "")
-            if op == "wait" and not result.get("matched"):
-                return f"Not seen in {params['timeout']} s. The screen now:\n{text}"
-            return text or "(the screen is empty)"
+    def screen(got: dict, op: str, timeout: int = 0) -> str:
+        """A terminal tool's answer: the screen, as terminal_send, terminal_read and terminal_wait say it."""
+        text = got["text"]
+        if op == "send":
+            return "Sent." + (f" The screen now:\n{text}" if text else "")
+        if op == "wait" and not got["matched"]:
+            return f"Not seen in {timeout} s. The screen now:\n{text}"
+        return text or "(the screen is empty)"
 
     @mcp.tool()
     async def terminal_send(pane: str, context: Context, text: str | None = None, keys: list[str] | None = None) -> str:
@@ -1164,20 +718,15 @@ def build(ctx) -> MCPServer:
         open_pane(shell=…), or theirs once they tap Let @you type): `pane` its address (read_layout), `text`
         typed as it is, then `keys` pressed in order (Enter, Tab, Escape, Up, Down, Left, Right, Backspace,
         C-c, C-d, C-l…). They watch every key. Answers with the screen a moment after."""
-        if not text and not keys:
-            raise ToolError("give text, keys, or both")
-        if text is not None and len(text) > MAX_SEND:
-            raise ToolError(f"at most {MAX_SEND} characters at once")
-        bad = [k for k in keys or [] if not DRIVE_KEY.fullmatch(k)]
-        if bad or len(keys or []) > 64:
-            raise ToolError(f"not keys: {', '.join(bad) or 'more than 64'} (Enter, Tab, Up, C-c…)")
-        return await _drive(context, pane, "send", {"text": text or "", "keys": list(keys or [])}, 5)
+        async with called(context) as x:
+            return screen(await typed_terminals.send(x, address=pane, text=text, keys=keys), "send")
 
     @mcp.tool()
     async def terminal_read(pane: str, context: Context, lines: int = 40) -> str:
         """What a shell on your person's screen shows, if they let you read or type in it: its last `lines`
         lines (the screen and its scrollback, at most 1000), as plain text."""
-        return await _drive(context, pane, "read", {"lines": max(1, min(int(lines), 1000))}, 5)
+        async with called(context) as x:
+            return screen(await typed_terminals.read(x, address=pane, lines=lines), "read")
 
     @mcp.tool()
     async def terminal_wait(pane: str, pattern: str, context: Context, timeout: int = 30) -> str:
@@ -1185,14 +734,9 @@ def build(ctx) -> MCPServer:
         each line's ends, no lookarounds or backreferences) for at
         most `timeout` seconds (50 at most): after terminal_send, to know a command has finished (its
         prompt is back) or asks something. Answers with the screen."""
-        try:
-            re.compile(pattern)
-        except re.error as e:
-            raise ToolError(f"pattern: {e}") from None
-        if NOT_RUST_REGEX.search(pattern):          # the node matches with Rust's regex
-            raise ToolError("pattern: no lookarounds or backreferences (the node's regex has neither)")
-        timeout = max(1, min(int(timeout), MAX_WAIT))
-        return await _drive(context, pane, "wait", {"pattern": pattern, "timeout": timeout}, timeout)
+        async with called(context) as x:
+            got = await typed_terminals.wait(x, address=pane, pattern=pattern, timeout=timeout)
+        return screen(got, "wait", got["timeout"])
 
 
     # ------------------------------------------------------------ create_job's commands (docs/dev/extensions.md)

@@ -44,6 +44,16 @@ class Call:
     def ctx(self):
         return self.request.app.state.ctx
 
+    def machine(self) -> tuple[str, str | None]:
+        """The caller's own machine and its folder there, for a method marked `from_machine` (options.proto): the
+        session its node vouches for says which (node_binding.origin), never the request. Refused when core can't tell."""
+        found = node_binding.origin(self.c, self.ctx.principal_for_token, self.p.member_id, self.request.headers)
+        if found is None:
+            raise ApiError(403, "forbidden", "this works on your own machine, and core can't tell which machine this "
+                                             "call comes from: only from a Claude Code session your node started (is "
+                                             "its node running?)")
+        return found
+
 
 def kind_of(p) -> int:
     """The caller as options.proto's Caller: a person through an app, a node (node_binding's one rule: a node token, or

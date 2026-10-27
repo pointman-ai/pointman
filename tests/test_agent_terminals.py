@@ -147,8 +147,8 @@ def test_a_driver_is_signed_with_the_open_and_only_a_shell_has_one(core):
 
 
 def test_a_shell_nobody_opened_yet_or_a_pane_that_isnt_one_says_so(core, monkeypatch):
-    from messageboard.server import mcp_tools
-    monkeypatch.setattr(mcp_tools, "OPEN_WAIT", 0.3)
+    from messageboard.typed import terminals
+    monkeypatch.setattr(terminals, "OPEN_WAIT", 0.3)
     text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio"})
     assert not err, text
     text, err = call(core["c"], core["scene"], "terminal_read", pane="w1:t1:p1")

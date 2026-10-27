@@ -5,14 +5,19 @@ bytes go to /v1's upload or the bucket's URLs, never as JSON, so SendUpload has 
 
 from __future__ import annotations
 
+import time
+from pathlib import PurePosixPath
+
+import anyio
 from google.protobuf import json_format, struct_pb2
 
 from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_pb2, ids_pb2
 
-from ..server import deliveries
+from ..server import audit, board, db, deliveries, design
 from ..server.v1 import files as v1_files
+from ..server.v1.common import ApiError
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
-from . import convert
+from . import convert, jobparams
 from .posts import posts_pb
 from .routes import Call
 from .v1bits import checked, duration, json_value, link, members, page, paged, paged_in_order, seconds, stamp, word
@@ -234,6 +239,131 @@ def UpdateNote(req: files_service_pb2.UpdateNoteRequest, x: Call) -> files_servi
 def DeleteNote(req: files_service_pb2.DeleteNoteRequest, x: Call) -> files_service_pb2.DeleteNoteResponse:
     v1_files.delete_note(req.note.value, x.request, w=x.w, p=x.p, c=x.c)
     return files_service_pb2.DeleteNoteResponse()
+
+
+# ---------------------------------------------------------------- shared from a machine (TYPES-14)
+# share_file's work, moved here from server/mcp_tools.py as it was: the tool calls these until ShareFile is typed,
+# whose implementation they then are. A file shared in a thread is read by the node with the watched folder (the Mac's
+# `publish`); one sent to an agent or a machine goes node to node from the caller's own (deliveries.py).
+
+SHARE_WAIT = 300   # seconds a share waits at most for its post
+
+
+def channel_of(c, p, thread_id: int | None, channel_id: int | None):
+    """The channel a share goes in: the thread's, or the one named for a new thread, if the caller may post there."""
+    if thread_id is None and channel_id is None:
+        raise ApiError(422, "invalid_request", "Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
+    ch = board.channel(c, board.message(c, thread_id)["channel_id"] if thread_id is not None else channel_id)
+    if not board.can_see(c, ch, p.member_id):
+        raise ApiError(403, "forbidden", board.unseen(ch))
+    return ch
+
+
+async def share(x: Call, *, path: str, thread_id: int | None = None, channel_id: int | None = None,
+                title: str | None = None, text: str = "", as_is: bool = False, link: str | None = None,
+                wait: float = 60) -> dict:
+    """share_file: the Mac posts a file under its watched folder in the thread as the caller, with its proxies (none
+    with as_is). {job, channel, online, done} and, once posted, {post, thread}."""
+    ch = channel_of(x.c, x.p, thread_id, channel_id)
+    index = x.c.execute("SELECT root FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
+    root = (index["root"] if index else "") or ""
+    rel = path.strip()
+    if root and rel.startswith(root.rstrip("/") + "/"):
+        rel = rel[len(root.rstrip("/")) + 1:]
+    elif rel.startswith("~/Documents/youtube/"):
+        rel = rel[len("~/Documents/youtube/"):]
+    if rel.startswith("/") or ".." in PurePosixPath(rel).parts:
+        raise ApiError(422, "invalid_request", f"{path} isn't under the Mac's watched folder ({root or '~/Documents/youtube'}). "
+                                               "Copy it somewhere under there first.")
+    if thread_id is not None:
+        board.in_thread(x.c, x.p.member_id, thread_id, "sharing a file")
+    try:
+        opens = design.link(link)
+    except design.LinkError as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
+    params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
+              "title": title if thread_id is None else None, **({"as_is": True} if as_is else {}),
+              **({"link": opens} if opens else {})}
+    t = db.now()
+    rid = x.c.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
+                         VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
+                      (db.dumps(jobparams.params("publish", params)), x.p.handle, x.p.member_id, t, t)).fetchone()[0]
+    agent = x.c.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
+    online = bool(agent and db.now() - agent["last_seen"] < 90)
+    out = {"job": rid, "channel": ch["id"], "online": online, "done": False}
+    deadline = time.monotonic() + max(0, min(wait, SHARE_WAIT))
+    changes = getattr(x.ctx, "changes", None)
+    while online and time.monotonic() < deadline and not (changes and changes.closing):
+        if changes:      # woken as soon as the Mac updates the request
+            await changes.wait(changes.version, min(deadline - time.monotonic(), 5))
+        else:
+            await anyio.sleep(1.5)
+        r = x.c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r["status"] == "failed":
+            raise ApiError(422, "failed", f"The Mac couldn't share it: {r['message']}")
+        if r["status"] == "done":
+            mid = (db.loads(r["result"], {}) or {}).get("message_id")
+            out |= {"done": True, "said": r["message"]}
+            if mid:
+                out |= {"post": mid, "thread": board.message(x.c, mid)["thread_id"] or mid}
+            return out
+    return out
+
+
+def sending_machine(x: Call) -> str:
+    """The machine a file is sent from: the caller's own (x.machine()), else the one the agent is registered on."""
+    try:
+        return x.machine()[0]
+    except ApiError:
+        row = x.c.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (x.p.member_id,)).fetchone()
+        if row is None:
+            raise ApiError(403, "forbidden", "The board can't tell which machine you're on (no session on a node, and "
+                                             "you're not registered on one), so there's nowhere to send from.") from None
+        return row["machine"]
+
+
+async def send(x: Call, *, path: str, to: str, into: str | None = None, thread_id: int | None = None,
+               channel_id: int | None = None, title: str | None = None, text: str = "", wait: float = 60) -> dict:
+    """share_file(to=…): a file as it is, from the caller's machine straight into an agent's (or a machine's) inbox,
+    node to node, followed up to `wait` seconds (deliveries.py). {delivery, machine, whom, status, job} and, once it's
+    landed, {delivered}; a failure while it waits is refused here, not posted."""
+    machine = sending_machine(x)
+    if not path.strip().startswith(("/", "~/")):
+        raise ApiError(422, "invalid_request", f"path: {path!r} is a file on {machine}: give it absolute or as ~/…")
+    if thread_id is None and channel_id is not None and not (title or "").strip():
+        raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread_id to post in one).")
+    deadline = time.monotonic() + max(0, min(wait, SHARE_WAIT))
+    try:
+        with db.transaction(x.c):
+            started = deliveries.start(x.c, x.ctx.streams, member_id=x.p.member_id, handle=x.p.handle, machine=machine,
+                                       workspace_id=audit.workspace_of(x.c, x.p.member_id), path=path, to=to,
+                                       into=into, thread_id=thread_id, channel_id=channel_id, title=title, text=text)
+            if wait > 0:
+                deliveries.follow(x.c, started["id"], True)
+    except deliveries.Refused as e:
+        raise ApiError(e.status, "refused", str(e)) from None
+    whom = f"@{started['to_agent']} on {started['to_machine']}" if started["to_agent"] else started["to_machine"]
+    changes = getattr(x.ctx, "changes", None)
+    while True:
+        seen = changes.jobs if changes else None
+        left = deadline - time.monotonic()
+        with db.transaction(x.c):
+            d = deliveries.out(x.c, x.c.execute("SELECT * FROM requests WHERE id = ?", (started["id"],)).fetchone())
+            if d["status"] not in ("done", "failed") and wait > 0:
+                # a failure while this waits is said here, not posted; once it stops waiting, it's posted
+                deliveries.follow(x.c, started["id"], left > 0 and not (changes and changes.closing))
+        out = {"delivery": started["id"], "machine": machine, "whom": whom, "status": d["status"], "job": d["job"]}
+        if d["status"] == "done":
+            return out | {"delivered": d["delivered"]}
+        if d["status"] == "failed":
+            name = PurePosixPath(path.strip()).name
+            raise ApiError(422, "failed", f"Couldn't deliver {name} to {whom}: {d['job']['message'] or 'it failed'}")
+        if left <= 0 or (changes and changes.closing):
+            return out
+        if changes:
+            await changes.until(lambda: changes.jobs > seen, min(left, 5))   # the job list alone (pg.JOBS)
+        else:
+            await anyio.sleep(min(left, 1))
 
 
 IMPLS = {**{f"FileService.{fn.__name__}": fn for fn in (ListFiles, GetFile, CreateFile, DeleteFile)},
