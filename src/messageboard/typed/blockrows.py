@@ -190,7 +190,7 @@ def chart_wrong(shown) -> str:
         try:
             block_dict(b)
         except charts.ChartError as e:
-            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.id}: {e.message}"
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
     return "blocks: a chart doesn't check"
 
 
