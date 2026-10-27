@@ -2,7 +2,7 @@
 by people and agents, cancelled by whoever asked or a person, read by a node only when it asked."""
 
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref as machine
 
 NEXT = "/v1/workspaces/ws_1"
 

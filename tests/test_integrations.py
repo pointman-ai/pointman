@@ -8,7 +8,7 @@ from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_sign_ins import start
-from tests.test_v1 import app_token, machine, ok
+from tests.test_v1 import app_token, machine_ref as machine, ok
 
 WS = "/v1/workspaces/ws_1"
 

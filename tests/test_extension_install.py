@@ -14,7 +14,7 @@ from messageboard.server import names
 from tests.fake_ext_node import fetch_package, stream_node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_mcp_access import linear
-from tests.test_v1 import app_token, machine
+from tests.test_v1 import app_token, machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 

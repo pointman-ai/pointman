@@ -5,7 +5,7 @@ decide), and what each node says needs doing."""
 from tests import sealing
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref as machine
 
 NEXT = "/v1/workspaces/ws_1"
 PARTS = [{"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},

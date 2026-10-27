@@ -10,7 +10,7 @@ from tests.test_extension_releases import catalogue, gh, other_workspace  # noqa
 from tests.test_node_adds_extensions import audited, node_token, stream_on  # noqa: F401
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 

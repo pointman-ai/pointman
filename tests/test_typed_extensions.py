@@ -12,7 +12,7 @@ from tests.test_extension_releases import gh  # noqa: F401  (a fixture: GitHub's
 from tests.test_github_app import CONVERSION, fake  # noqa: F401  (a fixture)
 from tests.test_integrations import SHEEP
 from tests.test_mcp_access import linear, setup
-from tests.test_v1 import app_token, machine, ok, text_of
+from tests.test_v1 import app_token, machine_ref as machine, ok, text_of
 from tests.test_mcp_servers import store
 
 NEXT = "/v1/workspaces/ws_1"
