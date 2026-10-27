@@ -94,6 +94,13 @@ their names, each `any` (`{{ scan.new }}`, a wire from `scan.new`), since only t
 the whole record, for a `field` with an `as`; `items` its `items` list (empty when there is none). Out of `failed`,
 `why` says what went wrong.
 
+Its job goes to `machine`, or any machine, whose node says the extension is running now: on its stream, or in its
+heartbeat of the last two minutes. A machine that has the extension but isn't running it at the moment (starting,
+restarting after a node upgrade, an install or a settings change, or with an install of it open) gets 3 minutes to
+take the job (FLOW-36): a node takes only the kinds it runs, so the job waits in the queue until the extension is
+back. Not taken by then, the job is cancelled and the call fails, saying what the machine says of the extension. A
+machine that's off, or doesn't have the extension, fails the call at once.
+
 ### Flow
 
 | Kind | Data in | Order in | Order out | Data out |

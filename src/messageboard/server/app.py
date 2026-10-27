@@ -3891,6 +3891,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
                                             and n.machine and any(e.get("id") == ext
                                                                   for e in [*n.extensions, *(n.clients or [])])}
+    ext_commands.streamed = lambda: [(n.machine, {e["id"]: e["state"] for e in n.extensions})
+                                     for n in list(streams.nodes.values()) if n.machine]
 
     @app.get("/api/nodes")
     def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):

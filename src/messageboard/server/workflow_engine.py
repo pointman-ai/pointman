@@ -509,14 +509,21 @@ def _save(conn, run, e: Engine, *, state: str = "running") -> None:
 
 def _park(conn, run, wait: dict) -> None:
     conn.execute("""INSERT INTO workflow_waits (run_id, node, iteration, ask, reply, job, from_member, after, until,
-                                                created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                                claim_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                  (run["id"], wait["node"], wait["iteration"], wait.get("ask"), wait.get("reply"), wait.get("job"),
-                  wait.get("from"), wait.get("after"), wait.get("until"), db.now()))
+                  wait.get("from"), wait.get("after"), wait.get("until"), wait.get("claim_by"), db.now()))
+
+
+def _next_due(conn, run_id: int) -> None:
+    """Its waits changed: the run looks again at the soonest of them."""
+    conn.execute("""UPDATE workflow_runs SET resume_at = (SELECT MIN(LEAST(until, claim_by)) FROM workflow_waits
+                                                          WHERE run_id = ?) WHERE id = ?""", (run_id, run_id))
 
 
 def _finish(conn, run, row, flow, e: Engine) -> None:
     """No tokens left: waiting while a branch is parked, else done, naming the join inputs that never came."""
-    soonest = conn.execute("SELECT COUNT(*), MIN(until) FROM workflow_waits WHERE run_id = ?", (run["id"],)).fetchone()
+    soonest = conn.execute("SELECT COUNT(*), MIN(LEAST(until, claim_by)) FROM workflow_waits WHERE run_id = ?",
+                           (run["id"],)).fetchone()
     if soonest[0]:
         conn.execute("UPDATE workflow_runs SET state = 'waiting', resume_at = ?, updated_at = ? WHERE id = ?",
                      (soonest[1], db.now(), run["id"]))
@@ -577,8 +584,9 @@ def advance(conn, rid: int) -> int:
                 return taken
             if not row["enabled"] and _switched_off(conn, run, flow):
                 return taken
-            due = conn.execute("""SELECT * FROM workflow_waits WHERE run_id = ? AND until IS NOT NULL AND until <= ?
-                                  ORDER BY until, id""", (rid, db.now())).fetchall()
+            now = db.now()
+            due = conn.execute("""SELECT * FROM workflow_waits WHERE run_id = ? AND LEAST(until, claim_by) <= ?
+                                  ORDER BY LEAST(until, claim_by), id""", (rid, now)).fetchall()
             if due:
                 for w in due:
                     run = conn.execute("SELECT * FROM workflow_runs WHERE id = ?", (rid,)).fetchone()
@@ -588,6 +596,8 @@ def advance(conn, rid: int) -> int:
                         _resume(conn, run, flow, event, w, "timed_out", {"post": w["ask"]})
                     elif w["reply"] is not None:
                         _resume(conn, run, flow, event, w, "timed_out", {"post": None})
+                    elif w["job"] is not None and w["until"] is not None and w["until"] > now:
+                        _claimed(conn, run, row, flow, event, w)            # only its claim_by is due
                     elif w["job"] is not None:
                         _took(conn, run, row, flow, event, w)
                     else:
@@ -772,6 +782,32 @@ def _took(conn, run, row, flow, event, wait) -> None:
         _called(conn, run, row, flow, event, wait, why=_ended(job))
     else:
         _called(conn, run, row, flow, event, wait, why=_late(conn, wait, job))
+
+
+def _claimed(conn, run, row, flow, event, wait) -> None:
+    """Inside the caller's transaction: parked call `wait`'s extension was down on the machines that have it, which had
+    until its claim_by to take its job (FLOW-36). Taken, it waits on for the rest of its minutes; still queued, it's
+    cancelled and the call fails, saying what the machine says of the extension now."""
+    from . import ext_commands
+    from .workflow_runs import RESTARTING
+
+    job = conn.execute("SELECT * FROM requests WHERE id = ?", (wait["job"],)).fetchone()
+    if job is not None and job["status"] == "running":
+        conn.execute("UPDATE workflow_waits SET claim_by = NULL WHERE id = ?", (wait["id"],))
+        _next_due(conn, run["id"])
+        return
+    if job is None or job["status"] != "queued":
+        _took(conn, run, row, flow, event, wait)                    # it ended meanwhile, or it's gone
+        return
+    conn.execute("""UPDATE requests SET status = 'cancelled', message = 'its extension didn''t start in time',
+                        updated_at = ? WHERE id = ? AND status = 'queued'""", (db.now(), job["id"]))
+    ext, name = next(((i, m.extension.name) for i, m in ext_commands.manifests(None, conn, row["workspace_id"]).items()
+                      if any(c.kind == job["kind"] for c in m.commands)), (job["kind"].split(".")[0],) * 2)
+    states = ext_commands.states(conn, ext)
+    says = states.get(job["machine"]) if job["machine"] else ", ".join(f"{m} {s}" for m, s in sorted(states.items()))
+    why = (f"{name} didn't start on {job['machine'] or 'any machine that has it'} in {RESTARTING // 60} min"
+           f"{f' (it says {says})' if says else ''}, so {job['kind']} (job {job['id']}) never ran; cancelled it")
+    _called(conn, run, row, flow, event, wait, why=why)
 
 
 def jobs(conn) -> int:

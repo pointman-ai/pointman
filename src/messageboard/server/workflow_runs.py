@@ -280,11 +280,32 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
     raise StepError(f"a {kind} node isn't run by this core yet")
 
 
+RESTARTING = 3 * 60      # how long a machine that has a call's extension, down for now, has to take its job (FLOW-36)
+
+
+def _down(conn, ext_id: str, machine: str | None = None) -> dict[str, str]:
+    """The machines (this one, or any) whose node is there and has the extension but isn't running it now, each with
+    what it says: its state (starting, failed, off), or `installing` while an install of it is open there (a node
+    that's just upgraded reinstalls them all; boardsmith, Releases 24056 [24167])."""
+    from . import ext_commands
+
+    out = {m: s or "starting" for m, s in ext_commands.states(conn, ext_id).items() if s != "running"}
+    online = needs.online_machines(conn)
+    for r in conn.execute("""SELECT DISTINCT machine FROM requests WHERE kind = 'extension.install'
+                             AND status IN ('queued', 'running') AND machine IS NOT NULL
+                             AND CAST(params AS jsonb) ->> 'id' = ?""", (ext_id,)):
+        if r["machine"] in online:
+            out.setdefault(r["machine"], "installing")
+    return {m: s for m, s in sorted(out.items()) if machine is None or m == machine}
+
+
 def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     """A call's job, queued inside the caller's transaction: its extension's command as the workflow's person (a member
     who may ask machines for work), its params as the command's JSON Schema takes them, for its machine or any
-    running the extension; never one of core's own kinds, as POST /jobs refuses them. A machine that isn't running
-    it now, or none, fails it at once. Then it waits for the job (workflow_engine.jobs), up to its minutes."""
+    running the extension; never one of core's own kinds, as POST /jobs refuses them. Then it waits for the job
+    (workflow_engine.jobs), up to its minutes. A machine that has the extension but isn't running it at the moment
+    (`_down`: restarting after an upgrade, an install or a settings change) has RESTARTING to take the job, as a node
+    takes only the kinds it runs (patchbay, Releases 24056 [24165]); one that hasn't it, or none, fails it at once."""
     from . import ext_commands, terminals
     from .v1.jobs import HIDDEN
 
@@ -308,18 +329,23 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     if (problem := next(Draft202012Validator(command.params).iter_errors(params), None)) is not None:
         raise StepError(f"params: {kind}: {problem.message}")
     where = ext_commands.machines_running(conn, m.extension.id)
-    if machine is not None and machine not in where:
+    coming = {} if (machine in where if machine is not None else where) else _down(conn, m.extension.id, machine)
+    if machine is not None and machine not in where and not coming:
         raise StepError(f"{machine} isn't running {m.extension.name} now (off, asleep or without it). Machines that "
                         f"are: {', '.join(where) or 'none'}")
-    if not where:
+    if not where and not coming:
         raise StepError(f"no machine is running {m.extension.name} now")
     who = board.member(conn, person)
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (kind, db.dumps(params), who["handle"], who["id"], machine, ws, t, t)).fetchone()[0]
-    return {"wait": {"job": rid, "until": t + a["minutes"] * 60},
-            "did": f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"}
+    did = f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"
+    if not coming:
+        return {"wait": {"job": rid, "until": t + a["minutes"] * 60}, "did": did}
+    says = ", ".join(f"{there} {state}" for there, state in coming.items())
+    return {"wait": {"job": rid, "until": t + a["minutes"] * 60, "claim_by": t + RESTARTING},
+            "did": f"{did}; {m.extension.name} isn't running yet ({says}): it has {RESTARTING // 60} min to start"}
 
 
 # ------------------------------------------------------------------------------------------- waking waits

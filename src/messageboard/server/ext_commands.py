@@ -63,17 +63,34 @@ def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
             if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
 
 
-def machines_running(conn, ext_id: str) -> list[str]:
-    """Machines whose node reported this extension running in the last two minutes (its heartbeat): where
-    create_job and a split render send it."""
-    out = []
+# each machine on the stream now and what it says of its extensions, (machine, {id: state}): app.py sets it to the
+# Streams' view, which hears an extension start at once, where the heartbeat says so up to 10 s later (FLOW-36)
+streamed = lambda: []  # noqa: E731
+
+
+def states(conn, ext_id: str) -> dict[str, str]:
+    """Each machine whose node says it has this extension, and its state there now (running, starting, failed, off):
+    from its heartbeat in the last two minutes, and from its stream, which hears first. Running on either is
+    running: a node whose stream has dropped still beats, and its stream hears a restart before its heartbeat."""
+    out: dict[str, str] = {}
     for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
         info = db.loads(r["info"], {}) or {}
-        running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
-                      for e in info.get("extensions") or [])
-        if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
-            out.append(info.get("hostname") or "?")
+        said = next((str(e.get("state") or "") for e in info.get("extensions") or []
+                     if isinstance(e, dict) and e.get("id") == ext_id), None)
+        if ext_id == "resolve" and (info.get("resolve") or {}).get("connected"):
+            said = "running"
+        if said is not None:
+            out[info.get("hostname") or "?"] = said
+    for machine, has in streamed():
+        if machine and ext_id in has and out.get(machine) != "running":
+            out[machine] = has[ext_id]
     return out
+
+
+def machines_running(conn, ext_id: str) -> list[str]:
+    """Machines whose node says this extension is running now (`states`): where create_job and a split render send
+    it."""
+    return [m for m, state in states(conn, ext_id).items() if state == "running"]
 
 
 def first_online(conn, machines: list[str]) -> str:

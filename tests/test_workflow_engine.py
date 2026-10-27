@@ -466,9 +466,9 @@ def cve(env):
     return env
 
 
-def beat(env, machine: str = "studio", ext: str = "cve"):
-    """The node on `machine` says it's running the extension (its heartbeat)."""
-    info = {"hostname": machine, "extensions": [{"id": ext, "version": "0.1.0", "state": "running"}]}
+def beat(env, machine: str = "studio", ext: str = "cve", state: str = "running"):
+    """The node on `machine` says it's running the extension, or what state it's in (its heartbeat)."""
+    info = {"hostname": machine, "extensions": [{"id": ext, "version": "0.1.0", "state": state}]}
     assert env["c"].post("/api/agent/heartbeat", json={"info": info}, headers=env["mac"]).status_code == 200
 
 
@@ -490,8 +490,9 @@ def scan(failed: bool = True, **more) -> dict:
 
 def later(env, rid: int, seconds: float):
     """`seconds` pass for run `rid`'s waits (each began that much earlier), then the runs that can go do."""
-    env["conn"].execute("UPDATE workflow_waits SET until = until - ?, created_at = created_at - ? WHERE run_id = ?",
-                        (seconds, seconds, rid))
+    env["conn"].execute("""UPDATE workflow_waits SET until = until - ?, claim_by = claim_by - ?,
+                                                     created_at = created_at - ? WHERE run_id = ?""",
+                        (seconds, seconds, seconds, rid))
     env["conn"].execute("UPDATE workflow_runs SET resume_at = resume_at - ? WHERE id = ?", (seconds, rid))
     workflow_runs.run_ready(env["conn"])
 
@@ -718,6 +719,102 @@ def test_a_call_to_a_machine_thats_off_fails_at_once_queueing_nothing(cve):
     assert text(bodies(cve, "alerts")[-1]) == ("Scan failed: cve.nope isn't a command of an extension in this "
                                                "workspace's catalogue")
     assert cve["conn"].execute("SELECT COUNT(*) FROM requests WHERE kind LIKE 'cve.%'").fetchone()[0] == 1
+
+
+def claims(env, kinds: list[str]) -> dict | None:
+    """The node on the studio asks for a job of the kinds it takes now (a node takes only those: jobs.rs)."""
+    r = env["c"].post("/api/requests/claim", json={"kinds": kinds, "machine": "studio"}, headers=env["mac"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_a_call_goes_to_a_machine_whose_stream_says_its_extension_is_running_before_its_heartbeat_does(cve):
+    # flowrun_5 (patchbay, Releases 24056 [24165]): the node said on its stream that release was running 5 s before
+    # the call, and its last heartbeat still said it was starting
+    from messageboard.server import stream
+
+    beat(cve, state="starting")
+    save(cve, "scan", scan(machine="studio"))
+    streams = cve["c"].app.state.streams
+    streams.nodes["c1"] = stream.Node(conn_id="c1", name="studio", machine="studio", version="0.3.0", protocol=2,
+                                      kinds=["cve.scan"], token_name="mac",
+                                      extensions=[{"id": "cve", "version": "0.1.0", "state": "running"}])
+    try:
+        rid = fire(cve, "scan", {})
+        [w] = waits(cve, rid)
+        assert run_of(cve, rid)["state"] == "waiting" and w["claim_by"] is None             # no wait for a restart
+        assert run_of(cve, rid)["log"][-1]["did"].endswith("on studio, as @james")
+    finally:
+        streams.nodes.clear()
+
+
+def test_a_call_waits_for_its_extension_to_start_on_a_machine_that_has_it_and_its_job_goes_once_it_has(cve):
+    # FLOW-36: the node lists the extension, starting after its upgrade; the job waits in the queue meanwhile
+    beat(cve, state="starting")
+    save(cve, "scan", scan(machine="studio"))
+    rid = fire(cve, "scan", {})
+    run, job = run_of(cve, rid), job_of(cve, rid)
+    [w] = waits(cve, rid)
+    assert run["state"] == "waiting" and job["status"] == "queued" and job["machine"] == "studio"
+    assert round(w["claim_by"] - w["created_at"]) == 180 and round(w["until"] - w["created_at"]) == 600
+    assert run["resume_at"] == w["claim_by"]                                               # it looks again at 3 min
+    assert run["log"][-1]["did"] == (f"queued cve.scan as job {job['id']} on studio, as @james; CVE tracker isn't "
+                                     "running yet (studio starting): it has 3 min to start")
+    # while it's down the node doesn't take its kind (boardsmith [24176]), so the job isn't sent: it stays queued
+    assert claims(cve, ["node_ping"]) is None
+    later(cve, rid, 120)
+    assert run_of(cve, rid)["state"] == "waiting" and job_of(cve, rid)["status"] == "queued"
+    # back: the node takes the kind again, and the job goes to it
+    beat(cve)
+    assert claims(cve, ["node_ping", "cve.scan"])["id"] == job["id"]
+    later(cve, rid, 61)                                                                    # past its 3 min: taken
+    [w] = waits(cve, rid)
+    run = run_of(cve, rid)
+    assert run["state"] == "waiting" and w["claim_by"] is None and run["resume_at"] == w["until"]
+    report(cve, job["id"], "done", result={"new": 1, "open": 1, "items": ["CVE-2026-9"]})
+    jobs_end(cve)
+    run = run_of(cve, rid)
+    assert run["state"] == "done", (run["error"], run["log"])
+    assert [text(b) for b in bodies(cve, "security")] == ["CVE-2026-9", "1 new, 1 open"]
+
+
+def test_a_call_whose_extension_doesnt_start_in_3_minutes_fails_saying_so_and_its_job_is_cancelled(cve):
+    beat(cve, state="failed")
+    save(cve, "scan", scan())                                                              # any machine that has it
+    rid = fire(cve, "scan", {})
+    job = job_of(cve, rid)
+    assert run_of(cve, rid)["log"][-1]["did"].endswith("CVE tracker isn't running yet (studio failed): it has 3 min "
+                                                        "to start")
+    later(cve, rid, 179)
+    assert run_of(cve, rid)["state"] == "waiting"                                          # not yet
+    later(cve, rid, 2)
+    run = run_of(cve, rid)
+    assert run["state"] == "done" and ("scan", 1, "failed") in outcomes(run) and waits(cve, rid) == []
+    assert text(bodies(cve, "alerts")[-1]) == (f"Scan failed: CVE tracker didn't start on any machine that has it in "
+                                               f"3 min (it says studio failed), so cve.scan (job {job['id']}) never "
+                                               "ran; cancelled it")
+    got = cve["conn"].execute("SELECT status, message FROM requests WHERE id = ?", (job["id"],)).fetchone()
+    assert tuple(got) == ("cancelled", "its extension didn't start in time")
+
+
+def test_a_call_waits_while_its_extension_is_being_installed_on_a_machine_thats_on(cve):
+    from messageboard.server import ext_scope
+
+    # a node just upgraded reinstalls its extensions: this one isn't on its list at all, but its install is open
+    beat(cve, ext="other")
+    save(cve, "scan", scan(machine="studio", failed=False))
+    run = run_of(cve, fire(cve, "scan", {}))
+    assert (run["state"], run["error"]) == ("failed", "scan: studio isn't running CVE tracker now (off, asleep or "
+                                                      "without it). Machines that are: none")
+    with db.transaction(cve["conn"]):
+        install = ext_scope.queue(cve["conn"], 1, "studio", "cve", "extension.install")
+    assert claims(cve, ["extension.install"])["id"] == install                             # the studio is on
+    rid = fire(cve, "scan", {})
+    assert run_of(cve, rid)["log"][-1]["did"].endswith("(studio installing): it has 3 min to start")
+    # one for a machine that's off doesn't count: it fails at once
+    cve["conn"].execute("UPDATE agents SET last_seen = ?", (db.now() - 300,))
+    run = run_of(cve, fire(cve, "scan", {}))
+    assert run["state"] == "failed" and run["error"].startswith("scan: studio isn't running CVE tracker now")
 
 
 def test_a_call_never_runs_one_of_cores_own_kinds(cve):
