@@ -15,10 +15,10 @@
     "panesHeld": {
      "ids": [
       {
-       "value": "pane_12"
+       "id": "pane_12"
       },
       {
-       "value": "pane_159"
+       "id": "pane_159"
       }
      ]
     }

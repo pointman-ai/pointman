@@ -15,8 +15,8 @@ import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
 import "google/type/date.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/today.proto";
 
 service TodoService {
@@ -77,7 +77,7 @@ message CreateTodoRequest {
   // The todo: its text, and a link if it's about something.
   Todo todo = 1 [(buf.validate.field).required = true];
   // Put it after this todo of yours; unset, after the last.
-  optional TodoId after = 2;
+  optional TodoRef after = 2;
 }
 
 message CreateTodoResponse {
@@ -87,7 +87,7 @@ message CreateTodoResponse {
 // Each field to change, given as itself; the change list is the fields given (AIP-134).
 message UpdateTodoRequest {
   // The todo.
-  TodoId todo = 1 [(buf.validate.field).required = true];
+  TodoRef todo = 1 [(buf.validate.field).required = true];
   // Its new text or link.
   Todo changes = 2;
   // Which of them to change: unset, the fields given. A link named here and not given is cleared.
@@ -95,9 +95,9 @@ message UpdateTodoRequest {
   // Tick it (true) or untick it (false).
   optional bool done = 4;
   // Move it just before this todo of yours.
-  optional TodoId before = 5;
+  optional TodoRef before = 5;
   // Or just after this one.
-  optional TodoId after = 6;
+  optional TodoRef after = 6;
 }
 
 message UpdateTodoResponse {
@@ -106,7 +106,7 @@ message UpdateTodoResponse {
 
 message DeleteTodoRequest {
   // The todo.
-  TodoId todo = 1 [(buf.validate.field).required = true];
+  TodoRef todo = 1 [(buf.validate.field).required = true];
 }
 
 message DeleteTodoResponse {}
@@ -124,7 +124,7 @@ message ListTodoDaysResponse {
 }
 
 message GetTodayRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Your time zone, an IANA one (Europe/London): where today starts.
   string tz = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   // Just these sections (those a today.updated named), the rest left out; unset, all of yours.
@@ -142,7 +142,7 @@ message GetTodayResponse {
 }
 
 message InputTodaySectionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The section: todos, needs_you or pinned.
   string today_section = 2 [(buf.validate.field).string.pattern =
     "^(rings|needs_you|todos|done|pinned|ext:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63})$"];

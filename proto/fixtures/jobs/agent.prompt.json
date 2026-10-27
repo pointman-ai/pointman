@@ -7,10 +7,12 @@
   },
   "typed": {
     "agentPrompt": {
-      "runId": {
-        "value": "run_3302"
+      "run": {
+        "id": "run_3302"
       },
-      "handle": "scene",
+      "agent": {
+        "name": "scene"
+      },
       "text": "[19850] @james: and the outro"
     }
   },

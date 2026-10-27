@@ -25,21 +25,19 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
 from pointman.v1 import panes_pb2 as pointman_dot_v1_dot_panes__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import signed_pb2 as pointman_dot_v1_dot_signed__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/panes_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x17pointman/v1/panes.proto\x1a\x18pointman/v1/signed.proto\"\xaf\x04\n\x11\x43reatePaneRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x37\n\textension\x18\x02 \x01(\tB$\xbaH!r\x1c\x32\x1a^[a-z0-9][a-z0-9_-]{0,63}$\xd8\x01\x01\x12\x32\n\x04open\x18\x03 \x01(\tB$\xbaH!r\x1c\x32\x1a^[a-z0-9][a-z0-9_-]{0,63}$\xd8\x01\x01\x12\'\n\x06target\x18\x04 \x01(\x0b\x32\x17.google.protobuf.Struct\x12,\n\x07machine\x18\x05 \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x88\x01\x01\x12.\n\x07\x63ontext\x18\x06 \x01(\x0b\x32\x18.pointman.v1.PaneContextH\x01\x88\x01\x01\x12!\n\nsealed_key\x18\x07 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x02\x88\x01\x01\x12\x33\n\x07open_id\x18\x08 \x01(\tB\x1d\xbaH\x1ar\x18\x32\x16^[A-Za-z0-9_-]{16,64}$H\x03\x88\x01\x01\x12#\n\x06signed\x18\t \x01(\x0b\x32\x13.pointman.v1.Signed\x12&\n\x04\x63\x61ll\x18\n \x01(\x0b\x32\x13.pointman.v1.CallIdH\x04\x88\x01\x01:\x18\xbaH\x15\"\x13\n\textension\n\x04\x63\x61ll\x10\x01\x42\n\n\x08_machineB\n\n\x08_contextB\r\n\x0b_sealed_keyB\n\n\x08_open_idB\x07\n\x05_call\"Z\n\x12\x43reatePaneResponse\x12\x1f\n\x04pane\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Pane\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"g\n\x10ListPanesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListPanesResponse\x12 \n\x05panes\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Pane\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"h\n\x0eGetPaneRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04pane\x18\x02 \x01(\x0b\x32\x13.pointman.v1.PaneIdB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0fGetPaneResponse\x12\x1f\n\x04pane\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Pane\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"k\n\x11\x44\x65letePaneRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04pane\x18\x02 \x01(\x0b\x32\x13.pointman.v1.PaneIdB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65letePaneResponse\"\x91\x01\n\x12\x43ontrolPaneRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04pane\x18\x02 \x01(\x0b\x32\x13.pointman.v1.PaneIdB\x06\xbaH\x03\xc8\x01\x01\x12#\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Signed\"\x15\n\x13\x43ontrolPaneResponse\"C\n\x14GetPaneLayoutRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\"e\n\x15GetPaneLayoutResponse\x12\'\n\x06layout\x18\x01 \x01(\x0b\x32\x17.pointman.v1.PaneLayout\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x9d\x01\n\x17UpdatePaneLayoutRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x18\n\x07version\x18\x02 \x01(\x05\x42\x07\xbaH\x04\x1a\x02(\x00\x12;\n\x07windows\x18\x03 \x03(\x0b\x32\x1e.pointman.v1.PaneLayout.WindowB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x08\"h\n\x18UpdatePaneLayoutResponse\x12\'\n\x06layout\x18\x01 \x01(\x0b\x32\x17.pointman.v1.PaneLayout\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\xb2\x03\n\x0bPaneService\x12T\n\nCreatePane\x12\x1e.pointman.v1.CreatePaneRequest\x1a\x1f.pointman.v1.CreatePaneResponse\"\x05\x92\xf4\x18\x01\x01\x12Q\n\tListPanes\x12\x1d.pointman.v1.ListPanesRequest\x1a\x1e.pointman.v1.ListPanesResponse\"\x05\x92\xf4\x18\x01\x01\x12K\n\x07GetPane\x12\x1b.pointman.v1.GetPaneRequest\x1a\x1c.pointman.v1.GetPaneResponse\"\x05\x92\xf4\x18\x01\x01\x12T\n\nDeletePane\x12\x1e.pointman.v1.DeletePaneRequest\x1a\x1f.pointman.v1.DeletePaneResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0b\x43ontrolPane\x12\x1f.pointman.v1.ControlPaneRequest\x1a .pointman.v1.ControlPaneResponse\"\x05\x92\xf4\x18\x01\x01\x32\xda\x01\n\x11PaneLayoutService\x12]\n\rGetPaneLayout\x12!.pointman.v1.GetPaneLayoutRequest\x1a\".pointman.v1.GetPaneLayoutResponse\"\x05\x92\xf4\x18\x01\x01\x12\x66\n\x10UpdatePaneLayout\x12$.pointman.v1.UpdatePaneLayoutRequest\x1a%.pointman.v1.UpdatePaneLayoutResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/panes_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x17pointman/v1/panes.proto\x1a\x16pointman/v1/refs.proto\x1a\x18pointman/v1/signed.proto\"\xa7\x04\n\x11\x43reatePaneRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12,\n\textension\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12\x32\n\x04open\x18\x03 \x01(\tB$\xbaH!r\x1c\x32\x1a^[a-z0-9][a-z0-9_-]{0,63}$\xd8\x01\x01\x12\'\n\x06target\x18\x04 \x01(\x0b\x32\x17.google.protobuf.Struct\x12-\n\x07machine\x18\x05 \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x00\x88\x01\x01\x12.\n\x07\x63ontext\x18\x06 \x01(\x0b\x32\x18.pointman.v1.PaneContextH\x01\x88\x01\x01\x12!\n\nsealed_key\x18\x07 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x02\x88\x01\x01\x12\x33\n\x07open_id\x18\x08 \x01(\tB\x1d\xbaH\x1ar\x18\x32\x16^[A-Za-z0-9_-]{16,64}$H\x03\x88\x01\x01\x12#\n\x06signed\x18\t \x01(\x0b\x32\x13.pointman.v1.Signed\x12\'\n\x04\x63\x61ll\x18\n \x01(\x0b\x32\x14.pointman.v1.CallRefH\x04\x88\x01\x01:\x18\xbaH\x15\"\x13\n\textension\n\x04\x63\x61ll\x10\x01\x42\n\n\x08_machineB\n\n\x08_contextB\r\n\x0b_sealed_keyB\n\n\x08_open_idB\x07\n\x05_call\"Z\n\x12\x43reatePaneResponse\x12\x1f\n\x04pane\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Pane\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"h\n\x10ListPanesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListPanesResponse\x12 \n\x05panes\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Pane\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"j\n\x0eGetPaneRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04pane\x18\x02 \x01(\x0b\x32\x14.pointman.v1.PaneRefB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0fGetPaneResponse\x12\x1f\n\x04pane\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Pane\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"m\n\x11\x44\x65letePaneRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04pane\x18\x02 \x01(\x0b\x32\x14.pointman.v1.PaneRefB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65letePaneResponse\"\x93\x01\n\x12\x43ontrolPaneRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04pane\x18\x02 \x01(\x0b\x32\x14.pointman.v1.PaneRefB\x06\xbaH\x03\xc8\x01\x01\x12#\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Signed\"\x15\n\x13\x43ontrolPaneResponse\"D\n\x14GetPaneLayoutRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\"e\n\x15GetPaneLayoutResponse\x12\'\n\x06layout\x18\x01 \x01(\x0b\x32\x17.pointman.v1.PaneLayout\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x9e\x01\n\x17UpdatePaneLayoutRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x07version\x18\x02 \x01(\x05\x42\x07\xbaH\x04\x1a\x02(\x00\x12;\n\x07windows\x18\x03 \x03(\x0b\x32\x1e.pointman.v1.PaneLayout.WindowB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x08\"h\n\x18UpdatePaneLayoutResponse\x12\'\n\x06layout\x18\x01 \x01(\x0b\x32\x17.pointman.v1.PaneLayout\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\xb2\x03\n\x0bPaneService\x12T\n\nCreatePane\x12\x1e.pointman.v1.CreatePaneRequest\x1a\x1f.pointman.v1.CreatePaneResponse\"\x05\x92\xf4\x18\x01\x01\x12Q\n\tListPanes\x12\x1d.pointman.v1.ListPanesRequest\x1a\x1e.pointman.v1.ListPanesResponse\"\x05\x92\xf4\x18\x01\x01\x12K\n\x07GetPane\x12\x1b.pointman.v1.GetPaneRequest\x1a\x1c.pointman.v1.GetPaneResponse\"\x05\x92\xf4\x18\x01\x01\x12T\n\nDeletePane\x12\x1e.pointman.v1.DeletePaneRequest\x1a\x1f.pointman.v1.DeletePaneResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0b\x43ontrolPane\x12\x1f.pointman.v1.ControlPaneRequest\x1a .pointman.v1.ControlPaneResponse\"\x05\x92\xf4\x18\x01\x01\x32\xda\x01\n\x11PaneLayoutService\x12]\n\rGetPaneLayout\x12!.pointman.v1.GetPaneLayoutRequest\x1a\".pointman.v1.GetPaneLayoutResponse\"\x05\x92\xf4\x18\x01\x01\x12\x66\n\x10UpdatePaneLayout\x12$.pointman.v1.UpdatePaneLayoutRequest\x1a%.pointman.v1.UpdatePaneLayoutResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.panes_service_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_CREATEPANEREQUEST'].fields_by_name['extension']._loaded_options = None
-  _globals['_CREATEPANEREQUEST'].fields_by_name['extension']._serialized_options = b'\272H!r\0342\032^[a-z0-9][a-z0-9_-]{0,63}$\330\001\001'
   _globals['_CREATEPANEREQUEST'].fields_by_name['open']._loaded_options = None
   _globals['_CREATEPANEREQUEST'].fields_by_name['open']._serialized_options = b'\272H!r\0342\032^[a-z0-9][a-z0-9_-]{0,63}$\330\001\001'
   _globals['_CREATEPANEREQUEST'].fields_by_name['sealed_key']._loaded_options = None
@@ -72,36 +70,36 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PANELAYOUTSERVICE'].methods_by_name['GetPaneLayout']._serialized_options = b'\222\364\030\001\001'
   _globals['_PANELAYOUTSERVICE'].methods_by_name['UpdatePaneLayout']._loaded_options = None
   _globals['_PANELAYOUTSERVICE'].methods_by_name['UpdatePaneLayout']._serialized_options = b'\222\364\030\001\001'
-  _globals['_CREATEPANEREQUEST']._serialized_start=235
-  _globals['_CREATEPANEREQUEST']._serialized_end=794
-  _globals['_CREATEPANERESPONSE']._serialized_start=796
-  _globals['_CREATEPANERESPONSE']._serialized_end=886
-  _globals['_LISTPANESREQUEST']._serialized_start=888
-  _globals['_LISTPANESREQUEST']._serialized_end=991
-  _globals['_LISTPANESRESPONSE']._serialized_start=993
-  _globals['_LISTPANESRESPONSE']._serialized_end=1120
-  _globals['_GETPANEREQUEST']._serialized_start=1122
-  _globals['_GETPANEREQUEST']._serialized_end=1226
-  _globals['_GETPANERESPONSE']._serialized_start=1228
-  _globals['_GETPANERESPONSE']._serialized_end=1315
-  _globals['_DELETEPANEREQUEST']._serialized_start=1317
-  _globals['_DELETEPANEREQUEST']._serialized_end=1424
-  _globals['_DELETEPANERESPONSE']._serialized_start=1426
-  _globals['_DELETEPANERESPONSE']._serialized_end=1446
-  _globals['_CONTROLPANEREQUEST']._serialized_start=1449
+  _globals['_CREATEPANEREQUEST']._serialized_start=236
+  _globals['_CREATEPANEREQUEST']._serialized_end=787
+  _globals['_CREATEPANERESPONSE']._serialized_start=789
+  _globals['_CREATEPANERESPONSE']._serialized_end=879
+  _globals['_LISTPANESREQUEST']._serialized_start=881
+  _globals['_LISTPANESREQUEST']._serialized_end=985
+  _globals['_LISTPANESRESPONSE']._serialized_start=987
+  _globals['_LISTPANESRESPONSE']._serialized_end=1114
+  _globals['_GETPANEREQUEST']._serialized_start=1116
+  _globals['_GETPANEREQUEST']._serialized_end=1222
+  _globals['_GETPANERESPONSE']._serialized_start=1224
+  _globals['_GETPANERESPONSE']._serialized_end=1311
+  _globals['_DELETEPANEREQUEST']._serialized_start=1313
+  _globals['_DELETEPANEREQUEST']._serialized_end=1422
+  _globals['_DELETEPANERESPONSE']._serialized_start=1424
+  _globals['_DELETEPANERESPONSE']._serialized_end=1444
+  _globals['_CONTROLPANEREQUEST']._serialized_start=1447
   _globals['_CONTROLPANEREQUEST']._serialized_end=1594
   _globals['_CONTROLPANERESPONSE']._serialized_start=1596
   _globals['_CONTROLPANERESPONSE']._serialized_end=1617
   _globals['_GETPANELAYOUTREQUEST']._serialized_start=1619
-  _globals['_GETPANELAYOUTREQUEST']._serialized_end=1686
-  _globals['_GETPANELAYOUTRESPONSE']._serialized_start=1688
-  _globals['_GETPANELAYOUTRESPONSE']._serialized_end=1789
-  _globals['_UPDATEPANELAYOUTREQUEST']._serialized_start=1792
-  _globals['_UPDATEPANELAYOUTREQUEST']._serialized_end=1949
-  _globals['_UPDATEPANELAYOUTRESPONSE']._serialized_start=1951
-  _globals['_UPDATEPANELAYOUTRESPONSE']._serialized_end=2055
-  _globals['_PANESERVICE']._serialized_start=2058
-  _globals['_PANESERVICE']._serialized_end=2492
-  _globals['_PANELAYOUTSERVICE']._serialized_start=2495
-  _globals['_PANELAYOUTSERVICE']._serialized_end=2713
+  _globals['_GETPANELAYOUTREQUEST']._serialized_end=1687
+  _globals['_GETPANELAYOUTRESPONSE']._serialized_start=1689
+  _globals['_GETPANELAYOUTRESPONSE']._serialized_end=1790
+  _globals['_UPDATEPANELAYOUTREQUEST']._serialized_start=1793
+  _globals['_UPDATEPANELAYOUTREQUEST']._serialized_end=1951
+  _globals['_UPDATEPANELAYOUTRESPONSE']._serialized_start=1953
+  _globals['_UPDATEPANELAYOUTRESPONSE']._serialized_end=2057
+  _globals['_PANESERVICE']._serialized_start=2060
+  _globals['_PANESERVICE']._serialized_end=2494
+  _globals['_PANELAYOUTSERVICE']._serialized_start=2497
+  _globals['_PANELAYOUTSERVICE']._serialized_end=2715
 # @@protoc_insertion_point(module_scope)

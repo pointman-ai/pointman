@@ -21,11 +21,9 @@ import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
-import "pointman/v1/projects.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/panes.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 
 // What an extension answers: the node's requests and notifications to it. Every extension answers Initialize,
 // Shutdown and the command methods; the rest only one whose manifest has what they're for ([[panes]], [sessions],
@@ -187,7 +185,7 @@ message InitializeRequest {
   Protocol protocol = 1;
   // The node's name.
   string node = 2;
-  pointman.v1.MachineId machine = 3;
+  pointman.v1.MachineRef machine = 3;
   // What its config.toml sets (vault names, never secrets).
   google.protobuf.Struct settings = 4;
   // Its work folder: each command's is a folder in it.
@@ -303,7 +301,7 @@ message EventRequest {
 // ---- Panes (docs/dev/panes.md)
 
 message PaneOpenRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // Which of its [[panes]].
   string open = 2 [(buf.validate.field).string.min_len = 1];
   // What it opens on: a link's, an item's or a command's fields, its own.
@@ -383,7 +381,7 @@ message PaneOpenResponse {
 }
 
 message PaneInputRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // The apps' count of the pane's inputs, which a refusal names.
   int64 seq = 2;
   pointman.v1.PaneInput event = 3;
@@ -392,34 +390,34 @@ message PaneInputRequest {
 message PaneInputResponse {}
 
 message PaneControlRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // Until when; unset: nobody controls it now.
   optional google.protobuf.Timestamp until = 2;
-  // Who: the person, and their device's name.
+  // Who: the person, and their device.
   optional pointman.v1.MemberRef by = 3;
-  optional string device = 4 [(buf.validate.field).string.max_len = 200];
+  optional pointman.v1.DeviceRef device = 4;
 }
 
 message PaneControlResponse {}
 
 message PaneContextRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   pointman.v1.PaneContext context = 2;
 }
 
 message PaneCloseRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   string reason = 2 [(buf.validate.field).string.max_len = 200];
 }
 
 message PaneViewersRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // How many of the apps are attached now.
   int32 attached = 2 [(buf.validate.field).int32.gte = 0];
 }
 
 message PaneMicRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // In order, from 0.
   int64 seq = 2;
   // When it was captured, as the app's clock says, in milliseconds.
@@ -429,28 +427,28 @@ message PaneMicRequest {
 }
 
 message PaneSetRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   pointman.v1.PaneContent content = 2;
 }
 
 message PaneEditRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   repeated pointman.v1.PaneEdit edits = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
 }
 
 message PaneTitleRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   string title = 2 [(buf.validate.field).string.max_len = 200];
 }
 
 message PaneClosedRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // Unset: closed.
   string reason = 2 [(buf.validate.field).string.max_len = 200];
 }
 
 message PaneFrameRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   int64 captured_ms = 2;
   int32 width = 3 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
   int32 height = 4 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
@@ -459,7 +457,7 @@ message PaneFrameRequest {
 }
 
 message PaneAudioRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   int64 captured_ms = 2;
   oneof sound {
     // A video pane's: whole ADTS frames, at most 64 KiB.
@@ -470,11 +468,11 @@ message PaneAudioRequest {
 }
 
 message PaneFlushRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
 }
 
 message PaneEventRequest {
-  pointman.v1.PaneId pane = 1;
+  pointman.v1.PaneRef pane = 1;
   // At most 64 KiB as JSON, with a `kind` (not flush): the call's app reads it.
   google.protobuf.Struct event = 2;
 }
@@ -482,9 +480,9 @@ message PaneEventRequest {
 // ---- Agents' runs ([sessions])
 
 message SessionPrepareRequest {
-  pointman.v1.RunId run = 1;
+  pointman.v1.RunRef run = 1;
   // The agent.
-  pointman.v1.MemberRef handle = 2;
+  pointman.v1.MemberRef agent = 2;
   // Its client: claude, codex, gemini…
   string client = 3;
   // The folder it runs in.
@@ -502,8 +500,8 @@ message SessionPrepareResponse {
 }
 
 message SessionEndedRequest {
-  pointman.v1.RunId run = 1;
-  pointman.v1.MemberRef handle = 2;
+  pointman.v1.RunRef run = 1;
+  pointman.v1.MemberRef agent = 2;
   string client = 3;
   // The account SessionPrepare chose.
   optional string account = 4;
@@ -563,7 +561,7 @@ message CredentialsSignInRequest {
   string label = 2 [(buf.validate.field).string.pattern = "^([a-z0-9._-]{1,32})?$"];
   // Who's signing in.
   optional pointman.v1.MemberRef person = 3;
-  pointman.v1.SignInId session = 4;
+  pointman.v1.SignInRef session = 4;
 }
 
 message CredentialsSignInResponse {
@@ -577,7 +575,7 @@ message CredentialsSignInResponse {
 
 message CredentialsCodeRequest {
   string form = 1 [(buf.validate.field).string.min_len = 1];
-  pointman.v1.SignInId session = 2;
+  pointman.v1.SignInRef session = 2;
   // What the person pasted.
   string code = 3 [(buf.validate.field).string.min_len = 1];
 }
@@ -589,7 +587,7 @@ message CredentialsCodeResponse {
 
 message CredentialsWaitRequest {
   string form = 1 [(buf.validate.field).string.min_len = 1];
-  pointman.v1.SignInId session = 2;
+  pointman.v1.SignInRef session = 2;
 }
 
 message CredentialsWaitResponse {
@@ -699,7 +697,7 @@ message OauthPeopleResponse {
 message AgentsJoinRequest {
   pointman.v1.MemberRef agent = 1;
   // One of its own call panes, whose context names a thread.
-  pointman.v1.PaneId pane = 2;
+  pointman.v1.PaneRef pane = 2;
   optional string instructions = 3 [(buf.validate.field).string.max_len = 16384];
   optional Effort effort = 4;
 
@@ -715,14 +713,14 @@ message AgentsJoinRequest {
 
 message AgentsJoinResponse {
   // The live session: its run.
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
   // The agent's voice, and how fast it speaks.
   optional string voice = 2;
   optional double voice_speed = 3 [(buf.validate.field).double = {gte: 0.5, lte: 2}];
 }
 
 message AgentsSayRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
   string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 16384}];
   // When the person started and stopped speaking, as Unix ms on the node's own clock (VOICE-30,
   // docs/dev/call-video.md): set on a person's turn, unset on a greeting. The node gives the agent what was shared
@@ -734,26 +732,26 @@ message AgentsSayRequest {
 message AgentsSayResponse {}
 
 message AgentsInterruptRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
 }
 
 message AgentsInterruptResponse {}
 
 message AgentsLeaveRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
 }
 
 message AgentsLeaveResponse {}
 
 message AgentsTextRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
   // One count for each live session's notifications, from 0.
   int64 seq = 2;
   string text = 3;
 }
 
 message AgentsToolRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
   int64 seq = 2;
   // The tool.
   string name = 3;
@@ -767,7 +765,7 @@ message AgentsToolRequest {
 }
 
 message AgentsTurnRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
   int64 seq = 2;
   // What it said.
   string text = 3;
@@ -776,7 +774,7 @@ message AgentsTurnRequest {
 }
 
 message AgentsLeftRequest {
-  pointman.v1.RunId live = 1;
+  pointman.v1.RunRef live = 1;
   int64 seq = 2;
   Reason reason = 3;
   optional string error = 4;
@@ -795,7 +793,7 @@ message AgentsLeftRequest {
 
 message SecretGetRequest {
   // A vault item its permissions.secrets name or cover.
-  string name = 1 [(buf.validate.field).string.min_len = 1];
+  pointman.v1.SecretRef secret = 1 [(buf.validate.field).required = true];
 }
 
 message SecretGetResponse {
@@ -819,15 +817,18 @@ message FilesPublishRequest {
 }
 
 message FilesPublishResponse {
-  pointman.v1.FileId file = 1;
-  pointman.v1.FileVersionId version = 2;
+  pointman.v1.FileRef file = 1;
+  pointman.v1.FileVersionRef version = 2;
   // The post it made, when it posted.
-  optional pointman.v1.PostId post = 3;
+  optional pointman.v1.PostRef post = 3;
 }
 
 message FilesPutRequest {
   // Relative: a-z 0-9 . _ - /, with no .. or empty part.
-  string path = 1 [(buf.validate.field).string.pattern = "^[a-z0-9._-]+(/[a-z0-9._-]+)*$", (buf.validate.field).string.max_len = 200];
+  string path = 1 [
+    (buf.validate.field).string.pattern = "^[a-z0-9._-]+(/[a-z0-9._-]+)*$",
+    (buf.validate.field).string.max_len = 200
+  ];
   // At most 256 KiB as UTF-8.
   string text = 2 [(buf.validate.field).string.max_bytes = 262144];
 }
@@ -853,7 +854,7 @@ message OwnFile {
   int32 version = 2;
   google.protobuf.Timestamp updated_at = 3;
   // The machine that wrote it.
-  pointman.v1.MachineId by = 4;
+  pointman.v1.MachineRef by = 4;
   // FilesGet's only.
   optional string text = 5;
 }
@@ -876,19 +877,19 @@ message AgentsSessionsResponse {
 
 // An agent this machine wakes, and its latest session here.
 message AgentSessionOnMachine {
-  pointman.v1.MemberRef handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // Unset: not woken since the node began keeping them.
   optional string client = 2;
   // What the node resumes it with.
   string session_id = 3;
   // The thread of its latest wake.
-  optional pointman.v1.ThreadId thread = 4;
+  optional pointman.v1.ThreadRef thread = 4;
   // The folder that wake started it in.
   optional string folder = 5;
 }
 
 message BoardPostRequest {
-  pointman.v1.ThreadId thread = 1;
+  pointman.v1.ThreadRef thread = 1;
   // Not a slash command.
   string text = 2 [(buf.validate.field).string.min_len = 1];
   // Drawn under the text.
@@ -896,11 +897,13 @@ message BoardPostRequest {
   // The tasks it's about, by id or ref (MB-12), and the pages it links, by their https link: chips under it. It's
   // posted by the extension's own robot (EXT-83).
   repeated pointman.v1.TaskRef tasks = 4 [(buf.validate.field).repeated.max_items = 10];
-  repeated string links = 5 [(buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}];
+  repeated string links = 5 [
+    (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
+  ];
 }
 
 message BoardPostResponse {
-  pointman.v1.PostId post = 1;
+  pointman.v1.PostRef post = 1;
 }
 
 message CoreCallRequest {

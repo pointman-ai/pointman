@@ -4,20 +4,24 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 
 // A node: the program on a machine that runs its agents and extensions.
 message Node {
   option (google.api.resource) = { type: "pointman.ai/Node" pattern: "workspaces/{workspace}/nodes/{node}" };
-  NodeId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^node_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What it goes by: its machine's short name, else its token's.
   string name = 2;
-  // The computer it runs on, by name.
-  optional MachineId machine = 3;
+  // The computer it runs on.
+  optional MachineRef machine = 3;
   optional string platform = 4;
   optional string version = 5;
   bool online = 6;
@@ -45,7 +49,10 @@ message Node {
   }
   // An extension on the node.
   message Extension {
-    ExtensionId id = 1;
+    string id = 1 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+    ];
     optional string version = 2;
     // As the node says: running, starting, failed, off.
     optional string state = 3;
@@ -58,7 +65,7 @@ message Node {
     optional string title = 2;
     optional string help = 3;
     // The vault item it stores, like rota.work.
-    optional string item = 4;
+    optional SecretRef secret = 4;
     optional string value = 5;
     optional string placeholder = 6;
     // How many machines need it, and how many have a seal of it.
@@ -89,7 +96,7 @@ message Node {
     }
   }
   message ResidentSession {
-    MemberId agent = 1;
+    MemberRef agent = 1;
     State state = 2;
     optional google.protobuf.Timestamp state_since = 3;
     enum State {
@@ -128,18 +135,25 @@ message Node {
 // A machine that sent a key for secrets: approved, waiting, or with a new key to approve.
 message Machine {
   option (google.api.resource) = { type: "pointman.ai/Machine" pattern: "workspaces/{workspace}/machines/{machine}" };
-  MachineId name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its hostname, like mac-m4.
+  string name = 1;
+  // Its id (TYPES-19: core's number, no longer its name).
+  string id = 10 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   State state = 2;
   // The key it sent: compare it with what the machine shows.
   string fingerprint = 3;
   optional string approved_fingerprint = 4;
   optional google.protobuf.Timestamp sent_at = 5;
   optional google.protobuf.Timestamp approved_at = 6;
-  optional MemberId approved_by = 7;
+  optional MemberRef approved_by = 7;
   // The approved public key (base64), to seal to; unset until approved.
   optional string key = 8;
   // The devices its node has pinned, its roots, by fingerprint, as it last said.
-  repeated string devices = 9;
+  repeated string devices = 9 [(buf.validate.field).repeated.items.string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -153,7 +167,13 @@ message Machine {
 // What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't
 // tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.
 message MachineSummary {
-  MachineId name = 1;
+  // Its hostname, as Machine's.
+  string name = 1;
+  // Its id (TYPES-19), as Machine's.
+  string id = 6 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$"
+  ];
   Machine.State state = 2;
   bool online = 3;
   optional google.protobuf.Timestamp last_seen_at = 4;
@@ -163,7 +183,7 @@ message MachineSummary {
 // One node's health: its parts, and what each needs.
 message Health {
   option (google.api.resource) = { type: "pointman.ai/Health" pattern: "workspaces/{workspace}/health/{machine}" plural: "health" };
-  MachineId machine = 1;
+  MachineRef machine = 1;
   optional google.protobuf.Timestamp reported_at = 2;
   // Not heard from in over 3 hours.
   bool stale = 3;
@@ -211,8 +231,8 @@ message Health {
 
 // A job a fix or a check sent a node: follow it with GetJob.
 message HealthJob {
-  JobId job = 1;
-  MachineId machine = 2;
+  JobRef job = 1;
+  MachineRef machine = 2;
   optional string part = 3;
   Health.Action action = 4;
 }

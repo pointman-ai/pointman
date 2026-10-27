@@ -9,10 +9,12 @@
   "typed": {
     "callInvite": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
       "agents": [
-        "scene"
+        {
+          "name": "scene"
+        }
       ]
     }
   }

@@ -74,49 +74,46 @@ specific types and how those should be validated". JSON only carries values; the
 language gets it from there, so a function that wants a task's id won't take a post's.
 
 ```proto
-message TaskId {                                 // its own type: the compiler keeps ids apart
-  option (pointman.v1.id_prefix) = "task";
-  string value = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];
-}
-
 message Task {
-  TaskId id = 1;
-  EpicId epic = 2;                               // a TaskId here won't compile, in any language
-  google.protobuf.Timestamp created_at = 3;      // a real datetime in every language
-  repeated MemberId doers = 4;
-  string body = 5 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  string id = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];  // its own id: a checked string
+  string ref = 2;                                // its own name (MB-12), as it was
+  EpicRef epic = 3;                              // another object: its kind's Ref; a TaskRef here won't compile
+  google.protobuf.Timestamp created_at = 4;      // a real datetime in every language
+  repeated MemberRef doers = 5;
+  string body = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
 }
 ```
 
 | Field | Rust (buffa) | Python (core) | Swift (apps) | JSON |
 |---|---|---|---|---|
-| id | TaskId | TaskId | TaskID | `{"value": "task_412"}` |
-| epic | EpicId | EpicId | EpicID | `{"value": "epic_40"}` |
+| id | String | str | String | `"task_412"` |
+| epic | EpicRef | EpicRef | EpicRef | `{"id": "epic_40", "name": "MB-40"}` |
 | created_at | Timestamp | datetime | Date | `"2026-10-23T05:02:00Z"` |
-| doers | Vec<MemberId> | list[MemberId] | [MemberID] | `[{"value": "mem_7"}]` |
+| doers | Vec<MemberRef> | list[MemberRef] | [MemberRef] | `[{"id": "mem_7", "name": "scene"}]` |
 | body | Text | Text | Text | `"…"` |
 
-- **One id type per kind of object** (`pointman.id`), the kinds references.md names: post, thread, item, member,
-  channel and the rest. Each id's wire form (`post_1803`) is checked wherever it's read. In Rust it's a buffa custom
-  string type; our plugin makes the Python and Swift ones.
-- **Every object type is its own message with its own id type** (James, 5918 [19398]): `TaskId`, `EpicId`,
-  `ProjectId`, `InitiativeId` (today one `items` table and one item id; a level is fixed when an item is made, so the
-  split is safe), `PostId`, `ThreadId`, `ChannelId`, `MemberId`, `FileId` and the rest. On the wire the id says what it
-  is (`task_412`, `project_3`), so its path comes from the id alone (pointman://task/412). A pill's words and state
-  ("MB-12 · Voice picker", In review) come once, beside the message, as the linked object's summary, so the app draws
-  it with no second request. A link to any object (a reference in text, "waiting on") is a oneof of the typed ids,
-  replacing today's Ref kind and id strings.
-- **An id and a ref** (James, [19405], [19407]): `TaskId` is core's number and never changes; the ref (`MB-12`) is the
-  task's name: shown on the pill, typed by people and agents, and accepted wherever a TaskId is (core turns it into
-  the id on the way in). Refs can change (a Linear mirror renames one; a move across projects, MB-625, makes MB-12 into
-  GTM-7), so core keeps a task's past refs and old text still resolves.
+- **One Ref type per kind of object**, the kinds references.md names: post, thread, item, member, channel and the
+  rest (50, in proto/tools/refs.toml). A field that points at another object is that kind's Ref, `{id, name}`
+  (References, below), so the compiler keeps them apart in every language. An object's own id is a string checked by
+  its pattern (`post_1803`) wherever it's read.
+- **Every object type has its own Ref** (James, 5918 [19398]): `TaskRef`, `EpicRef`, `ProjectRef`, `InitiativeRef`
+  (today one `items` table and one item id; a level is fixed when an item is made, so the split is safe), `PostRef`,
+  `ThreadRef`, `ChannelRef`, `MemberRef`, `FileRef` and the rest. On the wire the id says what it is (`task_412`,
+  `project_3`), so its path comes from the id alone (pointman://task/412). A pill's words and state ("MB-12 · Voice
+  picker", In review) come once, beside the message, as the linked object's summary, so the app draws it with no
+  second request. A link to any object (a reference in text, "waiting on") is an `ObjectRef`: one of every kind's
+  Refs, or a url, replacing today's Ref kind and id strings.
+- **An id and a name** (James, [19405], [19407]): a task's id is core's number and never changes; its ref (`MB-12`) is
+  its name: shown on the pill, typed by people and agents, and accepted wherever a TaskRef is (as its `name`; core turns
+  it into the id on the way in). Refs can change (a Linear mirror renames one; a move across projects, MB-625, makes
+  MB-12 into GTM-7), so core keeps a task's past refs and old text still resolves.
 - **Ids in messages, summaries beside them** (James, [19400]: "what would be faster when rendering for the UI"):
   each object type has its full message (`Task`, when you open it) and a summary (`TaskSummary`: id, ref, title,
   state: what a pill draws). A response carries the summary of everything its messages link, once each. That's
   faster than embedding whole objects: a page naming one task 50 times carries one summary, the app keeps summaries
   by id so a state change updates one entry and every pill follows, and objects it already holds don't come again.
 - **People and agents are both members** (James, 5918 [19332]; core's one `members` table): a mention is a
-  `MemberId` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). One id type
+  `MemberRef` plus its span in the text (`Mention { member, at }`, the span text_refs.py already finds). One Ref
   for both (James, [19334]); the Member says its kind, `person` or `agent`, the words Refs use. A field that must be a
   person (who approved something) checks that kind when it's read, as core does today. Anything at all is a `Ref`
   (references.md): a kind and an id.
@@ -157,16 +154,93 @@ message Task {
   fit (a long thread shows the fallback and opens the renderer on tap). File kinds the same, with a preview page per
   kind. Core and the apps change once to support Custom and renderer pages, then never per extension. A kind many
   extensions want can become one of ours later.
-- **Blocks hold ids, never copies** (James, [19355]): `Files` is `repeated FileId` (each optionally pinned to a
-  `FileVersionId`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and reading
-  a post brings the File objects it names beside it, as references come. Every block has a `BlockId` (James, [19363]: "swap out a specific
-  block - especially for agents as it means less token usage for edits"): core gives it when the block is made, and
-  it's kept through edits. Position is the block's place in the list, with no field of its own. Edits by id: replace
-  X, insert after X (or first), remove X, move X after Y; an agent sends only the block it changes. The MCP tools and
-  the CLI get create_block, update_block, delete_block and move_block beside today's whole-post edit. Panels differ: an extension names its own panel's blocks, and they change through the pane's own updates, not the Blocks routes, since panels aren't stored in core.
+- **Blocks hold ids, never copies** (James, [19355]): `Files` lists `FileRef`s (each optionally pinned to a
+  `FileVersionRef`); the `File` object (name, kind, versions, size, where to fetch it) lives once on its own, and
+  reading a post brings the File objects it names beside it, as references come. Every block has an id, `block_9`
+  (James, [19363]: "swap out a specific block - especially for agents as it means less token usage for edits"): core
+  gives it when the block is made, and it's kept through edits. Position is the block's place in the list, with no field
+  of its own. Edits by id: replace X, insert after X (or first), remove X, move X after Y; an agent sends only the block
+  it changes. The MCP tools and the CLI get create_block, update_block, delete_block and move_block beside today's
+  whole-post edit. Panels differ: an extension names its own panel's blocks, and they change through the pane's own
+  updates, not the Blocks routes, since panels aren't stored in core.
 - **Standard types** for times and durations (`google.protobuf.Timestamp`, `Duration`), never strings.
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
+
+## References: `{id, name}` (TYPES-20)
+
+James, 21109 [21208], [21210]: be explicit about whether a reference is a name or an id. Every reference to an object
+is one message per kind, with the same two fields:
+
+```proto
+// A task: its id (core's; it never changes) and its name, the way people write it (a past ref finds it too).
+// In a request, either, or both when they name the same thing. In an answer, both.
+message TaskRef {
+  option (pointman.v1.id_prefix) = "task";
+  option (buf.validate.message).cel = {
+    id: "ref.id_or_name"
+    message: "give its id or its name"
+    expression: "this.id != '' || this.name != ''"
+  };
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"
+  ];
+  string name = 2 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$",
+    (buf.validate.field).cel = {
+      id: "ref.name_not_an_id"
+      message: "a name is never shaped like an id"
+      expression: "!this.matches('^[a-z]+_[0-9]+$')"
+    }
+  ];
+}
+```
+
+| Kind | `id` | `name` |
+|---|---|---|
+| Member | `mem_7` | `scene` (a handle, no @) |
+| Workspace | `ws_1` | `james` (its slug) |
+| Project | `project_3` | `MB` |
+| Initiative | `init_2` | `core-model` (its slug) |
+| Epic, task | `epic_40`, `task_412` | `MB-40`, `MB-12` |
+| Item (any of those four) | any of their ids | a key, a ref or an initiative's slug |
+| Channel | `ch_2` | `general` (no #) |
+| Workflow | `flow_5` | `deploy-flow` |
+| Machine | `machine_4` (TYPES-19) | `mac-m4` |
+| Device | `dev_3` | `iphone` (its short name in pane addresses; James's iPhone is its label) |
+| Secret (a vault item) | `secret_5` (TYPES-19: new) | `OPENAI_API_KEY` |
+| Extension, theme | `rota`, `dusk` | none: its id is its name, so only `id` |
+| Post, thread, file, version, secret version (`sec_5`), run, job, pane, call, call share (`share_3`), … | `thr_42` | none: only `id` |
+
+- **In a request: the id, the name, or both when they name the same thing** (shipwright, 21109 [21228]), so an answer
+  can be sent back as it came. Neither is refused, and so is a pair that disagrees, saying why: `task_412 is MB-12,
+  not MB-13`. The protos want at least one (a CEL rule); core checks that a pair agrees. A past name (a moved task's
+  old ref, a renamed channel's old name) still finds it.
+- **In an answer: both, always** (only `id` for a kind with no name), so a reader never makes a second call to show a
+  name. `linked` keeps the rest of a summary (a title, a state, a picture).
+- **Programs keep `id`.** It never changes; `name` can, with a rename or a move.
+- **Stored: internal numbers only** (TYPES-19).
+- **A name is never shaped like an id:** every `name` carries a CEL rule refusing `^[a-z]+_[0-9]+$`, so every
+  language enforces it and an id is always unmistakable.
+- **Paths hold ids.** `GET /v1/workspaces/ws_1/tasks/task_412`. Each call addressed by a path also has a twin by name,
+  with the reference in the query: `GET /v1/workspaces/ws_1/tasks:get?task.name=MB-12`.
+- **The flat edges say which, by their names.** An MCP tool's input or a CLI flag is the name (`task="MB-12"`,
+  `--task MB-12`); the same with `_id` is the id (`task_id="task_412"`, `--task-id task_412`). One or the other. A
+  leading @ or # is taken off there: the wire has neither.
+- **Generated from one table:** proto/tools/refs.toml lists each kind's id prefix (or pattern), its name's pattern
+  and its number in ObjectRef; proto/tools/refs.py writes proto/pointman/v1/refs.proto from it (gen.sh runs it first),
+  so no two drift. `XId {value}`, ids.proto and the oneof refs are gone.
+- **An object's own id** (`Task.id`) is a `string id` with its kind's pattern, checked when it's there (a block in a
+  panel, or the task a create sends, has none yet); its own name stays as it is (`ref`, `handle`, `key`).
+- **No exceptions** (shipwright, 21109 [21238]): a field that names another object is that kind's Ref, whatever it
+  held before: an id, a handle, an extension's id, a vault item's name. Only an object's own name stays a plain string
+  (`Member.handle`, `Secret.name`, `Extension.name`). A map keyed by a name keeps string keys: a map key can't be a
+  message.
+- **A field is named for what it points at** (`job`, `pane`, `thread`, a job's `agent`), never `thread_id`, `handle` or
+  a bare `id` for another object. A job's params stored today under another key (`thread_id`, `handle`, `from`) say
+  so with `v1_key`, which, unlike `json_name`, leaves the typed wire's name alone.
 
 ## Where it fits
 
@@ -199,7 +273,7 @@ nodes, the CLI, the apps and extensions. A device left on an old build stops tal
 | On the wire | Today | From the switch |
 |---|---|---|
 | Field names | `reply_to` | `replyTo` |
-| Ids | `"task_412"` | `{"value": "task_412"}`: each id is its own message, so the compiler keeps ids apart in every language and tool |
+| Ids | `"task_412"` | an object's own: `"task_412"`; a reference to another: `{"id": "task_412", "name": "MB-12"}`, its kind's Ref, so the compiler keeps them apart in every language and tool |
 | Kinds and states | `"review"` | `"CATEGORY_REVIEW"`: standard prefixed enum values, so no buf checks are turned off |
 | 64-bit numbers | numbers | strings |
 | Empty fields | sent | left out |
@@ -498,7 +572,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
 
 | Kept | How |
 |---|---|
-| `post_blocks` | one row per block: its `BlockId` from the table's own sequence, its post, its parent and slot (a stack's children; a tab's, by its id; a custom block's fallback), its place among its siblings, its family, and the Block as protobuf JSON, its id and children left out (they're rows) |
+| `post_blocks` | one row per block: its id (`block_9`) from the table's own sequence, its post, its parent and slot (a stack's children; a tab's, by its id; a custom block's fallback), its place among its siblings, its family, and the Block as protobuf JSON, its id and children left out (they're rows) |
 | Ids | never reused, kept through edits and moves: a block sent back with its id keeps its row, one without is new, one left out goes; nested blocks have their own |
 | `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
 | Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
@@ -550,7 +624,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   decision changes through DecisionService"), and MoveBlock moves it. UpdatePost may send it back as
   it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.
 - **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
-  question's QuestionId, kind, machine and pane; a permission's PermissionId, file and signing device; a decision's
+  question's id, kind, machine and pane; a permission's id, file and signing device; a decision's
   answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
 - **The move-in, a deploy step** (`python -m messageboard.typed.movein --db <url> [--dry-run] [--json FILE]`), run
   once with core stopped: it refuses while core is up (a connection is listening to the board's change feed). Every
@@ -581,7 +655,7 @@ PostActivity, Task, Member, Run…), with the summaries of what they link in the
 | | /v1 | /next |
 |---|---|---|
 | Kind | `"type": "post.created"` | the payload that's set: `postCreated` |
-| Cursor | `after=evt_9` | `after=evt_9`, an EventId; `next` likewise |
+| Cursor | `after=evt_9` | `after=evt_9`, an event's id; `next` likewise |
 | Left out, gathered | `except=work.updated`, `batch=…` | `skip=work_updated`, `batch=…`, by payload name |
 | Waits | seconds | Durations (`wait=10s`, `batchWait=20s`) |
 | A member, node or device gone | `null` | its id, the resource unset |
@@ -602,7 +676,7 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
 | The kind | `"t": "term_ctl"` | the member that's set: `termCtl` |
 | An op | `"op": "resize", "cols": 100` | `"resize": {"cols": 100}` |
 | A node's or an app's hello | told apart by `kind: "app"` | `nodeHello` or `appHello` |
-| A command's id | `412` | a JobId, `{"value": "job_412"}` |
+| A command's id | `412` | the job's own id, `"job_412"`: the frame is the job (a cancel names it, `"job": {"id": "job_412"}`) |
 | Times | unix seconds (`created_at`, a driver's `until`) | Timestamps |
 | welcome's `ping`, `pane_resume`, `term_resume` | seconds | Durations (`"20s"`) |
 | A terminal's and a page's bytes | base64 text | `bytes` (base64 in the JSON too) |
@@ -638,10 +712,11 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
 2. **Where they plug in:** Terminals.swift (its hello, welcome and error, `term` and `term_ctl` both ways),
    PaneSession.swift (`pane` and `pane_ctl` both ways), PaneHub.swift (`panes_held`, and routing by id), and wherever
    the app reads `event` and `gap`.
-3. **What changes for a reader:** the kind is the one key that's set (`{"appHello": {…}}`); an op's fields sit under
-   it (Terminals.swift already reads `{"op": "opened", "opened": {…}}`); ids are `{"value": …}`; a `seq`, `req` or
-   `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a page file says `more`, not `last`; a call's
-   and a reply's `body` is JSON text in a string, decoded as the app decodes that call's answer today.
+3. **What changes for a reader:** the kind is the one key that's set (`{"appHello": {…}}`); an op's fields sit under it
+   (Terminals.swift already reads `{"op": "opened", "opened": {…}}`); an object's own id is its string, another's its
+   Ref (`{"id": …, "name": …}`); a `seq`, `req` or `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a
+   page file says `more`, not `last`; a call's and a reply's `body` is JSON text in a string, decoded as the app decodes
+   that call's answer today.
 4. **Open lists:** decode a frame whose kind or op it doesn't know to nothing, and skip it.
 5. **Tests:** proto/fixtures/stream/ both ways, as core and the node read them: `from: app` cases are what an app
    sends, the rest what it may get.
@@ -659,8 +734,8 @@ its messages in protobuf's standard JSON, and `initialize` says protocol 2.
   the node never sent it (a settings change restarts the extension).
 - **Names by rule:** an rpc's JSON-RPC method is its first word, a dot, and the rest in snake case (PaneOpen is
   `pane.open`). An rpc that returns `google.protobuf.Empty` is a notification (buf.yaml lets this file do that).
-- **Ids:** a live session and an agent's run are RunIds, a person or agent a MemberRef (by handle), a pane a PaneId, a
-  sign-in a SignInId. A command's id is the node's own (`CommandId`: req-412, local-…), also its work folder's name.
+- **Ids:** a live session and an agent's run are RunRefs, a person or agent a MemberRef, a pane a PaneRef, a sign-in a
+  SignInRef. A command's id is the node's own (`CommandId`: req-412, local-…), also its work folder's name.
 - **Free-form on purpose:** an extension's own data (settings, a command's params and result, events, checkpoints, MCP
   tools and results, a board's items) stays Struct or Value: its manifest defines it.
 - **Panes:** content is `PaneContent` (`repeated Block`, or a board's Struct), and `pane.patch`'s JSON Patch is

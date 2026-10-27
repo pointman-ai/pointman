@@ -9,7 +9,7 @@ import "buf/validate/validate.proto";
 
 message Signed {
   // The signing device's fingerprint, like 1A2B-3C4D-5E6F-7A8B.
-  string device = 1 [(buf.validate.field).string = {min_len: 1, max_len: 19}];
+  string device = 1 [(buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
   // JSON, sorted keys and no spaces: what's asked, with ws, ts (unix seconds) and nonce (32 hex), and machine for
   // what one machine does. Kept as text, since the signature is over its bytes.
   string payload = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];

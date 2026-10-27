@@ -19,9 +19,9 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/you.proto";
 
@@ -217,7 +217,7 @@ message CreateAppResponse {
   // Who it's signed in as.
   MemberSummary member = 3;
   // With a grant: the workspace it signed in to.
-  optional WorkspaceId workspace = 4;
+  optional WorkspaceRef workspace = 4;
 }
 
 message ListAppsRequest {
@@ -231,7 +231,7 @@ message ListAppsResponse {
 
 message DeleteAppRequest {
   // The app.
-  AppId app = 1 [(buf.validate.field).required = true];
+  AppRef app = 1 [(buf.validate.field).required = true];
 }
 
 message DeleteAppResponse {}
@@ -246,7 +246,7 @@ message ListDevicesResponse {
 }
 
 message CreateDeviceRequest {
-  // The device: its name, key and kind.
+  // The device: its label, key and kind.
   Device device = 1 [(buf.validate.field).required = true];
 }
 
@@ -259,7 +259,7 @@ message CreateDeviceResponse {
 // Each field to change, given as itself; the change list is the fields given (AIP-134).
 message UpdateDeviceRequest {
   // The device.
-  DeviceId device = 1 [(buf.validate.field).required = true];
+  DeviceRef device = 1 [(buf.validate.field).required = true];
   // Its new values: whether it shares its panes.
   Device changes = 2;
   // Which of them to change: the fields given.
@@ -272,14 +272,14 @@ message UpdateDeviceResponse {
 
 message DeleteDeviceRequest {
   // The device.
-  DeviceId device = 1 [(buf.validate.field).required = true];
+  DeviceRef device = 1 [(buf.validate.field).required = true];
 }
 
 message DeleteDeviceResponse {}
 
 message JoinDeviceRequest {
   // The device to let in.
-  DeviceId device = 1 [(buf.validate.field).required = true];
+  DeviceRef device = 1 [(buf.validate.field).required = true];
   // `device.join`, with its ws, device (the fingerprint of the one to let in), key and name, and no machine: it
   // holds on every machine.
   Signed signed = 2 [(buf.validate.field).required = true];
@@ -291,7 +291,7 @@ message JoinDeviceResponse {
 
 message LeaveDeviceRequest {
   // The device to take out.
-  DeviceId device = 1 [(buf.validate.field).required = true];
+  DeviceRef device = 1 [(buf.validate.field).required = true];
   // `device.leave`, with its ws and device.
   Signed signed = 2 [(buf.validate.field).required = true];
 }
@@ -316,7 +316,7 @@ message CreateMyMachineRequest {
     (buf.validate.field).cel = {
       id: "my_machine.name"
       message: "a machine's name is letters, digits, - and _ (up to 32), and not `all`"
-      expression: "this.machine.value.matches('^[A-Za-z0-9_-]{1,32}$') && !this.machine.value.matches('(?i)^all$')"
+      expression: "this.machine.name.matches('^[A-Za-z0-9_-]{1,32}$') && !this.machine.name.matches('(?i)^all$')"
     }
   ];
 }
@@ -329,7 +329,7 @@ message CreateMyMachineResponse {
 
 message DeleteMyMachineRequest {
   // The machine.
-  MachineId machine = 1 [(buf.validate.field).required = true];
+  MachineRef machine = 1 [(buf.validate.field).required = true];
 }
 
 message DeleteMyMachineResponse {}

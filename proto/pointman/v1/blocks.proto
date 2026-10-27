@@ -9,8 +9,8 @@ import "google/api/resource.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/traces.proto";
 import "pointman/v1/waterfall.proto";
 
@@ -19,7 +19,10 @@ import "pointman/v1/waterfall.proto";
 // through the pane's own updates, not through these routes, since panels aren't stored in core.
 message Block {
   option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/posts/{post}/blocks/{block}" };
-  BlockId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^block_[1-9][0-9]*$"
+  ];
   // The name a Today section or a panel gives its block (todos, ring.nodes), which inputs say; a post's has `id`.
   optional string name = 2;
   oneof family {
@@ -222,7 +225,7 @@ message List {
     string title = 2;
     optional string subtitle = 3;
     optional string markdown = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
-    optional MemberId who = 5;
+    optional MemberRef who = 5;
     optional google.protobuf.Timestamp at = 6;
     optional string link = 7;
     optional string badge = 8;
@@ -241,8 +244,9 @@ message List {
 message Files {
   repeated FileRef files = 1;
   message FileRef {
-    FileId file = 1;
-    optional FileVersionId version = 2;  // pinned; the latest when unset
+    // The file: refs.proto's FileRef, which this message's own name hides.
+    pointman.v1.FileRef file = 1;
+    optional FileVersionRef version = 2;  // pinned; the latest when unset
     optional string alt = 3;
     // An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache:
     // iobugs, thread 7376).
@@ -307,8 +311,8 @@ message Layout {
 
 message Ask {
   State state = 1;
-  MemberId asker = 2;
-  repeated MemberId decides = 3;  // empty: anyone who can see it
+  MemberRef asker = 2;
+  repeated MemberRef decides = 3;  // empty: anyone who can see it
   optional Answer answer = 4;
   oneof kind {
     Choice choice = 10;
@@ -326,11 +330,11 @@ message Ask {
     STATE_GONE = 5;      // what it asked about moved on without an answer
   }
   message Answer {
-    MemberId by = 1;
+    MemberRef by = 1;
     optional int32 choice = 2;  // from 1; unset when they wrote their own words
     optional string text = 3;
     google.protobuf.Timestamp at = 4;
-    optional PostId post = 5;
+    optional PostRef post = 5;
     How how = 6;  // a decision's: how it was decided
     enum How {
       HOW_UNSPECIFIED = 0;
@@ -350,12 +354,17 @@ message Ask {
   message Permission {
     string rule = 1;
     string list = 2;
-    MachineId machine = 3;
+    MachineRef machine = 3;
     string why = 4;
     optional string result = 5;  // what the node said: added, or why it couldn't
-    PermissionId id = 6;         // the request ApprovePermission and DeclinePermission name
+    // The request ApprovePermission and DeclinePermission name.
+    string id = 6 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"
+    ];
     string file = 7;             // whose settings file: ~/.claude/settings.json
-    optional string device = 8;  // the device that signed its approval (its fingerprint)
+    // The device that signed its approval: its fingerprint.
+    optional string device = 8 [(buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
   }
   // A secret an agent needs; it never passes through the post.
   message Secret {
@@ -366,9 +375,13 @@ message Ask {
   message Question {
     string text = 1;
     repeated Option options = 2;
-    QuestionId id = 3;               // the question AnswerQuestion names
+    // The question AnswerQuestion names.
+    string id = 3 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^q_[1-9][0-9]*$"
+    ];
     Kind kind = 4;
-    optional MachineId machine = 5;  // where the session is: a signed answer names it
+    optional MachineRef machine = 5;  // where the session is: a signed answer names it
     optional string pane = 6;        // the session's pane, like w1:p2: a signed answer names it
     message Option {
       string key = 1;
@@ -385,9 +398,9 @@ message Ask {
 // ---- Spawn: an agent's /spawn or /despawn, following its state.
 
 message Spawn {
-  MemberId agent = 1;
+  MemberRef agent = 1;
   optional string client = 2;
-  optional MachineId machine = 3;
+  optional MachineRef machine = 3;
   optional string folder = 4;
   State state = 5;
   optional string task = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
@@ -486,27 +499,27 @@ message Custom {
 // how it's going. What it answered follows in the post's other blocks. Only core makes one.
 
 message ExtensionAnswer {
-  ExtensionId extension = 1;
+  ExtensionRef extension = 1;
   // The extension's name, as people know it.
   string name = 2;
   // The command, by its kind (resolve.render).
   string command = 3;
   // The machine it runs on.
-  MachineId machine = 4;
+  MachineRef machine = 4;
   // Who asked for it.
-  optional MemberId asked_by = 5;
+  optional MemberRef asked_by = 5;
   State state = 6;
   // Failed: why.
   optional string error = 7;
   // Done, with what its answer couldn't hold, or a pane it couldn't open.
   repeated string problems = 8;
   // The job that runs it, on its machine's node.
-  optional JobId job = 9;
+  optional JobRef job = 9;
   // The button tapped to run it again, by its title, and who tapped it.
   optional string tapped = 10;
-  optional MemberId tapped_by = 11;
+  optional MemberRef tapped_by = 11;
   // The device a pane its answer opens goes to: the asking app's.
-  optional DeviceId asked_on = 12;
+  optional DeviceRef asked_on = 12;
   // The pane its answer opened.
   optional Pane pane = 13;
 

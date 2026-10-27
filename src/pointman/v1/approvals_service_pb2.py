@@ -25,12 +25,12 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import approvals_pb2 as pointman_dot_v1_dot_approvals__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import signed_pb2 as pointman_dot_v1_dot_signed__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n#pointman/v1/approvals_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1bpointman/v1/approvals.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/signed.proto\"\x88\x01\n\x14ListApprovalsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x39\n\x05state\x18\x02 \x01(\x0e\x32\x1b.pointman.v1.Approval.StateB\x08\xbaH\x05\x82\x01\x02\x10\x01H\x00\x88\x01\x01\x42\x08\n\x06_state\"f\n\x15ListApprovalsResponse\x12(\n\tapprovals\x18\x01 \x03(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"t\n\x12GetApprovalRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x08\x61pproval\x18\x02 \x01(\x0b\x32\x17.pointman.v1.ApprovalIdB\x06\xbaH\x03\xc8\x01\x01\"c\n\x13GetApprovalResponse\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xa5\x01\n\x16\x41pproveApprovalRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x08\x61pproval\x18\x02 \x01(\x0b\x32\x17.pointman.v1.ApprovalIdB\x06\xbaH\x03\xc8\x01\x01\x12+\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.SignedB\x06\xbaH\x03\xc8\x01\x01\"g\n\x17\x41pproveApprovalResponse\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"u\n\x13\x44\x65nyApprovalRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x08\x61pproval\x18\x02 \x01(\x0b\x32\x17.pointman.v1.ApprovalIdB\x06\xbaH\x03\xc8\x01\x01\"d\n\x14\x44\x65nyApprovalResponse\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\x8a\x03\n\x0f\x41pprovalService\x12]\n\rListApprovals\x12!.pointman.v1.ListApprovalsRequest\x1a\".pointman.v1.ListApprovalsResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0bGetApproval\x12\x1f.pointman.v1.GetApprovalRequest\x1a .pointman.v1.GetApprovalResponse\"\x05\x92\xf4\x18\x01\x01\x12\x63\n\x0f\x41pproveApproval\x12#.pointman.v1.ApproveApprovalRequest\x1a$.pointman.v1.ApproveApprovalResponse\"\x05\x92\xf4\x18\x01\x01\x12Z\n\x0c\x44\x65nyApproval\x12 .pointman.v1.DenyApprovalRequest\x1a!.pointman.v1.DenyApprovalResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n#pointman/v1/approvals_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1bpointman/v1/approvals.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x18pointman/v1/signed.proto\"\x89\x01\n\x14ListApprovalsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x39\n\x05state\x18\x02 \x01(\x0e\x32\x1b.pointman.v1.Approval.StateB\x08\xbaH\x05\x82\x01\x02\x10\x01H\x00\x88\x01\x01\x42\x08\n\x06_state\"f\n\x15ListApprovalsResponse\x12(\n\tapprovals\x18\x01 \x03(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"v\n\x12GetApprovalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x32\n\x08\x61pproval\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ApprovalRefB\x06\xbaH\x03\xc8\x01\x01\"c\n\x13GetApprovalResponse\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xa7\x01\n\x16\x41pproveApprovalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x32\n\x08\x61pproval\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ApprovalRefB\x06\xbaH\x03\xc8\x01\x01\x12+\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.SignedB\x06\xbaH\x03\xc8\x01\x01\"g\n\x17\x41pproveApprovalResponse\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"w\n\x13\x44\x65nyApprovalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x32\n\x08\x61pproval\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ApprovalRefB\x06\xbaH\x03\xc8\x01\x01\"d\n\x14\x44\x65nyApprovalResponse\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\x8a\x03\n\x0f\x41pprovalService\x12]\n\rListApprovals\x12!.pointman.v1.ListApprovalsRequest\x1a\".pointman.v1.ListApprovalsResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0bGetApproval\x12\x1f.pointman.v1.GetApprovalRequest\x1a .pointman.v1.GetApprovalResponse\"\x05\x92\xf4\x18\x01\x01\x12\x63\n\x0f\x41pproveApproval\x12#.pointman.v1.ApproveApprovalRequest\x1a$.pointman.v1.ApproveApprovalResponse\"\x05\x92\xf4\x18\x01\x01\x12Z\n\x0c\x44\x65nyApproval\x12 .pointman.v1.DenyApprovalRequest\x1a!.pointman.v1.DenyApprovalResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -55,22 +55,22 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_APPROVALSERVICE'].methods_by_name['ApproveApproval']._serialized_options = b'\222\364\030\001\001'
   _globals['_APPROVALSERVICE'].methods_by_name['DenyApproval']._loaded_options = None
   _globals['_APPROVALSERVICE'].methods_by_name['DenyApproval']._serialized_options = b'\222\364\030\001\001'
-  _globals['_LISTAPPROVALSREQUEST']._serialized_start=213
-  _globals['_LISTAPPROVALSREQUEST']._serialized_end=349
-  _globals['_LISTAPPROVALSRESPONSE']._serialized_start=351
-  _globals['_LISTAPPROVALSRESPONSE']._serialized_end=453
-  _globals['_GETAPPROVALREQUEST']._serialized_start=455
-  _globals['_GETAPPROVALREQUEST']._serialized_end=571
-  _globals['_GETAPPROVALRESPONSE']._serialized_start=573
-  _globals['_GETAPPROVALRESPONSE']._serialized_end=672
-  _globals['_APPROVEAPPROVALREQUEST']._serialized_start=675
-  _globals['_APPROVEAPPROVALREQUEST']._serialized_end=840
-  _globals['_APPROVEAPPROVALRESPONSE']._serialized_start=842
-  _globals['_APPROVEAPPROVALRESPONSE']._serialized_end=945
-  _globals['_DENYAPPROVALREQUEST']._serialized_start=947
-  _globals['_DENYAPPROVALREQUEST']._serialized_end=1064
-  _globals['_DENYAPPROVALRESPONSE']._serialized_start=1066
-  _globals['_DENYAPPROVALRESPONSE']._serialized_end=1166
-  _globals['_APPROVALSERVICE']._serialized_start=1169
-  _globals['_APPROVALSERVICE']._serialized_end=1563
+  _globals['_LISTAPPROVALSREQUEST']._serialized_start=214
+  _globals['_LISTAPPROVALSREQUEST']._serialized_end=351
+  _globals['_LISTAPPROVALSRESPONSE']._serialized_start=353
+  _globals['_LISTAPPROVALSRESPONSE']._serialized_end=455
+  _globals['_GETAPPROVALREQUEST']._serialized_start=457
+  _globals['_GETAPPROVALREQUEST']._serialized_end=575
+  _globals['_GETAPPROVALRESPONSE']._serialized_start=577
+  _globals['_GETAPPROVALRESPONSE']._serialized_end=676
+  _globals['_APPROVEAPPROVALREQUEST']._serialized_start=679
+  _globals['_APPROVEAPPROVALREQUEST']._serialized_end=846
+  _globals['_APPROVEAPPROVALRESPONSE']._serialized_start=848
+  _globals['_APPROVEAPPROVALRESPONSE']._serialized_end=951
+  _globals['_DENYAPPROVALREQUEST']._serialized_start=953
+  _globals['_DENYAPPROVALREQUEST']._serialized_end=1072
+  _globals['_DENYAPPROVALRESPONSE']._serialized_start=1074
+  _globals['_DENYAPPROVALRESPONSE']._serialized_end=1174
+  _globals['_APPROVALSERVICE']._serialized_start=1177
+  _globals['_APPROVALSERVICE']._serialized_end=1571
 # @@protoc_insertion_point(module_scope)

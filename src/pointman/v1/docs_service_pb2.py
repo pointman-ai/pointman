@@ -23,11 +23,11 @@ _sym_db = _symbol_database.Default()
 
 
 from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1epointman/v1/docs_service.proto\x12\x0bpointman.v1\x1a\x1fpointman/v1/conversations.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\">\n\x0fListDocsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\"2\n\x10ListDocsResponse\x12\x1e\n\x04\x64ocs\x18\x01 \x03(\x0b\x32\x10.pointman.v1.Doc\"A\n\x12PublishDocsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\"6\n\x13PublishDocsResponse\x12\x1f\n\x03job\x18\x01 \x01(\x0b\x32\x12.pointman.v1.JobId2\xb0\x01\n\nDocService\x12P\n\x08ListDocs\x12\x1c.pointman.v1.ListDocsRequest\x1a\x1d.pointman.v1.ListDocsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12P\n\x0bPublishDocs\x12\x1f.pointman.v1.PublishDocsRequest\x1a .pointman.v1.PublishDocsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1epointman/v1/docs_service.proto\x12\x0bpointman.v1\x1a\x1fpointman/v1/conversations.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"?\n\x0fListDocsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\"2\n\x10ListDocsResponse\x12\x1e\n\x04\x64ocs\x18\x01 \x03(\x0b\x32\x10.pointman.v1.Doc\"B\n\x12PublishDocsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\"7\n\x13PublishDocsResponse\x12 \n\x03job\x18\x01 \x01(\x0b\x32\x13.pointman.v1.JobRef2\xb0\x01\n\nDocService\x12P\n\x08ListDocs\x12\x1c.pointman.v1.ListDocsRequest\x1a\x1d.pointman.v1.ListDocsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12P\n\x0bPublishDocs\x12\x1f.pointman.v1.PublishDocsRequest\x1a .pointman.v1.PublishDocsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,14 +36,14 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_DOCSERVICE'].methods_by_name['ListDocs']._loaded_options = None
   _globals['_DOCSERVICE'].methods_by_name['ListDocs']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_LISTDOCSREQUEST']._serialized_start=130
-  _globals['_LISTDOCSREQUEST']._serialized_end=192
-  _globals['_LISTDOCSRESPONSE']._serialized_start=194
-  _globals['_LISTDOCSRESPONSE']._serialized_end=244
-  _globals['_PUBLISHDOCSREQUEST']._serialized_start=246
-  _globals['_PUBLISHDOCSREQUEST']._serialized_end=311
-  _globals['_PUBLISHDOCSRESPONSE']._serialized_start=313
-  _globals['_PUBLISHDOCSRESPONSE']._serialized_end=367
-  _globals['_DOCSERVICE']._serialized_start=370
-  _globals['_DOCSERVICE']._serialized_end=546
+  _globals['_LISTDOCSREQUEST']._serialized_start=131
+  _globals['_LISTDOCSREQUEST']._serialized_end=194
+  _globals['_LISTDOCSRESPONSE']._serialized_start=196
+  _globals['_LISTDOCSRESPONSE']._serialized_end=246
+  _globals['_PUBLISHDOCSREQUEST']._serialized_start=248
+  _globals['_PUBLISHDOCSREQUEST']._serialized_end=314
+  _globals['_PUBLISHDOCSRESPONSE']._serialized_start=316
+  _globals['_PUBLISHDOCSRESPONSE']._serialized_end=371
+  _globals['_DOCSERVICE']._serialized_start=374
+  _globals['_DOCSERVICE']._serialized_end=550
 # @@protoc_insertion_point(module_scope)

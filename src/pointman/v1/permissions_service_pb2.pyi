@@ -1,8 +1,8 @@
 from buf.validate import validate_pb2 as _validate_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import permissions_pb2 as _permissions_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -20,13 +20,13 @@ class CreatePermissionRequest(_message.Message):
     WHY_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     rule: str
     list: _permissions_pb2.PermissionList
     why: str
-    thread: _ids_pb2.ThreadId
-    machine: _ids_pb2.MachineId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[_permissions_pb2.PermissionList, str]] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+    thread: _refs_pb2.ThreadRef
+    machine: _refs_pb2.MachineRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[_permissions_pb2.PermissionList, str]] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class CreatePermissionResponse(_message.Message):
     __slots__ = ("permission", "linked", "post")
@@ -35,16 +35,16 @@ class CreatePermissionResponse(_message.Message):
     POST_FIELD_NUMBER: _ClassVar[int]
     permission: _permissions_pb2.Permission
     linked: _common_pb2.Linked
-    post: _ids_pb2.PostId
-    def __init__(self, permission: _Optional[_Union[_permissions_pb2.Permission, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    post: _refs_pb2.PostRef
+    def __init__(self, permission: _Optional[_Union[_permissions_pb2.Permission, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class GetPermissionRequest(_message.Message):
     __slots__ = ("workspace", "permission")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    permission: _ids_pb2.PermissionId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., permission: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    permission: _refs_pb2.PermissionRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., permission: _Optional[_Union[_refs_pb2.PermissionRef, _Mapping]] = ...) -> None: ...
 
 class GetPermissionResponse(_message.Message):
     __slots__ = ("permission", "linked")
@@ -59,10 +59,10 @@ class ApprovePermissionRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    permission: _ids_pb2.PermissionId
+    workspace: _refs_pb2.WorkspaceRef
+    permission: _refs_pb2.PermissionRef
     signed: _signed_pb2.Signed
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., permission: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., permission: _Optional[_Union[_refs_pb2.PermissionRef, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class ApprovePermissionResponse(_message.Message):
     __slots__ = ("permission", "linked")
@@ -76,9 +76,9 @@ class DeclinePermissionRequest(_message.Message):
     __slots__ = ("workspace", "permission")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    permission: _ids_pb2.PermissionId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., permission: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    permission: _refs_pb2.PermissionRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., permission: _Optional[_Union[_refs_pb2.PermissionRef, _Mapping]] = ...) -> None: ...
 
 class DeclinePermissionResponse(_message.Message):
     __slots__ = ("permission", "linked")
@@ -92,9 +92,9 @@ class ListPermissionRulesRequest(_message.Message):
     __slots__ = ("workspace", "machine")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    machine: _ids_pb2.MachineId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    machine: _refs_pb2.MachineRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class ListPermissionRulesResponse(_message.Message):
     __slots__ = ("permission_rules", "machine", "file")
@@ -102,6 +102,6 @@ class ListPermissionRulesResponse(_message.Message):
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
     permission_rules: _containers.RepeatedCompositeFieldContainer[_permissions_pb2.PermissionRule]
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     file: str
-    def __init__(self, permission_rules: _Optional[_Iterable[_Union[_permissions_pb2.PermissionRule, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., file: _Optional[str] = ...) -> None: ...
+    def __init__(self, permission_rules: _Optional[_Iterable[_Union[_permissions_pb2.PermissionRule, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., file: _Optional[str] = ...) -> None: ...

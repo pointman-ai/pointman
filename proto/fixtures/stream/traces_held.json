@@ -18,15 +18,15 @@
     "tracesHeld": {
      "runs": [
       {
-       "value": "run_8096"
+       "id": "run_8096"
       }
      ],
      "threads": [
       {
-       "value": "thr_23172"
+       "id": "thr_23172"
       },
       {
-       "value": "thr_649"
+       "id": "thr_649"
       }
      ]
     }

@@ -15,8 +15,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/traces.proto";
 
 service TraceService {
@@ -52,8 +52,8 @@ service TraceService {
 message ListRunEventsRequest {
   reserved 3;
   reserved "after";
-  WorkspaceId workspace = 1;
-  RunId run = 2 [(buf.validate.field).required = true];
+  WorkspaceRef workspace = 1;
+  RunRef run = 2 [(buf.validate.field).required = true];
   // Only these kinds.
   repeated RunEvent.Kind kinds = 4 [(buf.validate.field).repeated = {max_items: 8, items: {enum: {defined_only: true, not_in: [0]}}}];
   // At most 1000 a page; 200 unless you say. page.after is a seq, the events after it (the `next` of the last page);
@@ -66,8 +66,8 @@ message ListRunEventsResponse {
 }
 
 message AppendRunEventsRequest {
-  WorkspaceId workspace = 1;
-  RunId run = 2 [(buf.validate.field).required = true];
+  WorkspaceRef workspace = 1;
+  RunRef run = 2 [(buf.validate.field).required = true];
   // In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
   repeated RunEvent events = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
 }
@@ -77,8 +77,8 @@ message AppendRunEventsResponse {
 }
 
 message AttachRunLogRequest {
-  WorkspaceId workspace = 1;
-  RunId run = 2 [(buf.validate.field).required = true];
+  WorkspaceRef workspace = 1;
+  RunRef run = 2 [(buf.validate.field).required = true];
   // The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).
   string sha256 = 3 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
 }
@@ -87,13 +87,13 @@ message AttachRunLogResponse {
 }
 
 message GetTraceRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   oneof of {
     option (buf.validate.oneof).required = true;
     // A thread's agent work: each run woken in it, and the helpers they spawned.
-    ThreadId thread = 2;
+    ThreadRef thread = 2;
     // One run.
-    RunId run = 3;
+    RunRef run = 3;
   }
   // A thread's: only work from then on, and until then. Unset: its last day of agent work.
   optional google.protobuf.Timestamp since = 4;
@@ -106,11 +106,11 @@ message GetTraceResponse {
 }
 
 message ListTracesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // How far back: 7 days unless you say.
   optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 366}];
   // Only threads this agent worked in.
-  optional MemberId agent = 3;
+  optional MemberRef agent = 3;
   PageRequest page = 4;
 }
 message ListTracesResponse {
@@ -119,7 +119,7 @@ message ListTracesResponse {
 }
 
 message SearchTracesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Words, with filters.
   string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
   // At most 100 a page; 20 unless you say.
@@ -130,11 +130,11 @@ message SearchTracesResponse {
   PageInfo page = 2;
 
   message Hit {
-    RunId run = 1;
+    RunRef run = 1;
     int64 seq = 2;
     // Its run's agent, thread and when.
-    MemberId agent = 3;
-    optional ThreadId thread = 4;
+    MemberRef agent = 3;
+    optional ThreadRef thread = 4;
     google.protobuf.Timestamp at = 5;
     RunEvent.Kind kind = 6;
     optional string tool = 7;

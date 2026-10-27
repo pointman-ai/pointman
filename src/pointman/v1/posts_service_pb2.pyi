@@ -5,10 +5,8 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
-from pointman.v1 import people_pb2 as _people_pb2
-from pointman.v1 import projects_pb2 as _projects_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -35,22 +33,22 @@ class CreatePostRequest(_message.Message):
     TASKS_FIELD_NUMBER: _ClassVar[int]
     AS_EXTENSION_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    thread: _ids_pb2.ThreadId
+    workspace: _refs_pb2.WorkspaceRef
+    thread: _refs_pb2.ThreadRef
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    reply_to: _ids_pb2.PostId
-    task: _projects_pb2.TaskRef
-    side_of: _ids_pb2.PostId
+    reply_to: _refs_pb2.PostRef
+    task: _refs_pb2.TaskRef
+    side_of: _refs_pb2.PostRef
     side: bool
     also_in_thread: bool
     request_id: str
-    needs: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
+    needs: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     expect: _duration_pb2.Duration
-    waiting_on: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
-    tasks: _containers.RepeatedCompositeFieldContainer[_projects_pb2.TaskRef]
-    as_extension: _ids_pb2.ExtensionId
+    waiting_on: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    tasks: _containers.RepeatedCompositeFieldContainer[_refs_pb2.TaskRef]
+    as_extension: _refs_pb2.ExtensionRef
     links: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_projects_pb2.TaskRef, _Mapping]]] = ..., as_extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., as_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListPostsRequest(_message.Message):
     __slots__ = ("workspace", "thread", "task", "page", "order", "side_of", "elsewhere")
@@ -69,14 +67,14 @@ class ListPostsRequest(_message.Message):
     ORDER_FIELD_NUMBER: _ClassVar[int]
     SIDE_OF_FIELD_NUMBER: _ClassVar[int]
     ELSEWHERE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    thread: _ids_pb2.ThreadId
-    task: _projects_pb2.TaskRef
+    workspace: _refs_pb2.WorkspaceRef
+    thread: _refs_pb2.ThreadRef
+    task: _refs_pb2.TaskRef
     page: _common_pb2.PageRequest
     order: ListPostsRequest.Order
-    side_of: _ids_pb2.PostId
+    side_of: _refs_pb2.PostRef
     elsewhere: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., order: _Optional[_Union[ListPostsRequest.Order, str]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., elsewhere: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., order: _Optional[_Union[ListPostsRequest.Order, str]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., elsewhere: _Optional[bool] = ...) -> None: ...
 
 class ListPostsResponse(_message.Message):
     __slots__ = ("posts", "activity", "linked", "page")
@@ -95,20 +93,20 @@ class UpdatePostRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ...) -> None: ...
 
 class SearchPostsRequest(_message.Message):
     __slots__ = ("workspace", "query", "limit")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     QUERY_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     query: str
     limit: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., query: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., query: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
 
 class SearchPostsResponse(_message.Message):
     __slots__ = ("posts", "activity", "threads", "files", "items", "linked")
@@ -121,20 +119,20 @@ class SearchPostsResponse(_message.Message):
     posts: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Post]
     activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
     threads: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Thread]
-    files: _containers.RepeatedCompositeFieldContainer[_ids_pb2.FileId]
-    items: _containers.RepeatedCompositeFieldContainer[_projects_pb2.ItemRef]
+    files: _containers.RepeatedCompositeFieldContainer[_refs_pb2.FileRef]
+    items: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ItemRef]
     linked: _common_pb2.Linked
-    def __init__(self, posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_conversations_pb2.Thread, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[_ids_pb2.FileId, _Mapping]]] = ..., items: _Optional[_Iterable[_Union[_projects_pb2.ItemRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    def __init__(self, posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_conversations_pb2.Thread, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[_refs_pb2.FileRef, _Mapping]]] = ..., items: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class PinPostRequest(_message.Message):
     __slots__ = ("workspace", "post", "side")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     SIDE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
     side: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., side: _Optional[bool] = ...) -> None: ...
 
 class PinPostResponse(_message.Message):
     __slots__ = ("pin", "linked")
@@ -148,9 +146,9 @@ class UnpinPostRequest(_message.Message):
     __slots__ = ("workspace", "post")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class UnpinPostResponse(_message.Message):
     __slots__ = ()
@@ -160,9 +158,9 @@ class ListPostPinsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListPostPinsResponse(_message.Message):
     __slots__ = ("post_pins", "linked", "page")
@@ -179,10 +177,10 @@ class CreateReactionRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     EMOJI_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
     emoji: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., emoji: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., emoji: _Optional[str] = ...) -> None: ...
 
 class CreateReactionResponse(_message.Message):
     __slots__ = ("reaction", "linked")
@@ -197,10 +195,10 @@ class DeleteReactionRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     EMOJI_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
     emoji: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., emoji: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., emoji: _Optional[str] = ...) -> None: ...
 
 class DeleteReactionResponse(_message.Message):
     __slots__ = ()
@@ -212,11 +210,11 @@ class AnswerDecisionRequest(_message.Message):
     DECISION_FIELD_NUMBER: _ClassVar[int]
     CHOICE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    decision: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    decision: _refs_pb2.PostRef
     choice: int
     text: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., decision: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., decision: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AnswerDecisionResponse(_message.Message):
     __slots__ = ("reply", "ask", "linked")
@@ -234,11 +232,11 @@ class SettleDecisionRequest(_message.Message):
     DECISION_FIELD_NUMBER: _ClassVar[int]
     CHOICE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    decision: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    decision: _refs_pb2.PostRef
     choice: int
     text: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., decision: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., decision: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
 
 class SettleDecisionResponse(_message.Message):
     __slots__ = ("ask", "linked")
@@ -253,10 +251,10 @@ class TapActionRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     ACTION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
     action: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., action: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., action: _Optional[int] = ...) -> None: ...
 
 class TapActionResponse(_message.Message):
     __slots__ = ("post", "linked")
@@ -270,17 +268,17 @@ class GetPostRequest(_message.Message):
     __slots__ = ("workspace", "post")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class DeletePostRequest(_message.Message):
     __slots__ = ("workspace", "post")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class DeletePostResponse(_message.Message):
     __slots__ = ()
@@ -292,31 +290,31 @@ class CreateBlockRequest(_message.Message):
     POST_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
     BLOCK_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
-    after: _ids_pb2.BlockId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    after: _refs_pb2.BlockRef
     block: _blocks_pb2.Block
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., after: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., block: _Optional[_Union[_blocks_pb2.Block, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., after: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ..., block: _Optional[_Union[_blocks_pb2.Block, _Mapping]] = ...) -> None: ...
 
 class UpdateBlockRequest(_message.Message):
     __slots__ = ("workspace", "post", "block")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     BLOCK_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
     block: _blocks_pb2.Block
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., block: _Optional[_Union[_blocks_pb2.Block, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., block: _Optional[_Union[_blocks_pb2.Block, _Mapping]] = ...) -> None: ...
 
 class DeleteBlockRequest(_message.Message):
     __slots__ = ("workspace", "post", "block")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     BLOCK_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
-    block: _ids_pb2.BlockId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., block: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    block: _refs_pb2.BlockRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., block: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ...) -> None: ...
 
 class MoveBlockRequest(_message.Message):
     __slots__ = ("workspace", "post", "block", "after")
@@ -324,11 +322,11 @@ class MoveBlockRequest(_message.Message):
     POST_FIELD_NUMBER: _ClassVar[int]
     BLOCK_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    post: _ids_pb2.PostId
-    block: _ids_pb2.BlockId
-    after: _ids_pb2.BlockId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., block: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., after: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    block: _refs_pb2.BlockRef
+    after: _refs_pb2.BlockRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., block: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ..., after: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ...) -> None: ...
 
 class CreatePostResponse(_message.Message):
     __slots__ = ("post", "linked")

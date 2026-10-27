@@ -26,11 +26,11 @@ from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
 from pointman.v1 import files_pb2 as pointman_dot_v1_dot_files__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/files_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x18pointman/v1/common.proto\x1a\x17pointman/v1/files.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\"\xfa\x01\n\x10ListFilesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x1e\n\x07project\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\x12\x34\n\x04kind\x18\x04 \x01(\x0e\x32\x15.pointman.v1.FileKindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x01\x88\x01\x01\x12\x1c\n\x05query\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x02\x88\x01\x01\x42\n\n\x08_projectB\x07\n\x05_kindB\x08\n\x06_query\"\x7f\n\x11ListFilesResponse\x12 \n\x05\x66iles\x18\x01 \x03(\x0b\x32\x11.pointman.v1.File\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"h\n\x0eGetFileRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileIdB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0fGetFileResponse\x12\x1f\n\x04\x66ile\x18\x01 \x01(\x0b\x32\x11.pointman.v1.File\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb3\x02\n\x11\x43reateFileRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x18\n\x04name\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xff\x01\x12\x34\n\x04kind\x18\x03 \x01(\x0e\x32\x15.pointman.v1.FileKindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12:\n\nrenditions\x18\x04 \x03(\x0b\x32\x19.pointman.v1.NewRenditionB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xf4\x03\x12\x1e\n\x07\x63\x61ption\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xd0\x0fH\x01\x88\x01\x01\x12!\n\nrequest_id\x18\x06 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x02\x88\x01\x01\x42\x07\n\x05_kindB\n\n\x08_captionB\r\n\x0b_request_id\"Z\n\x12\x43reateFileResponse\x12\x1f\n\x04\x66ile\x18\x01 \x01(\x0b\x32\x11.pointman.v1.File\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"k\n\x11\x44\x65leteFileRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileIdB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65leteFileResponse\"\x8c\x02\n\x18\x43reateFileVersionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileIdB\x06\xbaH\x03\xc8\x01\x01\x12:\n\nrenditions\x18\x03 \x03(\x0b\x32\x19.pointman.v1.NewRenditionB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xf4\x03\x12\x1e\n\x07\x63\x61ption\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xd0\x0fH\x00\x88\x01\x01\x12!\n\nrequest_id\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x01\x88\x01\x01\x42\n\n\x08_captionB\r\n\x0b_request_id\"a\n\x19\x43reateFileVersionResponse\x12\x1f\n\x04\x66ile\x18\x01 \x01(\x0b\x32\x11.pointman.v1.File\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x96\x01\n\x14ListFilePostsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileIdB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8c\x01\n\x15ListFilePostsResponse\x12)\n\nfile_posts\x18\x01 \x03(\x0b\x32\x15.pointman.v1.FilePost\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xad\x01\n\x13\x43reateUploadRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12%\n\x06sha256\x18\x02 \x01(\tB\x15\xbaH\x12r\x10\x32\x0e^[0-9a-f]{64}$\x12\x1c\n\x04size\x18\x03 \x01(\x03\x42\x0e\xbaH\x0b\"\t\x18\x80\x80\x80\x80\x80 (\x00\x12\x1b\n\x04mime\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x00\x88\x01\x01\x42\x07\n\x05_mime\";\n\x14\x43reateUploadResponse\x12#\n\x06upload\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Upload\"s\n\x15\x43ompleteUploadRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x06upload\x18\x02 \x01(\x0b\x32\x15.pointman.v1.UploadIdB\x06\xbaH\x03\xc8\x01\x01\"=\n\x16\x43ompleteUploadResponse\x12#\n\x06upload\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Upload\"\x92\x01\n\x10ListNotesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileIdB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListNotesResponse\x12 \n\x05notes\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Note\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xf0\x02\n\x11\x43reateNoteRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FileIdB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x04text\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x90N\x12\x30\n\x07version\x18\x04 \x01(\x0b\x32\x1a.pointman.v1.FileVersionIdH\x00\x88\x01\x01\x12@\n\x08timecode\x18\x05 \x01(\x0b\x32\x19.google.protobuf.DurationB\x0e\xbaH\x0b\xaa\x01\x08\"\x04\x08\x80\xf5$2\x00H\x01\x88\x01\x01\x12\'\n\x01x\x18\x06 \x01(\x01\x42\x17\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00H\x02\x88\x01\x01\x12\'\n\x01y\x18\x07 \x01(\x01\x42\x17\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00H\x03\x88\x01\x01\x42\n\n\x08_versionB\x0b\n\t_timecodeB\x04\n\x02_xB\x04\n\x02_y\"Z\n\x12\x43reateNoteResponse\x12\x1f\n\x04note\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Note\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb7\x01\n\x11UpdateNoteRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04note\x18\x02 \x01(\x0b\x32\x13.pointman.v1.NoteIdB\x06\xbaH\x03\xc8\x01\x01\x12\x1d\n\x04text\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x90NH\x00\x88\x01\x01\x12\x15\n\x08resolved\x18\x04 \x01(\x08H\x01\x88\x01\x01\x42\x07\n\x05_textB\x0b\n\t_resolved\"Z\n\x12UpdateNoteResponse\x12\x1f\n\x04note\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Note\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"k\n\x11\x44\x65leteNoteRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04note\x18\x02 \x01(\x0b\x32\x13.pointman.v1.NoteIdB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65leteNoteResponse2\xd6\x02\n\x0b\x46ileService\x12S\n\tListFiles\x12\x1d.pointman.v1.ListFilesRequest\x1a\x1e.pointman.v1.ListFilesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\x07GetFile\x12\x1b.pointman.v1.GetFileRequest\x1a\x1c.pointman.v1.GetFileResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\nCreateFile\x12\x1e.pointman.v1.CreateFileRequest\x1a\x1f.pointman.v1.CreateFileResponse\x12T\n\nDeleteFile\x12\x1e.pointman.v1.DeleteFileRequest\x1a\x1f.pointman.v1.DeleteFileResponse\"\x05\x92\xf4\x18\x01\x01\x32x\n\x12\x46ileVersionService\x12\x62\n\x11\x43reateFileVersion\x12%.pointman.v1.CreateFileVersionRequest\x1a&.pointman.v1.CreateFileVersionResponse2r\n\x0f\x46ilePostService\x12_\n\rListFilePosts\x12!.pointman.v1.ListFilePostsRequest\x1a\".pointman.v1.ListFilePostsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xd1\x01\n\rUploadService\x12\\\n\x0c\x43reateUpload\x12 .pointman.v1.CreateUploadRequest\x1a!.pointman.v1.CreateUploadResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x62\n\x0e\x43ompleteUpload\x12\".pointman.v1.CompleteUploadRequest\x1a#.pointman.v1.CompleteUploadResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xcf\x02\n\x0bNoteService\x12S\n\tListNotes\x12\x1d.pointman.v1.ListNotesRequest\x1a\x1e.pointman.v1.ListNotesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\nCreateNote\x12\x1e.pointman.v1.CreateNoteRequest\x1a\x1f.pointman.v1.CreateNoteResponse\x12M\n\nUpdateNote\x12\x1e.pointman.v1.UpdateNoteRequest\x1a\x1f.pointman.v1.UpdateNoteResponse\x12M\n\nDeleteNote\x12\x1e.pointman.v1.DeleteNoteRequest\x1a\x1f.pointman.v1.DeleteNoteResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/files_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x18pointman/v1/common.proto\x1a\x17pointman/v1/files.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"\xfb\x01\n\x10ListFilesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1e\n\x07project\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\x12\x34\n\x04kind\x18\x04 \x01(\x0e\x32\x15.pointman.v1.FileKindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x01\x88\x01\x01\x12\x1c\n\x05query\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x02\x88\x01\x01\x42\n\n\x08_projectB\x07\n\x05_kindB\x08\n\x06_query\"\x7f\n\x11ListFilesResponse\x12 \n\x05\x66iles\x18\x01 \x03(\x0b\x32\x11.pointman.v1.File\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"j\n\x0eGetFileRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x14.pointman.v1.FileRefB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0fGetFileResponse\x12\x1f\n\x04\x66ile\x18\x01 \x01(\x0b\x32\x11.pointman.v1.File\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb4\x02\n\x11\x43reateFileRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x04name\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xff\x01\x12\x34\n\x04kind\x18\x03 \x01(\x0e\x32\x15.pointman.v1.FileKindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12:\n\nrenditions\x18\x04 \x03(\x0b\x32\x19.pointman.v1.NewRenditionB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xf4\x03\x12\x1e\n\x07\x63\x61ption\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xd0\x0fH\x01\x88\x01\x01\x12!\n\nrequest_id\x18\x06 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x02\x88\x01\x01\x42\x07\n\x05_kindB\n\n\x08_captionB\r\n\x0b_request_id\"Z\n\x12\x43reateFileResponse\x12\x1f\n\x04\x66ile\x18\x01 \x01(\x0b\x32\x11.pointman.v1.File\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"m\n\x11\x44\x65leteFileRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x14.pointman.v1.FileRefB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65leteFileResponse\"\x8e\x02\n\x18\x43reateFileVersionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x14.pointman.v1.FileRefB\x06\xbaH\x03\xc8\x01\x01\x12:\n\nrenditions\x18\x03 \x03(\x0b\x32\x19.pointman.v1.NewRenditionB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xf4\x03\x12\x1e\n\x07\x63\x61ption\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xd0\x0fH\x00\x88\x01\x01\x12!\n\nrequest_id\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x01\x88\x01\x01\x42\n\n\x08_captionB\r\n\x0b_request_id\"a\n\x19\x43reateFileVersionResponse\x12\x1f\n\x04\x66ile\x18\x01 \x01(\x0b\x32\x11.pointman.v1.File\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x98\x01\n\x14ListFilePostsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x14.pointman.v1.FileRefB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8c\x01\n\x15ListFilePostsResponse\x12)\n\nfile_posts\x18\x01 \x03(\x0b\x32\x15.pointman.v1.FilePost\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xae\x01\n\x13\x43reateUploadRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12%\n\x06sha256\x18\x02 \x01(\tB\x15\xbaH\x12r\x10\x32\x0e^[0-9a-f]{64}$\x12\x1c\n\x04size\x18\x03 \x01(\x03\x42\x0e\xbaH\x0b\"\t\x18\x80\x80\x80\x80\x80 (\x00\x12\x1b\n\x04mime\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xc8\x01H\x00\x88\x01\x01\x42\x07\n\x05_mime\";\n\x14\x43reateUploadResponse\x12#\n\x06upload\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Upload\"u\n\x15\x43ompleteUploadRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06upload\x18\x02 \x01(\x0b\x32\x16.pointman.v1.UploadRefB\x06\xbaH\x03\xc8\x01\x01\"=\n\x16\x43ompleteUploadResponse\x12#\n\x06upload\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Upload\"\x94\x01\n\x10ListNotesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x14.pointman.v1.FileRefB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListNotesResponse\x12 \n\x05notes\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Note\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xf3\x02\n\x11\x43reateNoteRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x66ile\x18\x02 \x01(\x0b\x32\x14.pointman.v1.FileRefB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x04text\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x90N\x12\x31\n\x07version\x18\x04 \x01(\x0b\x32\x1b.pointman.v1.FileVersionRefH\x00\x88\x01\x01\x12@\n\x08timecode\x18\x05 \x01(\x0b\x32\x19.google.protobuf.DurationB\x0e\xbaH\x0b\xaa\x01\x08\"\x04\x08\x80\xf5$2\x00H\x01\x88\x01\x01\x12\'\n\x01x\x18\x06 \x01(\x01\x42\x17\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00H\x02\x88\x01\x01\x12\'\n\x01y\x18\x07 \x01(\x01\x42\x17\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00H\x03\x88\x01\x01\x42\n\n\x08_versionB\x0b\n\t_timecodeB\x04\n\x02_xB\x04\n\x02_y\"Z\n\x12\x43reateNoteResponse\x12\x1f\n\x04note\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Note\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb9\x01\n\x11UpdateNoteRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04note\x18\x02 \x01(\x0b\x32\x14.pointman.v1.NoteRefB\x06\xbaH\x03\xc8\x01\x01\x12\x1d\n\x04text\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x90NH\x00\x88\x01\x01\x12\x15\n\x08resolved\x18\x04 \x01(\x08H\x01\x88\x01\x01\x42\x07\n\x05_textB\x0b\n\t_resolved\"Z\n\x12UpdateNoteResponse\x12\x1f\n\x04note\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Note\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"m\n\x11\x44\x65leteNoteRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04note\x18\x02 \x01(\x0b\x32\x14.pointman.v1.NoteRefB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65leteNoteResponse2\xd6\x02\n\x0b\x46ileService\x12S\n\tListFiles\x12\x1d.pointman.v1.ListFilesRequest\x1a\x1e.pointman.v1.ListFilesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\x07GetFile\x12\x1b.pointman.v1.GetFileRequest\x1a\x1c.pointman.v1.GetFileResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\nCreateFile\x12\x1e.pointman.v1.CreateFileRequest\x1a\x1f.pointman.v1.CreateFileResponse\x12T\n\nDeleteFile\x12\x1e.pointman.v1.DeleteFileRequest\x1a\x1f.pointman.v1.DeleteFileResponse\"\x05\x92\xf4\x18\x01\x01\x32x\n\x12\x46ileVersionService\x12\x62\n\x11\x43reateFileVersion\x12%.pointman.v1.CreateFileVersionRequest\x1a&.pointman.v1.CreateFileVersionResponse2r\n\x0f\x46ilePostService\x12_\n\rListFilePosts\x12!.pointman.v1.ListFilePostsRequest\x1a\".pointman.v1.ListFilePostsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xd1\x01\n\rUploadService\x12\\\n\x0c\x43reateUpload\x12 .pointman.v1.CreateUploadRequest\x1a!.pointman.v1.CreateUploadResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x62\n\x0e\x43ompleteUpload\x12\".pointman.v1.CompleteUploadRequest\x1a#.pointman.v1.CompleteUploadResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xcf\x02\n\x0bNoteService\x12S\n\tListNotes\x12\x1d.pointman.v1.ListNotesRequest\x1a\x1e.pointman.v1.ListNotesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\nCreateNote\x12\x1e.pointman.v1.CreateNoteRequest\x1a\x1f.pointman.v1.CreateNoteResponse\x12M\n\nUpdateNote\x12\x1e.pointman.v1.UpdateNoteRequest\x1a\x1f.pointman.v1.UpdateNoteResponse\x12M\n\nDeleteNote\x12\x1e.pointman.v1.DeleteNoteRequest\x1a\x1f.pointman.v1.DeleteNoteResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -107,62 +107,62 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_UPLOADSERVICE'].methods_by_name['CompleteUpload']._serialized_options = b'\222\364\030\003\001\002\003'
   _globals['_NOTESERVICE'].methods_by_name['ListNotes']._loaded_options = None
   _globals['_NOTESERVICE'].methods_by_name['ListNotes']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_LISTFILESREQUEST']._serialized_start=211
-  _globals['_LISTFILESREQUEST']._serialized_end=461
-  _globals['_LISTFILESRESPONSE']._serialized_start=463
-  _globals['_LISTFILESRESPONSE']._serialized_end=590
-  _globals['_GETFILEREQUEST']._serialized_start=592
-  _globals['_GETFILEREQUEST']._serialized_end=696
-  _globals['_GETFILERESPONSE']._serialized_start=698
-  _globals['_GETFILERESPONSE']._serialized_end=785
-  _globals['_CREATEFILEREQUEST']._serialized_start=788
-  _globals['_CREATEFILEREQUEST']._serialized_end=1095
-  _globals['_CREATEFILERESPONSE']._serialized_start=1097
-  _globals['_CREATEFILERESPONSE']._serialized_end=1187
-  _globals['_DELETEFILEREQUEST']._serialized_start=1189
-  _globals['_DELETEFILEREQUEST']._serialized_end=1296
-  _globals['_DELETEFILERESPONSE']._serialized_start=1298
-  _globals['_DELETEFILERESPONSE']._serialized_end=1318
-  _globals['_CREATEFILEVERSIONREQUEST']._serialized_start=1321
-  _globals['_CREATEFILEVERSIONREQUEST']._serialized_end=1589
-  _globals['_CREATEFILEVERSIONRESPONSE']._serialized_start=1591
-  _globals['_CREATEFILEVERSIONRESPONSE']._serialized_end=1688
-  _globals['_LISTFILEPOSTSREQUEST']._serialized_start=1691
-  _globals['_LISTFILEPOSTSREQUEST']._serialized_end=1841
-  _globals['_LISTFILEPOSTSRESPONSE']._serialized_start=1844
-  _globals['_LISTFILEPOSTSRESPONSE']._serialized_end=1984
-  _globals['_CREATEUPLOADREQUEST']._serialized_start=1987
-  _globals['_CREATEUPLOADREQUEST']._serialized_end=2160
-  _globals['_CREATEUPLOADRESPONSE']._serialized_start=2162
-  _globals['_CREATEUPLOADRESPONSE']._serialized_end=2221
-  _globals['_COMPLETEUPLOADREQUEST']._serialized_start=2223
-  _globals['_COMPLETEUPLOADREQUEST']._serialized_end=2338
-  _globals['_COMPLETEUPLOADRESPONSE']._serialized_start=2340
-  _globals['_COMPLETEUPLOADRESPONSE']._serialized_end=2401
-  _globals['_LISTNOTESREQUEST']._serialized_start=2404
-  _globals['_LISTNOTESREQUEST']._serialized_end=2550
-  _globals['_LISTNOTESRESPONSE']._serialized_start=2552
-  _globals['_LISTNOTESRESPONSE']._serialized_end=2679
-  _globals['_CREATENOTEREQUEST']._serialized_start=2682
-  _globals['_CREATENOTEREQUEST']._serialized_end=3050
-  _globals['_CREATENOTERESPONSE']._serialized_start=3052
-  _globals['_CREATENOTERESPONSE']._serialized_end=3142
-  _globals['_UPDATENOTEREQUEST']._serialized_start=3145
-  _globals['_UPDATENOTEREQUEST']._serialized_end=3328
-  _globals['_UPDATENOTERESPONSE']._serialized_start=3330
-  _globals['_UPDATENOTERESPONSE']._serialized_end=3420
-  _globals['_DELETENOTEREQUEST']._serialized_start=3422
-  _globals['_DELETENOTEREQUEST']._serialized_end=3529
-  _globals['_DELETENOTERESPONSE']._serialized_start=3531
-  _globals['_DELETENOTERESPONSE']._serialized_end=3551
-  _globals['_FILESERVICE']._serialized_start=3554
-  _globals['_FILESERVICE']._serialized_end=3896
-  _globals['_FILEVERSIONSERVICE']._serialized_start=3898
-  _globals['_FILEVERSIONSERVICE']._serialized_end=4018
-  _globals['_FILEPOSTSERVICE']._serialized_start=4020
-  _globals['_FILEPOSTSERVICE']._serialized_end=4134
-  _globals['_UPLOADSERVICE']._serialized_start=4137
-  _globals['_UPLOADSERVICE']._serialized_end=4346
-  _globals['_NOTESERVICE']._serialized_start=4349
-  _globals['_NOTESERVICE']._serialized_end=4684
+  _globals['_LISTFILESREQUEST']._serialized_start=212
+  _globals['_LISTFILESREQUEST']._serialized_end=463
+  _globals['_LISTFILESRESPONSE']._serialized_start=465
+  _globals['_LISTFILESRESPONSE']._serialized_end=592
+  _globals['_GETFILEREQUEST']._serialized_start=594
+  _globals['_GETFILEREQUEST']._serialized_end=700
+  _globals['_GETFILERESPONSE']._serialized_start=702
+  _globals['_GETFILERESPONSE']._serialized_end=789
+  _globals['_CREATEFILEREQUEST']._serialized_start=792
+  _globals['_CREATEFILEREQUEST']._serialized_end=1100
+  _globals['_CREATEFILERESPONSE']._serialized_start=1102
+  _globals['_CREATEFILERESPONSE']._serialized_end=1192
+  _globals['_DELETEFILEREQUEST']._serialized_start=1194
+  _globals['_DELETEFILEREQUEST']._serialized_end=1303
+  _globals['_DELETEFILERESPONSE']._serialized_start=1305
+  _globals['_DELETEFILERESPONSE']._serialized_end=1325
+  _globals['_CREATEFILEVERSIONREQUEST']._serialized_start=1328
+  _globals['_CREATEFILEVERSIONREQUEST']._serialized_end=1598
+  _globals['_CREATEFILEVERSIONRESPONSE']._serialized_start=1600
+  _globals['_CREATEFILEVERSIONRESPONSE']._serialized_end=1697
+  _globals['_LISTFILEPOSTSREQUEST']._serialized_start=1700
+  _globals['_LISTFILEPOSTSREQUEST']._serialized_end=1852
+  _globals['_LISTFILEPOSTSRESPONSE']._serialized_start=1855
+  _globals['_LISTFILEPOSTSRESPONSE']._serialized_end=1995
+  _globals['_CREATEUPLOADREQUEST']._serialized_start=1998
+  _globals['_CREATEUPLOADREQUEST']._serialized_end=2172
+  _globals['_CREATEUPLOADRESPONSE']._serialized_start=2174
+  _globals['_CREATEUPLOADRESPONSE']._serialized_end=2233
+  _globals['_COMPLETEUPLOADREQUEST']._serialized_start=2235
+  _globals['_COMPLETEUPLOADREQUEST']._serialized_end=2352
+  _globals['_COMPLETEUPLOADRESPONSE']._serialized_start=2354
+  _globals['_COMPLETEUPLOADRESPONSE']._serialized_end=2415
+  _globals['_LISTNOTESREQUEST']._serialized_start=2418
+  _globals['_LISTNOTESREQUEST']._serialized_end=2566
+  _globals['_LISTNOTESRESPONSE']._serialized_start=2568
+  _globals['_LISTNOTESRESPONSE']._serialized_end=2695
+  _globals['_CREATENOTEREQUEST']._serialized_start=2698
+  _globals['_CREATENOTEREQUEST']._serialized_end=3069
+  _globals['_CREATENOTERESPONSE']._serialized_start=3071
+  _globals['_CREATENOTERESPONSE']._serialized_end=3161
+  _globals['_UPDATENOTEREQUEST']._serialized_start=3164
+  _globals['_UPDATENOTEREQUEST']._serialized_end=3349
+  _globals['_UPDATENOTERESPONSE']._serialized_start=3351
+  _globals['_UPDATENOTERESPONSE']._serialized_end=3441
+  _globals['_DELETENOTEREQUEST']._serialized_start=3443
+  _globals['_DELETENOTEREQUEST']._serialized_end=3552
+  _globals['_DELETENOTERESPONSE']._serialized_start=3554
+  _globals['_DELETENOTERESPONSE']._serialized_end=3574
+  _globals['_FILESERVICE']._serialized_start=3577
+  _globals['_FILESERVICE']._serialized_end=3919
+  _globals['_FILEVERSIONSERVICE']._serialized_start=3921
+  _globals['_FILEVERSIONSERVICE']._serialized_end=4041
+  _globals['_FILEPOSTSERVICE']._serialized_start=4043
+  _globals['_FILEPOSTSERVICE']._serialized_end=4157
+  _globals['_UPLOADSERVICE']._serialized_start=4160
+  _globals['_UPLOADSERVICE']._serialized_end=4369
+  _globals['_NOTESERVICE']._serialized_start=4372
+  _globals['_NOTESERVICE']._serialized_end=4707
 # @@protoc_insertion_point(module_scope)

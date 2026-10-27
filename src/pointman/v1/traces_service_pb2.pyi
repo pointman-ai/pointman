@@ -3,8 +3,8 @@ import datetime
 from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import traces_pb2 as _traces_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -20,11 +20,11 @@ class ListRunEventsRequest(_message.Message):
     RUN_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    run: _ids_pb2.RunId
+    workspace: _refs_pb2.WorkspaceRef
+    run: _refs_pb2.RunRef
     kinds: _containers.RepeatedScalarFieldContainer[_traces_pb2.RunEvent.Kind]
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., kinds: _Optional[_Iterable[_Union[_traces_pb2.RunEvent.Kind, str]]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., kinds: _Optional[_Iterable[_Union[_traces_pb2.RunEvent.Kind, str]]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListRunEventsResponse(_message.Message):
     __slots__ = ("events", "page")
@@ -39,10 +39,10 @@ class AppendRunEventsRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     EVENTS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    run: _ids_pb2.RunId
+    workspace: _refs_pb2.WorkspaceRef
+    run: _refs_pb2.RunRef
     events: _containers.RepeatedCompositeFieldContainer[_traces_pb2.RunEvent]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., events: _Optional[_Iterable[_Union[_traces_pb2.RunEvent, _Mapping]]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., events: _Optional[_Iterable[_Union[_traces_pb2.RunEvent, _Mapping]]] = ...) -> None: ...
 
 class AppendRunEventsResponse(_message.Message):
     __slots__ = ("last",)
@@ -55,10 +55,10 @@ class AttachRunLogRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     SHA256_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    run: _ids_pb2.RunId
+    workspace: _refs_pb2.WorkspaceRef
+    run: _refs_pb2.RunRef
     sha256: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., sha256: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., sha256: _Optional[str] = ...) -> None: ...
 
 class AttachRunLogResponse(_message.Message):
     __slots__ = ("log",)
@@ -74,13 +74,13 @@ class GetTraceRequest(_message.Message):
     SINCE_FIELD_NUMBER: _ClassVar[int]
     UNTIL_FIELD_NUMBER: _ClassVar[int]
     COMPACT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    thread: _ids_pb2.ThreadId
-    run: _ids_pb2.RunId
+    workspace: _refs_pb2.WorkspaceRef
+    thread: _refs_pb2.ThreadRef
+    run: _refs_pb2.RunRef
     since: _timestamp_pb2.Timestamp
     until: _timestamp_pb2.Timestamp
     compact: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., compact: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., compact: _Optional[bool] = ...) -> None: ...
 
 class GetTraceResponse(_message.Message):
     __slots__ = ("trace",)
@@ -94,11 +94,11 @@ class ListTracesRequest(_message.Message):
     DAYS_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     days: int
-    agent: _ids_pb2.MemberId
+    agent: _refs_pb2.MemberRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., days: _Optional[int] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListTracesResponse(_message.Message):
     __slots__ = ("traces", "page")
@@ -113,10 +113,10 @@ class SearchTracesRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     QUERY_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     query: str
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., query: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., query: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class SearchTracesResponse(_message.Message):
     __slots__ = ("hits", "page")
@@ -130,15 +130,15 @@ class SearchTracesResponse(_message.Message):
         KIND_FIELD_NUMBER: _ClassVar[int]
         TOOL_FIELD_NUMBER: _ClassVar[int]
         SNIPPET_FIELD_NUMBER: _ClassVar[int]
-        run: _ids_pb2.RunId
+        run: _refs_pb2.RunRef
         seq: int
-        agent: _ids_pb2.MemberId
-        thread: _ids_pb2.ThreadId
+        agent: _refs_pb2.MemberRef
+        thread: _refs_pb2.ThreadRef
         at: _timestamp_pb2.Timestamp
         kind: _traces_pb2.RunEvent.Kind
         tool: str
         snippet: str
-        def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., seq: _Optional[int] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[_traces_pb2.RunEvent.Kind, str]] = ..., tool: _Optional[str] = ..., snippet: _Optional[str] = ...) -> None: ...
+        def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[_traces_pb2.RunEvent.Kind, str]] = ..., tool: _Optional[str] = ..., snippet: _Optional[str] = ...) -> None: ...
     HITS_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     hits: _containers.RepeatedCompositeFieldContainer[SearchTracesResponse.Hit]

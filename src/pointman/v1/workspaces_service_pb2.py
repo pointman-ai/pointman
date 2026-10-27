@@ -26,12 +26,12 @@ from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import field_mask_pb2 as google_dot_protobuf_dot_field__mask__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
 from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import workspaces_pb2 as pointman_dot_v1_dot_workspaces__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$pointman/v1/workspaces_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a google/protobuf/field_mask.proto\x1a\x18pointman/v1/common.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x1cpointman/v1/workspaces.proto\"?\n\x15ListWorkspacesRequest\x12&\n\x04page\x18\x01 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"i\n\x16ListWorkspacesResponse\x12*\n\nworkspaces\x18\x01 \x03(\x0b\x32\x16.pointman.v1.Workspace\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"B\n\x13GetWorkspaceRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\"A\n\x14GetWorkspaceResponse\x12)\n\tworkspace\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Workspace\"\x9f\x01\n\x16UpdateWorkspaceRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x07\x63hanges\x18\x02 \x01(\x0b\x32\x16.pointman.v1.Workspace\x12/\n\x0bupdate_mask\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.FieldMask\"D\n\x17UpdateWorkspaceResponse\x12)\n\tworkspace\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Workspace\"H\n\x19GetWorkspaceStatusRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\"T\n\x1aGetWorkspaceStatusResponse\x12\x36\n\x10workspace_status\x18\x01 \x01(\x0b\x32\x1c.pointman.v1.WorkspaceStatus\"\x91\x01\n\x13ListApiCallsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x1c\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18\x1e(\x01H\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_days\"d\n\x14ListApiCallsResponse\x12\'\n\tapi_calls\x18\x01 \x03(\x0b\x32\x14.pointman.v1.ApiCall\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"m\n\x16ListAuditEventsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x92\x01\n\x17ListAuditEventsResponse\x12-\n\x0c\x61udit_events\x18\x01 \x03(\x0b\x32\x17.pointman.v1.AuditEvent\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo2\xa9\x03\n\x10WorkspaceService\x12\x62\n\x0eListWorkspaces\x12\".pointman.v1.ListWorkspacesRequest\x1a#.pointman.v1.ListWorkspacesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\\\n\x0cGetWorkspace\x12 .pointman.v1.GetWorkspaceRequest\x1a!.pointman.v1.GetWorkspaceResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x63\n\x0fUpdateWorkspace\x12#.pointman.v1.UpdateWorkspaceRequest\x1a$.pointman.v1.UpdateWorkspaceResponse\"\x05\x92\xf4\x18\x01\x01\x12n\n\x12GetWorkspaceStatus\x12&.pointman.v1.GetWorkspaceStatusRequest\x1a\'.pointman.v1.GetWorkspaceStatusResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\x65\n\x0e\x41piCallService\x12S\n\x0cListApiCalls\x12 .pointman.v1.ListApiCallsRequest\x1a!.pointman.v1.ListApiCallsResponse2q\n\x11\x41uditEventService\x12\\\n\x0fListAuditEvents\x12#.pointman.v1.ListAuditEventsRequest\x1a$.pointman.v1.ListAuditEventsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$pointman/v1/workspaces_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a google/protobuf/field_mask.proto\x1a\x18pointman/v1/common.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x1cpointman/v1/workspaces.proto\"?\n\x15ListWorkspacesRequest\x12&\n\x04page\x18\x01 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"i\n\x16ListWorkspacesResponse\x12*\n\nworkspaces\x18\x01 \x03(\x0b\x32\x16.pointman.v1.Workspace\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"C\n\x13GetWorkspaceRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\"A\n\x14GetWorkspaceResponse\x12)\n\tworkspace\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Workspace\"\xa0\x01\n\x16UpdateWorkspaceRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\'\n\x07\x63hanges\x18\x02 \x01(\x0b\x32\x16.pointman.v1.Workspace\x12/\n\x0bupdate_mask\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.FieldMask\"D\n\x17UpdateWorkspaceResponse\x12)\n\tworkspace\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Workspace\"I\n\x19GetWorkspaceStatusRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\"T\n\x1aGetWorkspaceStatusResponse\x12\x36\n\x10workspace_status\x18\x01 \x01(\x0b\x32\x1c.pointman.v1.WorkspaceStatus\"\x92\x01\n\x13ListApiCallsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1c\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18\x1e(\x01H\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_days\"d\n\x14ListApiCallsResponse\x12\'\n\tapi_calls\x18\x01 \x03(\x0b\x32\x14.pointman.v1.ApiCall\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"n\n\x16ListAuditEventsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x92\x01\n\x17ListAuditEventsResponse\x12-\n\x0c\x61udit_events\x18\x01 \x03(\x0b\x32\x17.pointman.v1.AuditEvent\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo2\xa9\x03\n\x10WorkspaceService\x12\x62\n\x0eListWorkspaces\x12\".pointman.v1.ListWorkspacesRequest\x1a#.pointman.v1.ListWorkspacesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\\\n\x0cGetWorkspace\x12 .pointman.v1.GetWorkspaceRequest\x1a!.pointman.v1.GetWorkspaceResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x63\n\x0fUpdateWorkspace\x12#.pointman.v1.UpdateWorkspaceRequest\x1a$.pointman.v1.UpdateWorkspaceResponse\"\x05\x92\xf4\x18\x01\x01\x12n\n\x12GetWorkspaceStatus\x12&.pointman.v1.GetWorkspaceStatusRequest\x1a\'.pointman.v1.GetWorkspaceStatusResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\x65\n\x0e\x41piCallService\x12S\n\x0cListApiCalls\x12 .pointman.v1.ListApiCallsRequest\x1a!.pointman.v1.ListApiCallsResponse2q\n\x11\x41uditEventService\x12\\\n\x0fListAuditEvents\x12#.pointman.v1.ListAuditEventsRequest\x1a$.pointman.v1.ListAuditEventsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -48,34 +48,34 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_WORKSPACESERVICE'].methods_by_name['UpdateWorkspace']._serialized_options = b'\222\364\030\001\001'
   _globals['_WORKSPACESERVICE'].methods_by_name['GetWorkspaceStatus']._loaded_options = None
   _globals['_WORKSPACESERVICE'].methods_by_name['GetWorkspaceStatus']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_LISTWORKSPACESREQUEST']._serialized_start=255
-  _globals['_LISTWORKSPACESREQUEST']._serialized_end=318
-  _globals['_LISTWORKSPACESRESPONSE']._serialized_start=320
-  _globals['_LISTWORKSPACESRESPONSE']._serialized_end=425
-  _globals['_GETWORKSPACEREQUEST']._serialized_start=427
-  _globals['_GETWORKSPACEREQUEST']._serialized_end=493
-  _globals['_GETWORKSPACERESPONSE']._serialized_start=495
-  _globals['_GETWORKSPACERESPONSE']._serialized_end=560
-  _globals['_UPDATEWORKSPACEREQUEST']._serialized_start=563
-  _globals['_UPDATEWORKSPACEREQUEST']._serialized_end=722
-  _globals['_UPDATEWORKSPACERESPONSE']._serialized_start=724
-  _globals['_UPDATEWORKSPACERESPONSE']._serialized_end=792
-  _globals['_GETWORKSPACESTATUSREQUEST']._serialized_start=794
-  _globals['_GETWORKSPACESTATUSREQUEST']._serialized_end=866
-  _globals['_GETWORKSPACESTATUSRESPONSE']._serialized_start=868
-  _globals['_GETWORKSPACESTATUSRESPONSE']._serialized_end=952
-  _globals['_LISTAPICALLSREQUEST']._serialized_start=955
-  _globals['_LISTAPICALLSREQUEST']._serialized_end=1100
-  _globals['_LISTAPICALLSRESPONSE']._serialized_start=1102
-  _globals['_LISTAPICALLSRESPONSE']._serialized_end=1202
-  _globals['_LISTAUDITEVENTSREQUEST']._serialized_start=1204
-  _globals['_LISTAUDITEVENTSREQUEST']._serialized_end=1313
-  _globals['_LISTAUDITEVENTSRESPONSE']._serialized_start=1316
-  _globals['_LISTAUDITEVENTSRESPONSE']._serialized_end=1462
-  _globals['_WORKSPACESERVICE']._serialized_start=1465
-  _globals['_WORKSPACESERVICE']._serialized_end=1890
-  _globals['_APICALLSERVICE']._serialized_start=1892
-  _globals['_APICALLSERVICE']._serialized_end=1993
-  _globals['_AUDITEVENTSERVICE']._serialized_start=1995
-  _globals['_AUDITEVENTSERVICE']._serialized_end=2108
+  _globals['_LISTWORKSPACESREQUEST']._serialized_start=256
+  _globals['_LISTWORKSPACESREQUEST']._serialized_end=319
+  _globals['_LISTWORKSPACESRESPONSE']._serialized_start=321
+  _globals['_LISTWORKSPACESRESPONSE']._serialized_end=426
+  _globals['_GETWORKSPACEREQUEST']._serialized_start=428
+  _globals['_GETWORKSPACEREQUEST']._serialized_end=495
+  _globals['_GETWORKSPACERESPONSE']._serialized_start=497
+  _globals['_GETWORKSPACERESPONSE']._serialized_end=562
+  _globals['_UPDATEWORKSPACEREQUEST']._serialized_start=565
+  _globals['_UPDATEWORKSPACEREQUEST']._serialized_end=725
+  _globals['_UPDATEWORKSPACERESPONSE']._serialized_start=727
+  _globals['_UPDATEWORKSPACERESPONSE']._serialized_end=795
+  _globals['_GETWORKSPACESTATUSREQUEST']._serialized_start=797
+  _globals['_GETWORKSPACESTATUSREQUEST']._serialized_end=870
+  _globals['_GETWORKSPACESTATUSRESPONSE']._serialized_start=872
+  _globals['_GETWORKSPACESTATUSRESPONSE']._serialized_end=956
+  _globals['_LISTAPICALLSREQUEST']._serialized_start=959
+  _globals['_LISTAPICALLSREQUEST']._serialized_end=1105
+  _globals['_LISTAPICALLSRESPONSE']._serialized_start=1107
+  _globals['_LISTAPICALLSRESPONSE']._serialized_end=1207
+  _globals['_LISTAUDITEVENTSREQUEST']._serialized_start=1209
+  _globals['_LISTAUDITEVENTSREQUEST']._serialized_end=1319
+  _globals['_LISTAUDITEVENTSRESPONSE']._serialized_start=1322
+  _globals['_LISTAUDITEVENTSRESPONSE']._serialized_end=1468
+  _globals['_WORKSPACESERVICE']._serialized_start=1471
+  _globals['_WORKSPACESERVICE']._serialized_end=1896
+  _globals['_APICALLSERVICE']._serialized_start=1898
+  _globals['_APICALLSERVICE']._serialized_end=1999
+  _globals['_AUDITEVENTSERVICE']._serialized_start=2001
+  _globals['_AUDITEVENTSERVICE']._serialized_end=2114
 # @@protoc_insertion_point(module_scope)

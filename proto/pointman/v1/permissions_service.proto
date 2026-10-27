@@ -11,9 +11,9 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/permissions.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
 service PermissionService {
@@ -42,7 +42,7 @@ service PermissionService {
 }
 
 message CreatePermissionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
   string rule = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // Which list in the machine's settings file; unset: your own session's rule (agents only).
@@ -50,9 +50,9 @@ message CreatePermissionRequest {
   // What it's for, in a line.
   string why = 4 [(buf.validate.field).string = {min_len: 1, max_len: 2000}];
   // The thread the card goes in.
-  ThreadId thread = 5 [(buf.validate.field).required = true];
+  ThreadRef thread = 5 [(buf.validate.field).required = true];
   // With `list`, whose settings: an agent's own machine unless it names one; a person names one.
-  optional MachineId machine = 6;
+  optional MachineRef machine = 6;
 }
 
 message CreatePermissionResponse {
@@ -60,13 +60,13 @@ message CreatePermissionResponse {
   Permission permission = 1;
   Linked linked = 2;  // who asked
   // Its card, in the thread.
-  PostId post = 3;
+  PostRef post = 3;
 }
 
 message GetPermissionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The request.
-  PermissionId permission = 2 [(buf.validate.field).required = true];
+  PermissionRef permission = 2 [(buf.validate.field).required = true];
 }
 
 message GetPermissionResponse {
@@ -75,9 +75,9 @@ message GetPermissionResponse {
 }
 
 message ApprovePermissionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The request.
-  PermissionId permission = 2 [(buf.validate.field).required = true];
+  PermissionRef permission = 2 [(buf.validate.field).required = true];
   // Signed by your device: op "permission.add", request, rule, list, machine and file, as on the card.
   Signed signed = 3 [(buf.validate.field).required = true];
 }
@@ -88,9 +88,9 @@ message ApprovePermissionResponse {
 }
 
 message DeclinePermissionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The request.
-  PermissionId permission = 2 [(buf.validate.field).required = true];
+  PermissionRef permission = 2 [(buf.validate.field).required = true];
 }
 
 message DeclinePermissionResponse {
@@ -99,15 +99,15 @@ message DeclinePermissionResponse {
 }
 
 message ListPermissionRulesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The machine.
-  MachineId machine = 2 [(buf.validate.field).required = true];
+  MachineRef machine = 2 [(buf.validate.field).required = true];
 }
 
 message ListPermissionRulesResponse {
   // Every rule in the five lists, list by list.
   repeated PermissionRule permission_rules = 1;
-  MachineId machine = 2;
+  MachineRef machine = 2;
   // The file they're in, like ~/.claude/settings.json.
   string file = 3;
 }

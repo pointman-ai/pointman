@@ -1,9 +1,10 @@
 import datetime
 
+from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -44,22 +45,22 @@ class Memory(_message.Message):
         __slots__ = ("post", "thread")
         POST_FIELD_NUMBER: _ClassVar[int]
         THREAD_FIELD_NUMBER: _ClassVar[int]
-        post: _ids_pb2.PostId
-        thread: _ids_pb2.ThreadId
-        def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+        post: _refs_pb2.PostRef
+        thread: _refs_pb2.ThreadRef
+        def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     SOURCES_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.MemoryId
+    id: str
     kind: Memory.Kind
     text: str
     sources: _containers.RepeatedCompositeFieldContainer[Memory.Source]
     created_at: _timestamp_pb2.Timestamp
     updated_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MemoryId, _Mapping]] = ..., kind: _Optional[_Union[Memory.Kind, str]] = ..., text: _Optional[str] = ..., sources: _Optional[_Iterable[_Union[Memory.Source, _Mapping]]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Memory.Kind, str]] = ..., text: _Optional[str] = ..., sources: _Optional[_Iterable[_Union[Memory.Source, _Mapping]]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class RecallHit(_message.Message):
     __slots__ = ("score", "lanes", "memory", "post")
@@ -87,10 +88,10 @@ class RecallPost(_message.Message):
         ID_FIELD_NUMBER: _ClassVar[int]
         KIND_FIELD_NUMBER: _ClassVar[int]
         TEXT_FIELD_NUMBER: _ClassVar[int]
-        id: _ids_pb2.MemoryId
+        id: str
         kind: Memory.Kind
         text: str
-        def __init__(self, id: _Optional[_Union[_ids_pb2.MemoryId, _Mapping]] = ..., kind: _Optional[_Union[Memory.Kind, str]] = ..., text: _Optional[str] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Memory.Kind, str]] = ..., text: _Optional[str] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
@@ -100,16 +101,16 @@ class RecallPost(_message.Message):
     MEMORIES_FIELD_NUMBER: _ClassVar[int]
     BEFORE_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PostId
-    thread: _ids_pb2.ThreadId
-    channel: _ids_pb2.ChannelId
-    author: _ids_pb2.MemberId
+    id: str
+    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
+    author: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     text: str
     memories: _containers.RepeatedCompositeFieldContainer[RecallPost.Citing]
     before: _containers.RepeatedCompositeFieldContainer[NearPost]
     after: _containers.RepeatedCompositeFieldContainer[NearPost]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., text: _Optional[str] = ..., memories: _Optional[_Iterable[_Union[RecallPost.Citing, _Mapping]]] = ..., before: _Optional[_Iterable[_Union[NearPost, _Mapping]]] = ..., after: _Optional[_Iterable[_Union[NearPost, _Mapping]]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., text: _Optional[str] = ..., memories: _Optional[_Iterable[_Union[RecallPost.Citing, _Mapping]]] = ..., before: _Optional[_Iterable[_Union[NearPost, _Mapping]]] = ..., after: _Optional[_Iterable[_Union[NearPost, _Mapping]]] = ...) -> None: ...
 
 class NearPost(_message.Message):
     __slots__ = ("id", "author", "created_at", "text")
@@ -117,11 +118,11 @@ class NearPost(_message.Message):
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PostId
-    author: _ids_pb2.MemberId
+    id: str
+    author: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     text: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class RecallNote(_message.Message):
     __slots__ = ("id", "kind", "about", "text", "thread", "posts", "updated_at", "score")
@@ -147,12 +148,12 @@ class RecallNote(_message.Message):
     POSTS_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     SCORE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.MemoryId
+    id: str
     kind: RecallNote.Kind
     about: str
     text: str
-    thread: _ids_pb2.ThreadId
-    posts: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PostId]
+    thread: _refs_pb2.ThreadRef
+    posts: _containers.RepeatedCompositeFieldContainer[_refs_pb2.PostRef]
     updated_at: _timestamp_pb2.Timestamp
     score: float
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MemoryId, _Mapping]] = ..., kind: _Optional[_Union[RecallNote.Kind, str]] = ..., about: _Optional[str] = ..., text: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., posts: _Optional[_Iterable[_Union[_ids_pb2.PostId, _Mapping]]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., score: _Optional[float] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[RecallNote.Kind, str]] = ..., about: _Optional[str] = ..., text: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., posts: _Optional[_Iterable[_Union[_refs_pb2.PostRef, _Mapping]]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., score: _Optional[float] = ...) -> None: ...

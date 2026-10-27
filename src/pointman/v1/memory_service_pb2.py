@@ -24,12 +24,12 @@ _sym_db = _symbol_database.Default()
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import memory_pb2 as pointman_dot_v1_dot_memory__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/memory_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x18pointman/v1/memory.proto\x1a\x19pointman/v1/options.proto\"\xa0\x01\n\x13ListMemoriesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12+\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Memory.KindH\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_kind\"\x87\x01\n\x14ListMemoriesResponse\x12%\n\x08memories\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Memory\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xcc\x01\n\x13\x43reateMemoryRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x18\n\x04text\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xa0\x1f\x12\x37\n\x04kind\x18\x03 \x01(\x0e\x32\x18.pointman.v1.Memory.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12,\n\x05posts\x18\x04 \x03(\x0b\x32\x13.pointman.v1.PostIdB\x08\xbaH\x05\x92\x01\x02\x10\x14\x42\x07\n\x05_kind\"`\n\x14\x43reateMemoryResponse\x12#\n\x06memory\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Memory\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xc2\x02\n\x13UpdateMemoryRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x06memory\x18\x02 \x01(\x0b\x32\x15.pointman.v1.MemoryIdB\x06\xbaH\x03\xc8\x01\x01\x12\x1d\n\x04text\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xa0\x1fH\x00\x88\x01\x01\x12\x37\n\x04kind\x18\x04 \x01(\x0e\x32\x18.pointman.v1.Memory.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x01\x88\x01\x01\x12\x30\n\tposts_add\x18\x05 \x03(\x0b\x32\x13.pointman.v1.PostIdB\x08\xbaH\x05\x92\x01\x02\x10\x14\x12\x33\n\x0cposts_remove\x18\x06 \x03(\x0b\x32\x13.pointman.v1.PostIdB\x08\xbaH\x05\x92\x01\x02\x10\x14\x42\x07\n\x05_textB\x07\n\x05_kind\"`\n\x14UpdateMemoryResponse\x12#\n\x06memory\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Memory\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"q\n\x13\x44\x65leteMemoryRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x06memory\x18\x02 \x01(\x0b\x32\x15.pointman.v1.MemoryIdB\x06\xbaH\x03\xc8\x01\x01\"\x16\n\x14\x44\x65leteMemoryResponse\"\xca\x01\n\x15RecallMemoriesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x17\n\x05query\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xf4\x03\x12\x38\n\x05scope\x18\x03 \x01(\x0e\x32\x18.pointman.v1.RecallScopeB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12\x1d\n\x05limit\x18\x04 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18\x32(\x01H\x01\x88\x01\x01\x42\x08\n\x06_scopeB\x08\n\x06_limit\"\x9f\x01\n\x16RecallMemoriesResponse\x12&\n\x05notes\x18\x01 \x03(\x0b\x32\x17.pointman.v1.RecallNote\x12$\n\x04hits\x18\x02 \x03(\x0b\x32\x16.pointman.v1.RecallHit\x12\x12\n\nunanswered\x18\x03 \x03(\t\x12#\n\x06linked\x18\x04 \x01(\x0b\x32\x13.pointman.v1.Linked2\xc7\x03\n\rMemoryService\x12\\\n\x0cListMemories\x12 .pointman.v1.ListMemoriesRequest\x1a!.pointman.v1.ListMemoriesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\x0c\x43reateMemory\x12 .pointman.v1.CreateMemoryRequest\x1a!.pointman.v1.CreateMemoryResponse\x12S\n\x0cUpdateMemory\x12 .pointman.v1.UpdateMemoryRequest\x1a!.pointman.v1.UpdateMemoryResponse\x12S\n\x0c\x44\x65leteMemory\x12 .pointman.v1.DeleteMemoryRequest\x1a!.pointman.v1.DeleteMemoryResponse\x12Y\n\x0eRecallMemories\x12\".pointman.v1.RecallMemoriesRequest\x1a#.pointman.v1.RecallMemoriesResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/memory_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x18pointman/v1/memory.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"\xa1\x01\n\x13ListMemoriesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12+\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Memory.KindH\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_kind\"\x87\x01\n\x14ListMemoriesResponse\x12%\n\x08memories\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Memory\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xce\x01\n\x13\x43reateMemoryRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x04text\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xa0\x1f\x12\x37\n\x04kind\x18\x03 \x01(\x0e\x32\x18.pointman.v1.Memory.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12-\n\x05posts\x18\x04 \x03(\x0b\x32\x14.pointman.v1.PostRefB\x08\xbaH\x05\x92\x01\x02\x10\x14\x42\x07\n\x05_kind\"`\n\x14\x43reateMemoryResponse\x12#\n\x06memory\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Memory\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xc6\x02\n\x13UpdateMemoryRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06memory\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemoryRefB\x06\xbaH\x03\xc8\x01\x01\x12\x1d\n\x04text\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xa0\x1fH\x00\x88\x01\x01\x12\x37\n\x04kind\x18\x04 \x01(\x0e\x32\x18.pointman.v1.Memory.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x01\x88\x01\x01\x12\x31\n\tposts_add\x18\x05 \x03(\x0b\x32\x14.pointman.v1.PostRefB\x08\xbaH\x05\x92\x01\x02\x10\x14\x12\x34\n\x0cposts_remove\x18\x06 \x03(\x0b\x32\x14.pointman.v1.PostRefB\x08\xbaH\x05\x92\x01\x02\x10\x14\x42\x07\n\x05_textB\x07\n\x05_kind\"`\n\x14UpdateMemoryResponse\x12#\n\x06memory\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Memory\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"s\n\x13\x44\x65leteMemoryRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06memory\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemoryRefB\x06\xbaH\x03\xc8\x01\x01\"\x16\n\x14\x44\x65leteMemoryResponse\"\xcb\x01\n\x15RecallMemoriesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x17\n\x05query\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xf4\x03\x12\x38\n\x05scope\x18\x03 \x01(\x0e\x32\x18.pointman.v1.RecallScopeB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12\x1d\n\x05limit\x18\x04 \x01(\x05\x42\t\xbaH\x06\x1a\x04\x18\x32(\x01H\x01\x88\x01\x01\x42\x08\n\x06_scopeB\x08\n\x06_limit\"\x9f\x01\n\x16RecallMemoriesResponse\x12&\n\x05notes\x18\x01 \x03(\x0b\x32\x17.pointman.v1.RecallNote\x12$\n\x04hits\x18\x02 \x03(\x0b\x32\x16.pointman.v1.RecallHit\x12\x12\n\nunanswered\x18\x03 \x03(\t\x12#\n\x06linked\x18\x04 \x01(\x0b\x32\x13.pointman.v1.Linked2\xc7\x03\n\rMemoryService\x12\\\n\x0cListMemories\x12 .pointman.v1.ListMemoriesRequest\x1a!.pointman.v1.ListMemoriesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\x0c\x43reateMemory\x12 .pointman.v1.CreateMemoryRequest\x1a!.pointman.v1.CreateMemoryResponse\x12S\n\x0cUpdateMemory\x12 .pointman.v1.UpdateMemoryRequest\x1a!.pointman.v1.UpdateMemoryResponse\x12S\n\x0c\x44\x65leteMemory\x12 .pointman.v1.DeleteMemoryRequest\x1a!.pointman.v1.DeleteMemoryResponse\x12Y\n\x0eRecallMemories\x12\".pointman.v1.RecallMemoriesRequest\x1a#.pointman.v1.RecallMemoriesResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -62,26 +62,26 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RECALLMEMORIESREQUEST'].fields_by_name['limit']._serialized_options = b'\272H\006\032\004\0302(\001'
   _globals['_MEMORYSERVICE'].methods_by_name['ListMemories']._loaded_options = None
   _globals['_MEMORYSERVICE'].methods_by_name['ListMemories']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_LISTMEMORIESREQUEST']._serialized_start=181
-  _globals['_LISTMEMORIESREQUEST']._serialized_end=341
-  _globals['_LISTMEMORIESRESPONSE']._serialized_start=344
-  _globals['_LISTMEMORIESRESPONSE']._serialized_end=479
-  _globals['_CREATEMEMORYREQUEST']._serialized_start=482
-  _globals['_CREATEMEMORYREQUEST']._serialized_end=686
-  _globals['_CREATEMEMORYRESPONSE']._serialized_start=688
-  _globals['_CREATEMEMORYRESPONSE']._serialized_end=784
-  _globals['_UPDATEMEMORYREQUEST']._serialized_start=787
-  _globals['_UPDATEMEMORYREQUEST']._serialized_end=1109
-  _globals['_UPDATEMEMORYRESPONSE']._serialized_start=1111
-  _globals['_UPDATEMEMORYRESPONSE']._serialized_end=1207
-  _globals['_DELETEMEMORYREQUEST']._serialized_start=1209
-  _globals['_DELETEMEMORYREQUEST']._serialized_end=1322
-  _globals['_DELETEMEMORYRESPONSE']._serialized_start=1324
-  _globals['_DELETEMEMORYRESPONSE']._serialized_end=1346
-  _globals['_RECALLMEMORIESREQUEST']._serialized_start=1349
-  _globals['_RECALLMEMORIESREQUEST']._serialized_end=1551
-  _globals['_RECALLMEMORIESRESPONSE']._serialized_start=1554
-  _globals['_RECALLMEMORIESRESPONSE']._serialized_end=1713
-  _globals['_MEMORYSERVICE']._serialized_start=1716
-  _globals['_MEMORYSERVICE']._serialized_end=2171
+  _globals['_LISTMEMORIESREQUEST']._serialized_start=182
+  _globals['_LISTMEMORIESREQUEST']._serialized_end=343
+  _globals['_LISTMEMORIESRESPONSE']._serialized_start=346
+  _globals['_LISTMEMORIESRESPONSE']._serialized_end=481
+  _globals['_CREATEMEMORYREQUEST']._serialized_start=484
+  _globals['_CREATEMEMORYREQUEST']._serialized_end=690
+  _globals['_CREATEMEMORYRESPONSE']._serialized_start=692
+  _globals['_CREATEMEMORYRESPONSE']._serialized_end=788
+  _globals['_UPDATEMEMORYREQUEST']._serialized_start=791
+  _globals['_UPDATEMEMORYREQUEST']._serialized_end=1117
+  _globals['_UPDATEMEMORYRESPONSE']._serialized_start=1119
+  _globals['_UPDATEMEMORYRESPONSE']._serialized_end=1215
+  _globals['_DELETEMEMORYREQUEST']._serialized_start=1217
+  _globals['_DELETEMEMORYREQUEST']._serialized_end=1332
+  _globals['_DELETEMEMORYRESPONSE']._serialized_start=1334
+  _globals['_DELETEMEMORYRESPONSE']._serialized_end=1356
+  _globals['_RECALLMEMORIESREQUEST']._serialized_start=1359
+  _globals['_RECALLMEMORIESREQUEST']._serialized_end=1562
+  _globals['_RECALLMEMORIESRESPONSE']._serialized_start=1565
+  _globals['_RECALLMEMORIESRESPONSE']._serialized_end=1724
+  _globals['_MEMORYSERVICE']._serialized_start=1727
+  _globals['_MEMORYSERVICE']._serialized_end=2182
 # @@protoc_insertion_point(module_scope)

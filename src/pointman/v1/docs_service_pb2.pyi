@@ -1,6 +1,6 @@
 from pointman.v1 import conversations_pb2 as _conversations_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -12,8 +12,8 @@ DESCRIPTOR: _descriptor.FileDescriptor
 class ListDocsRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class ListDocsResponse(_message.Message):
     __slots__ = ("docs",)
@@ -24,11 +24,11 @@ class ListDocsResponse(_message.Message):
 class PublishDocsRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class PublishDocsResponse(_message.Message):
     __slots__ = ("job",)
     JOB_FIELD_NUMBER: _ClassVar[int]
-    job: _ids_pb2.JobId
-    def __init__(self, job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ...) -> None: ...
+    job: _refs_pb2.JobRef
+    def __init__(self, job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ...) -> None: ...

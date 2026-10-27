@@ -13,7 +13,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // What a file is, to filter by.
 enum FileKind {
@@ -30,7 +30,11 @@ enum FileKind {
 
 message File {
   option (google.api.resource) = { type: "pointman.ai/File" pattern: "workspaces/{workspace}/files/{file}" };
-  FileId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^file_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string name = 2;
   // Its path on the machine it came from (Copy path, Republish).
   string path = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -76,10 +80,13 @@ message FileVersion {
     type: "pointman.ai/FileVersion"
     pattern: "workspaces/{workspace}/files/{file}/versions/{file_version}"
   };
-  FileVersionId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ver_[1-9][0-9]*$"
+  ];
   int32 number = 2;
   // Who published it.
-  optional MemberId by = 3;
+  optional MemberRef by = 3;
   google.protobuf.Timestamp at = 4;
   repeated Rendition renditions = 5;  // the original first, then the poster, a page's files…
   // What the publisher said of it.
@@ -123,20 +130,23 @@ message Rendition {
   repeated Held held_on = 11;
 
   message Held {
-    MachineId machine = 1;
+    MachineRef machine = 1;
     string path = 2;
   }
 }
 
 // What a Files block draws for each file.
 message FileSummary {
-  FileId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^file_[1-9][0-9]*$"
+  ];
   string name = 2;
   string kind = 3;  // the File's kind, by name
   // A screen-sized image to show: the image itself, or a video's poster.
   optional string thumb_url = 4;
   // The version it describes: the latest, or the one a post pinned (a file may have a summary for each).
-  optional FileVersionId version = 5;
+  optional FileVersionRef version = 5;
   // That version's number.
   optional int32 number = 6;
   // What an inline image or player loads: the first rendition that isn't a thumbnail or a poster.
@@ -165,7 +175,10 @@ message NewRendition {
 message Upload {
   option (google.api.resource) = { type: "pointman.ai/Upload" pattern: "workspaces/{workspace}/uploads/{upload}" };
   // Unset when there's nothing to send.
-  optional UploadId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  optional string id = 1 [
+    (buf.validate.field).string.pattern = "^upl_[0-9a-f]{32}$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string sha256 = 2;
   int64 size = 3;
   bool done = 4;
@@ -192,10 +205,14 @@ message Upload {
 // A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them.
 message Note {
   option (google.api.resource) = { type: "pointman.ai/Note" pattern: "workspaces/{workspace}/notes/{note}" };
-  NoteId id = 1 [(google.api.field_behavior) = IDENTIFIER];
-  FileId file = 2;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^note_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
+  FileRef file = 2;
   // The version it's about.
-  optional FileVersionId version = 3;
+  optional FileVersionRef version = 3;
   string text = 4;
   // How far into a video or audio.
   optional google.protobuf.Duration timecode = 5;
@@ -203,12 +220,12 @@ message Note {
   optional double x = 6;
   // 0 to 1 down.
   optional double y = 7;
-  optional MemberId author = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef author = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   bool resolved = 9;
   google.protobuf.Timestamp created_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp updated_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The post it made, when it mentioned someone.
-  optional PostId post = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional PostRef post = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // When the machine with the project last applied it (a marker).
   optional google.protobuf.Timestamp synced_at = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What that machine said of it: free-form on purpose, the extension's own (Resolve's marker).

@@ -11,13 +11,15 @@
   "typed": {
     "callShare": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
       "share": {
-        "value": "share_31"
+        "id": "share_31"
       },
       "no": 3,
-      "member": "james",
+      "member": {
+        "name": "james"
+      },
       "kind": "KIND_SCREEN",
       "title": "Display 1"
     }

@@ -92,36 +92,30 @@
    "typed": {
     "event": {
      "event": {
-      "id": {
-       "value": "evt_13"
-      },
+      "id": "evt_13",
       "time": "2026-10-23T23:49:58.132Z",
       "workspace": {
-       "value": "ws_1"
+       "id": "ws_1"
       },
       "channel": {
-       "value": "ch_1"
+       "id": "ch_1"
       },
       "thread": {
-       "value": "thr_1"
+       "id": "thr_1"
       },
       "threadCreated": {
        "post": {
-        "id": {
-         "value": "post_1"
-        },
+        "id": "post_1",
         "thread": {
-         "value": "thr_1"
+         "id": "thr_1"
         },
         "author": {
-         "value": "mem_2"
+         "id": "mem_2"
         },
         "createdAt": "2026-10-23T23:49:58.130Z",
         "blocks": [
          {
-          "id": {
-           "value": "block_1000000000000101"
-          },
+          "id": "block_1000000000000101",
           "text": {
            "markdown": "Too blue?"
           }
@@ -130,7 +124,7 @@
        },
        "activity": {
         "post": {
-         "value": "post_1"
+         "id": "post_1"
         }
        },
        "counts": {
@@ -141,9 +135,7 @@
      "linked": {
       "members": [
        {
-        "id": {
-         "value": "mem_2"
-        },
+        "id": "mem_2",
         "kind": "KIND_AGENT",
         "handle": "scene",
         "name": "Scene"
@@ -151,21 +143,17 @@
       ],
       "channels": [
        {
-        "id": {
-         "value": "ch_1"
-        },
+        "id": "ch_1",
         "kind": "KIND_CHANNEL",
         "name": "general"
        }
       ],
       "threads": [
        {
-        "id": {
-         "value": "thr_1"
-        },
+        "id": "thr_1",
         "title": "Loft",
         "channel": {
-         "value": "ch_1"
+         "id": "ch_1"
         }
        }
       ]
@@ -264,36 +252,30 @@
    "typed": {
     "event": {
      "event": {
-      "id": {
-       "value": "evt_15"
-      },
+      "id": "evt_15",
       "time": "2026-10-23T23:49:58.187Z",
       "workspace": {
-       "value": "ws_1"
+       "id": "ws_1"
       },
       "channel": {
-       "value": "ch_1"
+       "id": "ch_1"
       },
       "thread": {
-       "value": "thr_1"
+       "id": "thr_1"
       },
       "postCreated": {
        "post": {
-        "id": {
-         "value": "post_2"
-        },
+        "id": "post_2",
         "thread": {
-         "value": "thr_1"
+         "id": "thr_1"
         },
         "author": {
-         "value": "mem_2"
+         "id": "mem_2"
         },
         "createdAt": "2026-10-23T23:49:58.186Z",
         "blocks": [
          {
-          "id": {
-           "value": "block_1000000000000201"
-          },
+          "id": "block_1000000000000201",
           "text": {
            "markdown": "warmer"
           }
@@ -302,7 +284,7 @@
        },
        "activity": {
         "post": {
-         "value": "post_2"
+         "id": "post_2"
         }
        },
        "counts": {
@@ -313,9 +295,7 @@
      "linked": {
       "members": [
        {
-        "id": {
-         "value": "mem_2"
-        },
+        "id": "mem_2",
         "kind": "KIND_AGENT",
         "handle": "scene",
         "name": "Scene"
@@ -323,21 +303,17 @@
       ],
       "channels": [
        {
-        "id": {
-         "value": "ch_1"
-        },
+        "id": "ch_1",
         "kind": "KIND_CHANNEL",
         "name": "general"
        }
       ],
       "threads": [
        {
-        "id": {
-         "value": "thr_1"
-        },
+        "id": "thr_1",
         "title": "Loft",
         "channel": {
-         "value": "ch_1"
+         "id": "ch_1"
         }
        }
       ]

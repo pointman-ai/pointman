@@ -26,13 +26,12 @@ from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import field_mask_pb2 as google_dot_protobuf_dot_field__mask__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
 from pointman.v1 import extensions_pb2 as pointman_dot_v1_dot_extensions__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
-from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import secrets_pb2 as pointman_dot_v1_dot_secrets__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$pointman/v1/extensions_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a google/protobuf/field_mask.proto\x1a\x18pointman/v1/common.proto\x1a\x1cpointman/v1/extensions.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/people.proto\x1a\x19pointman/v1/secrets.proto\"=\n\x13ListPackagesRequest\x12&\n\x04page\x18\x01 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"c\n\x14ListPackagesResponse\x12&\n\x08packages\x18\x01 \x03(\x0b\x32\x14.pointman.v1.Package\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"w\n\x1aListPackageVersionsRequest\x12\x31\n\x07package\x18\x01 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"q\n\x1bListPackageVersionsResponse\x12-\n\x08versions\x18\x01 \x03(\x0b\x32\x1b.pointman.v1.PackageVersion\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"l\n\x15ListExtensionsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8e\x01\n\x16ListExtensionsResponse\x12*\n\nextensions\x18\x01 \x03(\x0b\x32\x16.pointman.v1.Extension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x9e\x01\n\x16\x43reateExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x18\n\x04repo\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x12\x1b\n\x03tag\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x64H\x00\x88\x01\x01\x12\x18\n\x10\x61llow_unverified\x18\x04 \x01(\x08\x42\x06\n\x04_tag\"i\n\x17\x43reateExtensionResponse\x12)\n\textension\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Extension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"z\n\x16\x44\x65leteExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x33\n\textension\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\"+\n\x17\x44\x65leteExtensionResponse\x12\x10\n\x08versions\x18\x01 \x01(\x05\"\xeb\x01\n\x17InstallExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x33\n\textension\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\x12/\n\x05nodes\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MachineIdB\x08\xbaH\x05\x92\x01\x02\x10\x64\x12\x1a\n\x04want\x18\x04 \x01(\tB\x07\xbaH\x04r\x02\x18\x64H\x00\x88\x01\x01\x12\x18\n\x10\x61llow_unverified\x18\x05 \x01(\x08\x42\x07\n\x05_want\"\xc5\x01\n\x18InstallExtensionResponse\x12+\n\textension\x18\x01 \x01(\x0b\x32\x18.pointman.v1.ExtensionId\x12+\n\x05scope\x18\x02 \x01(\x0b\x32\x1c.pointman.v1.Extension.Scope\x12\'\n\x04jobs\x18\x03 \x03(\x0b\x32\x19.pointman.v1.ExtensionJob\x12&\n\x05needs\x18\x04 \x03(\x0b\x32\x17.pointman.v1.Dependency\"\xae\x01\n\x19UninstallExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x33\n\textension\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\x12/\n\x05nodes\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MachineIdB\x08\xbaH\x05\x92\x01\x02\x10\x64\"\x9f\x01\n\x1aUninstallExtensionResponse\x12+\n\textension\x18\x01 \x01(\x0b\x32\x18.pointman.v1.ExtensionId\x12+\n\x05scope\x18\x02 \x01(\x0b\x32\x1c.pointman.v1.Extension.Scope\x12\'\n\x04jobs\x18\x03 \x03(\x0b\x32\x19.pointman.v1.ExtensionJob\"\x97\x01\n\x17\x41pproveExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x33\n\textension\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\x12\x1a\n\x07version\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x64\"r\n\x18\x41pproveExtensionResponse\x12+\n\textension\x18\x01 \x01(\x0b\x32\x18.pointman.v1.ExtensionId\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x10\n\x03was\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x06\n\x04_was\"\xac\x01\n\x16\x43reateMcpServerRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x04name\x18\x02 \x01(\tB#\xbaH r\x1e\x10\x01\x32\x1a^[a-z0-9][a-z0-9_-]{0,31}$\x12\x32\n\nmcp_server\x18\x03 \x01(\x0b\x32\x16.pointman.v1.McpServerB\x06\xbaH\x03\xc8\x01\x01\"j\n\x17\x43reateMcpServerResponse\x12*\n\nmcp_server\x18\x01 \x01(\x0b\x32\x16.pointman.v1.McpServer\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xd5\x01\n\x16UpdateMcpServerRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x34\n\nmcp_server\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\x12\'\n\x07\x63hanges\x18\x03 \x01(\x0b\x32\x16.pointman.v1.McpServer\x12/\n\x0bupdate_mask\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.FieldMask\"j\n\x17UpdateMcpServerResponse\x12*\n\nmcp_server\x18\x01 \x01(\x0b\x32\x16.pointman.v1.McpServer\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"{\n\x16\x44\x65leteMcpServerRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x34\n\nmcp_server\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\"\x19\n\x17\x44\x65leteMcpServerResponse\"\xa5\x01\n\x13\x41skMcpServerRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x19\n\x06server\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x64\x12\x17\n\x03why\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12-\n\x06thread\x18\x04 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x06\xbaH\x03\xc8\x01\x01\"I\n\x14\x41skMcpServerResponse\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12\x0e\n\x06server\x18\x02 \x01(\t\"\xf6\x01\n\x13\x43reateSignInRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x33\n\textension\x18\x02 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x06\xbaH\x03\xc8\x01\x01\x12/\n\x05nodes\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MachineIdB\x08\xbaH\x05\x92\x01\x02\x10\x64\x12\x1c\n\x04\x66orm\x18\x04 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@H\x00\x88\x01\x01\x12\x1b\n\x05label\x18\x05 \x01(\tB\x07\xbaH\x04r\x02\x18@H\x01\x88\x01\x01\x42\x07\n\x05_formB\x08\n\x06_label\"a\n\x14\x43reateSignInResponse\x12$\n\x07sign_in\x18\x01 \x01(\x0b\x32\x13.pointman.v1.SignIn\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe0\x01\n\x1aGrantAgentExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x05\x61gent\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12\x66\n\x04name\x18\x03 \x01(\tBX\xbaHUrS2Q^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$\"r\n\x1bGrantAgentExtensionResponse\x12.\n\textension\x18\x01 \x01(\x0b\x32\x1b.pointman.v1.AgentExtension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe1\x01\n\x1bRevokeAgentExtensionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x05\x61gent\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12\x66\n\x04name\x18\x03 \x01(\tBX\xbaHUrS2Q^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$\"s\n\x1cRevokeAgentExtensionResponse\x12.\n\textension\x18\x01 \x01(\x0b\x32\x1b.pointman.v1.AgentExtension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\xe1\x01\n\x0ePackageService\x12\\\n\x0cListPackages\x12 .pointman.v1.ListPackagesRequest\x1a!.pointman.v1.ListPackagesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12q\n\x13ListPackageVersions\x12\'.pointman.v1.ListPackageVersionsRequest\x1a(.pointman.v1.ListPackageVersionsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\x85\x05\n\x10\x45xtensionService\x12\x62\n\x0eListExtensions\x12\".pointman.v1.ListExtensionsRequest\x1a#.pointman.v1.ListExtensionsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x64\n\x0f\x43reateExtension\x12#.pointman.v1.CreateExtensionRequest\x1a$.pointman.v1.CreateExtensionResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12\x64\n\x0f\x44\x65leteExtension\x12#.pointman.v1.DeleteExtensionRequest\x1a$.pointman.v1.DeleteExtensionResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12h\n\x10InstallExtension\x12$.pointman.v1.InstallExtensionRequest\x1a%.pointman.v1.InstallExtensionResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12n\n\x12UninstallExtension\x12&.pointman.v1.UninstallExtensionRequest\x1a\'.pointman.v1.UninstallExtensionResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12g\n\x10\x41pproveExtension\x12$.pointman.v1.ApproveExtensionRequest\x1a%.pointman.v1.ApproveExtensionResponse\"\x06\x92\xf4\x18\x02\x01\x03\x32\xa0\x03\n\x10McpServerService\x12\x64\n\x0f\x43reateMcpServer\x12#.pointman.v1.CreateMcpServerRequest\x1a$.pointman.v1.CreateMcpServerResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12\x64\n\x0fUpdateMcpServer\x12#.pointman.v1.UpdateMcpServerRequest\x1a$.pointman.v1.UpdateMcpServerResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12\x64\n\x0f\x44\x65leteMcpServer\x12#.pointman.v1.DeleteMcpServerRequest\x1a$.pointman.v1.DeleteMcpServerResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12Z\n\x0c\x41skMcpServer\x12 .pointman.v1.AskMcpServerRequest\x1a!.pointman.v1.AskMcpServerResponse\"\x05\x92\xf4\x18\x01\x02\x32t\n\x16\x45xtensionSignInService\x12Z\n\x0c\x43reateSignIn\x12 .pointman.v1.CreateSignInRequest\x1a!.pointman.v1.CreateSignInResponse\"\x05\x92\xf4\x18\x01\x01\x32\xfc\x01\n\x15\x41gentExtensionService\x12o\n\x13GrantAgentExtension\x12\'.pointman.v1.GrantAgentExtensionRequest\x1a(.pointman.v1.GrantAgentExtensionResponse\"\x05\x92\xf4\x18\x01\x01\x12r\n\x14RevokeAgentExtension\x12(.pointman.v1.RevokeAgentExtensionRequest\x1a).pointman.v1.RevokeAgentExtensionResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$pointman/v1/extensions_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a google/protobuf/field_mask.proto\x1a\x18pointman/v1/common.proto\x1a\x1cpointman/v1/extensions.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x19pointman/v1/secrets.proto\"=\n\x13ListPackagesRequest\x12&\n\x04page\x18\x01 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"c\n\x14ListPackagesResponse\x12&\n\x08packages\x18\x01 \x03(\x0b\x32\x14.pointman.v1.Package\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"x\n\x1aListPackageVersionsRequest\x12\x32\n\x07package\x18\x01 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"q\n\x1bListPackageVersionsResponse\x12-\n\x08versions\x18\x01 \x03(\x0b\x32\x1b.pointman.v1.PackageVersion\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"m\n\x15ListExtensionsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8e\x01\n\x16ListExtensionsResponse\x12*\n\nextensions\x18\x01 \x03(\x0b\x32\x16.pointman.v1.Extension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x9f\x01\n\x16\x43reateExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x04repo\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x12\x1b\n\x03tag\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x64H\x00\x88\x01\x01\x12\x18\n\x10\x61llow_unverified\x18\x04 \x01(\x08\x42\x06\n\x04_tag\"i\n\x17\x43reateExtensionResponse\x12)\n\textension\x18\x01 \x01(\x0b\x32\x16.pointman.v1.Extension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"|\n\x16\x44\x65leteExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x34\n\textension\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\"+\n\x17\x44\x65leteExtensionResponse\x12\x10\n\x08versions\x18\x01 \x01(\x05\"\xee\x01\n\x17InstallExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x34\n\textension\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x05nodes\x18\x03 \x03(\x0b\x32\x17.pointman.v1.MachineRefB\x08\xbaH\x05\x92\x01\x02\x10\x64\x12\x1a\n\x04want\x18\x04 \x01(\tB\x07\xbaH\x04r\x02\x18\x64H\x00\x88\x01\x01\x12\x18\n\x10\x61llow_unverified\x18\x05 \x01(\x08\x42\x07\n\x05_want\"\xc6\x01\n\x18InstallExtensionResponse\x12,\n\textension\x18\x01 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12+\n\x05scope\x18\x02 \x01(\x0b\x32\x1c.pointman.v1.Extension.Scope\x12\'\n\x04jobs\x18\x03 \x03(\x0b\x32\x19.pointman.v1.ExtensionJob\x12&\n\x05needs\x18\x04 \x03(\x0b\x32\x17.pointman.v1.Dependency\"\xb1\x01\n\x19UninstallExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x34\n\textension\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x05nodes\x18\x03 \x03(\x0b\x32\x17.pointman.v1.MachineRefB\x08\xbaH\x05\x92\x01\x02\x10\x64\"\xa0\x01\n\x1aUninstallExtensionResponse\x12,\n\textension\x18\x01 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12+\n\x05scope\x18\x02 \x01(\x0b\x32\x1c.pointman.v1.Extension.Scope\x12\'\n\x04jobs\x18\x03 \x03(\x0b\x32\x19.pointman.v1.ExtensionJob\"\x99\x01\n\x17\x41pproveExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x34\n\textension\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\x12\x1a\n\x07version\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x64\"s\n\x18\x41pproveExtensionResponse\x12,\n\textension\x18\x01 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x10\n\x03was\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x06\n\x04_was\"\xad\x01\n\x16\x43reateMcpServerRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x31\n\x04name\x18\x02 \x01(\tB#\xbaH r\x1e\x10\x01\x32\x1a^[a-z0-9][a-z0-9_-]{0,31}$\x12\x32\n\nmcp_server\x18\x03 \x01(\x0b\x32\x16.pointman.v1.McpServerB\x06\xbaH\x03\xc8\x01\x01\"j\n\x17\x43reateMcpServerResponse\x12*\n\nmcp_server\x18\x01 \x01(\x0b\x32\x16.pointman.v1.McpServer\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xd7\x01\n\x16UpdateMcpServerRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x35\n\nmcp_server\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\x12\'\n\x07\x63hanges\x18\x03 \x01(\x0b\x32\x16.pointman.v1.McpServer\x12/\n\x0bupdate_mask\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.FieldMask\"j\n\x17UpdateMcpServerResponse\x12*\n\nmcp_server\x18\x01 \x01(\x0b\x32\x16.pointman.v1.McpServer\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"}\n\x16\x44\x65leteMcpServerRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x35\n\nmcp_server\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\"\x19\n\x17\x44\x65leteMcpServerResponse\"\xa7\x01\n\x13\x41skMcpServerRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x19\n\x06server\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x64\x12\x17\n\x03why\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12.\n\x06thread\x18\x04 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x06\xbaH\x03\xc8\x01\x01\"J\n\x14\x41skMcpServerResponse\x12\"\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12\x0e\n\x06server\x18\x02 \x01(\t\"\xf9\x01\n\x13\x43reateSignInRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x34\n\textension\x18\x02 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x05nodes\x18\x03 \x03(\x0b\x32\x17.pointman.v1.MachineRefB\x08\xbaH\x05\x92\x01\x02\x10\x64\x12\x1c\n\x04\x66orm\x18\x04 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@H\x00\x88\x01\x01\x12\x1b\n\x05label\x18\x05 \x01(\tB\x07\xbaH\x04r\x02\x18@H\x01\x88\x01\x01\x42\x07\n\x05_formB\x08\n\x06_label\"a\n\x14\x43reateSignInResponse\x12$\n\x07sign_in\x18\x01 \x01(\x0b\x32\x13.pointman.v1.SignIn\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe1\x01\n\x1aGrantAgentExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x05\x61gent\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12\x66\n\x04name\x18\x03 \x01(\tBX\xbaHUrS2Q^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$\"r\n\x1bGrantAgentExtensionResponse\x12.\n\textension\x18\x01 \x01(\x0b\x32\x1b.pointman.v1.AgentExtension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe2\x01\n\x1bRevokeAgentExtensionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x05\x61gent\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12\x66\n\x04name\x18\x03 \x01(\tBX\xbaHUrS2Q^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$\"s\n\x1cRevokeAgentExtensionResponse\x12.\n\textension\x18\x01 \x01(\x0b\x32\x1b.pointman.v1.AgentExtension\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\xe1\x01\n\x0ePackageService\x12\\\n\x0cListPackages\x12 .pointman.v1.ListPackagesRequest\x1a!.pointman.v1.ListPackagesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12q\n\x13ListPackageVersions\x12\'.pointman.v1.ListPackageVersionsRequest\x1a(.pointman.v1.ListPackageVersionsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\x85\x05\n\x10\x45xtensionService\x12\x62\n\x0eListExtensions\x12\".pointman.v1.ListExtensionsRequest\x1a#.pointman.v1.ListExtensionsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x64\n\x0f\x43reateExtension\x12#.pointman.v1.CreateExtensionRequest\x1a$.pointman.v1.CreateExtensionResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12\x64\n\x0f\x44\x65leteExtension\x12#.pointman.v1.DeleteExtensionRequest\x1a$.pointman.v1.DeleteExtensionResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12h\n\x10InstallExtension\x12$.pointman.v1.InstallExtensionRequest\x1a%.pointman.v1.InstallExtensionResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12n\n\x12UninstallExtension\x12&.pointman.v1.UninstallExtensionRequest\x1a\'.pointman.v1.UninstallExtensionResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12g\n\x10\x41pproveExtension\x12$.pointman.v1.ApproveExtensionRequest\x1a%.pointman.v1.ApproveExtensionResponse\"\x06\x92\xf4\x18\x02\x01\x03\x32\xa0\x03\n\x10McpServerService\x12\x64\n\x0f\x43reateMcpServer\x12#.pointman.v1.CreateMcpServerRequest\x1a$.pointman.v1.CreateMcpServerResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12\x64\n\x0fUpdateMcpServer\x12#.pointman.v1.UpdateMcpServerRequest\x1a$.pointman.v1.UpdateMcpServerResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12\x64\n\x0f\x44\x65leteMcpServer\x12#.pointman.v1.DeleteMcpServerRequest\x1a$.pointman.v1.DeleteMcpServerResponse\"\x06\x92\xf4\x18\x02\x01\x03\x12Z\n\x0c\x41skMcpServer\x12 .pointman.v1.AskMcpServerRequest\x1a!.pointman.v1.AskMcpServerResponse\"\x05\x92\xf4\x18\x01\x02\x32t\n\x16\x45xtensionSignInService\x12Z\n\x0c\x43reateSignIn\x12 .pointman.v1.CreateSignInRequest\x1a!.pointman.v1.CreateSignInResponse\"\x05\x92\xf4\x18\x01\x01\x32\xfc\x01\n\x15\x41gentExtensionService\x12o\n\x13GrantAgentExtension\x12\'.pointman.v1.GrantAgentExtensionRequest\x1a(.pointman.v1.GrantAgentExtensionResponse\"\x05\x92\xf4\x18\x01\x01\x12r\n\x14RevokeAgentExtension\x12(.pointman.v1.RevokeAgentExtensionRequest\x1a).pointman.v1.RevokeAgentExtensionResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -121,74 +120,74 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_AGENTEXTENSIONSERVICE'].methods_by_name['GrantAgentExtension']._serialized_options = b'\222\364\030\001\001'
   _globals['_AGENTEXTENSIONSERVICE'].methods_by_name['RevokeAgentExtension']._loaded_options = None
   _globals['_AGENTEXTENSIONSERVICE'].methods_by_name['RevokeAgentExtension']._serialized_options = b'\222\364\030\001\001'
-  _globals['_LISTPACKAGESREQUEST']._serialized_start=275
-  _globals['_LISTPACKAGESREQUEST']._serialized_end=336
-  _globals['_LISTPACKAGESRESPONSE']._serialized_start=338
-  _globals['_LISTPACKAGESRESPONSE']._serialized_end=437
-  _globals['_LISTPACKAGEVERSIONSREQUEST']._serialized_start=439
-  _globals['_LISTPACKAGEVERSIONSREQUEST']._serialized_end=558
-  _globals['_LISTPACKAGEVERSIONSRESPONSE']._serialized_start=560
-  _globals['_LISTPACKAGEVERSIONSRESPONSE']._serialized_end=673
-  _globals['_LISTEXTENSIONSREQUEST']._serialized_start=675
-  _globals['_LISTEXTENSIONSREQUEST']._serialized_end=783
-  _globals['_LISTEXTENSIONSRESPONSE']._serialized_start=786
-  _globals['_LISTEXTENSIONSRESPONSE']._serialized_end=928
-  _globals['_CREATEEXTENSIONREQUEST']._serialized_start=931
-  _globals['_CREATEEXTENSIONREQUEST']._serialized_end=1089
-  _globals['_CREATEEXTENSIONRESPONSE']._serialized_start=1091
-  _globals['_CREATEEXTENSIONRESPONSE']._serialized_end=1196
-  _globals['_DELETEEXTENSIONREQUEST']._serialized_start=1198
-  _globals['_DELETEEXTENSIONREQUEST']._serialized_end=1320
-  _globals['_DELETEEXTENSIONRESPONSE']._serialized_start=1322
-  _globals['_DELETEEXTENSIONRESPONSE']._serialized_end=1365
-  _globals['_INSTALLEXTENSIONREQUEST']._serialized_start=1368
-  _globals['_INSTALLEXTENSIONREQUEST']._serialized_end=1603
-  _globals['_INSTALLEXTENSIONRESPONSE']._serialized_start=1606
-  _globals['_INSTALLEXTENSIONRESPONSE']._serialized_end=1803
-  _globals['_UNINSTALLEXTENSIONREQUEST']._serialized_start=1806
-  _globals['_UNINSTALLEXTENSIONREQUEST']._serialized_end=1980
-  _globals['_UNINSTALLEXTENSIONRESPONSE']._serialized_start=1983
-  _globals['_UNINSTALLEXTENSIONRESPONSE']._serialized_end=2142
-  _globals['_APPROVEEXTENSIONREQUEST']._serialized_start=2145
-  _globals['_APPROVEEXTENSIONREQUEST']._serialized_end=2296
-  _globals['_APPROVEEXTENSIONRESPONSE']._serialized_start=2298
-  _globals['_APPROVEEXTENSIONRESPONSE']._serialized_end=2412
-  _globals['_CREATEMCPSERVERREQUEST']._serialized_start=2415
-  _globals['_CREATEMCPSERVERREQUEST']._serialized_end=2587
-  _globals['_CREATEMCPSERVERRESPONSE']._serialized_start=2589
-  _globals['_CREATEMCPSERVERRESPONSE']._serialized_end=2695
-  _globals['_UPDATEMCPSERVERREQUEST']._serialized_start=2698
-  _globals['_UPDATEMCPSERVERREQUEST']._serialized_end=2911
-  _globals['_UPDATEMCPSERVERRESPONSE']._serialized_start=2913
-  _globals['_UPDATEMCPSERVERRESPONSE']._serialized_end=3019
-  _globals['_DELETEMCPSERVERREQUEST']._serialized_start=3021
-  _globals['_DELETEMCPSERVERREQUEST']._serialized_end=3144
-  _globals['_DELETEMCPSERVERRESPONSE']._serialized_start=3146
-  _globals['_DELETEMCPSERVERRESPONSE']._serialized_end=3171
-  _globals['_ASKMCPSERVERREQUEST']._serialized_start=3174
-  _globals['_ASKMCPSERVERREQUEST']._serialized_end=3339
-  _globals['_ASKMCPSERVERRESPONSE']._serialized_start=3341
-  _globals['_ASKMCPSERVERRESPONSE']._serialized_end=3414
-  _globals['_CREATESIGNINREQUEST']._serialized_start=3417
-  _globals['_CREATESIGNINREQUEST']._serialized_end=3663
-  _globals['_CREATESIGNINRESPONSE']._serialized_start=3665
-  _globals['_CREATESIGNINRESPONSE']._serialized_end=3762
-  _globals['_GRANTAGENTEXTENSIONREQUEST']._serialized_start=3765
-  _globals['_GRANTAGENTEXTENSIONREQUEST']._serialized_end=3989
-  _globals['_GRANTAGENTEXTENSIONRESPONSE']._serialized_start=3991
-  _globals['_GRANTAGENTEXTENSIONRESPONSE']._serialized_end=4105
-  _globals['_REVOKEAGENTEXTENSIONREQUEST']._serialized_start=4108
-  _globals['_REVOKEAGENTEXTENSIONREQUEST']._serialized_end=4333
-  _globals['_REVOKEAGENTEXTENSIONRESPONSE']._serialized_start=4335
-  _globals['_REVOKEAGENTEXTENSIONRESPONSE']._serialized_end=4450
-  _globals['_PACKAGESERVICE']._serialized_start=4453
-  _globals['_PACKAGESERVICE']._serialized_end=4678
-  _globals['_EXTENSIONSERVICE']._serialized_start=4681
-  _globals['_EXTENSIONSERVICE']._serialized_end=5326
-  _globals['_MCPSERVERSERVICE']._serialized_start=5329
-  _globals['_MCPSERVERSERVICE']._serialized_end=5745
-  _globals['_EXTENSIONSIGNINSERVICE']._serialized_start=5747
-  _globals['_EXTENSIONSIGNINSERVICE']._serialized_end=5863
-  _globals['_AGENTEXTENSIONSERVICE']._serialized_start=5866
-  _globals['_AGENTEXTENSIONSERVICE']._serialized_end=6118
+  _globals['_LISTPACKAGESREQUEST']._serialized_start=250
+  _globals['_LISTPACKAGESREQUEST']._serialized_end=311
+  _globals['_LISTPACKAGESRESPONSE']._serialized_start=313
+  _globals['_LISTPACKAGESRESPONSE']._serialized_end=412
+  _globals['_LISTPACKAGEVERSIONSREQUEST']._serialized_start=414
+  _globals['_LISTPACKAGEVERSIONSREQUEST']._serialized_end=534
+  _globals['_LISTPACKAGEVERSIONSRESPONSE']._serialized_start=536
+  _globals['_LISTPACKAGEVERSIONSRESPONSE']._serialized_end=649
+  _globals['_LISTEXTENSIONSREQUEST']._serialized_start=651
+  _globals['_LISTEXTENSIONSREQUEST']._serialized_end=760
+  _globals['_LISTEXTENSIONSRESPONSE']._serialized_start=763
+  _globals['_LISTEXTENSIONSRESPONSE']._serialized_end=905
+  _globals['_CREATEEXTENSIONREQUEST']._serialized_start=908
+  _globals['_CREATEEXTENSIONREQUEST']._serialized_end=1067
+  _globals['_CREATEEXTENSIONRESPONSE']._serialized_start=1069
+  _globals['_CREATEEXTENSIONRESPONSE']._serialized_end=1174
+  _globals['_DELETEEXTENSIONREQUEST']._serialized_start=1176
+  _globals['_DELETEEXTENSIONREQUEST']._serialized_end=1300
+  _globals['_DELETEEXTENSIONRESPONSE']._serialized_start=1302
+  _globals['_DELETEEXTENSIONRESPONSE']._serialized_end=1345
+  _globals['_INSTALLEXTENSIONREQUEST']._serialized_start=1348
+  _globals['_INSTALLEXTENSIONREQUEST']._serialized_end=1586
+  _globals['_INSTALLEXTENSIONRESPONSE']._serialized_start=1589
+  _globals['_INSTALLEXTENSIONRESPONSE']._serialized_end=1787
+  _globals['_UNINSTALLEXTENSIONREQUEST']._serialized_start=1790
+  _globals['_UNINSTALLEXTENSIONREQUEST']._serialized_end=1967
+  _globals['_UNINSTALLEXTENSIONRESPONSE']._serialized_start=1970
+  _globals['_UNINSTALLEXTENSIONRESPONSE']._serialized_end=2130
+  _globals['_APPROVEEXTENSIONREQUEST']._serialized_start=2133
+  _globals['_APPROVEEXTENSIONREQUEST']._serialized_end=2286
+  _globals['_APPROVEEXTENSIONRESPONSE']._serialized_start=2288
+  _globals['_APPROVEEXTENSIONRESPONSE']._serialized_end=2403
+  _globals['_CREATEMCPSERVERREQUEST']._serialized_start=2406
+  _globals['_CREATEMCPSERVERREQUEST']._serialized_end=2579
+  _globals['_CREATEMCPSERVERRESPONSE']._serialized_start=2581
+  _globals['_CREATEMCPSERVERRESPONSE']._serialized_end=2687
+  _globals['_UPDATEMCPSERVERREQUEST']._serialized_start=2690
+  _globals['_UPDATEMCPSERVERREQUEST']._serialized_end=2905
+  _globals['_UPDATEMCPSERVERRESPONSE']._serialized_start=2907
+  _globals['_UPDATEMCPSERVERRESPONSE']._serialized_end=3013
+  _globals['_DELETEMCPSERVERREQUEST']._serialized_start=3015
+  _globals['_DELETEMCPSERVERREQUEST']._serialized_end=3140
+  _globals['_DELETEMCPSERVERRESPONSE']._serialized_start=3142
+  _globals['_DELETEMCPSERVERRESPONSE']._serialized_end=3167
+  _globals['_ASKMCPSERVERREQUEST']._serialized_start=3170
+  _globals['_ASKMCPSERVERREQUEST']._serialized_end=3337
+  _globals['_ASKMCPSERVERRESPONSE']._serialized_start=3339
+  _globals['_ASKMCPSERVERRESPONSE']._serialized_end=3413
+  _globals['_CREATESIGNINREQUEST']._serialized_start=3416
+  _globals['_CREATESIGNINREQUEST']._serialized_end=3665
+  _globals['_CREATESIGNINRESPONSE']._serialized_start=3667
+  _globals['_CREATESIGNINRESPONSE']._serialized_end=3764
+  _globals['_GRANTAGENTEXTENSIONREQUEST']._serialized_start=3767
+  _globals['_GRANTAGENTEXTENSIONREQUEST']._serialized_end=3992
+  _globals['_GRANTAGENTEXTENSIONRESPONSE']._serialized_start=3994
+  _globals['_GRANTAGENTEXTENSIONRESPONSE']._serialized_end=4108
+  _globals['_REVOKEAGENTEXTENSIONREQUEST']._serialized_start=4111
+  _globals['_REVOKEAGENTEXTENSIONREQUEST']._serialized_end=4337
+  _globals['_REVOKEAGENTEXTENSIONRESPONSE']._serialized_start=4339
+  _globals['_REVOKEAGENTEXTENSIONRESPONSE']._serialized_end=4454
+  _globals['_PACKAGESERVICE']._serialized_start=4457
+  _globals['_PACKAGESERVICE']._serialized_end=4682
+  _globals['_EXTENSIONSERVICE']._serialized_start=4685
+  _globals['_EXTENSIONSERVICE']._serialized_end=5330
+  _globals['_MCPSERVERSERVICE']._serialized_start=5333
+  _globals['_MCPSERVERSERVICE']._serialized_end=5749
+  _globals['_EXTENSIONSIGNINSERVICE']._serialized_start=5751
+  _globals['_EXTENSIONSIGNINSERVICE']._serialized_end=5867
+  _globals['_AGENTEXTENSIONSERVICE']._serialized_start=5870
+  _globals['_AGENTEXTENSIONSERVICE']._serialized_end=6122
 # @@protoc_insertion_point(module_scope)

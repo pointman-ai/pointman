@@ -25,12 +25,11 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
 from pointman.v1 import github_pb2 as pointman_dot_v1_dot_github__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
-from pointman.v1 import projects_pb2 as pointman_dot_v1_dot_projects__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/github_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x18pointman/v1/github.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x1apointman/v1/projects.proto\"\x12\n\x10GetGithubRequest\"]\n\x11GetGithubResponse\x12#\n\x06github\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Github\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xa2\x01\n\x15OfferGithubAppRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x03org\x18\x02 \x01(\tB\x1b\xbaH\x18r\x16\x32\x14^[A-Za-z0-9-]{1,39}$H\x00\x88\x01\x01\x12\x1c\n\x04name\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x03\x18\"H\x01\x88\x01\x01\x42\x06\n\x04_orgB\x07\n\x05_name\"\x8c\x01\n\x16OfferGithubAppResponse\x12&\n\x07sent_to\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"q\n\x14GetGithubLinkRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12,\n\x03url\x18\x02 \x01(\tB\x1f\xbaH\x1cr\x1a\x10\x01\x18\xd0\x0f:\x13https://github.com/\"c\n\x15GetGithubLinkResponse\x12%\n\x04link\x18\x01 \x01(\x0b\x32\x17.pointman.v1.GithubLink\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xc2\x01\n\x18\x43reateGithubIssueRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12*\n\x04task\x18\x02 \x01(\x0b\x32\x14.pointman.v1.TaskRefB\x06\xbaH\x03\xc8\x01\x01\x12\x44\n\x04repo\x18\x03 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$H\x00\x88\x01\x01\x42\x07\n\x05_repo\"i\n\x19\x43reateGithubIssueResponse\x12\'\n\x05issue\x18\x01 \x01(\x0b\x32\x18.pointman.v1.GithubIssue\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"o\n\x18ListGithubFollowsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x91\x01\n\x19ListGithubFollowsResponse\x12*\n\x07\x66ollows\x18\x01 \x03(\x0b\x32\x19.pointman.v1.GithubFollow\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"{\n\x19\x43reateGithubFollowRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x06\x66ollow\x18\x02 \x01(\x0b\x32\x19.pointman.v1.GithubFollowB\x06\xbaH\x03\xc8\x01\x01\"l\n\x1a\x43reateGithubFollowResponse\x12)\n\x06\x66ollow\x18\x01 \x01(\x0b\x32\x19.pointman.v1.GithubFollow\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x84\x01\n\x19\x44\x65leteGithubFollowRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12:\n\rgithub_follow\x18\x02 \x01(\x0b\x32\x1b.pointman.v1.GithubFollowIdB\x06\xbaH\x03\xc8\x01\x01\"\x1c\n\x1a\x44\x65leteGithubFollowResponse\"m\n\x16ListGithubReposRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8b\x01\n\x17ListGithubReposResponse\x12&\n\x05repos\x18\x01 \x03(\x0b\x32\x17.pointman.v1.GithubRepo\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xd0\x01\n\x17RenameGithubRepoRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x44\n\tfrom_repo\x18\x02 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$\x12\x42\n\x07to_repo\x18\x03 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$\"\x89\x01\n\x18RenameGithubRepoResponse\x12?\n\x05moved\x18\x01 \x03(\x0b\x32\x30.pointman.v1.RenameGithubRepoResponse.MovedEntry\x1a,\n\nMovedEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x05:\x02\x38\x01\"P\n!ConnectGithubInstallationsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\"T\n\"ConnectGithubInstallationsResponse\x12.\n\x05links\x18\x01 \x01(\x0b\x32\x1f.pointman.v1.GithubConnectLinks\"u\n\x1eListGithubInstallationsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\xa3\x01\n\x1fListGithubInstallationsResponse\x12\x36\n\rinstallations\x18\x01 \x03(\x0b\x32\x1f.pointman.v1.GithubInstallation\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x96\x01\n\x1f\x44\x65leteGithubInstallationRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x46\n\x13github_installation\x18\x02 \x01(\x0b\x32!.pointman.v1.GithubInstallationIdB\x06\xbaH\x03\xc8\x01\x01\"\"\n DeleteGithubInstallationResponse2\x84\x03\n\rGithubService\x12S\n\tGetGithub\x12\x1d.pointman.v1.GetGithubRequest\x1a\x1e.pointman.v1.GetGithubResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Y\n\x0eOfferGithubApp\x12\".pointman.v1.OfferGithubAppRequest\x1a#.pointman.v1.OfferGithubAppResponse\x12_\n\rGetGithubLink\x12!.pointman.v1.GetGithubLinkRequest\x1a\".pointman.v1.GetGithubLinkResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x62\n\x11\x43reateGithubIssue\x12%.pointman.v1.CreateGithubIssueRequest\x1a&.pointman.v1.CreateGithubIssueResponse2\xd0\x02\n\x13GithubFollowService\x12k\n\x11ListGithubFollows\x12%.pointman.v1.ListGithubFollowsRequest\x1a&.pointman.v1.ListGithubFollowsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x65\n\x12\x43reateGithubFollow\x12&.pointman.v1.CreateGithubFollowRequest\x1a\'.pointman.v1.CreateGithubFollowResponse\x12\x65\n\x12\x44\x65leteGithubFollow\x12&.pointman.v1.DeleteGithubFollowRequest\x1a\'.pointman.v1.DeleteGithubFollowResponse2\xe2\x01\n\x11GithubRepoService\x12\x65\n\x0fListGithubRepos\x12#.pointman.v1.ListGithubReposRequest\x1a$.pointman.v1.ListGithubReposResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x66\n\x10RenameGithubRepo\x12$.pointman.v1.RenameGithubRepoRequest\x1a%.pointman.v1.RenameGithubRepoResponse\"\x05\x92\xf4\x18\x01\x01\x32\x92\x03\n\x19GithubInstallationService\x12}\n\x1a\x43onnectGithubInstallations\x12..pointman.v1.ConnectGithubInstallationsRequest\x1a/.pointman.v1.ConnectGithubInstallationsResponse\x12}\n\x17ListGithubInstallations\x12+.pointman.v1.ListGithubInstallationsRequest\x1a,.pointman.v1.ListGithubInstallationsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12w\n\x18\x44\x65leteGithubInstallation\x12,.pointman.v1.DeleteGithubInstallationRequest\x1a-.pointman.v1.DeleteGithubInstallationResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/github_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x18pointman/v1/github.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"\x12\n\x10GetGithubRequest\"]\n\x11GetGithubResponse\x12#\n\x06github\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Github\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xa3\x01\n\x15OfferGithubAppRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x03org\x18\x02 \x01(\tB\x1b\xbaH\x18r\x16\x32\x14^[A-Za-z0-9-]{1,39}$H\x00\x88\x01\x01\x12\x1c\n\x04name\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x03\x18\"H\x01\x88\x01\x01\x42\x06\n\x04_orgB\x07\n\x05_name\"\x8e\x01\n\x16OfferGithubAppResponse\x12\'\n\x07sent_to\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12&\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRef\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"r\n\x14GetGithubLinkRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12,\n\x03url\x18\x02 \x01(\tB\x1f\xbaH\x1cr\x1a\x10\x01\x18\xd0\x0f:\x13https://github.com/\"c\n\x15GetGithubLinkResponse\x12%\n\x04link\x18\x01 \x01(\x0b\x32\x17.pointman.v1.GithubLink\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xc3\x01\n\x18\x43reateGithubIssueRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04task\x18\x02 \x01(\x0b\x32\x14.pointman.v1.TaskRefB\x06\xbaH\x03\xc8\x01\x01\x12\x44\n\x04repo\x18\x03 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$H\x00\x88\x01\x01\x42\x07\n\x05_repo\"i\n\x19\x43reateGithubIssueResponse\x12\'\n\x05issue\x18\x01 \x01(\x0b\x32\x18.pointman.v1.GithubIssue\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"p\n\x18ListGithubFollowsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x91\x01\n\x19ListGithubFollowsResponse\x12*\n\x07\x66ollows\x18\x01 \x03(\x0b\x32\x19.pointman.v1.GithubFollow\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"|\n\x19\x43reateGithubFollowRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x31\n\x06\x66ollow\x18\x02 \x01(\x0b\x32\x19.pointman.v1.GithubFollowB\x06\xbaH\x03\xc8\x01\x01\"l\n\x1a\x43reateGithubFollowResponse\x12)\n\x06\x66ollow\x18\x01 \x01(\x0b\x32\x19.pointman.v1.GithubFollow\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x86\x01\n\x19\x44\x65leteGithubFollowRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12;\n\rgithub_follow\x18\x02 \x01(\x0b\x32\x1c.pointman.v1.GithubFollowRefB\x06\xbaH\x03\xc8\x01\x01\"\x1c\n\x1a\x44\x65leteGithubFollowResponse\"n\n\x16ListGithubReposRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8b\x01\n\x17ListGithubReposResponse\x12&\n\x05repos\x18\x01 \x03(\x0b\x32\x17.pointman.v1.GithubRepo\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xd1\x01\n\x17RenameGithubRepoRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x44\n\tfrom_repo\x18\x02 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$\x12\x42\n\x07to_repo\x18\x03 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$\"\x89\x01\n\x18RenameGithubRepoResponse\x12?\n\x05moved\x18\x01 \x03(\x0b\x32\x30.pointman.v1.RenameGithubRepoResponse.MovedEntry\x1a,\n\nMovedEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x05:\x02\x38\x01\"Q\n!ConnectGithubInstallationsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\"T\n\"ConnectGithubInstallationsResponse\x12.\n\x05links\x18\x01 \x01(\x0b\x32\x1f.pointman.v1.GithubConnectLinks\"v\n\x1eListGithubInstallationsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\xa3\x01\n\x1fListGithubInstallationsResponse\x12\x36\n\rinstallations\x18\x01 \x03(\x0b\x32\x1f.pointman.v1.GithubInstallation\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x98\x01\n\x1f\x44\x65leteGithubInstallationRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12G\n\x13github_installation\x18\x02 \x01(\x0b\x32\".pointman.v1.GithubInstallationRefB\x06\xbaH\x03\xc8\x01\x01\"\"\n DeleteGithubInstallationResponse2\x84\x03\n\rGithubService\x12S\n\tGetGithub\x12\x1d.pointman.v1.GetGithubRequest\x1a\x1e.pointman.v1.GetGithubResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Y\n\x0eOfferGithubApp\x12\".pointman.v1.OfferGithubAppRequest\x1a#.pointman.v1.OfferGithubAppResponse\x12_\n\rGetGithubLink\x12!.pointman.v1.GetGithubLinkRequest\x1a\".pointman.v1.GetGithubLinkResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x62\n\x11\x43reateGithubIssue\x12%.pointman.v1.CreateGithubIssueRequest\x1a&.pointman.v1.CreateGithubIssueResponse2\xd0\x02\n\x13GithubFollowService\x12k\n\x11ListGithubFollows\x12%.pointman.v1.ListGithubFollowsRequest\x1a&.pointman.v1.ListGithubFollowsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x65\n\x12\x43reateGithubFollow\x12&.pointman.v1.CreateGithubFollowRequest\x1a\'.pointman.v1.CreateGithubFollowResponse\x12\x65\n\x12\x44\x65leteGithubFollow\x12&.pointman.v1.DeleteGithubFollowRequest\x1a\'.pointman.v1.DeleteGithubFollowResponse2\xe2\x01\n\x11GithubRepoService\x12\x65\n\x0fListGithubRepos\x12#.pointman.v1.ListGithubReposRequest\x1a$.pointman.v1.ListGithubReposResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x66\n\x10RenameGithubRepo\x12$.pointman.v1.RenameGithubRepoRequest\x1a%.pointman.v1.RenameGithubRepoResponse\"\x05\x92\xf4\x18\x01\x01\x32\x92\x03\n\x19GithubInstallationService\x12}\n\x1a\x43onnectGithubInstallations\x12..pointman.v1.ConnectGithubInstallationsRequest\x1a/.pointman.v1.ConnectGithubInstallationsResponse\x12}\n\x17ListGithubInstallations\x12+.pointman.v1.ListGithubInstallationsRequest\x1a,.pointman.v1.ListGithubInstallationsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12w\n\x18\x44\x65leteGithubInstallation\x12,.pointman.v1.DeleteGithubInstallationRequest\x1a-.pointman.v1.DeleteGithubInstallationResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -71,62 +70,62 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GITHUBREPOSERVICE'].methods_by_name['RenameGithubRepo']._serialized_options = b'\222\364\030\001\001'
   _globals['_GITHUBINSTALLATIONSERVICE'].methods_by_name['ListGithubInstallations']._loaded_options = None
   _globals['_GITHUBINSTALLATIONSERVICE'].methods_by_name['ListGithubInstallations']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_GETGITHUBREQUEST']._serialized_start=208
-  _globals['_GETGITHUBREQUEST']._serialized_end=226
-  _globals['_GETGITHUBRESPONSE']._serialized_start=228
-  _globals['_GETGITHUBRESPONSE']._serialized_end=321
-  _globals['_OFFERGITHUBAPPREQUEST']._serialized_start=324
-  _globals['_OFFERGITHUBAPPREQUEST']._serialized_end=486
-  _globals['_OFFERGITHUBAPPRESPONSE']._serialized_start=489
-  _globals['_OFFERGITHUBAPPRESPONSE']._serialized_end=629
-  _globals['_GETGITHUBLINKREQUEST']._serialized_start=631
-  _globals['_GETGITHUBLINKREQUEST']._serialized_end=744
-  _globals['_GETGITHUBLINKRESPONSE']._serialized_start=746
-  _globals['_GETGITHUBLINKRESPONSE']._serialized_end=845
-  _globals['_CREATEGITHUBISSUEREQUEST']._serialized_start=848
-  _globals['_CREATEGITHUBISSUEREQUEST']._serialized_end=1042
-  _globals['_CREATEGITHUBISSUERESPONSE']._serialized_start=1044
-  _globals['_CREATEGITHUBISSUERESPONSE']._serialized_end=1149
-  _globals['_LISTGITHUBFOLLOWSREQUEST']._serialized_start=1151
-  _globals['_LISTGITHUBFOLLOWSREQUEST']._serialized_end=1262
-  _globals['_LISTGITHUBFOLLOWSRESPONSE']._serialized_start=1265
-  _globals['_LISTGITHUBFOLLOWSRESPONSE']._serialized_end=1410
-  _globals['_CREATEGITHUBFOLLOWREQUEST']._serialized_start=1412
-  _globals['_CREATEGITHUBFOLLOWREQUEST']._serialized_end=1535
-  _globals['_CREATEGITHUBFOLLOWRESPONSE']._serialized_start=1537
-  _globals['_CREATEGITHUBFOLLOWRESPONSE']._serialized_end=1645
-  _globals['_DELETEGITHUBFOLLOWREQUEST']._serialized_start=1648
-  _globals['_DELETEGITHUBFOLLOWREQUEST']._serialized_end=1780
-  _globals['_DELETEGITHUBFOLLOWRESPONSE']._serialized_start=1782
-  _globals['_DELETEGITHUBFOLLOWRESPONSE']._serialized_end=1810
-  _globals['_LISTGITHUBREPOSREQUEST']._serialized_start=1812
-  _globals['_LISTGITHUBREPOSREQUEST']._serialized_end=1921
-  _globals['_LISTGITHUBREPOSRESPONSE']._serialized_start=1924
-  _globals['_LISTGITHUBREPOSRESPONSE']._serialized_end=2063
-  _globals['_RENAMEGITHUBREPOREQUEST']._serialized_start=2066
-  _globals['_RENAMEGITHUBREPOREQUEST']._serialized_end=2274
-  _globals['_RENAMEGITHUBREPORESPONSE']._serialized_start=2277
-  _globals['_RENAMEGITHUBREPORESPONSE']._serialized_end=2414
-  _globals['_RENAMEGITHUBREPORESPONSE_MOVEDENTRY']._serialized_start=2370
-  _globals['_RENAMEGITHUBREPORESPONSE_MOVEDENTRY']._serialized_end=2414
-  _globals['_CONNECTGITHUBINSTALLATIONSREQUEST']._serialized_start=2416
-  _globals['_CONNECTGITHUBINSTALLATIONSREQUEST']._serialized_end=2496
-  _globals['_CONNECTGITHUBINSTALLATIONSRESPONSE']._serialized_start=2498
-  _globals['_CONNECTGITHUBINSTALLATIONSRESPONSE']._serialized_end=2582
-  _globals['_LISTGITHUBINSTALLATIONSREQUEST']._serialized_start=2584
-  _globals['_LISTGITHUBINSTALLATIONSREQUEST']._serialized_end=2701
-  _globals['_LISTGITHUBINSTALLATIONSRESPONSE']._serialized_start=2704
-  _globals['_LISTGITHUBINSTALLATIONSRESPONSE']._serialized_end=2867
-  _globals['_DELETEGITHUBINSTALLATIONREQUEST']._serialized_start=2870
-  _globals['_DELETEGITHUBINSTALLATIONREQUEST']._serialized_end=3020
-  _globals['_DELETEGITHUBINSTALLATIONRESPONSE']._serialized_start=3022
-  _globals['_DELETEGITHUBINSTALLATIONRESPONSE']._serialized_end=3056
-  _globals['_GITHUBSERVICE']._serialized_start=3059
-  _globals['_GITHUBSERVICE']._serialized_end=3447
-  _globals['_GITHUBFOLLOWSERVICE']._serialized_start=3450
-  _globals['_GITHUBFOLLOWSERVICE']._serialized_end=3786
-  _globals['_GITHUBREPOSERVICE']._serialized_start=3789
-  _globals['_GITHUBREPOSERVICE']._serialized_end=4015
-  _globals['_GITHUBINSTALLATIONSERVICE']._serialized_start=4018
-  _globals['_GITHUBINSTALLATIONSERVICE']._serialized_end=4420
+  _globals['_GETGITHUBREQUEST']._serialized_start=181
+  _globals['_GETGITHUBREQUEST']._serialized_end=199
+  _globals['_GETGITHUBRESPONSE']._serialized_start=201
+  _globals['_GETGITHUBRESPONSE']._serialized_end=294
+  _globals['_OFFERGITHUBAPPREQUEST']._serialized_start=297
+  _globals['_OFFERGITHUBAPPREQUEST']._serialized_end=460
+  _globals['_OFFERGITHUBAPPRESPONSE']._serialized_start=463
+  _globals['_OFFERGITHUBAPPRESPONSE']._serialized_end=605
+  _globals['_GETGITHUBLINKREQUEST']._serialized_start=607
+  _globals['_GETGITHUBLINKREQUEST']._serialized_end=721
+  _globals['_GETGITHUBLINKRESPONSE']._serialized_start=723
+  _globals['_GETGITHUBLINKRESPONSE']._serialized_end=822
+  _globals['_CREATEGITHUBISSUEREQUEST']._serialized_start=825
+  _globals['_CREATEGITHUBISSUEREQUEST']._serialized_end=1020
+  _globals['_CREATEGITHUBISSUERESPONSE']._serialized_start=1022
+  _globals['_CREATEGITHUBISSUERESPONSE']._serialized_end=1127
+  _globals['_LISTGITHUBFOLLOWSREQUEST']._serialized_start=1129
+  _globals['_LISTGITHUBFOLLOWSREQUEST']._serialized_end=1241
+  _globals['_LISTGITHUBFOLLOWSRESPONSE']._serialized_start=1244
+  _globals['_LISTGITHUBFOLLOWSRESPONSE']._serialized_end=1389
+  _globals['_CREATEGITHUBFOLLOWREQUEST']._serialized_start=1391
+  _globals['_CREATEGITHUBFOLLOWREQUEST']._serialized_end=1515
+  _globals['_CREATEGITHUBFOLLOWRESPONSE']._serialized_start=1517
+  _globals['_CREATEGITHUBFOLLOWRESPONSE']._serialized_end=1625
+  _globals['_DELETEGITHUBFOLLOWREQUEST']._serialized_start=1628
+  _globals['_DELETEGITHUBFOLLOWREQUEST']._serialized_end=1762
+  _globals['_DELETEGITHUBFOLLOWRESPONSE']._serialized_start=1764
+  _globals['_DELETEGITHUBFOLLOWRESPONSE']._serialized_end=1792
+  _globals['_LISTGITHUBREPOSREQUEST']._serialized_start=1794
+  _globals['_LISTGITHUBREPOSREQUEST']._serialized_end=1904
+  _globals['_LISTGITHUBREPOSRESPONSE']._serialized_start=1907
+  _globals['_LISTGITHUBREPOSRESPONSE']._serialized_end=2046
+  _globals['_RENAMEGITHUBREPOREQUEST']._serialized_start=2049
+  _globals['_RENAMEGITHUBREPOREQUEST']._serialized_end=2258
+  _globals['_RENAMEGITHUBREPORESPONSE']._serialized_start=2261
+  _globals['_RENAMEGITHUBREPORESPONSE']._serialized_end=2398
+  _globals['_RENAMEGITHUBREPORESPONSE_MOVEDENTRY']._serialized_start=2354
+  _globals['_RENAMEGITHUBREPORESPONSE_MOVEDENTRY']._serialized_end=2398
+  _globals['_CONNECTGITHUBINSTALLATIONSREQUEST']._serialized_start=2400
+  _globals['_CONNECTGITHUBINSTALLATIONSREQUEST']._serialized_end=2481
+  _globals['_CONNECTGITHUBINSTALLATIONSRESPONSE']._serialized_start=2483
+  _globals['_CONNECTGITHUBINSTALLATIONSRESPONSE']._serialized_end=2567
+  _globals['_LISTGITHUBINSTALLATIONSREQUEST']._serialized_start=2569
+  _globals['_LISTGITHUBINSTALLATIONSREQUEST']._serialized_end=2687
+  _globals['_LISTGITHUBINSTALLATIONSRESPONSE']._serialized_start=2690
+  _globals['_LISTGITHUBINSTALLATIONSRESPONSE']._serialized_end=2853
+  _globals['_DELETEGITHUBINSTALLATIONREQUEST']._serialized_start=2856
+  _globals['_DELETEGITHUBINSTALLATIONREQUEST']._serialized_end=3008
+  _globals['_DELETEGITHUBINSTALLATIONRESPONSE']._serialized_start=3010
+  _globals['_DELETEGITHUBINSTALLATIONRESPONSE']._serialized_end=3044
+  _globals['_GITHUBSERVICE']._serialized_start=3047
+  _globals['_GITHUBSERVICE']._serialized_end=3435
+  _globals['_GITHUBFOLLOWSERVICE']._serialized_start=3438
+  _globals['_GITHUBFOLLOWSERVICE']._serialized_end=3774
+  _globals['_GITHUBREPOSERVICE']._serialized_start=3777
+  _globals['_GITHUBREPOSERVICE']._serialized_end=4003
+  _globals['_GITHUBINSTALLATIONSERVICE']._serialized_start=4006
+  _globals['_GITHUBINSTALLATIONSERVICE']._serialized_end=4408
 # @@protoc_insertion_point(module_scope)

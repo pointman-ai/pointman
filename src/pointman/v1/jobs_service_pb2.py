@@ -24,12 +24,12 @@ _sym_db = _symbol_database.Default()
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import jobs_pb2 as pointman_dot_v1_dot_jobs__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1epointman/v1/jobs_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x16pointman/v1/jobs.proto\x1a\x19pointman/v1/options.proto\"\xcf\x01\n\x0fListJobsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x0c\n\x04open\x18\x02 \x01(\x08\x12*\n\x05state\x18\x03 \x01(\x0e\x32\x16.pointman.v1.Job.StateH\x00\x88\x01\x01\x12\x1a\n\x04kind\x18\x04 \x01(\tB\x07\xbaH\x04r\x02\x18PH\x01\x88\x01\x01\x12&\n\x04page\x18\x05 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x08\n\x06_stateB\x07\n\x05_kind\"|\n\x10ListJobsResponse\x12\x1e\n\x04jobs\x18\x01 \x03(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"e\n\rGetJobRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03job\x18\x02 \x01(\x0b\x32\x12.pointman.v1.JobIdB\x06\xbaH\x03\xc8\x01\x01\"T\n\x0eGetJobResponse\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe0\x01\n\x10\x43reateJobRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12%\n\x03job\x18\x02 \x01(\x0b\x32\x10.pointman.v1.JobB\x06\xbaH\x03\xc8\x01\x01\x12#\n\nrequest_id\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01H\x00\x88\x01\x01\x12*\n\x06thread\x18\x04 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x01\x88\x01\x01\x12\r\n\x05split\x18\x05 \x01(\x08\x42\r\n\x0b_request_idB\t\n\x07_thread\"W\n\x11\x43reateJobResponse\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"h\n\x10\x43\x61ncelJobRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03job\x18\x02 \x01(\x0b\x32\x12.pointman.v1.JobIdB\x06\xbaH\x03\xc8\x01\x01\"W\n\x11\x43\x61ncelJobResponse\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\xc2\x02\n\nJobService\x12P\n\x08ListJobs\x12\x1c.pointman.v1.ListJobsRequest\x1a\x1d.pointman.v1.ListJobsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12J\n\x06GetJob\x12\x1a.pointman.v1.GetJobRequest\x1a\x1b.pointman.v1.GetJobResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12J\n\tCreateJob\x12\x1d.pointman.v1.CreateJobRequest\x1a\x1e.pointman.v1.CreateJobResponse\x12J\n\tCancelJob\x12\x1d.pointman.v1.CancelJobRequest\x1a\x1e.pointman.v1.CancelJobResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1epointman/v1/jobs_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x16pointman/v1/jobs.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"\xd0\x01\n\x0fListJobsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x0c\n\x04open\x18\x02 \x01(\x08\x12*\n\x05state\x18\x03 \x01(\x0e\x32\x16.pointman.v1.Job.StateH\x00\x88\x01\x01\x12\x1a\n\x04kind\x18\x04 \x01(\tB\x07\xbaH\x04r\x02\x18PH\x01\x88\x01\x01\x12&\n\x04page\x18\x05 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x08\n\x06_stateB\x07\n\x05_kind\"|\n\x10ListJobsResponse\x12\x1e\n\x04jobs\x18\x01 \x03(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"g\n\rGetJobRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12(\n\x03job\x18\x02 \x01(\x0b\x32\x13.pointman.v1.JobRefB\x06\xbaH\x03\xc8\x01\x01\"T\n\x0eGetJobResponse\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe2\x01\n\x10\x43reateJobRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12%\n\x03job\x18\x02 \x01(\x0b\x32\x10.pointman.v1.JobB\x06\xbaH\x03\xc8\x01\x01\x12#\n\nrequest_id\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01H\x00\x88\x01\x01\x12+\n\x06thread\x18\x04 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x01\x88\x01\x01\x12\r\n\x05split\x18\x05 \x01(\x08\x42\r\n\x0b_request_idB\t\n\x07_thread\"W\n\x11\x43reateJobResponse\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"j\n\x10\x43\x61ncelJobRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12(\n\x03job\x18\x02 \x01(\x0b\x32\x13.pointman.v1.JobRefB\x06\xbaH\x03\xc8\x01\x01\"W\n\x11\x43\x61ncelJobResponse\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\xc2\x02\n\nJobService\x12P\n\x08ListJobs\x12\x1c.pointman.v1.ListJobsRequest\x1a\x1d.pointman.v1.ListJobsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12J\n\x06GetJob\x12\x1a.pointman.v1.GetJobRequest\x1a\x1b.pointman.v1.GetJobResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12J\n\tCreateJob\x12\x1d.pointman.v1.CreateJobRequest\x1a\x1e.pointman.v1.CreateJobResponse\x12J\n\tCancelJob\x12\x1d.pointman.v1.CancelJobRequest\x1a\x1e.pointman.v1.CancelJobResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -50,22 +50,22 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_JOBSERVICE'].methods_by_name['ListJobs']._serialized_options = b'\222\364\030\003\001\002\003'
   _globals['_JOBSERVICE'].methods_by_name['GetJob']._loaded_options = None
   _globals['_JOBSERVICE'].methods_by_name['GetJob']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_LISTJOBSREQUEST']._serialized_start=177
-  _globals['_LISTJOBSREQUEST']._serialized_end=384
-  _globals['_LISTJOBSRESPONSE']._serialized_start=386
-  _globals['_LISTJOBSRESPONSE']._serialized_end=510
-  _globals['_GETJOBREQUEST']._serialized_start=512
-  _globals['_GETJOBREQUEST']._serialized_end=613
-  _globals['_GETJOBRESPONSE']._serialized_start=615
-  _globals['_GETJOBRESPONSE']._serialized_end=699
-  _globals['_CREATEJOBREQUEST']._serialized_start=702
-  _globals['_CREATEJOBREQUEST']._serialized_end=926
-  _globals['_CREATEJOBRESPONSE']._serialized_start=928
-  _globals['_CREATEJOBRESPONSE']._serialized_end=1015
-  _globals['_CANCELJOBREQUEST']._serialized_start=1017
-  _globals['_CANCELJOBREQUEST']._serialized_end=1121
-  _globals['_CANCELJOBRESPONSE']._serialized_start=1123
-  _globals['_CANCELJOBRESPONSE']._serialized_end=1210
-  _globals['_JOBSERVICE']._serialized_start=1213
-  _globals['_JOBSERVICE']._serialized_end=1535
+  _globals['_LISTJOBSREQUEST']._serialized_start=178
+  _globals['_LISTJOBSREQUEST']._serialized_end=386
+  _globals['_LISTJOBSRESPONSE']._serialized_start=388
+  _globals['_LISTJOBSRESPONSE']._serialized_end=512
+  _globals['_GETJOBREQUEST']._serialized_start=514
+  _globals['_GETJOBREQUEST']._serialized_end=617
+  _globals['_GETJOBRESPONSE']._serialized_start=619
+  _globals['_GETJOBRESPONSE']._serialized_end=703
+  _globals['_CREATEJOBREQUEST']._serialized_start=706
+  _globals['_CREATEJOBREQUEST']._serialized_end=932
+  _globals['_CREATEJOBRESPONSE']._serialized_start=934
+  _globals['_CREATEJOBRESPONSE']._serialized_end=1021
+  _globals['_CANCELJOBREQUEST']._serialized_start=1023
+  _globals['_CANCELJOBREQUEST']._serialized_end=1129
+  _globals['_CANCELJOBRESPONSE']._serialized_start=1131
+  _globals['_CANCELJOBRESPONSE']._serialized_end=1218
+  _globals['_JOBSERVICE']._serialized_start=1221
+  _globals['_JOBSERVICE']._serialized_end=1543
 # @@protoc_insertion_point(module_scope)

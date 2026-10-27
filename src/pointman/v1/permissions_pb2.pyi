@@ -1,6 +1,7 @@
+from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -51,18 +52,18 @@ class Permission(_message.Message):
     DECIDED_BY_FIELD_NUMBER: _ClassVar[int]
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PermissionId
+    id: str
     rule: str
     list: PermissionList
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     file: str
     why: str
-    asked_by: _ids_pb2.MemberId
+    asked_by: _refs_pb2.MemberRef
     state: Permission.State
-    decided_by: _ids_pb2.MemberId
+    decided_by: _refs_pb2.MemberRef
     device: str
     result: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[PermissionList, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., file: _Optional[str] = ..., why: _Optional[str] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[Permission.State, str]] = ..., decided_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., device: _Optional[str] = ..., result: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[PermissionList, str]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., file: _Optional[str] = ..., why: _Optional[str] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Permission.State, str]] = ..., decided_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., device: _Optional[str] = ..., result: _Optional[str] = ...) -> None: ...
 
 class PermissionRule(_message.Message):
     __slots__ = ("list", "rule")

@@ -7,9 +7,9 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/launch.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service LaunchService {
   // Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor
@@ -22,7 +22,7 @@ service LaunchService {
 }
 
 message GetLaunchRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Just these parts; the rest are left out. Unset: every part.
   repeated Launch.Part only = 2 [(buf.validate.field).repeated.items.enum = {
     defined_only: true

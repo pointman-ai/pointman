@@ -13,9 +13,11 @@
   "typed": {
     "sessionAnswer": {
       "question": {
-        "value": "q_301"
+        "id": "q_301"
       },
-      "handle": "scene",
+      "agent": {
+        "name": "scene"
+      },
       "key": "2",
       "signed": {
         "device": "1A2B-3C4D-5E6F-7A8B",
@@ -32,7 +34,7 @@
   "typedResult": {
     "sessionAnswer": {
       "question": {
-        "value": "q_301"
+        "id": "q_301"
       },
       "key": "2",
       "label": "Yes, ship it"

@@ -30,10 +30,8 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/attention.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
-import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 
 // Your inbox, and what @mentions you. Reads take a node's token too, as its machine's own member, as /v1's do
 // (MB-549): its own, never a person's.
@@ -139,7 +137,7 @@ service EngagementService {
 }
 
 message ListInboxRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only what arrived since then (Today's: since midnight).
   optional google.protobuf.Timestamp since = 2;
   // At most 200 a page; 50 unless you say.
@@ -156,7 +154,7 @@ message ListInboxResponse {
 }
 
 message TakeInboxRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // How many at most, 1 to 100: 20 unless you say.
   optional int32 limit = 2 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
   // With nothing new, wait up to this long for something (at most 55 s); unset: answer at once.
@@ -174,11 +172,11 @@ message TakeInboxResponse {
 }
 
 message ListUnreadMentionsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
   // Only this thread's.
-  optional ThreadId thread = 3;
+  optional ThreadRef thread = 3;
   // At most 200 a page; 50 unless you say.
   PageRequest page = 4;
 }
@@ -188,34 +186,34 @@ message ListUnreadMentionsResponse {
 }
 
 message UpdateInboxReadStateRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The newest post you've seen.
-  PostId through = 2 [(buf.validate.field).required = true];
+  PostRef through = 2 [(buf.validate.field).required = true];
 }
 message UpdateInboxReadStateResponse {
   InboxReadState read_state = 1;
 }
 
 message UpdateThreadReadStateRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // Read up to this post; unset: the whole thread.
-  optional PostId through = 3;
+  optional PostRef through = 3;
 }
 message UpdateThreadReadStateResponse {}
 
 message UpdateChannelReadStateRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
   // Read every thread started up to this one; unset: all of them.
-  optional ThreadId through = 3;
+  optional ThreadRef through = 3;
 }
 message UpdateChannelReadStateResponse {}
 
 message ListNeedsYouRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 message ListNeedsYouResponse {
   repeated NeedsYouItem items = 1;
@@ -225,9 +223,9 @@ message ListNeedsYouResponse {
 }
 
 message ClearNeedsYouRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
   // Why, kept with the mark: complete unless you say.
   Reason reason = 3 [(buf.validate.field).enum.defined_only = true];
 
@@ -240,7 +238,7 @@ message ClearNeedsYouRequest {
 message ClearNeedsYouResponse {}
 
 message ListNeedRecordsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 message ListNeedRecordsResponse {
   repeated NeedRecord need_records = 1;
@@ -248,25 +246,25 @@ message ListNeedRecordsResponse {
 }
 
 message AcknowledgeNeedRecordRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The record.
-  NeedRecordId record = 2 [(buf.validate.field).required = true];
+  NeedRecordRef record = 2 [(buf.validate.field).required = true];
   // The version you were shown: a newer one shows again.
   int64 version = 3 [(buf.validate.field).int64.gte = 1];
 }
 message AcknowledgeNeedRecordResponse {}
 
 message DismissNeedRecordRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The record.
-  NeedRecordId record = 2 [(buf.validate.field).required = true];
+  NeedRecordRef record = 2 [(buf.validate.field).required = true];
   // The version you were shown: it shows again once it changes past it.
   int64 version = 3 [(buf.validate.field).int64.gte = 1];
 }
 message DismissNeedRecordResponse {}
 
 message RaiseNeedRecordRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Yours to choose (deploy, deploy/creds): segments of A-Z, a-z, 0-9 and _.+-, kept under agents/<your handle>/.
   string id = 2 [(buf.validate.field).string = {min_len: 1, max_len: 256}];
   // What it's about, on one line.
@@ -288,24 +286,24 @@ message RaiseNeedRecordResponse {
   // The record, as the people it's for see it.
   NeedRecord need_record = 1;
   // Whose Needs you it's on.
-  repeated MemberId people = 2;
+  repeated MemberRef people = 2;
   Linked linked = 3;
 }
 
 message ClearNeedRecordRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // One of your ids (deploy): it and every one under it. Empty: all of yours.
   string id = 2 [(buf.validate.field).string.max_len = 256];
 }
 message ClearNeedRecordResponse {
   // Its whole id, under agents/<your handle>/.
-  NeedRecordId record = 1;
+  NeedRecordRef record = 1;
   // There was something there, now gone.
   bool cleared = 2;
 }
 
 message ListFollowsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only those with replies you haven't read.
   bool unread = 2;
 }
@@ -315,9 +313,9 @@ message ListFollowsResponse {
 }
 
 message CreateFollowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post whose side thread to follow: one in its thread's main stream.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
 }
 message CreateFollowResponse {
   Follow follow = 1;
@@ -325,26 +323,26 @@ message CreateFollowResponse {
 }
 
 message DeleteFollowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post whose side thread you follow.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
 }
 message DeleteFollowResponse {}
 
 message CompleteFollowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post whose side thread you follow.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
 }
 message CompleteFollowResponse {}
 
 message CreateEngagementRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // What's opened: a thread, or a task.
   oneof subject {
     option (buf.validate.oneof).required = true;
     // The thread.
-    ThreadId thread = 2;
+    ThreadRef thread = 2;
     // The task: its id or ref (MB-14).
     TaskRef task = 3;
   }
@@ -361,9 +359,9 @@ message CreateEngagementResponse {
 }
 
 message CloseEngagementRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The visit: its id from CreateEngagement.
-  EngagementId engagement = 2 [(buf.validate.field).required = true];
+  EngagementRef engagement = 2 [(buf.validate.field).required = true];
   // How long it was on screen, not counting time in the background.
   google.protobuf.Duration dwell = 3 [
     (buf.validate.field).required = true,

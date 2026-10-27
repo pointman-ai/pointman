@@ -5,21 +5,26 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // A card asking to act as you, and the calls it made once approved. Everything its hash covers is here as served:
 // a device recomputes `request_sha256` from it before it signs.
 message Approval {
   option (google.api.resource) = { type: "pointman.ai/Approval" pattern: "workspaces/{workspace}/approvals/{approval}" };
-  ApprovalId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Whose devices decide: yours.
-  MemberId person = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  MemberRef person = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The machine it acts from (mac-m4). An upgrade card's names each machine with the profile, comma-separated, so
   // it's text, as its hash covers it.
   string machine = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -45,7 +50,10 @@ message Approval {
   // Approved: its calls run until then (or until it's done).
   optional google.protobuf.Timestamp ends_at = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The fingerprint of the device that approved or denied it.
-  optional string decided_by_device = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional string decided_by_device = 16 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"
+  ];
   // The calls it made, in order.
   repeated Call calls = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
   // A read card's: how long it reads for once approved (12 h at most), or until its node's done.
@@ -104,13 +112,13 @@ message Approval {
   // A setup card's (dependencies.py): the profile and the agent it spawns, what it needs, and the permission rules and
   // capabilities it asks for.
   message Setup {
-    // The agent profile (an extension's id).
-    string profile = 1;
+    // The agent profile: an extension.
+    ExtensionRef profile = 1;
     string version = 2;
-    // The agent's handle.
-    string agent = 3;
+    // The agent.
+    MemberRef agent = 3;
     // The machine it spawns on.
-    MachineId machine = 4;
+    MachineRef machine = 4;
     repeated Need needs = 5;
     repeated string rules = 6;
     repeated string capabilities = 7;
@@ -166,8 +174,8 @@ message Approval {
   }
   // An upgrade card's (upgrades.py): the versions, and what the new one adds.
   message Upgrade {
-    // The agent profile (an extension's id).
-    string profile = 1;
+    // The agent profile: an extension.
+    ExtensionRef profile = 1;
     string from_version = 2;
     string to_version = 3;
     Added added = 4;
@@ -193,10 +201,13 @@ message Approval {
 // What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its
 // person sees it.
 message ApprovalSummary {
-  ApprovalId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$"
+  ];
   Approval.Kind kind = 2;
   Approval.State state = 3;
   string summary = 4;
-  MemberId person = 5;
+  MemberRef person = 5;
   google.protobuf.Timestamp expires_at = 6;
 }

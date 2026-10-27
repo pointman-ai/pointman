@@ -29,9 +29,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/struct.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/workflows.proto";
 
 service WorkflowService {
@@ -149,7 +148,7 @@ service WorkflowService {
 }
 
 message ListWorkflowsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The archived ones instead.
   bool archived = 2;
 }
@@ -159,7 +158,7 @@ message ListWorkflowsResponse {
 }
 
 message GetWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // A kept revision of its file; the newest when left out.
@@ -178,7 +177,7 @@ message GetWorkflowResponse {
 }
 
 message SaveWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its name (a new one is made), or its id.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which
@@ -207,7 +206,7 @@ message SaveWorkflowResponse {
 }
 
 message DeleteWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
 }
@@ -215,7 +214,7 @@ message DeleteWorkflowRequest {
 message DeleteWorkflowResponse {}
 
 message TestWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name. With `text`, it needn't be saved yet.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger
@@ -245,7 +244,7 @@ message TestWorkflowResponse {
 }
 
 message ProposeWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The person to ask to switch it on: a member's id or handle.
@@ -254,14 +253,14 @@ message ProposeWorkflowRequest {
 
 message ProposeWorkflowResponse {
   // The decision card the person was sent.
-  PostId post = 1;
+  PostRef post = 1;
   Linked linked = 2;  // the person's summary, and the card's where you can see it
   // The person asked.
-  MemberId person = 3;
+  MemberRef person = 3;
 }
 
 message RekeyWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
 }
@@ -271,7 +270,7 @@ message RekeyWorkflowResponse {
 }
 
 message UpdateWorkflowSenderKeyRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The key, or none to take it away.
@@ -283,7 +282,7 @@ message UpdateWorkflowSenderKeyResponse {
 }
 
 message ListWorkflowEventsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
@@ -295,7 +294,7 @@ message ListWorkflowEventsResponse {
 }
 
 message ListWorkflowRunsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // At most 200 a page; 50 unless you say.
@@ -309,7 +308,7 @@ message ListWorkflowRunsResponse {
 }
 
 message GetWorkflowSchemaRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 
 message GetWorkflowSchemaResponse {
@@ -317,7 +316,7 @@ message GetWorkflowSchemaResponse {
 }
 
 message ValidateWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // What to check.
   oneof source {
     option (buf.validate.oneof).required = true;
@@ -338,7 +337,7 @@ message ValidateWorkflowResponse {
 }
 
 message GetWorkflowLayoutRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
 }
@@ -349,7 +348,7 @@ message GetWorkflowLayoutResponse {
 }
 
 message UpdateWorkflowLayoutRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The nodes that moved, each by its id; the others keep their places.
@@ -363,7 +362,7 @@ message UpdateWorkflowLayoutResponse {
 }
 
 message RejectWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The draft's revision, as you read it: refused unless it's still the newest and isn't the one that runs.
@@ -377,7 +376,7 @@ message RejectWorkflowResponse {
 }
 
 message StartWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // Its trigger's inputs, by name: text, a number, or true or false, as each says.
@@ -391,7 +390,7 @@ message StartWorkflowResponse {
 }
 
 message SwitchWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // On, or off.
@@ -405,7 +404,7 @@ message SwitchWorkflowResponse {
 }
 
 message ArchiveWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
 }
@@ -415,7 +414,7 @@ message ArchiveWorkflowResponse {
 }
 
 message RestoreWorkflowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The workflow: its id or name.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
 }

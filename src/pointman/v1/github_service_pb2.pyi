@@ -1,9 +1,8 @@
 from buf.validate import validate_pb2 as _validate_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import github_pb2 as _github_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
-from pointman.v1 import projects_pb2 as _projects_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -29,28 +28,28 @@ class OfferGithubAppRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     ORG_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     org: str
     name: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., org: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., org: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
 
 class OfferGithubAppResponse(_message.Message):
     __slots__ = ("sent_to", "thread", "linked")
     SENT_TO_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
-    sent_to: _ids_pb2.MemberId
-    thread: _ids_pb2.ThreadId
+    sent_to: _refs_pb2.MemberRef
+    thread: _refs_pb2.ThreadRef
     linked: _common_pb2.Linked
-    def __init__(self, sent_to: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    def __init__(self, sent_to: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class GetGithubLinkRequest(_message.Message):
     __slots__ = ("workspace", "url")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     URL_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     url: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., url: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., url: _Optional[str] = ...) -> None: ...
 
 class GetGithubLinkResponse(_message.Message):
     __slots__ = ("link", "linked")
@@ -65,10 +64,10 @@ class CreateGithubIssueRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     REPO_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    task: _projects_pb2.TaskRef
+    workspace: _refs_pb2.WorkspaceRef
+    task: _refs_pb2.TaskRef
     repo: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., repo: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., repo: _Optional[str] = ...) -> None: ...
 
 class CreateGithubIssueResponse(_message.Message):
     __slots__ = ("issue", "linked")
@@ -82,9 +81,9 @@ class ListGithubFollowsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListGithubFollowsResponse(_message.Message):
     __slots__ = ("follows", "linked", "page")
@@ -100,9 +99,9 @@ class CreateGithubFollowRequest(_message.Message):
     __slots__ = ("workspace", "follow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     FOLLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     follow: _github_pb2.GithubFollow
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., follow: _Optional[_Union[_github_pb2.GithubFollow, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., follow: _Optional[_Union[_github_pb2.GithubFollow, _Mapping]] = ...) -> None: ...
 
 class CreateGithubFollowResponse(_message.Message):
     __slots__ = ("follow", "linked")
@@ -116,9 +115,9 @@ class DeleteGithubFollowRequest(_message.Message):
     __slots__ = ("workspace", "github_follow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     GITHUB_FOLLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    github_follow: _ids_pb2.GithubFollowId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., github_follow: _Optional[_Union[_ids_pb2.GithubFollowId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    github_follow: _refs_pb2.GithubFollowRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., github_follow: _Optional[_Union[_refs_pb2.GithubFollowRef, _Mapping]] = ...) -> None: ...
 
 class DeleteGithubFollowResponse(_message.Message):
     __slots__ = ()
@@ -128,9 +127,9 @@ class ListGithubReposRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListGithubReposResponse(_message.Message):
     __slots__ = ("repos", "linked", "page")
@@ -147,10 +146,10 @@ class RenameGithubRepoRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     FROM_REPO_FIELD_NUMBER: _ClassVar[int]
     TO_REPO_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     from_repo: str
     to_repo: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., from_repo: _Optional[str] = ..., to_repo: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., from_repo: _Optional[str] = ..., to_repo: _Optional[str] = ...) -> None: ...
 
 class RenameGithubRepoResponse(_message.Message):
     __slots__ = ("moved",)
@@ -168,8 +167,8 @@ class RenameGithubRepoResponse(_message.Message):
 class ConnectGithubInstallationsRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class ConnectGithubInstallationsResponse(_message.Message):
     __slots__ = ("links",)
@@ -181,9 +180,9 @@ class ListGithubInstallationsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListGithubInstallationsResponse(_message.Message):
     __slots__ = ("installations", "linked", "page")
@@ -199,9 +198,9 @@ class DeleteGithubInstallationRequest(_message.Message):
     __slots__ = ("workspace", "github_installation")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     GITHUB_INSTALLATION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    github_installation: _ids_pb2.GithubInstallationId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., github_installation: _Optional[_Union[_ids_pb2.GithubInstallationId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    github_installation: _refs_pb2.GithubInstallationRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., github_installation: _Optional[_Union[_refs_pb2.GithubInstallationRef, _Mapping]] = ...) -> None: ...
 
 class DeleteGithubInstallationResponse(_message.Message):
     __slots__ = ()

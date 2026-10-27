@@ -25,14 +25,13 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
-from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import secrets_pb2 as pointman_dot_v1_dot_secrets__pb2
 from pointman.v1 import signed_pb2 as pointman_dot_v1_dot_signed__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!pointman/v1/secrets_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/people.proto\x1a\x19pointman/v1/secrets.proto\x1a\x18pointman/v1/signed.proto\"i\n\x12ListSecretsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x85\x01\n\x13ListSecretsResponse\x12$\n\x07secrets\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xab\x01\n\x10GetSecretRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12\"\n\tlog_limit\x18\x03 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xe8\x07(\x01H\x00\x88\x01\x01\x42\x0c\n\n_log_limit\"]\n\x11GetSecretResponse\x12#\n\x06secret\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xeb\x01\n\x13UpdateSecretRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12\x34\n\naccess_add\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10@\x12\x37\n\raccess_remove\x18\x04 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10@\"`\n\x14UpdateSecretResponse\x12#\n\x06secret\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb4\x01\n\x13RevokeSecretRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12+\n\x06member\x18\x03 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x42\t\n\x07_member\"%\n\x14RevokeSecretResponse\x12\r\n\x05saved\x18\x01 \x03(\t\"\xa9\x01\n\x13RevealSecretRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12+\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.SignedB\x06\xbaH\x03\xc8\x01\x01\"O\n\x14RevealSecretResponse\x12\x0e\n\x06sealed\x18\x01 \x01(\t\x12\'\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineId\"\xc1\x01\n\x10\x41skSecretRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12\x17\n\x03why\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12-\n\x06thread\x18\x04 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x06\xbaH\x03\xc8\x01\x01\"F\n\x11\x41skSecretResponse\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12\x0e\n\x06stored\x18\x02 \x01(\x08\"\x9d\x03\n\x1a\x43reateSecretVersionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12\x30\n\x06\x61\x63\x63\x65ss\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10@\x12\x43\n\nexpires_in\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationB\x0f\xbaH\x0c\xaa\x01\t\"\x05\x08\x80\xe7\x84\x0f*\x00H\x00\x88\x01\x01\x12\x1b\n\x04note\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xac\x02H\x01\x88\x01\x01\x12)\n\x07request\x18\x06 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x02\x88\x01\x01\x12*\n\x06thread\x18\x07 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x03\x88\x01\x01\x42\r\n\x0b_expires_inB\x07\n\x05_noteB\n\n\x08_requestB\t\n\x07_thread\"{\n\x1b\x43reateSecretVersionResponse\x12\x32\n\x0esecret_version\x18\x01 \x01(\x0b\x32\x1a.pointman.v1.SecretVersion\x12(\n\x07seal_to\x18\x02 \x03(\x0b\x32\x17.pointman.v1.SealTarget\"\xe6\x01\n\x18SealSecretVersionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x38\n\x06secret\x18\x02 \x01(\tB(\xbaH%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\x12\x35\n\x0esecret_version\x18\x03 \x01(\x0b\x32\x15.pointman.v1.SecretIdB\x06\xbaH\x03\xc8\x01\x01\x12,\n\x05seals\x18\x04 \x03(\x0b\x32\x11.pointman.v1.SealB\n\xbaH\x07\x92\x01\x04\x08\x01\x10@\"e\n\x19SealSecretVersionResponse\x12#\n\x06secret\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"o\n\x10GetSignInRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12.\n\x07sign_in\x18\x02 \x01(\x0b\x32\x15.pointman.v1.SignInIdB\x06\xbaH\x03\xc8\x01\x01\"9\n\x11GetSignInResponse\x12$\n\x07sign_in\x18\x01 \x01(\x0b\x32\x13.pointman.v1.SignIn\"\x8c\x01\n\x13\x41nswerSignInRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12.\n\x07sign_in\x18\x02 \x01(\x0b\x32\x15.pointman.v1.SignInIdB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x04\x63ode\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80 \"<\n\x14\x41nswerSignInResponse\x12$\n\x07sign_in\x18\x01 \x01(\x0b\x32\x13.pointman.v1.SignIn2\x9f\x04\n\rSecretService\x12Y\n\x0bListSecrets\x12\x1f.pointman.v1.ListSecretsRequest\x1a .pointman.v1.ListSecretsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tGetSecret\x12\x1d.pointman.v1.GetSecretRequest\x1a\x1e.pointman.v1.GetSecretResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Z\n\x0cUpdateSecret\x12 .pointman.v1.UpdateSecretRequest\x1a!.pointman.v1.UpdateSecretResponse\"\x05\x92\xf4\x18\x01\x01\x12S\n\x0cRevokeSecret\x12 .pointman.v1.RevokeSecretRequest\x1a!.pointman.v1.RevokeSecretResponse\x12Z\n\x0cRevealSecret\x12 .pointman.v1.RevealSecretRequest\x1a!.pointman.v1.RevealSecretResponse\"\x05\x92\xf4\x18\x01\x01\x12Q\n\tAskSecret\x12\x1d.pointman.v1.AskSecretRequest\x1a\x1e.pointman.v1.AskSecretResponse\"\x05\x92\xf4\x18\x01\x02\x32\xf2\x01\n\x14SecretVersionService\x12o\n\x13\x43reateSecretVersion\x12\'.pointman.v1.CreateSecretVersionRequest\x1a(.pointman.v1.CreateSecretVersionResponse\"\x05\x92\xf4\x18\x01\x01\x12i\n\x11SealSecretVersion\x12%.pointman.v1.SealSecretVersionRequest\x1a&.pointman.v1.SealSecretVersionResponse\"\x05\x92\xf4\x18\x01\x01\x32\xc0\x01\n\rSignInService\x12S\n\tGetSignIn\x12\x1d.pointman.v1.GetSignInRequest\x1a\x1e.pointman.v1.GetSignInResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Z\n\x0c\x41nswerSignIn\x12 .pointman.v1.AnswerSignInRequest\x1a!.pointman.v1.AnswerSignInResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!pointman/v1/secrets_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x19pointman/v1/secrets.proto\x1a\x18pointman/v1/signed.proto\"j\n\x12ListSecretsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x85\x01\n\x13ListSecretsResponse\x12$\n\x07secrets\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xa2\x01\n\x10GetSecretRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12\"\n\tlog_limit\x18\x03 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xe8\x07(\x01H\x00\x88\x01\x01\x42\x0c\n\n_log_limit\"]\n\x11GetSecretResponse\x12#\n\x06secret\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xe2\x01\n\x13UpdateSecretRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12\x34\n\naccess_add\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10@\x12\x37\n\raccess_remove\x18\x04 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10@\"`\n\x14UpdateSecretResponse\x12#\n\x06secret\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xab\x01\n\x13RevokeSecretRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12+\n\x06member\x18\x03 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x42\t\n\x07_member\"%\n\x14RevokeSecretResponse\x12\r\n\x05saved\x18\x01 \x03(\t\"\xa0\x01\n\x13RevealSecretRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12+\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.SignedB\x06\xbaH\x03\xc8\x01\x01\"P\n\x14RevealSecretResponse\x12\x0e\n\x06sealed\x18\x01 \x01(\t\x12(\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRef\"\xb9\x01\n\x10\x41skSecretRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12\x17\n\x03why\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12.\n\x06thread\x18\x04 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x06\xbaH\x03\xc8\x01\x01\"G\n\x11\x41skSecretResponse\x12\"\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12\x0e\n\x06stored\x18\x02 \x01(\x08\"\x96\x03\n\x1a\x43reateSecretVersionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x06\x61\x63\x63\x65ss\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10@\x12\x43\n\nexpires_in\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationB\x0f\xbaH\x0c\xaa\x01\t\"\x05\x08\x80\xe7\x84\x0f*\x00H\x00\x88\x01\x01\x12\x1b\n\x04note\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xac\x02H\x01\x88\x01\x01\x12*\n\x07request\x18\x06 \x01(\x0b\x32\x14.pointman.v1.PostRefH\x02\x88\x01\x01\x12+\n\x06thread\x18\x07 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x03\x88\x01\x01\x42\r\n\x0b_expires_inB\x07\n\x05_noteB\n\n\x08_requestB\t\n\x07_thread\"{\n\x1b\x43reateSecretVersionResponse\x12\x32\n\x0esecret_version\x18\x01 \x01(\x0b\x32\x1a.pointman.v1.SecretVersion\x12(\n\x07seal_to\x18\x02 \x03(\x0b\x32\x17.pointman.v1.SealTarget\"\xe5\x01\n\x18SealSecretVersionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06secret\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SecretRefB\x06\xbaH\x03\xc8\x01\x01\x12=\n\x0esecret_version\x18\x03 \x01(\x0b\x32\x1d.pointman.v1.SecretVersionRefB\x06\xbaH\x03\xc8\x01\x01\x12,\n\x05seals\x18\x04 \x03(\x0b\x32\x11.pointman.v1.SealB\n\xbaH\x07\x92\x01\x04\x08\x01\x10@\"e\n\x19SealSecretVersionResponse\x12#\n\x06secret\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Secret\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"q\n\x10GetSignInRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12/\n\x07sign_in\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SignInRefB\x06\xbaH\x03\xc8\x01\x01\"9\n\x11GetSignInResponse\x12$\n\x07sign_in\x18\x01 \x01(\x0b\x32\x13.pointman.v1.SignIn\"\x8e\x01\n\x13\x41nswerSignInRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12/\n\x07sign_in\x18\x02 \x01(\x0b\x32\x16.pointman.v1.SignInRefB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x04\x63ode\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80 \"<\n\x14\x41nswerSignInResponse\x12$\n\x07sign_in\x18\x01 \x01(\x0b\x32\x13.pointman.v1.SignIn2\x9f\x04\n\rSecretService\x12Y\n\x0bListSecrets\x12\x1f.pointman.v1.ListSecretsRequest\x1a .pointman.v1.ListSecretsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tGetSecret\x12\x1d.pointman.v1.GetSecretRequest\x1a\x1e.pointman.v1.GetSecretResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Z\n\x0cUpdateSecret\x12 .pointman.v1.UpdateSecretRequest\x1a!.pointman.v1.UpdateSecretResponse\"\x05\x92\xf4\x18\x01\x01\x12S\n\x0cRevokeSecret\x12 .pointman.v1.RevokeSecretRequest\x1a!.pointman.v1.RevokeSecretResponse\x12Z\n\x0cRevealSecret\x12 .pointman.v1.RevealSecretRequest\x1a!.pointman.v1.RevealSecretResponse\"\x05\x92\xf4\x18\x01\x01\x12Q\n\tAskSecret\x12\x1d.pointman.v1.AskSecretRequest\x1a\x1e.pointman.v1.AskSecretResponse\"\x05\x92\xf4\x18\x01\x02\x32\xf2\x01\n\x14SecretVersionService\x12o\n\x13\x43reateSecretVersion\x12\'.pointman.v1.CreateSecretVersionRequest\x1a(.pointman.v1.CreateSecretVersionResponse\"\x05\x92\xf4\x18\x01\x01\x12i\n\x11SealSecretVersion\x12%.pointman.v1.SealSecretVersionRequest\x1a&.pointman.v1.SealSecretVersionResponse\"\x05\x92\xf4\x18\x01\x01\x32\xc0\x01\n\rSignInService\x12S\n\tGetSignIn\x12\x1d.pointman.v1.GetSignInRequest\x1a\x1e.pointman.v1.GetSignInResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Z\n\x0c\x41nswerSignIn\x12 .pointman.v1.AnswerSignInRequest\x1a!.pointman.v1.AnswerSignInResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,29 +39,29 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.secrets_service
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GETSECRETREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_GETSECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_GETSECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_GETSECRETREQUEST'].fields_by_name['log_limit']._loaded_options = None
   _globals['_GETSECRETREQUEST'].fields_by_name['log_limit']._serialized_options = b'\272H\007\032\005\030\350\007(\001'
   _globals['_UPDATESECRETREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_UPDATESECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_UPDATESECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_UPDATESECRETREQUEST'].fields_by_name['access_add']._loaded_options = None
   _globals['_UPDATESECRETREQUEST'].fields_by_name['access_add']._serialized_options = b'\272H\005\222\001\002\020@'
   _globals['_UPDATESECRETREQUEST'].fields_by_name['access_remove']._loaded_options = None
   _globals['_UPDATESECRETREQUEST'].fields_by_name['access_remove']._serialized_options = b'\272H\005\222\001\002\020@'
   _globals['_REVOKESECRETREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_REVOKESECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_REVOKESECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_REVEALSECRETREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_REVEALSECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_REVEALSECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_REVEALSECRETREQUEST'].fields_by_name['signed']._loaded_options = None
   _globals['_REVEALSECRETREQUEST'].fields_by_name['signed']._serialized_options = b'\272H\003\310\001\001'
   _globals['_ASKSECRETREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_ASKSECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_ASKSECRETREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_ASKSECRETREQUEST'].fields_by_name['why']._loaded_options = None
   _globals['_ASKSECRETREQUEST'].fields_by_name['why']._serialized_options = b'\272H\007r\005\020\001\030\254\002'
   _globals['_ASKSECRETREQUEST'].fields_by_name['thread']._loaded_options = None
   _globals['_ASKSECRETREQUEST'].fields_by_name['thread']._serialized_options = b'\272H\003\310\001\001'
   _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['access']._loaded_options = None
   _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['access']._serialized_options = b'\272H\005\222\001\002\020@'
   _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['expires_in']._loaded_options = None
@@ -70,7 +69,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['note']._loaded_options = None
   _globals['_CREATESECRETVERSIONREQUEST'].fields_by_name['note']._serialized_options = b'\272H\005r\003\030\254\002'
   _globals['_SEALSECRETVERSIONREQUEST'].fields_by_name['secret']._loaded_options = None
-  _globals['_SEALSECRETVERSIONREQUEST'].fields_by_name['secret']._serialized_options = b'\272H%r#2!^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+  _globals['_SEALSECRETVERSIONREQUEST'].fields_by_name['secret']._serialized_options = b'\272H\003\310\001\001'
   _globals['_SEALSECRETVERSIONREQUEST'].fields_by_name['secret_version']._loaded_options = None
   _globals['_SEALSECRETVERSIONREQUEST'].fields_by_name['secret_version']._serialized_options = b'\272H\003\310\001\001'
   _globals['_SEALSECRETVERSIONREQUEST'].fields_by_name['seals']._loaded_options = None
@@ -99,50 +98,50 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SIGNINSERVICE'].methods_by_name['GetSignIn']._serialized_options = b'\222\364\030\003\001\002\003'
   _globals['_SIGNINSERVICE'].methods_by_name['AnswerSignIn']._loaded_options = None
   _globals['_SIGNINSERVICE'].methods_by_name['AnswerSignIn']._serialized_options = b'\222\364\030\001\001'
-  _globals['_LISTSECRETSREQUEST']._serialized_start=266
-  _globals['_LISTSECRETSREQUEST']._serialized_end=371
-  _globals['_LISTSECRETSRESPONSE']._serialized_start=374
-  _globals['_LISTSECRETSRESPONSE']._serialized_end=507
-  _globals['_GETSECRETREQUEST']._serialized_start=510
-  _globals['_GETSECRETREQUEST']._serialized_end=681
-  _globals['_GETSECRETRESPONSE']._serialized_start=683
-  _globals['_GETSECRETRESPONSE']._serialized_end=776
-  _globals['_UPDATESECRETREQUEST']._serialized_start=779
-  _globals['_UPDATESECRETREQUEST']._serialized_end=1014
-  _globals['_UPDATESECRETRESPONSE']._serialized_start=1016
-  _globals['_UPDATESECRETRESPONSE']._serialized_end=1112
-  _globals['_REVOKESECRETREQUEST']._serialized_start=1115
-  _globals['_REVOKESECRETREQUEST']._serialized_end=1295
-  _globals['_REVOKESECRETRESPONSE']._serialized_start=1297
-  _globals['_REVOKESECRETRESPONSE']._serialized_end=1334
-  _globals['_REVEALSECRETREQUEST']._serialized_start=1337
-  _globals['_REVEALSECRETREQUEST']._serialized_end=1506
-  _globals['_REVEALSECRETRESPONSE']._serialized_start=1508
-  _globals['_REVEALSECRETRESPONSE']._serialized_end=1587
-  _globals['_ASKSECRETREQUEST']._serialized_start=1590
-  _globals['_ASKSECRETREQUEST']._serialized_end=1783
-  _globals['_ASKSECRETRESPONSE']._serialized_start=1785
-  _globals['_ASKSECRETRESPONSE']._serialized_end=1855
-  _globals['_CREATESECRETVERSIONREQUEST']._serialized_start=1858
-  _globals['_CREATESECRETVERSIONREQUEST']._serialized_end=2271
-  _globals['_CREATESECRETVERSIONRESPONSE']._serialized_start=2273
-  _globals['_CREATESECRETVERSIONRESPONSE']._serialized_end=2396
-  _globals['_SEALSECRETVERSIONREQUEST']._serialized_start=2399
-  _globals['_SEALSECRETVERSIONREQUEST']._serialized_end=2629
-  _globals['_SEALSECRETVERSIONRESPONSE']._serialized_start=2631
-  _globals['_SEALSECRETVERSIONRESPONSE']._serialized_end=2732
-  _globals['_GETSIGNINREQUEST']._serialized_start=2734
-  _globals['_GETSIGNINREQUEST']._serialized_end=2845
-  _globals['_GETSIGNINRESPONSE']._serialized_start=2847
-  _globals['_GETSIGNINRESPONSE']._serialized_end=2904
-  _globals['_ANSWERSIGNINREQUEST']._serialized_start=2907
-  _globals['_ANSWERSIGNINREQUEST']._serialized_end=3047
-  _globals['_ANSWERSIGNINRESPONSE']._serialized_start=3049
-  _globals['_ANSWERSIGNINRESPONSE']._serialized_end=3109
-  _globals['_SECRETSERVICE']._serialized_start=3112
-  _globals['_SECRETSERVICE']._serialized_end=3655
-  _globals['_SECRETVERSIONSERVICE']._serialized_start=3658
-  _globals['_SECRETVERSIONSERVICE']._serialized_end=3900
-  _globals['_SIGNINSERVICE']._serialized_start=3903
-  _globals['_SIGNINSERVICE']._serialized_end=4095
+  _globals['_LISTSECRETSREQUEST']._serialized_start=241
+  _globals['_LISTSECRETSREQUEST']._serialized_end=347
+  _globals['_LISTSECRETSRESPONSE']._serialized_start=350
+  _globals['_LISTSECRETSRESPONSE']._serialized_end=483
+  _globals['_GETSECRETREQUEST']._serialized_start=486
+  _globals['_GETSECRETREQUEST']._serialized_end=648
+  _globals['_GETSECRETRESPONSE']._serialized_start=650
+  _globals['_GETSECRETRESPONSE']._serialized_end=743
+  _globals['_UPDATESECRETREQUEST']._serialized_start=746
+  _globals['_UPDATESECRETREQUEST']._serialized_end=972
+  _globals['_UPDATESECRETRESPONSE']._serialized_start=974
+  _globals['_UPDATESECRETRESPONSE']._serialized_end=1070
+  _globals['_REVOKESECRETREQUEST']._serialized_start=1073
+  _globals['_REVOKESECRETREQUEST']._serialized_end=1244
+  _globals['_REVOKESECRETRESPONSE']._serialized_start=1246
+  _globals['_REVOKESECRETRESPONSE']._serialized_end=1283
+  _globals['_REVEALSECRETREQUEST']._serialized_start=1286
+  _globals['_REVEALSECRETREQUEST']._serialized_end=1446
+  _globals['_REVEALSECRETRESPONSE']._serialized_start=1448
+  _globals['_REVEALSECRETRESPONSE']._serialized_end=1528
+  _globals['_ASKSECRETREQUEST']._serialized_start=1531
+  _globals['_ASKSECRETREQUEST']._serialized_end=1716
+  _globals['_ASKSECRETRESPONSE']._serialized_start=1718
+  _globals['_ASKSECRETRESPONSE']._serialized_end=1789
+  _globals['_CREATESECRETVERSIONREQUEST']._serialized_start=1792
+  _globals['_CREATESECRETVERSIONREQUEST']._serialized_end=2198
+  _globals['_CREATESECRETVERSIONRESPONSE']._serialized_start=2200
+  _globals['_CREATESECRETVERSIONRESPONSE']._serialized_end=2323
+  _globals['_SEALSECRETVERSIONREQUEST']._serialized_start=2326
+  _globals['_SEALSECRETVERSIONREQUEST']._serialized_end=2555
+  _globals['_SEALSECRETVERSIONRESPONSE']._serialized_start=2557
+  _globals['_SEALSECRETVERSIONRESPONSE']._serialized_end=2658
+  _globals['_GETSIGNINREQUEST']._serialized_start=2660
+  _globals['_GETSIGNINREQUEST']._serialized_end=2773
+  _globals['_GETSIGNINRESPONSE']._serialized_start=2775
+  _globals['_GETSIGNINRESPONSE']._serialized_end=2832
+  _globals['_ANSWERSIGNINREQUEST']._serialized_start=2835
+  _globals['_ANSWERSIGNINREQUEST']._serialized_end=2977
+  _globals['_ANSWERSIGNINRESPONSE']._serialized_start=2979
+  _globals['_ANSWERSIGNINRESPONSE']._serialized_end=3039
+  _globals['_SECRETSERVICE']._serialized_start=3042
+  _globals['_SECRETSERVICE']._serialized_end=3585
+  _globals['_SECRETVERSIONSERVICE']._serialized_start=3588
+  _globals['_SECRETVERSIONSERVICE']._serialized_end=3830
+  _globals['_SIGNINSERVICE']._serialized_start=3833
+  _globals['_SIGNINSERVICE']._serialized_end=4025
 # @@protoc_insertion_point(module_scope)

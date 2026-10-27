@@ -14,9 +14,9 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service NodeService {
   // The nodes that run this workspace's agents, online first.
@@ -66,7 +66,7 @@ service HealthService {
 }
 
 message ListNodesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListNodesResponse {
@@ -76,7 +76,7 @@ message ListNodesResponse {
 }
 
 message ListMachinesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListMachinesResponse {
@@ -86,9 +86,9 @@ message ListMachinesResponse {
 }
 
 message ApproveMachineRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The machine.
-  MachineId machine = 2 [(buf.validate.field).required = true];
+  MachineRef machine = 2 [(buf.validate.field).required = true];
   // The fingerprint you compared with what the machine shows: only that key is approved.
   string fingerprint = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
 }
@@ -98,16 +98,16 @@ message ApproveMachineResponse {
 }
 
 message RejectMachineRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The machine.
-  MachineId machine = 2 [(buf.validate.field).required = true];
+  MachineRef machine = 2 [(buf.validate.field).required = true];
 }
 message RejectMachineResponse {}
 
 message ListHealthRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this machine's node.
-  optional MachineId machine = 2;
+  optional MachineRef machine = 2;
   // Every part, not only those that need something.
   bool all = 3;
   PageRequest page = 4;
@@ -119,12 +119,12 @@ message ListHealthResponse {
 }
 
 message FixHealthRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // What to fix: a part of a machine's node, and how.
   repeated Fix fixes = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 100}];
 
   message Fix {
-    MachineId machine = 1 [(buf.validate.field).required = true];
+    MachineRef machine = 1 [(buf.validate.field).required = true];
     // The part: its id in ListHealth.
     string part = 2 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
     // Update, auth or restart.
@@ -139,9 +139,9 @@ message FixHealthResponse {
 }
 
 message CheckHealthRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The one to check; unset: every node.
-  optional MachineId machine = 2;
+  optional MachineRef machine = 2;
 }
 message CheckHealthResponse {
   repeated HealthJob jobs = 1;

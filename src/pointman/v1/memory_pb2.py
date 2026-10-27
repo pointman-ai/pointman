@@ -22,13 +22,14 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/memory.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\"\x9c\x04\n\x06Memory\x12\'\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemoryIdB\x04\xe2\x41\x01\x08\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Memory.Kind\x12\x0c\n\x04text\x18\x03 \x01(\t\x12+\n\x07sources\x18\x04 \x03(\x0b\x32\x1a.pointman.v1.Memory.Source\x12\x34\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x34\n\nupdated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x1aR\n\x06Source\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\"q\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\r\n\tKIND_FACT\x10\x01\x12\x11\n\rKIND_DECISION\x10\x02\x12\x13\n\x0fKIND_PREFERENCE\x10\x03\x12\r\n\tKIND_TODO\x10\x04\x12\r\n\tKIND_NOTE\x10\x05:S\xea\x41P\n\x12pointman.ai/Memory\x12(workspaces/{workspace}/memories/{memory}*\x08memories2\x06memory\"\xd3\x01\n\tRecallHit\x12\r\n\x05score\x18\x01 \x01(\x01\x12\x30\n\x05lanes\x18\x02 \x03(\x0b\x32!.pointman.v1.RecallHit.LanesEntry\x12%\n\x06memory\x18\x03 \x01(\x0b\x32\x13.pointman.v1.MemoryH\x00\x12\'\n\x04post\x18\x04 \x01(\x0b\x32\x17.pointman.v1.RecallPostH\x00\x1a,\n\nLanesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x05:\x02\x38\x01\x42\x07\n\x05\x66ound\"\xc4\x03\n\nRecallPost\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\'\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x16.pointman.v1.ChannelId\x12%\n\x06\x61uthor\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12.\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x0c\n\x04text\x18\x06 \x01(\t\x12\x30\n\x08memories\x18\x07 \x03(\x0b\x32\x1e.pointman.v1.RecallPost.Citing\x12%\n\x06\x62\x65\x66ore\x18\x08 \x03(\x0b\x32\x15.pointman.v1.NearPost\x12$\n\x05\x61\x66ter\x18\t \x03(\x0b\x32\x15.pointman.v1.NearPost\x1a\x61\n\x06\x43iting\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemoryId\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Memory.Kind\x12\x0c\n\x04text\x18\x03 \x01(\t\"\x90\x01\n\x08NearPost\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x06\x61uthor\x18\x02 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12.\n\ncreated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x0c\n\x04text\x18\x04 \x01(\t\"\x82\x03\n\nRecallNote\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemoryId\x12*\n\x04kind\x18\x02 \x01(\x0e\x32\x1c.pointman.v1.RecallNote.Kind\x12\x12\n\x05\x61\x62out\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0c\n\x04text\x18\x04 \x01(\t\x12%\n\x06thread\x18\x05 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\"\n\x05posts\x18\x06 \x03(\x0b\x32\x13.pointman.v1.PostId\x12.\n\nupdated_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\r\n\x05score\x18\x08 \x01(\x01\"o\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n\rKIND_DECISION\x10\x01\x12\x0e\n\nKIND_CAUSE\x10\x02\x12\r\n\tKIND_FACT\x10\x03\x12\x0f\n\x0bKIND_STATUS\x10\x04\x12\x0e\n\nKIND_OWNER\x10\x05\x42\x08\n\x06_about*p\n\x0bRecallScope\x12\x1c\n\x18RECALL_SCOPE_UNSPECIFIED\x10\x00\x12\x15\n\x11RECALL_SCOPE_MINE\x10\x01\x12\x16\n\x12RECALL_SCOPE_BOARD\x10\x02\x12\x14\n\x10RECALL_SCOPE_ALL\x10\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/memory.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xa3\x04\n\x06Memory\x12,\n\x02id\x18\x01 \x01(\tB \xe2\x41\x01\x08\xbaH\x19r\x14\x32\x12^memo_[1-9][0-9]*$\xd8\x01\x01\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Memory.Kind\x12\x0c\n\x04text\x18\x03 \x01(\t\x12+\n\x07sources\x18\x04 \x03(\x0b\x32\x1a.pointman.v1.Memory.Source\x12\x34\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x34\n\nupdated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x1aT\n\x06Source\x12\"\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12&\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRef\"q\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\r\n\tKIND_FACT\x10\x01\x12\x11\n\rKIND_DECISION\x10\x02\x12\x13\n\x0fKIND_PREFERENCE\x10\x03\x12\r\n\tKIND_TODO\x10\x04\x12\r\n\tKIND_NOTE\x10\x05:S\xea\x41P\n\x12pointman.ai/Memory\x12(workspaces/{workspace}/memories/{memory}*\x08memories2\x06memory\"\xd3\x01\n\tRecallHit\x12\r\n\x05score\x18\x01 \x01(\x01\x12\x30\n\x05lanes\x18\x02 \x03(\x0b\x32!.pointman.v1.RecallHit.LanesEntry\x12%\n\x06memory\x18\x03 \x01(\x0b\x32\x13.pointman.v1.MemoryH\x00\x12\'\n\x04post\x18\x04 \x01(\x0b\x32\x17.pointman.v1.RecallPostH\x00\x1a,\n\nLanesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x05:\x02\x38\x01\x42\x07\n\x05\x66ound\"\xd7\x03\n\nRecallPost\x12(\n\x02id\x18\x01 \x01(\tB\x1c\xbaH\x19r\x14\x32\x12^post_[1-9][0-9]*$\xd8\x01\x01\x12&\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRef\x12(\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x17.pointman.v1.ChannelRef\x12&\n\x06\x61uthor\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12.\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x0c\n\x04text\x18\x06 \x01(\t\x12\x30\n\x08memories\x18\x07 \x03(\x0b\x32\x1e.pointman.v1.RecallPost.Citing\x12%\n\x06\x62\x65\x66ore\x18\x08 \x03(\x0b\x32\x15.pointman.v1.NearPost\x12$\n\x05\x61\x66ter\x18\t \x03(\x0b\x32\x15.pointman.v1.NearPost\x1ah\n\x06\x43iting\x12(\n\x02id\x18\x01 \x01(\tB\x1c\xbaH\x19r\x14\x32\x12^memo_[1-9][0-9]*$\xd8\x01\x01\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Memory.Kind\x12\x0c\n\x04text\x18\x03 \x01(\t\"\x9a\x01\n\x08NearPost\x12(\n\x02id\x18\x01 \x01(\tB\x1c\xbaH\x19r\x14\x32\x12^post_[1-9][0-9]*$\xd8\x01\x01\x12&\n\x06\x61uthor\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12.\n\ncreated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x0c\n\x04text\x18\x04 \x01(\t\"\x8b\x03\n\nRecallNote\x12(\n\x02id\x18\x01 \x01(\tB\x1c\xbaH\x19r\x14\x32\x12^memo_[1-9][0-9]*$\xd8\x01\x01\x12*\n\x04kind\x18\x02 \x01(\x0e\x32\x1c.pointman.v1.RecallNote.Kind\x12\x12\n\x05\x61\x62out\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0c\n\x04text\x18\x04 \x01(\t\x12&\n\x06thread\x18\x05 \x01(\x0b\x32\x16.pointman.v1.ThreadRef\x12#\n\x05posts\x18\x06 \x03(\x0b\x32\x14.pointman.v1.PostRef\x12.\n\nupdated_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\r\n\x05score\x18\x08 \x01(\x01\"o\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n\rKIND_DECISION\x10\x01\x12\x0e\n\nKIND_CAUSE\x10\x02\x12\r\n\tKIND_FACT\x10\x03\x12\x0f\n\x0bKIND_STATUS\x10\x04\x12\x0e\n\nKIND_OWNER\x10\x05\x42\x08\n\x06_about*p\n\x0bRecallScope\x12\x1c\n\x18RECALL_SCOPE_UNSPECIFIED\x10\x00\x12\x15\n\x11RECALL_SCOPE_MINE\x10\x01\x12\x16\n\x12RECALL_SCOPE_BOARD\x10\x02\x12\x14\n\x10RECALL_SCOPE_ALL\x10\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,7 +37,7 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.memory_pb2', _g
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_MEMORY'].fields_by_name['id']._loaded_options = None
-  _globals['_MEMORY'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_MEMORY'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\031r\0242\022^memo_[1-9][0-9]*$\330\001\001'
   _globals['_MEMORY'].fields_by_name['created_at']._loaded_options = None
   _globals['_MEMORY'].fields_by_name['created_at']._serialized_options = b'\342A\001\003'
   _globals['_MEMORY'].fields_by_name['updated_at']._loaded_options = None
@@ -45,26 +46,34 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_MEMORY']._serialized_options = b'\352AP\n\022pointman.ai/Memory\022(workspaces/{workspace}/memories/{memory}*\010memories2\006memory'
   _globals['_RECALLHIT_LANESENTRY']._loaded_options = None
   _globals['_RECALLHIT_LANESENTRY']._serialized_options = b'8\001'
-  _globals['_RECALLSCOPE']._serialized_start=1905
-  _globals['_RECALLSCOPE']._serialized_end=2017
-  _globals['_MEMORY']._serialized_start=158
-  _globals['_MEMORY']._serialized_end=698
-  _globals['_MEMORY_SOURCE']._serialized_start=416
-  _globals['_MEMORY_SOURCE']._serialized_end=498
-  _globals['_MEMORY_KIND']._serialized_start=500
-  _globals['_MEMORY_KIND']._serialized_end=613
-  _globals['_RECALLHIT']._serialized_start=701
-  _globals['_RECALLHIT']._serialized_end=912
-  _globals['_RECALLHIT_LANESENTRY']._serialized_start=859
-  _globals['_RECALLHIT_LANESENTRY']._serialized_end=903
-  _globals['_RECALLPOST']._serialized_start=915
-  _globals['_RECALLPOST']._serialized_end=1367
-  _globals['_RECALLPOST_CITING']._serialized_start=1270
-  _globals['_RECALLPOST_CITING']._serialized_end=1367
-  _globals['_NEARPOST']._serialized_start=1370
-  _globals['_NEARPOST']._serialized_end=1514
-  _globals['_RECALLNOTE']._serialized_start=1517
-  _globals['_RECALLNOTE']._serialized_end=1903
-  _globals['_RECALLNOTE_KIND']._serialized_start=1782
-  _globals['_RECALLNOTE_KIND']._serialized_end=1893
+  _globals['_RECALLPOST_CITING'].fields_by_name['id']._loaded_options = None
+  _globals['_RECALLPOST_CITING'].fields_by_name['id']._serialized_options = b'\272H\031r\0242\022^memo_[1-9][0-9]*$\330\001\001'
+  _globals['_RECALLPOST'].fields_by_name['id']._loaded_options = None
+  _globals['_RECALLPOST'].fields_by_name['id']._serialized_options = b'\272H\031r\0242\022^post_[1-9][0-9]*$\330\001\001'
+  _globals['_NEARPOST'].fields_by_name['id']._loaded_options = None
+  _globals['_NEARPOST'].fields_by_name['id']._serialized_options = b'\272H\031r\0242\022^post_[1-9][0-9]*$\330\001\001'
+  _globals['_RECALLNOTE'].fields_by_name['id']._loaded_options = None
+  _globals['_RECALLNOTE'].fields_by_name['id']._serialized_options = b'\272H\031r\0242\022^memo_[1-9][0-9]*$\330\001\001'
+  _globals['_RECALLSCOPE']._serialized_start=1980
+  _globals['_RECALLSCOPE']._serialized_end=2092
+  _globals['_MEMORY']._serialized_start=188
+  _globals['_MEMORY']._serialized_end=735
+  _globals['_MEMORY_SOURCE']._serialized_start=451
+  _globals['_MEMORY_SOURCE']._serialized_end=535
+  _globals['_MEMORY_KIND']._serialized_start=537
+  _globals['_MEMORY_KIND']._serialized_end=650
+  _globals['_RECALLHIT']._serialized_start=738
+  _globals['_RECALLHIT']._serialized_end=949
+  _globals['_RECALLHIT_LANESENTRY']._serialized_start=896
+  _globals['_RECALLHIT_LANESENTRY']._serialized_end=940
+  _globals['_RECALLPOST']._serialized_start=952
+  _globals['_RECALLPOST']._serialized_end=1423
+  _globals['_RECALLPOST_CITING']._serialized_start=1319
+  _globals['_RECALLPOST_CITING']._serialized_end=1423
+  _globals['_NEARPOST']._serialized_start=1426
+  _globals['_NEARPOST']._serialized_end=1580
+  _globals['_RECALLNOTE']._serialized_start=1583
+  _globals['_RECALLNOTE']._serialized_end=1978
+  _globals['_RECALLNOTE_KIND']._serialized_start=1857
+  _globals['_RECALLNOTE_KIND']._serialized_end=1968
 # @@protoc_insertion_point(module_scope)

@@ -6,7 +6,9 @@
   },
   "typed": {
     "renameAgent": {
-      "old": "typesjob",
+      "agent": {
+        "name": "typesjob"
+      },
       "new": "typesjobs"
     }
   }

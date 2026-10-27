@@ -47,8 +47,11 @@ extend google.protobuf.FieldOptions {
   // Only these callers may set it (EXT-83, shipwright 6914 [21137]): the doors leave it out of tools and commands
   // for the rest, and core refuses it from them. Unset: whoever may call the method.
   repeated Caller set_by = 51007;
+  // Its key in today's JSON, where that isn't its name (TYPES-20: `thread` is stored as `thread_id`). Unlike
+  // json_name, the typed wire keeps the field's own name.
+  string v1_key = 51008;
   // A `bytes` field that's a picture, by its media type (image/jpeg): an MCP tool's answer sends it as an image, after
-  // the answer's words (TYPES-14: the node's `look`). (51008 is refsproto's v1_key.)
+  // the words of the message that holds it (TYPES-14: the node's `look`).
   string media = 51009;
 }
 

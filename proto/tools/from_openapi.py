@@ -3,25 +3,27 @@ draft file per area (its tag), in proto/draft/pointman/v1, for each to be typed 
 
     uv run python proto/tools/from_openapi.py openapi.json [proto/draft]
 
-What it can tell, it writes: each schema a message (snake_case fields, an id field as its id type when its example's
-prefix names one in ids.proto, `*_at` times as Timestamps, string enums as prefixed enums, optional scalars as proto3
-`optional`, free objects as Struct), each operation a call in `<Area>Service` with its own request and response, and its
-old route as a comment. Drafts are package pointman.draft, every schema once in models.proto, so nothing collides
-with the typed files or imports in a circle. What it can't, it marks `// TODO(types):` with why: a union of types, a list of lists, an id
-whose kind it doesn't know. Run it again on a newer OpenAPI before typing an area: it only ever writes drafts."""
+What it can tell, it writes: each schema a message (snake_case fields, an id field as its kind's Ref when its example's
+prefix names one in proto/tools/refs.toml, `*_at` times as Timestamps, string enums as prefixed enums, optional scalars
+as proto3 `optional`, free objects as Struct), each operation a call in `<Area>Service` with its own request and
+response, and its old route as a comment. Drafts are package pointman.draft, every schema once in models.proto, so
+nothing collides with the typed files or imports in a circle. What it can't, it marks `// TODO(types):` with why: a
+union of types, a list of lists, an id whose kind it doesn't know. Run it again on a newer OpenAPI before typing an
+area: it only ever writes drafts."""
 
 from __future__ import annotations
 
 import json
 import re
 import sys
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IDS = {m.group(1): m.group(2) for m in re.finditer(r'message (\w+Id) \{\n  option \(pointman\.v1\.id_prefix\) = "(\w+)";',
-                                                   (ROOT / "proto/pointman/v1/ids.proto").read_text())}
-BY_PREFIX = {prefix: name for name, prefix in IDS.items()}
+# each kind's Ref by its id's prefix (TYPES-20): task → TaskRef
+BY_PREFIX = {spec["prefix"]: "".join(w.capitalize() for w in kind.split("_")) + "Ref"
+             for kind, spec in tomllib.loads((ROOT / "proto/tools/refs.toml").read_text()).items() if "prefix" in spec}
 
 
 def snake(name: str) -> str:
@@ -83,10 +85,10 @@ def convert(spec: dict) -> dict[str, Area]:
             ex = (s.get("examples") or [None])[0]
             m = re.match(r"^([a-z]+)_\d+$", str(ex)) if ex else None
             if m and m.group(1) in BY_PREFIX:
-                a.imports.add("pointman/v1/ids.proto")
+                a.imports.add("pointman/v1/refs.proto")
                 return "", "pointman.v1." + BY_PREFIX[m.group(1)], ""
             if m:
-                return "", "string", f"TODO(types): an id with prefix {m.group(1)}_, which ids.proto hasn't"
+                return "", "string", f"TODO(types): an id with prefix {m.group(1)}_, which refs.toml hasn't"
             if name.endswith("_at") or s.get("format") == "date-time":
                 a.imports.add("google/protobuf/timestamp.proto")
                 return "", "google.protobuf.Timestamp", ""

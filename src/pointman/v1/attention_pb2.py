@@ -28,11 +28,10 @@ from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
-from pointman.v1 import projects_pb2 as pointman_dot_v1_dot_projects__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1bpointman/v1/attention.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x15pointman/v1/ids.proto\x1a\x1apointman/v1/projects.proto\"\xd7\x02\n\tInboxItem\x12%\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.PostB\x04\xe2\x41\x01\x03\x12-\n\x03why\x18\x02 \x01(\x0e\x32\x1a.pointman.v1.InboxItem.WhyB\x04\xe2\x41\x01\x03\x12\x14\n\x06unread\x18\x03 \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x13\n\x05\x61lert\x18\x04 \x01(\x08\x42\x04\xe2\x41\x01\x03\"\x80\x01\n\x03Why\x12\x13\n\x0fWHY_UNSPECIFIED\x10\x00\x12\x0b\n\x07WHY_JOB\x10\x01\x12\r\n\tWHY_NEEDS\x10\x02\x12\x0f\n\x0bWHY_MENTION\x10\x03\x12\n\n\x06WHY_DM\x10\x04\x12\r\n\tWHY_REPLY\x10\x05\x12\x0c\n\x08WHY_SIDE\x10\x06\x12\x0e\n\nWHY_THREAD\x10\x07:F\xea\x41\x43\n\x15pointman.ai/InboxItem\x12#workspaces/{workspace}/inbox/{post}*\x05inbox\"\xb2\x02\n\x0cNeedsYouItem\x12\x32\n\x04kind\x18\x01 \x01(\x0e\x32\x1e.pointman.v1.NeedsYouItem.KindB\x04\xe2\x41\x01\x03\x12%\n\x04post\x18\x02 \x01(\x0b\x32\x11.pointman.v1.PostB\x04\xe2\x41\x01\x03\"v\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n\rKIND_DECISION\x10\x01\x12\x11\n\rKIND_QUESTION\x10\x02\x12\x10\n\x0cKIND_REQUEST\x10\x03\x12\x0e\n\nKIND_STUCK\x10\x04\x12\x10\n\x0cKIND_OFFLINE\x10\x05:O\xea\x41L\n\x18pointman.ai/NeedsYouItem\x12&workspaces/{workspace}/needsYou/{post}*\x08needsYou\"\xfd\x01\n\rUnreadMention\x12\'\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostIdB\x04\xe2\x41\x01\x08\x12+\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x04\xe2\x41\x01\x03\x12/\n\x07side_of\x18\x03 \x01(\x0b\x32\x13.pointman.v1.PostIdB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01:Y\xea\x41V\n\x19pointman.ai/UnreadMention\x12\x39workspaces/{workspace}/channels/{channel}/mentions/{post}B\n\n\x08_side_of\"\xca\x01\n\x0fThreadReadState\x12+\n\x06thread\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x04\xe2\x41\x01\x08\x12)\n\x07through\x18\x02 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x88\x01\x01:S\xea\x41P\n\x1bpointman.ai/ThreadReadState\x12\x31workspaces/{workspace}/threads/{thread}/readStateB\n\n\x08_through\"\xd2\x01\n\x10\x43hannelReadState\x12-\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ChannelIdB\x04\xe2\x41\x01\x08\x12+\n\x07through\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x88\x01\x01:V\xea\x41S\n\x1cpointman.ai/ChannelReadState\x12\x33workspaces/{workspace}/channels/{channel}/readStateB\n\n\x08_through\"\xa6\x01\n\x0eInboxReadState\x12)\n\x07through\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x88\x01\x01\x12\x14\n\x06unread\x18\x02 \x01(\x05\x42\x04\xe2\x41\x01\x03:G\xea\x41\x44\n\x1apointman.ai/InboxReadState\x12&workspaces/{workspace}/inbox/readStateB\n\n\x08_through\"\xdf\x03\n\x06\x46ollow\x12\'\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostIdB\x04\xe2\x41\x01\x08\x12+\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x04\xe2\x41\x01\x03\x12.\n\x06latest\x18\x03 \x01(\x0b\x32\x13.pointman.v1.PostIdB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x14\n\x06unread\x18\x04 \x01(\x05\x42\x04\xe2\x41\x01\x03\x12\x12\n\x04\x64one\x18\x05 \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x30\n\x06reason\x18\x06 \x01(\x0e\x32\x1a.pointman.v1.Follow.ReasonB\x04\xe2\x41\x01\x03\x12\x35\n\x0b\x66ollowed_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\"q\n\x06Reason\x12\x16\n\x12REASON_UNSPECIFIED\x10\x00\x12\x12\n\x0eREASON_STARTED\x10\x01\x12\x12\n\x0eREASON_REPLIED\x10\x02\x12\x14\n\x10REASON_MENTIONED\x10\x03\x12\x11\n\rREASON_MANUAL\x10\x04:>\xea\x41;\n\x12pointman.ai/Follow\x12%workspaces/{workspace}/follows/{post}B\t\n\x07_latest\"\x9b\n\n\nNeedRecord\x12+\n\x02id\x18\x01 \x01(\x0b\x32\x19.pointman.v1.NeedRecordIdB\x04\xe2\x41\x01\x08\x12\x32\n\x05state\x18\x02 \x01(\x0e\x32\x1d.pointman.v1.NeedRecord.StateB\x04\xe2\x41\x01\x03\x12\x35\n\x04kind\x18\x03 \x01(\x0e\x32\x1c.pointman.v1.NeedRecord.KindB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x16\n\x03\x61pp\x18\x04 \x01(\tB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12\x18\n\x05title\x18\x05 \x01(\tB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\x12\x16\n\x03msg\x18\x06 \x01(\tB\x04\xe2\x41\x01\x03H\x03\x88\x01\x01\x12\x1b\n\x08progress\x18\x07 \x01(\x05\x42\x04\xe2\x41\x01\x03H\x04\x88\x01\x01\x12\x39\n\x06\x61\x63tion\x18\x08 \x01(\x0b\x32\x1e.pointman.v1.NeedRecord.ActionB\x04\xe2\x41\x01\x03H\x05\x88\x01\x01\x12\x15\n\x07version\x18\t \x01(\x03\x42\x04\xe2\x41\x01\x03\x12\x13\n\x05\x61lert\x18\n \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x34\n\nupdated_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12/\n\x05\x61gent\x18\x0c \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x04\xe2\x41\x01\x03H\x06\x88\x01\x01\x12/\n\x04node\x18\r \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x04\xe2\x41\x01\x03H\x07\x88\x01\x01\x12\x30\n\x06thread\x18\x0e \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x04\xe2\x41\x01\x03H\x08\x88\x01\x01\x12,\n\x04post\x18\x0f \x01(\x0b\x32\x13.pointman.v1.PostIdB\x04\xe2\x41\x01\x03H\t\x88\x01\x01\x12\x34\n\x08workflow\x18\x10 \x01(\x0b\x32\x17.pointman.v1.WorkflowIdB\x04\xe2\x41\x01\x03H\n\x88\x01\x01\x1a\x63\n\x06\x41\x63tion\x12\r\n\x05label\x18\x01 \x01(\t\x12\x0e\n\x04open\x18\x02 \x01(\tH\x00\x12\x32\n\x07\x63ommand\x18\x03 \x01(\x0b\x32\x1f.pointman.v1.NeedRecord.CommandH\x00\x42\x06\n\x04\x64oes\x1al\n\x07\x43ommand\x12\x0f\n\x07\x63ommand\x18\x01 \x01(\t\x12\'\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineId\x12\'\n\x06params\x18\x03 \x01(\x0b\x32\x17.google.protobuf.Struct\"u\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_IDLE\x10\x01\x12\x11\n\rSTATE_WORKING\x10\x02\x12\x0e\n\nSTATE_DONE\x10\x03\x12\x11\n\rSTATE_BLOCKED\x10\x04\x12\x0f\n\x0bSTATE_ERROR\x10\x05\"v\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x13\n\x0fKIND_PERMISSION\x10\x01\x12\x11\n\rKIND_QUESTION\x10\x02\x12\r\n\tKIND_AUTH\x10\x03\x12\x0e\n\nKIND_SETUP\x10\x04\x12\x11\n\rKIND_DECISION\x10\x05:H\xea\x41\x45\n\x16pointman.ai/NeedRecord\x12+workspaces/{workspace}/needRecords/{record}B\x07\n\x05_kindB\x06\n\x04_appB\x08\n\x06_titleB\x06\n\x04_msgB\x0b\n\t_progressB\t\n\x07_actionB\x08\n\x06_agentB\x07\n\x05_nodeB\t\n\x07_threadB\x07\n\x05_postB\x0b\n\t_workflow\"\xb3\x01\n\x11NeedRecordSummary\x12%\n\x02id\x18\x01 \x01(\x0b\x32\x19.pointman.v1.NeedRecordId\x12,\n\x05state\x18\x02 \x01(\x0e\x32\x1d.pointman.v1.NeedRecord.State\x12\x12\n\x05title\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x10\n\x03\x61pp\x18\x04 \x01(\tH\x01\x88\x01\x01\x12\x11\n\tdismissed\x18\x05 \x01(\x08\x42\x08\n\x06_titleB\x06\n\x04_app\"\xc8\x03\n\nEngagement\x12+\n\x02id\x18\x01 \x01(\x0b\x32\x19.pointman.v1.EngagementIdB\x04\xe2\x41\x01\x08\x12\'\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x12$\n\x04task\x18\x03 \x01(\x0b\x32\x14.pointman.v1.TaskRefH\x00\x12.\n\x06source\x18\x04 \x01(\x0e\x32\x1e.pointman.v1.Engagement.Source\x12\x1c\n\x05query\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xf4\x03H\x01\x88\x01\x01\"\x8c\x01\n\x06Source\x12\x16\n\x12SOURCE_UNSPECIFIED\x10\x00\x12\x12\n\x0eSOURCE_MENTION\x10\x01\x12\x11\n\rSOURCE_SEARCH\x10\x02\x12\x0f\n\x0bSOURCE_LIST\x10\x03\x12\x0f\n\x0bSOURCE_PUSH\x10\x04\x12\x0f\n\x0bSOURCE_LINK\x10\x05\x12\x10\n\x0cSOURCE_OTHER\x10\x06:L\xea\x41I\n\x16pointman.ai/Engagement\x12/workspaces/{workspace}/engagements/{engagement}B\t\n\x07subjectB\x08\n\x06_queryb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1bpointman/v1/attention.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x16pointman/v1/refs.proto\"\xd7\x02\n\tInboxItem\x12%\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.PostB\x04\xe2\x41\x01\x03\x12-\n\x03why\x18\x02 \x01(\x0e\x32\x1a.pointman.v1.InboxItem.WhyB\x04\xe2\x41\x01\x03\x12\x14\n\x06unread\x18\x03 \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x13\n\x05\x61lert\x18\x04 \x01(\x08\x42\x04\xe2\x41\x01\x03\"\x80\x01\n\x03Why\x12\x13\n\x0fWHY_UNSPECIFIED\x10\x00\x12\x0b\n\x07WHY_JOB\x10\x01\x12\r\n\tWHY_NEEDS\x10\x02\x12\x0f\n\x0bWHY_MENTION\x10\x03\x12\n\n\x06WHY_DM\x10\x04\x12\r\n\tWHY_REPLY\x10\x05\x12\x0c\n\x08WHY_SIDE\x10\x06\x12\x0e\n\nWHY_THREAD\x10\x07:F\xea\x41\x43\n\x15pointman.ai/InboxItem\x12#workspaces/{workspace}/inbox/{post}*\x05inbox\"\xb2\x02\n\x0cNeedsYouItem\x12\x32\n\x04kind\x18\x01 \x01(\x0e\x32\x1e.pointman.v1.NeedsYouItem.KindB\x04\xe2\x41\x01\x03\x12%\n\x04post\x18\x02 \x01(\x0b\x32\x11.pointman.v1.PostB\x04\xe2\x41\x01\x03\"v\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n\rKIND_DECISION\x10\x01\x12\x11\n\rKIND_QUESTION\x10\x02\x12\x10\n\x0cKIND_REQUEST\x10\x03\x12\x0e\n\nKIND_STUCK\x10\x04\x12\x10\n\x0cKIND_OFFLINE\x10\x05:O\xea\x41L\n\x18pointman.ai/NeedsYouItem\x12&workspaces/{workspace}/needsYou/{post}*\x08needsYou\"\x80\x02\n\rUnreadMention\x12(\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRefB\x04\xe2\x41\x01\x08\x12,\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x04\xe2\x41\x01\x03\x12\x30\n\x07side_of\x18\x03 \x01(\x0b\x32\x14.pointman.v1.PostRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01:Y\xea\x41V\n\x19pointman.ai/UnreadMention\x12\x39workspaces/{workspace}/channels/{channel}/mentions/{post}B\n\n\x08_side_of\"\xcc\x01\n\x0fThreadReadState\x12,\n\x06thread\x18\x01 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x04\xe2\x41\x01\x08\x12*\n\x07through\x18\x02 \x01(\x0b\x32\x14.pointman.v1.PostRefH\x00\x88\x01\x01:S\xea\x41P\n\x1bpointman.ai/ThreadReadState\x12\x31workspaces/{workspace}/threads/{thread}/readStateB\n\n\x08_through\"\xd4\x01\n\x10\x43hannelReadState\x12.\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x17.pointman.v1.ChannelRefB\x04\xe2\x41\x01\x08\x12,\n\x07through\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x00\x88\x01\x01:V\xea\x41S\n\x1cpointman.ai/ChannelReadState\x12\x33workspaces/{workspace}/channels/{channel}/readStateB\n\n\x08_through\"\xa7\x01\n\x0eInboxReadState\x12*\n\x07through\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRefH\x00\x88\x01\x01\x12\x14\n\x06unread\x18\x02 \x01(\x05\x42\x04\xe2\x41\x01\x03:G\xea\x41\x44\n\x1apointman.ai/InboxReadState\x12&workspaces/{workspace}/inbox/readStateB\n\n\x08_through\"\xe2\x03\n\x06\x46ollow\x12(\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRefB\x04\xe2\x41\x01\x08\x12,\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x04\xe2\x41\x01\x03\x12/\n\x06latest\x18\x03 \x01(\x0b\x32\x14.pointman.v1.PostRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x14\n\x06unread\x18\x04 \x01(\x05\x42\x04\xe2\x41\x01\x03\x12\x12\n\x04\x64one\x18\x05 \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x30\n\x06reason\x18\x06 \x01(\x0e\x32\x1a.pointman.v1.Follow.ReasonB\x04\xe2\x41\x01\x03\x12\x35\n\x0b\x66ollowed_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\"q\n\x06Reason\x12\x16\n\x12REASON_UNSPECIFIED\x10\x00\x12\x12\n\x0eREASON_STARTED\x10\x01\x12\x12\n\x0eREASON_REPLIED\x10\x02\x12\x14\n\x10REASON_MENTIONED\x10\x03\x12\x11\n\rREASON_MANUAL\x10\x04:>\xea\x41;\n\x12pointman.ai/Follow\x12%workspaces/{workspace}/follows/{post}B\t\n\x07_latest\"\xc8\n\n\nNeedRecord\x12R\n\x02id\x18\x01 \x01(\tBF\xe2\x41\x01\x08\xbaH?r:\x18\x80\x02\x32\x35^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$\xd8\x01\x01\x12\x32\n\x05state\x18\x02 \x01(\x0e\x32\x1d.pointman.v1.NeedRecord.StateB\x04\xe2\x41\x01\x03\x12\x35\n\x04kind\x18\x03 \x01(\x0e\x32\x1c.pointman.v1.NeedRecord.KindB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x16\n\x03\x61pp\x18\x04 \x01(\tB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12\x18\n\x05title\x18\x05 \x01(\tB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\x12\x16\n\x03msg\x18\x06 \x01(\tB\x04\xe2\x41\x01\x03H\x03\x88\x01\x01\x12\x1b\n\x08progress\x18\x07 \x01(\x05\x42\x04\xe2\x41\x01\x03H\x04\x88\x01\x01\x12\x39\n\x06\x61\x63tion\x18\x08 \x01(\x0b\x32\x1e.pointman.v1.NeedRecord.ActionB\x04\xe2\x41\x01\x03H\x05\x88\x01\x01\x12\x15\n\x07version\x18\t \x01(\x03\x42\x04\xe2\x41\x01\x03\x12\x13\n\x05\x61lert\x18\n \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x34\n\nupdated_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x30\n\x05\x61gent\x18\x0c \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03H\x06\x88\x01\x01\x12\x30\n\x04node\x18\r \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x04\xe2\x41\x01\x03H\x07\x88\x01\x01\x12\x31\n\x06thread\x18\x0e \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x04\xe2\x41\x01\x03H\x08\x88\x01\x01\x12-\n\x04post\x18\x0f \x01(\x0b\x32\x14.pointman.v1.PostRefB\x04\xe2\x41\x01\x03H\t\x88\x01\x01\x12\x35\n\x08workflow\x18\x10 \x01(\x0b\x32\x18.pointman.v1.WorkflowRefB\x04\xe2\x41\x01\x03H\n\x88\x01\x01\x1a\x63\n\x06\x41\x63tion\x12\r\n\x05label\x18\x01 \x01(\t\x12\x0e\n\x04open\x18\x02 \x01(\tH\x00\x12\x32\n\x07\x63ommand\x18\x03 \x01(\x0b\x32\x1f.pointman.v1.NeedRecord.CommandH\x00\x42\x06\n\x04\x64oes\x1am\n\x07\x43ommand\x12\x0f\n\x07\x63ommand\x18\x01 \x01(\t\x12(\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRef\x12\'\n\x06params\x18\x03 \x01(\x0b\x32\x17.google.protobuf.Struct\"u\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_IDLE\x10\x01\x12\x11\n\rSTATE_WORKING\x10\x02\x12\x0e\n\nSTATE_DONE\x10\x03\x12\x11\n\rSTATE_BLOCKED\x10\x04\x12\x0f\n\x0bSTATE_ERROR\x10\x05\"v\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x13\n\x0fKIND_PERMISSION\x10\x01\x12\x11\n\rKIND_QUESTION\x10\x02\x12\r\n\tKIND_AUTH\x10\x03\x12\x0e\n\nKIND_SETUP\x10\x04\x12\x11\n\rKIND_DECISION\x10\x05:H\xea\x41\x45\n\x16pointman.ai/NeedRecord\x12+workspaces/{workspace}/needRecords/{record}B\x07\n\x05_kindB\x06\n\x04_appB\x08\n\x06_titleB\x06\n\x04_msgB\x0b\n\t_progressB\t\n\x07_actionB\x08\n\x06_agentB\x07\n\x05_nodeB\t\n\x07_threadB\x07\n\x05_postB\x0b\n\t_workflow\"\xdc\x01\n\x11NeedRecordSummary\x12N\n\x02id\x18\x01 \x01(\tBB\xbaH?r:\x18\x80\x02\x32\x35^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$\xd8\x01\x01\x12,\n\x05state\x18\x02 \x01(\x0e\x32\x1d.pointman.v1.NeedRecord.State\x12\x12\n\x05title\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x10\n\x03\x61pp\x18\x04 \x01(\tH\x01\x88\x01\x01\x12\x11\n\tdismissed\x18\x05 \x01(\x08\x42\x08\n\x06_titleB\x06\n\x04_app\"\xc9\x03\n\nEngagement\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^eng_[1-9][0-9]*$\xd8\x01\x01\x12(\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x00\x12$\n\x04task\x18\x03 \x01(\x0b\x32\x14.pointman.v1.TaskRefH\x00\x12.\n\x06source\x18\x04 \x01(\x0e\x32\x1e.pointman.v1.Engagement.Source\x12\x1c\n\x05query\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\xf4\x03H\x01\x88\x01\x01\"\x8c\x01\n\x06Source\x12\x16\n\x12SOURCE_UNSPECIFIED\x10\x00\x12\x12\n\x0eSOURCE_MENTION\x10\x01\x12\x11\n\rSOURCE_SEARCH\x10\x02\x12\x0f\n\x0bSOURCE_LIST\x10\x03\x12\x0f\n\x0bSOURCE_PUSH\x10\x04\x12\x0f\n\x0bSOURCE_LINK\x10\x05\x12\x10\n\x0cSOURCE_OTHER\x10\x06:L\xea\x41I\n\x16pointman.ai/Engagement\x12/workspaces/{workspace}/engagements/{engagement}B\t\n\x07subjectB\x08\n\x06_queryb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -92,7 +91,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_FOLLOW']._loaded_options = None
   _globals['_FOLLOW']._serialized_options = b'\352A;\n\022pointman.ai/Follow\022%workspaces/{workspace}/follows/{post}'
   _globals['_NEEDRECORD'].fields_by_name['id']._loaded_options = None
-  _globals['_NEEDRECORD'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_NEEDRECORD'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H?r:\030\200\00225^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$\330\001\001'
   _globals['_NEEDRECORD'].fields_by_name['state']._loaded_options = None
   _globals['_NEEDRECORD'].fields_by_name['state']._serialized_options = b'\342A\001\003'
   _globals['_NEEDRECORD'].fields_by_name['kind']._loaded_options = None
@@ -125,46 +124,48 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_NEEDRECORD'].fields_by_name['workflow']._serialized_options = b'\342A\001\003'
   _globals['_NEEDRECORD']._loaded_options = None
   _globals['_NEEDRECORD']._serialized_options = b'\352AE\n\026pointman.ai/NeedRecord\022+workspaces/{workspace}/needRecords/{record}'
+  _globals['_NEEDRECORDSUMMARY'].fields_by_name['id']._loaded_options = None
+  _globals['_NEEDRECORDSUMMARY'].fields_by_name['id']._serialized_options = b'\272H?r:\030\200\00225^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$\330\001\001'
   _globals['_ENGAGEMENT'].fields_by_name['id']._loaded_options = None
-  _globals['_ENGAGEMENT'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_ENGAGEMENT'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\030r\0232\021^eng_[1-9][0-9]*$\330\001\001'
   _globals['_ENGAGEMENT'].fields_by_name['query']._loaded_options = None
   _globals['_ENGAGEMENT'].fields_by_name['query']._serialized_options = b'\272H\005r\003\030\364\003'
   _globals['_ENGAGEMENT']._loaded_options = None
   _globals['_ENGAGEMENT']._serialized_options = b'\352AI\n\026pointman.ai/Engagement\022/workspaces/{workspace}/engagements/{engagement}'
-  _globals['_INBOXITEM']._serialized_start=281
-  _globals['_INBOXITEM']._serialized_end=624
-  _globals['_INBOXITEM_WHY']._serialized_start=424
-  _globals['_INBOXITEM_WHY']._serialized_end=552
-  _globals['_NEEDSYOUITEM']._serialized_start=627
-  _globals['_NEEDSYOUITEM']._serialized_end=933
-  _globals['_NEEDSYOUITEM_KIND']._serialized_start=734
-  _globals['_NEEDSYOUITEM_KIND']._serialized_end=852
-  _globals['_UNREADMENTION']._serialized_start=936
-  _globals['_UNREADMENTION']._serialized_end=1189
-  _globals['_THREADREADSTATE']._serialized_start=1192
-  _globals['_THREADREADSTATE']._serialized_end=1394
-  _globals['_CHANNELREADSTATE']._serialized_start=1397
-  _globals['_CHANNELREADSTATE']._serialized_end=1607
-  _globals['_INBOXREADSTATE']._serialized_start=1610
-  _globals['_INBOXREADSTATE']._serialized_end=1776
-  _globals['_FOLLOW']._serialized_start=1779
-  _globals['_FOLLOW']._serialized_end=2258
-  _globals['_FOLLOW_REASON']._serialized_start=2070
-  _globals['_FOLLOW_REASON']._serialized_end=2183
-  _globals['_NEEDRECORD']._serialized_start=2261
-  _globals['_NEEDRECORD']._serialized_end=3568
-  _globals['_NEEDRECORD_ACTION']._serialized_start=2935
-  _globals['_NEEDRECORD_ACTION']._serialized_end=3034
-  _globals['_NEEDRECORD_COMMAND']._serialized_start=3036
-  _globals['_NEEDRECORD_COMMAND']._serialized_end=3144
-  _globals['_NEEDRECORD_STATE']._serialized_start=3146
-  _globals['_NEEDRECORD_STATE']._serialized_end=3263
-  _globals['_NEEDRECORD_KIND']._serialized_start=3265
-  _globals['_NEEDRECORD_KIND']._serialized_end=3383
-  _globals['_NEEDRECORDSUMMARY']._serialized_start=3571
-  _globals['_NEEDRECORDSUMMARY']._serialized_end=3750
-  _globals['_ENGAGEMENT']._serialized_start=3753
-  _globals['_ENGAGEMENT']._serialized_end=4209
-  _globals['_ENGAGEMENT_SOURCE']._serialized_start=3970
-  _globals['_ENGAGEMENT_SOURCE']._serialized_end=4110
+  _globals['_INBOXITEM']._serialized_start=254
+  _globals['_INBOXITEM']._serialized_end=597
+  _globals['_INBOXITEM_WHY']._serialized_start=397
+  _globals['_INBOXITEM_WHY']._serialized_end=525
+  _globals['_NEEDSYOUITEM']._serialized_start=600
+  _globals['_NEEDSYOUITEM']._serialized_end=906
+  _globals['_NEEDSYOUITEM_KIND']._serialized_start=707
+  _globals['_NEEDSYOUITEM_KIND']._serialized_end=825
+  _globals['_UNREADMENTION']._serialized_start=909
+  _globals['_UNREADMENTION']._serialized_end=1165
+  _globals['_THREADREADSTATE']._serialized_start=1168
+  _globals['_THREADREADSTATE']._serialized_end=1372
+  _globals['_CHANNELREADSTATE']._serialized_start=1375
+  _globals['_CHANNELREADSTATE']._serialized_end=1587
+  _globals['_INBOXREADSTATE']._serialized_start=1590
+  _globals['_INBOXREADSTATE']._serialized_end=1757
+  _globals['_FOLLOW']._serialized_start=1760
+  _globals['_FOLLOW']._serialized_end=2242
+  _globals['_FOLLOW_REASON']._serialized_start=2054
+  _globals['_FOLLOW_REASON']._serialized_end=2167
+  _globals['_NEEDRECORD']._serialized_start=2245
+  _globals['_NEEDRECORD']._serialized_end=3597
+  _globals['_NEEDRECORD_ACTION']._serialized_start=2963
+  _globals['_NEEDRECORD_ACTION']._serialized_end=3062
+  _globals['_NEEDRECORD_COMMAND']._serialized_start=3064
+  _globals['_NEEDRECORD_COMMAND']._serialized_end=3173
+  _globals['_NEEDRECORD_STATE']._serialized_start=3175
+  _globals['_NEEDRECORD_STATE']._serialized_end=3292
+  _globals['_NEEDRECORD_KIND']._serialized_start=3294
+  _globals['_NEEDRECORD_KIND']._serialized_end=3412
+  _globals['_NEEDRECORDSUMMARY']._serialized_start=3600
+  _globals['_NEEDRECORDSUMMARY']._serialized_end=3820
+  _globals['_ENGAGEMENT']._serialized_start=3823
+  _globals['_ENGAGEMENT']._serialized_end=4280
+  _globals['_ENGAGEMENT_SOURCE']._serialized_start=4041
+  _globals['_ENGAGEMENT_SOURCE']._serialized_end=4181
 # @@protoc_insertion_point(module_scope)

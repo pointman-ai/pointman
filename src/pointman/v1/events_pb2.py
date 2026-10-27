@@ -22,6 +22,7 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
@@ -31,18 +32,18 @@ from pointman.v1 import attention_pb2 as pointman_dot_v1_dot_attention__pb2
 from pointman.v1 import calls_pb2 as pointman_dot_v1_dot_calls__pb2
 from pointman.v1 import config_pb2 as pointman_dot_v1_dot_config__pb2
 from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import jobs_pb2 as pointman_dot_v1_dot_jobs__pb2
 from pointman.v1 import nodes_pb2 as pointman_dot_v1_dot_nodes__pb2
 from pointman.v1 import panes_pb2 as pointman_dot_v1_dot_panes__pb2
 from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
 from pointman.v1 import permissions_pb2 as pointman_dot_v1_dot_permissions__pb2
 from pointman.v1 import projects_pb2 as pointman_dot_v1_dot_projects__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import terminals_pb2 as pointman_dot_v1_dot_terminals__pb2
 from pointman.v1 import traces_pb2 as pointman_dot_v1_dot_traces__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/events.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/agents.proto\x1a\x1bpointman/v1/approvals.proto\x1a\x1bpointman/v1/attention.proto\x1a\x17pointman/v1/calls.proto\x1a\x18pointman/v1/config.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x15pointman/v1/ids.proto\x1a\x16pointman/v1/jobs.proto\x1a\x17pointman/v1/nodes.proto\x1a\x17pointman/v1/panes.proto\x1a\x18pointman/v1/people.proto\x1a\x1dpointman/v1/permissions.proto\x1a\x1apointman/v1/projects.proto\x1a\x1bpointman/v1/terminals.proto\x1a\x18pointman/v1/traces.proto\"\x97:\n\x05\x45vent\x12&\n\x02id\x18\x01 \x01(\x0b\x32\x14.pointman.v1.EventIdB\x04\xe2\x41\x01\x08\x12(\n\x04time\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12+\n\tworkspace\x18\x03 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12,\n\x07\x63hannel\x18\x04 \x01(\x0b\x32\x16.pointman.v1.ChannelIdH\x01\x88\x01\x01\x12*\n\x06thread\x18\x05 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x02\x88\x01\x01\x12:\n\x0ethread_created\x18\n \x01(\x0b\x32 .pointman.v1.Event.ThreadCreatedH\x00\x12\x36\n\x0cpost_created\x18\x0b \x01(\x0b\x32\x1e.pointman.v1.Event.PostCreatedH\x00\x12\x34\n\x0bpost_edited\x18\x0c \x01(\x0b\x32\x1d.pointman.v1.Event.PostEditedH\x00\x12\x36\n\x0cpost_deleted\x18\r \x01(\x0b\x32\x1e.pointman.v1.Event.PostDeletedH\x00\x12>\n\x10reaction_changed\x18\x0e \x01(\x0b\x32\".pointman.v1.Event.ReactionChangedH\x00\x12\x34\n\x0bthread_read\x18\x0f \x01(\x0b\x32\x1d.pointman.v1.Event.ThreadReadH\x00\x12:\n\x0ethread_present\x18\x10 \x01(\x0b\x32 .pointman.v1.Event.ThreadPresentH\x00\x12\x38\n\rthread_status\x18\x11 \x01(\x0b\x32\x1f.pointman.v1.Event.ThreadStatusH\x00\x12>\n\x10question_updated\x18\x12 \x01(\x0b\x32\".pointman.v1.Event.QuestionUpdatedH\x00\x12\x42\n\x12permission_updated\x18\x13 \x01(\x0b\x32$.pointman.v1.Event.PermissionUpdatedH\x00\x12\x36\n\x0cside_updated\x18\x14 \x01(\x0b\x32\x1e.pointman.v1.Event.SideUpdatedH\x00\x12:\n\x0e\x66ollow_updated\x18\x15 \x01(\x0b\x32 .pointman.v1.Event.FollowUpdatedH\x00\x12\x30\n\tpin_added\x18\x16 \x01(\x0b\x32\x1b.pointman.v1.Event.PinAddedH\x00\x12\x34\n\x0bpin_removed\x18\x17 \x01(\x0b\x32\x1d.pointman.v1.Event.PinRemovedH\x00\x12<\n\x0f\x63hannel_updated\x18\x18 \x01(\x0b\x32!.pointman.v1.Event.ChannelUpdatedH\x00\x12<\n\x0f\x63hannel_deleted\x18\x19 \x01(\x0b\x32!.pointman.v1.Event.ChannelDeletedH\x00\x12>\n\x10\x63hannel_restored\x18\x1a \x01(\x0b\x32\".pointman.v1.Event.ChannelRestoredH\x00\x12:\n\x0emember_created\x18\x1b \x01(\x0b\x32 .pointman.v1.Event.MemberCreatedH\x00\x12:\n\x0emember_updated\x18\x1c \x01(\x0b\x32 .pointman.v1.Event.MemberUpdatedH\x00\x12\x34\n\x0brun_updated\x18\x1d \x01(\x0b\x32\x1d.pointman.v1.Event.RunUpdatedH\x00\x12\x38\n\ragent_updated\x18\x1e \x01(\x0b\x32\x1f.pointman.v1.Event.AgentUpdatedH\x00\x12\x34\n\x0bjob_updated\x18\x1f \x01(\x0b\x32\x1d.pointman.v1.Event.JobUpdatedH\x00\x12\x36\n\x0cwork_updated\x18  \x01(\x0b\x32\x1e.pointman.v1.Event.WorkUpdatedH\x00\x12\x36\n\x0cnode_updated\x18! \x01(\x0b\x32\x1e.pointman.v1.Event.NodeUpdatedH\x00\x12@\n\x11\x65xtension_updated\x18\" \x01(\x0b\x32#.pointman.v1.Event.ExtensionUpdatedH\x00\x12\x36\n\x0citem_created\x18# \x01(\x0b\x32\x1e.pointman.v1.Event.ItemCreatedH\x00\x12\x36\n\x0citem_updated\x18$ \x01(\x0b\x32\x1e.pointman.v1.Event.ItemUpdatedH\x00\x12\x32\n\nitem_moved\x18% \x01(\x0b\x32\x1c.pointman.v1.Event.ItemMovedH\x00\x12<\n\x0fproject_updated\x18& \x01(\x0b\x32!.pointman.v1.Event.ProjectUpdatedH\x00\x12>\n\x10project_archived\x18\' \x01(\x0b\x32\".pointman.v1.Event.ProjectArchivedH\x00\x12>\n\x10project_restored\x18( \x01(\x0b\x32\".pointman.v1.Event.ProjectRestoredH\x00\x12?\n\x11needs_you_changed\x18) \x01(\x0b\x32\".pointman.v1.Event.NeedsYouChangedH\x00\x12\x38\n\rtoday_updated\x18* \x01(\x0b\x32\x1f.pointman.v1.Event.TodayUpdatedH\x00\x12>\n\x10\x61pproval_created\x18+ \x01(\x0b\x32\".pointman.v1.Event.ApprovalCreatedH\x00\x12>\n\x10\x61pproval_updated\x18, \x01(\x0b\x32\".pointman.v1.Event.ApprovalUpdatedH\x00\x12:\n\x0elayout_updated\x18- \x01(\x0b\x32 .pointman.v1.Event.LayoutUpdatedH\x00\x12<\n\x0fpane_controlled\x18. \x01(\x0b\x32!.pointman.v1.Event.PaneControlledH\x00\x12:\n\x0e\x63onfig_updated\x18/ \x01(\x0b\x32 .pointman.v1.Event.ConfigUpdatedH\x00\x12:\n\x0ethemes_updated\x18\x30 \x01(\x0b\x32 .pointman.v1.Event.ThemesUpdatedH\x00\x12:\n\x0e\x64\x65vice_updated\x18\x31 \x01(\x0b\x32 .pointman.v1.Event.DeviceUpdatedH\x00\x12<\n\x0fthread_archived\x18\x32 \x01(\x0b\x32!.pointman.v1.Event.ThreadArchivedH\x00\x12<\n\x0fthread_restored\x18\x33 \x01(\x0b\x32!.pointman.v1.Event.ThreadRestoredH\x00\x12\x36\n\x0c\x63\x61ll_started\x18\x34 \x01(\x0b\x32\x1e.pointman.v1.Event.CallStartedH\x00\x12\x36\n\x0c\x63\x61ll_updated\x18\x35 \x01(\x0b\x32\x1e.pointman.v1.Event.CallUpdatedH\x00\x12\x32\n\ncall_ended\x18\x36 \x01(\x0b\x32\x1c.pointman.v1.Event.CallEndedH\x00\x12\x32\n\nrun_events\x18\x37 \x01(\x0b\x32\x1c.pointman.v1.Event.RunEventsH\x00\x1aL\n\x06\x43ounts\x12\x0e\n\x06unread\x18\x01 \x01(\x05\x12\x10\n\x08mentions\x18\x02 \x01(\x05\x12\r\n\x05inbox\x18\x03 \x01(\x05\x12\x11\n\tneeds_you\x18\x04 \x01(\x05\x1a\x88\x01\n\rThreadCreated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x12)\n\x06\x63ounts\x18\x03 \x01(\x0b\x32\x19.pointman.v1.Event.Counts\x1a\x86\x01\n\x0bPostCreated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x12)\n\x06\x63ounts\x18\x03 \x01(\x0b\x32\x19.pointman.v1.Event.Counts\x1aZ\n\nPostEdited\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x1a[\n\x0bPostDeleted\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12)\n\x06\x63ounts\x18\x02 \x01(\x0b\x32\x19.pointman.v1.Event.Counts\x1a_\n\x0fReactionChanged\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x1ax\n\nThreadRead\x12.\n\x0cread_through\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostIdH\x00\x88\x01\x01\x12)\n\x06\x63ounts\x18\x02 \x01(\x0b\x32\x19.pointman.v1.Event.CountsB\x0f\n\r_read_through\x1a\x37\n\rThreadPresent\x12&\n\x07present\x18\x01 \x03(\x0b\x32\x15.pointman.v1.Presence\x1a\x37\n\x0cThreadStatus\x12\'\n\x06status\x18\x01 \x03(\x0b\x32\x17.pointman.v1.StatusLine\x1a[\n\x0fQuestionUpdated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12\'\n\x08question\x18\x02 \x01(\x0b\x32\x15.pointman.v1.Question\x1a\x61\n\x11PermissionUpdated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\npermission\x18\x02 \x01(\x0b\x32\x17.pointman.v1.Permission\x1aW\n\x0bSideUpdated\x12!\n\x04root\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12%\n\x04side\x18\x02 \x01(\x0b\x32\x17.pointman.v1.SideThread\x1ag\n\rFollowUpdated\x12!\n\x04root\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12(\n\x06\x66ollow\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FollowH\x00\x88\x01\x01\x42\t\n\x07_follow\x1a]\n\x08PinAdded\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x12&\n\x03pin\x18\x02 \x01(\x0b\x32\x14.pointman.v1.PostPinH\x00\x88\x01\x01\x42\x06\n\x04_pin\x1a/\n\nPinRemoved\x12!\n\x04post\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PostId\x1aH\n\x0e\x43hannelUpdated\x12*\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ChannelH\x00\x88\x01\x01\x42\n\n\x08_channel\x1a\x10\n\x0e\x43hannelDeleted\x1aI\n\x0f\x43hannelRestored\x12*\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ChannelH\x00\x88\x01\x01\x42\n\n\x08_channel\x1a\x35\n\x0eThreadArchived\x12#\n\x06thread\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Thread\x1a\x35\n\x0eThreadRestored\x12#\n\x06thread\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Thread\x1a.\n\x0b\x43\x61llStarted\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x1a.\n\x0b\x43\x61llUpdated\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x1a,\n\tCallEnded\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x1ag\n\rMemberCreated\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12(\n\x06member\x18\x02 \x01(\x0b\x32\x13.pointman.v1.MemberH\x00\x88\x01\x01\x42\t\n\x07_member\x1ag\n\rMemberUpdated\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12(\n\x06member\x18\x02 \x01(\x0b\x32\x13.pointman.v1.MemberH\x00\x88\x01\x01\x42\t\n\x07_member\x1a+\n\nRunUpdated\x12\x1d\n\x03run\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Run\x1aS\n\tRunEvents\x12\x1f\n\x03run\x18\x01 \x01(\x0b\x32\x12.pointman.v1.RunId\x12%\n\x06\x65vents\x18\x02 \x03(\x0b\x32\x15.pointman.v1.RunEvent\x1a\x31\n\x0c\x41gentUpdated\x12!\n\x05\x61gent\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Agent\x1a+\n\nJobUpdated\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x1aV\n\x0bWorkUpdated\x12$\n\x05\x61gent\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12!\n\x04work\x18\x02 \x03(\x0b\x32\x13.pointman.v1.AtWork\x1a]\n\x0bNodeUpdated\x12\x1f\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.NodeId\x12$\n\x04node\x18\x02 \x01(\x0b\x32\x11.pointman.v1.NodeH\x00\x88\x01\x01\x42\x07\n\x05_node\x1a\xf3\x02\n\x10\x45xtensionUpdated\x12+\n\textension\x18\x01 \x01(\x0b\x32\x18.pointman.v1.ExtensionId\x12:\n\x06\x63hange\x18\x02 \x01(\x0e\x32*.pointman.v1.Event.ExtensionUpdated.Change\x12&\n\x02\x62y\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x88\x01\x01\"\xc6\x01\n\x06\x43hange\x12\x16\n\x12\x43HANGE_UNSPECIFIED\x10\x00\x12\x10\n\x0c\x43HANGE_ADDED\x10\x01\x12\x12\n\x0e\x43HANGE_CHANGED\x10\x02\x12\x12\n\x0e\x43HANGE_REMOVED\x10\x03\x12\x12\n\x0e\x43HANGE_GRANTED\x10\x04\x12\x12\n\x0e\x43HANGE_REVOKED\x10\x05\x12\x14\n\x10\x43HANGE_INSTALLED\x10\x06\x12\x16\n\x12\x43HANGE_UNINSTALLED\x10\x07\x12\x14\n\x10\x43HANGE_SIGNED_IN\x10\x08\x42\x05\n\x03_by\x1a\xb3\x01\n\x0bItemCreated\x12-\n\ninitiative\x18\x01 \x01(\x0b\x32\x17.pointman.v1.InitiativeH\x00\x12\'\n\x07project\x18\x02 \x01(\x0b\x32\x14.pointman.v1.ProjectH\x00\x12!\n\x04\x65pic\x18\x03 \x01(\x0b\x32\x11.pointman.v1.EpicH\x00\x12!\n\x04task\x18\x04 \x01(\x0b\x32\x11.pointman.v1.TaskH\x00\x42\x06\n\x04item\x1a\xb3\x01\n\x0bItemUpdated\x12-\n\ninitiative\x18\x01 \x01(\x0b\x32\x17.pointman.v1.InitiativeH\x00\x12\'\n\x07project\x18\x02 \x01(\x0b\x32\x14.pointman.v1.ProjectH\x00\x12!\n\x04\x65pic\x18\x03 \x01(\x0b\x32\x11.pointman.v1.EpicH\x00\x12!\n\x04task\x18\x04 \x01(\x0b\x32\x11.pointman.v1.TaskH\x00\x42\x06\n\x04item\x1a\xd2\x01\n\tItemMoved\x12\x1f\n\x04move\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Move\x12-\n\ninitiative\x18\x02 \x01(\x0b\x32\x17.pointman.v1.InitiativeH\x00\x12\'\n\x07project\x18\x03 \x01(\x0b\x32\x14.pointman.v1.ProjectH\x00\x12!\n\x04\x65pic\x18\x04 \x01(\x0b\x32\x11.pointman.v1.EpicH\x00\x12!\n\x04task\x18\x05 \x01(\x0b\x32\x11.pointman.v1.TaskH\x00\x42\x06\n\x04item\x1a\x38\n\x0eProjectUpdated\x12&\n\x08projects\x18\x01 \x03(\x0b\x32\x14.pointman.v1.Project\x1a`\n\x0fProjectArchived\x12%\n\x07project\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Project\x12&\n\x08projects\x18\x02 \x03(\x0b\x32\x14.pointman.v1.Project\x1a`\n\x0fProjectRestored\x12%\n\x07project\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Project\x12&\n\x08projects\x18\x02 \x03(\x0b\x32\x14.pointman.v1.Project\x1a\x65\n\x0fNeedsYouChanged\x12(\n\x05items\x18\x01 \x03(\x0b\x32\x19.pointman.v1.NeedsYouItem\x12(\n\x07records\x18\x02 \x03(\x0b\x32\x17.pointman.v1.NeedRecord\x1a \n\x0cTodayUpdated\x12\x10\n\x08sections\x18\x01 \x03(\t\x1a:\n\x0f\x41pprovalCreated\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x1a:\n\x0f\x41pprovalUpdated\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x1a\x38\n\rLayoutUpdated\x12\'\n\x06layout\x18\x01 \x01(\x0b\x32\x17.pointman.v1.PaneLayout\x1a\xb2\x02\n\x0ePaneControlled\x12!\n\x04pane\x18\x01 \x01(\x0b\x32\x13.pointman.v1.PaneId\x12\'\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineId\x12+\n\textension\x18\x03 \x01(\x0b\x32\x18.pointman.v1.ExtensionId\x12&\n\x02\x62y\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x88\x01\x01\x12\x13\n\x06\x64\x65vice\x18\x05 \x01(\tH\x01\x88\x01\x01\x12.\n\x05until\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x13\n\x06reason\x18\x07 \x01(\tH\x03\x88\x01\x01\x42\x05\n\x03_byB\t\n\x07_deviceB\x08\n\x06_untilB\t\n\x07_reason\x1a\x34\n\rConfigUpdated\x12#\n\x06\x63onfig\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Config\x1a \n\rThemesUpdated\x12\x0f\n\x07version\x18\x01 \x01(\x05\x1a\x36\n\rDeviceUpdated\x12%\n\x06\x64\x65vice\x18\x01 \x01(\x0b\x32\x15.pointman.v1.DeviceId:=\xea\x41:\n\x11pointman.ai/Event\x12%workspaces/{workspace}/events/{event}B\t\n\x07payloadB\n\n\x08_channelB\t\n\x07_threadb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/events.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/agents.proto\x1a\x1bpointman/v1/approvals.proto\x1a\x1bpointman/v1/attention.proto\x1a\x17pointman/v1/calls.proto\x1a\x18pointman/v1/config.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x16pointman/v1/jobs.proto\x1a\x17pointman/v1/nodes.proto\x1a\x17pointman/v1/panes.proto\x1a\x18pointman/v1/people.proto\x1a\x1dpointman/v1/permissions.proto\x1a\x1apointman/v1/projects.proto\x1a\x16pointman/v1/refs.proto\x1a\x1bpointman/v1/terminals.proto\x1a\x18pointman/v1/traces.proto\"\xc5:\n\x05\x45vent\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^evt_[1-9][0-9]*$\xd8\x01\x01\x12(\n\x04time\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12,\n\tworkspace\x18\x03 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x07\x63hannel\x18\x04 \x01(\x0b\x32\x17.pointman.v1.ChannelRefH\x01\x88\x01\x01\x12+\n\x06thread\x18\x05 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x02\x88\x01\x01\x12:\n\x0ethread_created\x18\n \x01(\x0b\x32 .pointman.v1.Event.ThreadCreatedH\x00\x12\x36\n\x0cpost_created\x18\x0b \x01(\x0b\x32\x1e.pointman.v1.Event.PostCreatedH\x00\x12\x34\n\x0bpost_edited\x18\x0c \x01(\x0b\x32\x1d.pointman.v1.Event.PostEditedH\x00\x12\x36\n\x0cpost_deleted\x18\r \x01(\x0b\x32\x1e.pointman.v1.Event.PostDeletedH\x00\x12>\n\x10reaction_changed\x18\x0e \x01(\x0b\x32\".pointman.v1.Event.ReactionChangedH\x00\x12\x34\n\x0bthread_read\x18\x0f \x01(\x0b\x32\x1d.pointman.v1.Event.ThreadReadH\x00\x12:\n\x0ethread_present\x18\x10 \x01(\x0b\x32 .pointman.v1.Event.ThreadPresentH\x00\x12\x38\n\rthread_status\x18\x11 \x01(\x0b\x32\x1f.pointman.v1.Event.ThreadStatusH\x00\x12>\n\x10question_updated\x18\x12 \x01(\x0b\x32\".pointman.v1.Event.QuestionUpdatedH\x00\x12\x42\n\x12permission_updated\x18\x13 \x01(\x0b\x32$.pointman.v1.Event.PermissionUpdatedH\x00\x12\x36\n\x0cside_updated\x18\x14 \x01(\x0b\x32\x1e.pointman.v1.Event.SideUpdatedH\x00\x12:\n\x0e\x66ollow_updated\x18\x15 \x01(\x0b\x32 .pointman.v1.Event.FollowUpdatedH\x00\x12\x30\n\tpin_added\x18\x16 \x01(\x0b\x32\x1b.pointman.v1.Event.PinAddedH\x00\x12\x34\n\x0bpin_removed\x18\x17 \x01(\x0b\x32\x1d.pointman.v1.Event.PinRemovedH\x00\x12<\n\x0f\x63hannel_updated\x18\x18 \x01(\x0b\x32!.pointman.v1.Event.ChannelUpdatedH\x00\x12<\n\x0f\x63hannel_deleted\x18\x19 \x01(\x0b\x32!.pointman.v1.Event.ChannelDeletedH\x00\x12>\n\x10\x63hannel_restored\x18\x1a \x01(\x0b\x32\".pointman.v1.Event.ChannelRestoredH\x00\x12:\n\x0emember_created\x18\x1b \x01(\x0b\x32 .pointman.v1.Event.MemberCreatedH\x00\x12:\n\x0emember_updated\x18\x1c \x01(\x0b\x32 .pointman.v1.Event.MemberUpdatedH\x00\x12\x34\n\x0brun_updated\x18\x1d \x01(\x0b\x32\x1d.pointman.v1.Event.RunUpdatedH\x00\x12\x38\n\ragent_updated\x18\x1e \x01(\x0b\x32\x1f.pointman.v1.Event.AgentUpdatedH\x00\x12\x34\n\x0bjob_updated\x18\x1f \x01(\x0b\x32\x1d.pointman.v1.Event.JobUpdatedH\x00\x12\x36\n\x0cwork_updated\x18  \x01(\x0b\x32\x1e.pointman.v1.Event.WorkUpdatedH\x00\x12\x36\n\x0cnode_updated\x18! \x01(\x0b\x32\x1e.pointman.v1.Event.NodeUpdatedH\x00\x12@\n\x11\x65xtension_updated\x18\" \x01(\x0b\x32#.pointman.v1.Event.ExtensionUpdatedH\x00\x12\x36\n\x0citem_created\x18# \x01(\x0b\x32\x1e.pointman.v1.Event.ItemCreatedH\x00\x12\x36\n\x0citem_updated\x18$ \x01(\x0b\x32\x1e.pointman.v1.Event.ItemUpdatedH\x00\x12\x32\n\nitem_moved\x18% \x01(\x0b\x32\x1c.pointman.v1.Event.ItemMovedH\x00\x12<\n\x0fproject_updated\x18& \x01(\x0b\x32!.pointman.v1.Event.ProjectUpdatedH\x00\x12>\n\x10project_archived\x18\' \x01(\x0b\x32\".pointman.v1.Event.ProjectArchivedH\x00\x12>\n\x10project_restored\x18( \x01(\x0b\x32\".pointman.v1.Event.ProjectRestoredH\x00\x12?\n\x11needs_you_changed\x18) \x01(\x0b\x32\".pointman.v1.Event.NeedsYouChangedH\x00\x12\x38\n\rtoday_updated\x18* \x01(\x0b\x32\x1f.pointman.v1.Event.TodayUpdatedH\x00\x12>\n\x10\x61pproval_created\x18+ \x01(\x0b\x32\".pointman.v1.Event.ApprovalCreatedH\x00\x12>\n\x10\x61pproval_updated\x18, \x01(\x0b\x32\".pointman.v1.Event.ApprovalUpdatedH\x00\x12:\n\x0elayout_updated\x18- \x01(\x0b\x32 .pointman.v1.Event.LayoutUpdatedH\x00\x12<\n\x0fpane_controlled\x18. \x01(\x0b\x32!.pointman.v1.Event.PaneControlledH\x00\x12:\n\x0e\x63onfig_updated\x18/ \x01(\x0b\x32 .pointman.v1.Event.ConfigUpdatedH\x00\x12:\n\x0ethemes_updated\x18\x30 \x01(\x0b\x32 .pointman.v1.Event.ThemesUpdatedH\x00\x12:\n\x0e\x64\x65vice_updated\x18\x31 \x01(\x0b\x32 .pointman.v1.Event.DeviceUpdatedH\x00\x12<\n\x0fthread_archived\x18\x32 \x01(\x0b\x32!.pointman.v1.Event.ThreadArchivedH\x00\x12<\n\x0fthread_restored\x18\x33 \x01(\x0b\x32!.pointman.v1.Event.ThreadRestoredH\x00\x12\x36\n\x0c\x63\x61ll_started\x18\x34 \x01(\x0b\x32\x1e.pointman.v1.Event.CallStartedH\x00\x12\x36\n\x0c\x63\x61ll_updated\x18\x35 \x01(\x0b\x32\x1e.pointman.v1.Event.CallUpdatedH\x00\x12\x32\n\ncall_ended\x18\x36 \x01(\x0b\x32\x1c.pointman.v1.Event.CallEndedH\x00\x12\x32\n\nrun_events\x18\x37 \x01(\x0b\x32\x1c.pointman.v1.Event.RunEventsH\x00\x1aL\n\x06\x43ounts\x12\x0e\n\x06unread\x18\x01 \x01(\x05\x12\x10\n\x08mentions\x18\x02 \x01(\x05\x12\r\n\x05inbox\x18\x03 \x01(\x05\x12\x11\n\tneeds_you\x18\x04 \x01(\x05\x1a\x88\x01\n\rThreadCreated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x12)\n\x06\x63ounts\x18\x03 \x01(\x0b\x32\x19.pointman.v1.Event.Counts\x1a\x86\x01\n\x0bPostCreated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x12)\n\x06\x63ounts\x18\x03 \x01(\x0b\x32\x19.pointman.v1.Event.Counts\x1aZ\n\nPostEdited\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x1a\\\n\x0bPostDeleted\x12\"\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12)\n\x06\x63ounts\x18\x02 \x01(\x0b\x32\x19.pointman.v1.Event.Counts\x1a_\n\x0fReactionChanged\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PostActivity\x1ay\n\nThreadRead\x12/\n\x0cread_through\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRefH\x00\x88\x01\x01\x12)\n\x06\x63ounts\x18\x02 \x01(\x0b\x32\x19.pointman.v1.Event.CountsB\x0f\n\r_read_through\x1a\x37\n\rThreadPresent\x12&\n\x07present\x18\x01 \x03(\x0b\x32\x15.pointman.v1.Presence\x1a\x37\n\x0cThreadStatus\x12\'\n\x06status\x18\x01 \x03(\x0b\x32\x17.pointman.v1.StatusLine\x1a[\n\x0fQuestionUpdated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12\'\n\x08question\x18\x02 \x01(\x0b\x32\x15.pointman.v1.Question\x1a\x61\n\x11PermissionUpdated\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12+\n\npermission\x18\x02 \x01(\x0b\x32\x17.pointman.v1.Permission\x1aX\n\x0bSideUpdated\x12\"\n\x04root\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12%\n\x04side\x18\x02 \x01(\x0b\x32\x17.pointman.v1.SideThread\x1ah\n\rFollowUpdated\x12\"\n\x04root\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12(\n\x06\x66ollow\x18\x02 \x01(\x0b\x32\x13.pointman.v1.FollowH\x00\x88\x01\x01\x42\t\n\x07_follow\x1a^\n\x08PinAdded\x12\"\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x12&\n\x03pin\x18\x02 \x01(\x0b\x32\x14.pointman.v1.PostPinH\x00\x88\x01\x01\x42\x06\n\x04_pin\x1a\x30\n\nPinRemoved\x12\"\n\x04post\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PostRef\x1aH\n\x0e\x43hannelUpdated\x12*\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ChannelH\x00\x88\x01\x01\x42\n\n\x08_channel\x1a\x10\n\x0e\x43hannelDeleted\x1aI\n\x0f\x43hannelRestored\x12*\n\x07\x63hannel\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ChannelH\x00\x88\x01\x01\x42\n\n\x08_channel\x1a\x35\n\x0eThreadArchived\x12#\n\x06thread\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Thread\x1a\x35\n\x0eThreadRestored\x12#\n\x06thread\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Thread\x1a.\n\x0b\x43\x61llStarted\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x1a.\n\x0b\x43\x61llUpdated\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x1a,\n\tCallEnded\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x1a\x66\n\rMemberCreated\x12&\n\x06member\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12%\n\x03now\x18\x02 \x01(\x0b\x32\x13.pointman.v1.MemberH\x00\x88\x01\x01\x42\x06\n\x04_now\x1a\x66\n\rMemberUpdated\x12&\n\x06member\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12%\n\x03now\x18\x02 \x01(\x0b\x32\x13.pointman.v1.MemberH\x00\x88\x01\x01\x42\x06\n\x04_now\x1a+\n\nRunUpdated\x12\x1d\n\x03run\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Run\x1aT\n\tRunEvents\x12 \n\x03run\x18\x01 \x01(\x0b\x32\x13.pointman.v1.RunRef\x12%\n\x06\x65vents\x18\x02 \x03(\x0b\x32\x15.pointman.v1.RunEvent\x1a\x31\n\x0c\x41gentUpdated\x12!\n\x05\x61gent\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Agent\x1a+\n\nJobUpdated\x12\x1d\n\x03job\x18\x01 \x01(\x0b\x32\x10.pointman.v1.Job\x1aW\n\x0bWorkUpdated\x12%\n\x05\x61gent\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12!\n\x04work\x18\x02 \x03(\x0b\x32\x13.pointman.v1.AtWork\x1a^\n\x0bNodeUpdated\x12\"\n\x04node\x18\x01 \x01(\x0b\x32\x14.pointman.v1.NodeRef\x12#\n\x03now\x18\x02 \x01(\x0b\x32\x11.pointman.v1.NodeH\x00\x88\x01\x01\x42\x06\n\x04_now\x1a\xf5\x02\n\x10\x45xtensionUpdated\x12,\n\textension\x18\x01 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12:\n\x06\x63hange\x18\x02 \x01(\x0e\x32*.pointman.v1.Event.ExtensionUpdated.Change\x12\'\n\x02\x62y\x18\x03 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\"\xc6\x01\n\x06\x43hange\x12\x16\n\x12\x43HANGE_UNSPECIFIED\x10\x00\x12\x10\n\x0c\x43HANGE_ADDED\x10\x01\x12\x12\n\x0e\x43HANGE_CHANGED\x10\x02\x12\x12\n\x0e\x43HANGE_REMOVED\x10\x03\x12\x12\n\x0e\x43HANGE_GRANTED\x10\x04\x12\x12\n\x0e\x43HANGE_REVOKED\x10\x05\x12\x14\n\x10\x43HANGE_INSTALLED\x10\x06\x12\x16\n\x12\x43HANGE_UNINSTALLED\x10\x07\x12\x14\n\x10\x43HANGE_SIGNED_IN\x10\x08\x42\x05\n\x03_by\x1a\xb3\x01\n\x0bItemCreated\x12-\n\ninitiative\x18\x01 \x01(\x0b\x32\x17.pointman.v1.InitiativeH\x00\x12\'\n\x07project\x18\x02 \x01(\x0b\x32\x14.pointman.v1.ProjectH\x00\x12!\n\x04\x65pic\x18\x03 \x01(\x0b\x32\x11.pointman.v1.EpicH\x00\x12!\n\x04task\x18\x04 \x01(\x0b\x32\x11.pointman.v1.TaskH\x00\x42\x06\n\x04item\x1a\xb3\x01\n\x0bItemUpdated\x12-\n\ninitiative\x18\x01 \x01(\x0b\x32\x17.pointman.v1.InitiativeH\x00\x12\'\n\x07project\x18\x02 \x01(\x0b\x32\x14.pointman.v1.ProjectH\x00\x12!\n\x04\x65pic\x18\x03 \x01(\x0b\x32\x11.pointman.v1.EpicH\x00\x12!\n\x04task\x18\x04 \x01(\x0b\x32\x11.pointman.v1.TaskH\x00\x42\x06\n\x04item\x1a\xd2\x01\n\tItemMoved\x12\x1f\n\x04move\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Move\x12-\n\ninitiative\x18\x02 \x01(\x0b\x32\x17.pointman.v1.InitiativeH\x00\x12\'\n\x07project\x18\x03 \x01(\x0b\x32\x14.pointman.v1.ProjectH\x00\x12!\n\x04\x65pic\x18\x04 \x01(\x0b\x32\x11.pointman.v1.EpicH\x00\x12!\n\x04task\x18\x05 \x01(\x0b\x32\x11.pointman.v1.TaskH\x00\x42\x06\n\x04item\x1a\x38\n\x0eProjectUpdated\x12&\n\x08projects\x18\x01 \x03(\x0b\x32\x14.pointman.v1.Project\x1a`\n\x0fProjectArchived\x12%\n\x07project\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Project\x12&\n\x08projects\x18\x02 \x03(\x0b\x32\x14.pointman.v1.Project\x1a`\n\x0fProjectRestored\x12%\n\x07project\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Project\x12&\n\x08projects\x18\x02 \x03(\x0b\x32\x14.pointman.v1.Project\x1a\x65\n\x0fNeedsYouChanged\x12(\n\x05items\x18\x01 \x03(\x0b\x32\x19.pointman.v1.NeedsYouItem\x12(\n\x07records\x18\x02 \x03(\x0b\x32\x17.pointman.v1.NeedRecord\x1a \n\x0cTodayUpdated\x12\x10\n\x08sections\x18\x01 \x03(\t\x1a:\n\x0f\x41pprovalCreated\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x1a:\n\x0f\x41pprovalUpdated\x12\'\n\x08\x61pproval\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Approval\x1a\x38\n\rLayoutUpdated\x12\'\n\x06layout\x18\x01 \x01(\x0b\x32\x17.pointman.v1.PaneLayout\x1a\xce\x02\n\x0ePaneControlled\x12\"\n\x04pane\x18\x01 \x01(\x0b\x32\x14.pointman.v1.PaneRef\x12(\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRef\x12,\n\textension\x18\x03 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12\'\n\x02\x62y\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12+\n\x06\x64\x65vice\x18\x05 \x01(\x0b\x32\x16.pointman.v1.DeviceRefH\x01\x88\x01\x01\x12.\n\x05until\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x13\n\x06reason\x18\x07 \x01(\tH\x03\x88\x01\x01\x42\x05\n\x03_byB\t\n\x07_deviceB\x08\n\x06_untilB\t\n\x07_reason\x1a\x34\n\rConfigUpdated\x12#\n\x06\x63onfig\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Config\x1a \n\rThemesUpdated\x12\x0f\n\x07version\x18\x01 \x01(\x05\x1a\x37\n\rDeviceUpdated\x12&\n\x06\x64\x65vice\x18\x01 \x01(\x0b\x32\x16.pointman.v1.DeviceRef:=\xea\x41:\n\x11pointman.ai/Event\x12%workspaces/{workspace}/events/{event}B\t\n\x07payloadB\n\n\x08_channelB\t\n\x07_threadb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -50,105 +51,105 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.events_pb2', _g
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_EVENT'].fields_by_name['id']._loaded_options = None
-  _globals['_EVENT'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_EVENT'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\030r\0232\021^evt_[1-9][0-9]*$\330\001\001'
   _globals['_EVENT']._loaded_options = None
   _globals['_EVENT']._serialized_options = b'\352A:\n\021pointman.ai/Event\022%workspaces/{workspace}/events/{event}'
-  _globals['_EVENT']._serialized_start=540
-  _globals['_EVENT']._serialized_end=7987
-  _globals['_EVENT_COUNTS']._serialized_start=3479
-  _globals['_EVENT_COUNTS']._serialized_end=3555
-  _globals['_EVENT_THREADCREATED']._serialized_start=3558
-  _globals['_EVENT_THREADCREATED']._serialized_end=3694
-  _globals['_EVENT_POSTCREATED']._serialized_start=3697
-  _globals['_EVENT_POSTCREATED']._serialized_end=3831
-  _globals['_EVENT_POSTEDITED']._serialized_start=3833
-  _globals['_EVENT_POSTEDITED']._serialized_end=3923
-  _globals['_EVENT_POSTDELETED']._serialized_start=3925
-  _globals['_EVENT_POSTDELETED']._serialized_end=4016
-  _globals['_EVENT_REACTIONCHANGED']._serialized_start=4018
-  _globals['_EVENT_REACTIONCHANGED']._serialized_end=4113
-  _globals['_EVENT_THREADREAD']._serialized_start=4115
-  _globals['_EVENT_THREADREAD']._serialized_end=4235
-  _globals['_EVENT_THREADPRESENT']._serialized_start=4237
-  _globals['_EVENT_THREADPRESENT']._serialized_end=4292
-  _globals['_EVENT_THREADSTATUS']._serialized_start=4294
-  _globals['_EVENT_THREADSTATUS']._serialized_end=4349
-  _globals['_EVENT_QUESTIONUPDATED']._serialized_start=4351
-  _globals['_EVENT_QUESTIONUPDATED']._serialized_end=4442
-  _globals['_EVENT_PERMISSIONUPDATED']._serialized_start=4444
-  _globals['_EVENT_PERMISSIONUPDATED']._serialized_end=4541
-  _globals['_EVENT_SIDEUPDATED']._serialized_start=4543
-  _globals['_EVENT_SIDEUPDATED']._serialized_end=4630
-  _globals['_EVENT_FOLLOWUPDATED']._serialized_start=4632
-  _globals['_EVENT_FOLLOWUPDATED']._serialized_end=4735
-  _globals['_EVENT_PINADDED']._serialized_start=4737
-  _globals['_EVENT_PINADDED']._serialized_end=4830
-  _globals['_EVENT_PINREMOVED']._serialized_start=4832
-  _globals['_EVENT_PINREMOVED']._serialized_end=4879
-  _globals['_EVENT_CHANNELUPDATED']._serialized_start=4881
-  _globals['_EVENT_CHANNELUPDATED']._serialized_end=4953
-  _globals['_EVENT_CHANNELDELETED']._serialized_start=4955
-  _globals['_EVENT_CHANNELDELETED']._serialized_end=4971
-  _globals['_EVENT_CHANNELRESTORED']._serialized_start=4973
-  _globals['_EVENT_CHANNELRESTORED']._serialized_end=5046
-  _globals['_EVENT_THREADARCHIVED']._serialized_start=5048
-  _globals['_EVENT_THREADARCHIVED']._serialized_end=5101
-  _globals['_EVENT_THREADRESTORED']._serialized_start=5103
-  _globals['_EVENT_THREADRESTORED']._serialized_end=5156
-  _globals['_EVENT_CALLSTARTED']._serialized_start=5158
-  _globals['_EVENT_CALLSTARTED']._serialized_end=5204
-  _globals['_EVENT_CALLUPDATED']._serialized_start=5206
-  _globals['_EVENT_CALLUPDATED']._serialized_end=5252
-  _globals['_EVENT_CALLENDED']._serialized_start=5254
-  _globals['_EVENT_CALLENDED']._serialized_end=5298
-  _globals['_EVENT_MEMBERCREATED']._serialized_start=5300
-  _globals['_EVENT_MEMBERCREATED']._serialized_end=5403
-  _globals['_EVENT_MEMBERUPDATED']._serialized_start=5405
-  _globals['_EVENT_MEMBERUPDATED']._serialized_end=5508
-  _globals['_EVENT_RUNUPDATED']._serialized_start=5510
-  _globals['_EVENT_RUNUPDATED']._serialized_end=5553
-  _globals['_EVENT_RUNEVENTS']._serialized_start=5555
-  _globals['_EVENT_RUNEVENTS']._serialized_end=5638
-  _globals['_EVENT_AGENTUPDATED']._serialized_start=5640
-  _globals['_EVENT_AGENTUPDATED']._serialized_end=5689
-  _globals['_EVENT_JOBUPDATED']._serialized_start=5691
-  _globals['_EVENT_JOBUPDATED']._serialized_end=5734
-  _globals['_EVENT_WORKUPDATED']._serialized_start=5736
-  _globals['_EVENT_WORKUPDATED']._serialized_end=5822
-  _globals['_EVENT_NODEUPDATED']._serialized_start=5824
-  _globals['_EVENT_NODEUPDATED']._serialized_end=5917
-  _globals['_EVENT_EXTENSIONUPDATED']._serialized_start=5920
-  _globals['_EVENT_EXTENSIONUPDATED']._serialized_end=6291
-  _globals['_EVENT_EXTENSIONUPDATED_CHANGE']._serialized_start=6086
-  _globals['_EVENT_EXTENSIONUPDATED_CHANGE']._serialized_end=6284
-  _globals['_EVENT_ITEMCREATED']._serialized_start=6294
-  _globals['_EVENT_ITEMCREATED']._serialized_end=6473
-  _globals['_EVENT_ITEMUPDATED']._serialized_start=6476
-  _globals['_EVENT_ITEMUPDATED']._serialized_end=6655
-  _globals['_EVENT_ITEMMOVED']._serialized_start=6658
-  _globals['_EVENT_ITEMMOVED']._serialized_end=6868
-  _globals['_EVENT_PROJECTUPDATED']._serialized_start=6870
-  _globals['_EVENT_PROJECTUPDATED']._serialized_end=6926
-  _globals['_EVENT_PROJECTARCHIVED']._serialized_start=6928
-  _globals['_EVENT_PROJECTARCHIVED']._serialized_end=7024
-  _globals['_EVENT_PROJECTRESTORED']._serialized_start=7026
-  _globals['_EVENT_PROJECTRESTORED']._serialized_end=7122
-  _globals['_EVENT_NEEDSYOUCHANGED']._serialized_start=7124
-  _globals['_EVENT_NEEDSYOUCHANGED']._serialized_end=7225
-  _globals['_EVENT_TODAYUPDATED']._serialized_start=7227
-  _globals['_EVENT_TODAYUPDATED']._serialized_end=7259
-  _globals['_EVENT_APPROVALCREATED']._serialized_start=7261
-  _globals['_EVENT_APPROVALCREATED']._serialized_end=7319
-  _globals['_EVENT_APPROVALUPDATED']._serialized_start=7321
-  _globals['_EVENT_APPROVALUPDATED']._serialized_end=7379
-  _globals['_EVENT_LAYOUTUPDATED']._serialized_start=7381
-  _globals['_EVENT_LAYOUTUPDATED']._serialized_end=7437
-  _globals['_EVENT_PANECONTROLLED']._serialized_start=7440
-  _globals['_EVENT_PANECONTROLLED']._serialized_end=7746
-  _globals['_EVENT_CONFIGUPDATED']._serialized_start=7748
-  _globals['_EVENT_CONFIGUPDATED']._serialized_end=7800
-  _globals['_EVENT_THEMESUPDATED']._serialized_start=7802
-  _globals['_EVENT_THEMESUPDATED']._serialized_end=7834
-  _globals['_EVENT_DEVICEUPDATED']._serialized_start=7836
-  _globals['_EVENT_DEVICEUPDATED']._serialized_end=7890
+  _globals['_EVENT']._serialized_start=570
+  _globals['_EVENT']._serialized_end=8063
+  _globals['_EVENT_COUNTS']._serialized_start=3517
+  _globals['_EVENT_COUNTS']._serialized_end=3593
+  _globals['_EVENT_THREADCREATED']._serialized_start=3596
+  _globals['_EVENT_THREADCREATED']._serialized_end=3732
+  _globals['_EVENT_POSTCREATED']._serialized_start=3735
+  _globals['_EVENT_POSTCREATED']._serialized_end=3869
+  _globals['_EVENT_POSTEDITED']._serialized_start=3871
+  _globals['_EVENT_POSTEDITED']._serialized_end=3961
+  _globals['_EVENT_POSTDELETED']._serialized_start=3963
+  _globals['_EVENT_POSTDELETED']._serialized_end=4055
+  _globals['_EVENT_REACTIONCHANGED']._serialized_start=4057
+  _globals['_EVENT_REACTIONCHANGED']._serialized_end=4152
+  _globals['_EVENT_THREADREAD']._serialized_start=4154
+  _globals['_EVENT_THREADREAD']._serialized_end=4275
+  _globals['_EVENT_THREADPRESENT']._serialized_start=4277
+  _globals['_EVENT_THREADPRESENT']._serialized_end=4332
+  _globals['_EVENT_THREADSTATUS']._serialized_start=4334
+  _globals['_EVENT_THREADSTATUS']._serialized_end=4389
+  _globals['_EVENT_QUESTIONUPDATED']._serialized_start=4391
+  _globals['_EVENT_QUESTIONUPDATED']._serialized_end=4482
+  _globals['_EVENT_PERMISSIONUPDATED']._serialized_start=4484
+  _globals['_EVENT_PERMISSIONUPDATED']._serialized_end=4581
+  _globals['_EVENT_SIDEUPDATED']._serialized_start=4583
+  _globals['_EVENT_SIDEUPDATED']._serialized_end=4671
+  _globals['_EVENT_FOLLOWUPDATED']._serialized_start=4673
+  _globals['_EVENT_FOLLOWUPDATED']._serialized_end=4777
+  _globals['_EVENT_PINADDED']._serialized_start=4779
+  _globals['_EVENT_PINADDED']._serialized_end=4873
+  _globals['_EVENT_PINREMOVED']._serialized_start=4875
+  _globals['_EVENT_PINREMOVED']._serialized_end=4923
+  _globals['_EVENT_CHANNELUPDATED']._serialized_start=4925
+  _globals['_EVENT_CHANNELUPDATED']._serialized_end=4997
+  _globals['_EVENT_CHANNELDELETED']._serialized_start=4999
+  _globals['_EVENT_CHANNELDELETED']._serialized_end=5015
+  _globals['_EVENT_CHANNELRESTORED']._serialized_start=5017
+  _globals['_EVENT_CHANNELRESTORED']._serialized_end=5090
+  _globals['_EVENT_THREADARCHIVED']._serialized_start=5092
+  _globals['_EVENT_THREADARCHIVED']._serialized_end=5145
+  _globals['_EVENT_THREADRESTORED']._serialized_start=5147
+  _globals['_EVENT_THREADRESTORED']._serialized_end=5200
+  _globals['_EVENT_CALLSTARTED']._serialized_start=5202
+  _globals['_EVENT_CALLSTARTED']._serialized_end=5248
+  _globals['_EVENT_CALLUPDATED']._serialized_start=5250
+  _globals['_EVENT_CALLUPDATED']._serialized_end=5296
+  _globals['_EVENT_CALLENDED']._serialized_start=5298
+  _globals['_EVENT_CALLENDED']._serialized_end=5342
+  _globals['_EVENT_MEMBERCREATED']._serialized_start=5344
+  _globals['_EVENT_MEMBERCREATED']._serialized_end=5446
+  _globals['_EVENT_MEMBERUPDATED']._serialized_start=5448
+  _globals['_EVENT_MEMBERUPDATED']._serialized_end=5550
+  _globals['_EVENT_RUNUPDATED']._serialized_start=5552
+  _globals['_EVENT_RUNUPDATED']._serialized_end=5595
+  _globals['_EVENT_RUNEVENTS']._serialized_start=5597
+  _globals['_EVENT_RUNEVENTS']._serialized_end=5681
+  _globals['_EVENT_AGENTUPDATED']._serialized_start=5683
+  _globals['_EVENT_AGENTUPDATED']._serialized_end=5732
+  _globals['_EVENT_JOBUPDATED']._serialized_start=5734
+  _globals['_EVENT_JOBUPDATED']._serialized_end=5777
+  _globals['_EVENT_WORKUPDATED']._serialized_start=5779
+  _globals['_EVENT_WORKUPDATED']._serialized_end=5866
+  _globals['_EVENT_NODEUPDATED']._serialized_start=5868
+  _globals['_EVENT_NODEUPDATED']._serialized_end=5962
+  _globals['_EVENT_EXTENSIONUPDATED']._serialized_start=5965
+  _globals['_EVENT_EXTENSIONUPDATED']._serialized_end=6338
+  _globals['_EVENT_EXTENSIONUPDATED_CHANGE']._serialized_start=6133
+  _globals['_EVENT_EXTENSIONUPDATED_CHANGE']._serialized_end=6331
+  _globals['_EVENT_ITEMCREATED']._serialized_start=6341
+  _globals['_EVENT_ITEMCREATED']._serialized_end=6520
+  _globals['_EVENT_ITEMUPDATED']._serialized_start=6523
+  _globals['_EVENT_ITEMUPDATED']._serialized_end=6702
+  _globals['_EVENT_ITEMMOVED']._serialized_start=6705
+  _globals['_EVENT_ITEMMOVED']._serialized_end=6915
+  _globals['_EVENT_PROJECTUPDATED']._serialized_start=6917
+  _globals['_EVENT_PROJECTUPDATED']._serialized_end=6973
+  _globals['_EVENT_PROJECTARCHIVED']._serialized_start=6975
+  _globals['_EVENT_PROJECTARCHIVED']._serialized_end=7071
+  _globals['_EVENT_PROJECTRESTORED']._serialized_start=7073
+  _globals['_EVENT_PROJECTRESTORED']._serialized_end=7169
+  _globals['_EVENT_NEEDSYOUCHANGED']._serialized_start=7171
+  _globals['_EVENT_NEEDSYOUCHANGED']._serialized_end=7272
+  _globals['_EVENT_TODAYUPDATED']._serialized_start=7274
+  _globals['_EVENT_TODAYUPDATED']._serialized_end=7306
+  _globals['_EVENT_APPROVALCREATED']._serialized_start=7308
+  _globals['_EVENT_APPROVALCREATED']._serialized_end=7366
+  _globals['_EVENT_APPROVALUPDATED']._serialized_start=7368
+  _globals['_EVENT_APPROVALUPDATED']._serialized_end=7426
+  _globals['_EVENT_LAYOUTUPDATED']._serialized_start=7428
+  _globals['_EVENT_LAYOUTUPDATED']._serialized_end=7484
+  _globals['_EVENT_PANECONTROLLED']._serialized_start=7487
+  _globals['_EVENT_PANECONTROLLED']._serialized_end=7821
+  _globals['_EVENT_CONFIGUPDATED']._serialized_start=7823
+  _globals['_EVENT_CONFIGUPDATED']._serialized_end=7875
+  _globals['_EVENT_THEMESUPDATED']._serialized_start=7877
+  _globals['_EVENT_THEMESUPDATED']._serialized_end=7909
+  _globals['_EVENT_DEVICEUPDATED']._serialized_start=7911
+  _globals['_EVENT_DEVICEUPDATED']._serialized_end=7966
 # @@protoc_insertion_point(module_scope)

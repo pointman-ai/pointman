@@ -5,7 +5,9 @@
   },
   "typed": {
     "despawn": {
-      "handle": "typesjobs"
+      "agent": {
+        "name": "typesjobs"
+      }
     }
   }
 }
