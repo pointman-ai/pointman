@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pointman.v1 import refs_pb2, nodes_pb2, nodes_service_pb2 as svc
 
+from ..server import names
 from ..server.v1 import health as v1_health, people as v1_people
 from ..server.v1.models import HealthCheck, HealthFix, MachineDecision
 from .agents import body, enum, member_id, member_ids, page, paged, put, word
@@ -69,9 +70,11 @@ def ListNodes(req: svc.ListNodesRequest, x: Call) -> svc.ListNodesResponse:
 
 
 def machine_pb(c, k) -> nodes_pb2.Machine:
-    """Today's MachineKeyOut as a Machine."""
-    out = nodes_pb2.Machine(name=refs_pb2.MachineRef(name=k.machine), state=enum(nodes_pb2.Machine.State, k.status),
+    """Today's MachineKeyOut as a Machine: its own name, and its id once core has heard of it (TYPES-19's machines)."""
+    out = nodes_pb2.Machine(name=k.machine, state=enum(nodes_pb2.Machine.State, k.status),
                             fingerprint=k.fingerprint, devices=k.devices)
+    if (n := names.machine_number(c, k.machine, make=False)) is not None:
+        out.id = f"machine_{n}"
     put(out, "approved_fingerprint", k.approved_fingerprint)
     put(out, "sent_at", stamp(k.sent_at))
     put(out, "approved_at", stamp(k.approved_at))

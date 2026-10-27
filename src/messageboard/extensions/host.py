@@ -327,7 +327,9 @@ class ExtensionHost:
             elif method != "secret.get":
                 raise ExtensionError(f"no method {method}")
             else:
-                name = req.name
+                name = req.secret.name           # a vault item by its name: its id isn't known on a node
+                if not name:
+                    raise ExtensionError(f"{self.id} asked for a secret by its id alone: name it")
                 if not self.manifest.permissions.allows_secret(name):
                     raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
                 if self.secrets is None:
@@ -354,11 +356,11 @@ class ExtensionHost:
                 self.on_event(n.name, self.events[n.name])
             return
         if method == "checkpoint":      # kept even if no one's waiting: the command resumes from it
-            self._save_checkpoint(n.id.value, as_json(n).get("state"))
+            self._save_checkpoint(n.command.id, as_json(n).get("state"))
             return
         if method not in ("progress", "output", "done", "failed"):
             return
-        run = self._runs.get(n.id.value)
+        run = self._runs.get(n.command.id)
         if run is None:
             return
         if method == "progress":
@@ -424,7 +426,7 @@ class ExtensionHost:
         checkpoint = self._checkpoints().get(cid)
         deadline = time.monotonic() + timeout if timeout else None
         def start() -> pb.CommandStartRequest:
-            req = pb.CommandStartRequest(id=pb.CommandId(value=cid), kind=kind, work=str(work))
+            req = pb.CommandStartRequest(command=refs_pb2.CommandRef(id=cid), kind=kind, work=str(work))
             req.params.update(params or {})
             if checkpoint is not None:
                 json_format.ParseDict(checkpoint, req.checkpoint)
@@ -448,9 +450,9 @@ class ExtensionHost:
             while not run.done.wait(1.0):
                 if not asked_cancel and cancelled and cancelled():
                     asked_cancel = True
-                    self._request(pb.CommandCancelRequest(id=pb.CommandId(value=cid)), timeout=10)
+                    self._request(pb.CommandCancelRequest(command=refs_pb2.CommandRef(id=cid)), timeout=10)
                 if deadline and time.monotonic() > deadline:
-                    self._request(pb.CommandCancelRequest(id=pb.CommandId(value=cid)), timeout=10)
+                    self._request(pb.CommandCancelRequest(command=refs_pb2.CommandRef(id=cid)), timeout=10)
                     raise ExtensionError(f"{kind} took longer than {timeout:.0f} s", retry=True)
         finally:
             self._runs.pop(cid, None)

@@ -241,7 +241,7 @@ def SearchThreads(req: cs.SearchThreadsRequest, x: Call) -> cs.SearchThreadsResp
 def command_pb(o) -> conversations_pb2.Command:
     out = conversations_pb2.Command(name=o.name, usage=o.usage, summary=o.summary, private=o.private)
     if o.extension:
-        out.extension = o.extension
+        out.extension.id = o.extension
     for v in o.verbs or []:
         verb = out.verbs.add(name=v["name"], summary=v.get("summary") or "")
         if v.get("form"):

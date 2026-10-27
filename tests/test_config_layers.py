@@ -15,7 +15,7 @@ def devices(env):
     out = {}
     for name, kind, label in (("James's iPhone", "KIND_MOBILE", "phone"), ("James's Mac mini", "KIND_DESKTOP", "mac")):
         headers = app_token(env["data"], "james", label)
-        r = c.post("/v1/me/devices", headers=headers, json={"device": {"name": name, "key": device_key()[1],
+        r = c.post("/v1/me/devices", headers=headers, json={"device": {"label": name, "key": device_key()[1],
                                                                        "kind": kind}})
         assert r.status_code == 201, r.text
         out[label] = headers
@@ -131,7 +131,7 @@ def test_a_device_says_its_kind(env):  # noqa: F811
     key = device_key()[1]
 
     def create(**kind):
-        return c.post("/v1/me/devices", headers=phone, json={"device": {"name": "Studio", "key": key, **kind}})
+        return c.post("/v1/me/devices", headers=phone, json={"device": {"label": "Studio", "key": key, **kind}})
 
     r = create()
     assert r.status_code == 400 and "kind" in r.json()["error"]["message"], r.text

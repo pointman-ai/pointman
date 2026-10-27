@@ -246,12 +246,12 @@ def test_spawn_from_a_profile(world):
     # the registry has the profile, and each wake sends it to the node, which adds the persona
     got = agent(c, james, "ux2")
     assert (got["profile"], got["client"], got["model"], got["folder"], got.get("resident", False)) == (
-        {"value": "loupe"}, "CLIENT_CLAUDE", "opus", "~/agents/ux2", False)
+        {"id": "loupe"}, "CLIENT_CLAUDE", "opus", "~/agents/ux2", False)
     wake = node.take("agent.wake")["params"]
     assert (wake["handle"], wake["profile"], wake["model"]) == ("ux2", "loupe", "opus")
     assert "Review the new settings screen." in wake["prompt"]
     # Settings › Extensions: a profile, and the agents spawned from it
-    exts = {e["id"]["value"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
+    exts = {e["id"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
     assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runsIn"]) == (
         "KIND_PROFILE", ["ADDS_AGENT"], "RUNS_IN_NODE")
     assert exts["loupe"]["agents"] == [got["id"]] and exts["loupe"]["state"] == "STATE_READY"
@@ -280,7 +280,7 @@ def test_a_profiles_folder_client_and_residence(world):
         "codex", False, "~/design/ux3", "0.4.0", True)
     got = agent(c, james, "ux3")
     assert (got["client"], got.get("model"), got["resident"], got["profile"]) == (
-        "CLIENT_CODEX", None, True, {"value": "loupe"})
+        "CLIENT_CODEX", None, True, {"id": "loupe"})
     # a folder the /spawn gives wins, and so does a model with the client
     say(c, james, tid, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
     p = node.take("spawn")["params"]
@@ -313,7 +313,7 @@ def test_a_profile_for_gemini_is_refused_at_once(world):
     # (a typed client is claude or codex: gemini isn't one to send)
     r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"client": "CLIENT_GEMINI"}}, headers=james)
     assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
-    r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"value": "studio"}, "folder": "~/agents/ux2",
+    r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"name": "studio"}, "folder": "~/agents/ux2",
                                                      "client": "CLIENT_GEMINI"}, headers=james)
     assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
     assert agent(c, james, "ux2")["client"] == "CLIENT_CLAUDE"
@@ -341,7 +341,7 @@ def test_spawn_with_just_the_profiles_name(world):
                             "working in `~/agents/loupe`.")
     p = node.take("spawn")["params"]
     assert (p["profile"], p["type"], p["model"], p["dir"]) == ("loupe", "claude", "opus", "~/agents/loupe")
-    assert agent(c, james, "loupe")["profile"] == {"value": "loupe"}
+    assert agent(c, james, "loupe")["profile"] == {"id": "loupe"}
     woke(node)
     # brought back as a plain agent: its client named, no profile
     say(c, james, tid, "/despawn loupe")
@@ -443,10 +443,10 @@ def test_owners_set_and_clear_an_agents_profile(world):
     node.take("spawn")
     woke(node)
     url = f"{BASE}/agents/plain"
-    profile = lambda name, who=james: c.patch(url, json={"changes": {"profile": {"value": name}}},  # noqa: E731
+    profile = lambda name, who=james: c.patch(url, json={"changes": {"profile": {"id": name}}},  # noqa: E731
                                               headers=who)
     r = profile("loupe")
-    assert r.status_code == 200 and r.json()["agent"]["profile"] == {"value": "loupe"} and \
+    assert r.status_code == 200 and r.json()["agent"]["profile"] == {"id": "loupe"} and \
         r.json()["agent"]["source"] == "SOURCE_CORE"
     for bad, status, why in (("blender", 400, "isn't an agent profile"), ("nothing", 400, "isn't an agent profile"),
                              ("Bad!", 422, "changes.profile.value")):
@@ -536,7 +536,7 @@ def test_a_node_reads_the_profile_of_an_agent_it_opens(world):
                                                                                              "profile": None,
                                                                                              "notes": None, **unvoiced}
     # a PATCH shows at once
-    assert c.patch(f"{BASE}/agents/plain", json={"changes": {"profile": {"value": "loupe"}}},
+    assert c.patch(f"{BASE}/agents/plain", json={"changes": {"profile": {"id": "loupe"}}},
                    headers=james).status_code == 200
     assert c.get(url.format("plain"), params={"machine": "studio"}, headers=mac).json()["profile"] == "loupe"
     # a person's token is refused; another machine's node, or another machine named, finds no such agent
