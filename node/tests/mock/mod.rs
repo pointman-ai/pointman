@@ -96,6 +96,113 @@ pub struct Opts {
     /// core does only for an agent on the asking machine. Any other handle falls through to the 404 core gives an agent
     /// elsewhere, so remote agents stay remote.
     pub here: Arc<Mutex<Vec<String>>>,
+    /// Core's traces (MB-669, TraceService): each run's events, the appends as asked, and the logs attached.
+    pub traces: Arc<Mutex<MockTraces>>,
+}
+
+/// Core's side of runs' traces (MB-669): AppendRunEvents keeps the first of each seq and refuses a batch that starts
+/// past its last + 1 (409), as core does; AttachRunLog takes a sha256 whose bytes the workspace has (uploaded through
+/// /v1's uploads to ws_1, whose bytes go over HTTP and are kept in `Opts.blobs` by their sha256).
+#[derive(Default)]
+pub struct MockTraces {
+    /// Each run's events as kept (`run_5` → its events in seq order).
+    pub events: std::collections::BTreeMap<String, Vec<Value>>,
+    /// Each AppendRunEvents as asked: its run, its first seq and how many it had.
+    pub appends: Vec<(String, i64, usize)>,
+    /// Answer this many appends with 503 first, as a core that's restarting.
+    pub fail_appends: usize,
+    /// Keep each batch but answer a `last` one short of it, as a core stuck behind would (shipwright, [23580]).
+    pub stale: bool,
+    /// Answer this many attaches with 503 first, as an object store refusing writes (MB-662).
+    pub fail_attaches: usize,
+    /// Each run's log as attached: its sha256.
+    pub logs: std::collections::BTreeMap<String, String>,
+    /// Uploads begun, by id: their sha256.
+    pub uploads: std::collections::BTreeMap<String, String>,
+}
+
+impl MockTraces {
+    /// A run's events' kinds, in order.
+    pub fn kinds(&self, run: &str) -> Vec<String> {
+        self.events.get(run).into_iter().flatten().map(|e| e["kind"].as_str().unwrap_or("?").to_string()).collect()
+    }
+}
+
+fn int(v: &Value) -> Option<i64> {
+    v.as_i64().or(v.as_str().and_then(|s| s.parse().ok()))
+}
+
+/// TraceService and /v1's uploads, for the node's traces (MB-669).
+pub fn traces_answer(
+    call: &Value,
+    traces: &Mutex<MockTraces>,
+    blobs: &Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+) -> Option<(Duration, u16, Value)> {
+    let (method, path, body) = (call["method"].as_str()?, call["path"].as_str()?, &call["body"]);
+    let rest = path.split('?').next()?.strip_prefix("/v1/workspaces/ws_1/")?;
+    let mut t = traces.lock().unwrap();
+    let unavailable = json!({"error": {"code": "unavailable", "message": "core is restarting"}});
+    if let Some(run) =
+        rest.strip_prefix("runs/").and_then(|r| r.strip_suffix("/events:append")).filter(|_| method == "POST")
+    {
+        if t.fail_appends > 0 {
+            t.fail_appends -= 1;
+            return Some((Duration::ZERO, 503, unavailable));
+        }
+        // protobuf's JSON leaves out a zero: an event with no seq is seq 0, and a last of 0 is no `last` at all
+        let seq = |e: &Value| int(&e["seq"]).unwrap_or(0);
+        let events = body["events"].as_array().cloned().unwrap_or_default();
+        let first = events.first().map(seq).unwrap_or(0);
+        t.appends.push((run.to_string(), first, events.len()));
+        let stale = t.stale;
+        let kept = t.events.entry(run.to_string()).or_default();
+        let last = kept.len() as i64 - 1;
+        if first > last + 1 {
+            let refused = json!({"error": {"code": "conflict", "message": format!("core has up to seq {last}")},
+                                 "last": last.to_string()});
+            return Some((Duration::ZERO, 409, refused));
+        }
+        for e in events {
+            if seq(&e) == kept.len() as i64 {
+                kept.push(e);
+            }
+        }
+        let last = kept.len() as i64 - 1 - i64::from(stale);
+        let answer = if last == 0 { json!({}) } else { json!({"last": last.to_string()}) };
+        return Some((Duration::ZERO, 200, answer));
+    }
+    if let Some(run) =
+        rest.strip_prefix("runs/").and_then(|r| r.strip_suffix("/log:attach")).filter(|_| method == "POST")
+    {
+        if t.fail_attaches > 0 {
+            t.fail_attaches -= 1;
+            return Some((Duration::ZERO, 503, unavailable));
+        }
+        let sha = body["sha256"].as_str().unwrap_or_default().to_string();
+        let Some(bytes) = blobs.lock().unwrap().get(&sha).map(Vec::len) else {
+            let refused =
+                json!({"error": {"code": "invalid_request", "message": "the workspace doesn't have those bytes"}});
+            return Some((Duration::ZERO, 400, refused));
+        };
+        t.logs.insert(run.to_string(), sha.clone());
+        return Some((
+            Duration::ZERO,
+            200,
+            json!({"log": {"run": {"value": run}, "sha256": sha, "bytes": bytes.to_string()}}),
+        ));
+    }
+    if rest == "uploads" && method == "POST" {
+        let (sha, size) = (body["sha256"].as_str().unwrap_or_default().to_string(), int(&body["size"]).unwrap_or(0));
+        if blobs.lock().unwrap().contains_key(&sha) {
+            let done = json!({"sha256": sha, "size": size.to_string(), "done": true, "received": size.to_string(), "via": "VIA_CORE"});
+            return Some((Duration::ZERO, 200, json!({"upload": done})));
+        }
+        let id = format!("upl_{}", t.uploads.len() + 1);
+        t.uploads.insert(id.clone(), sha.clone());
+        let up = json!({"id": {"value": id}, "sha256": sha, "size": size.to_string(), "done": false, "received": "0", "via": "VIA_CORE"});
+        return Some((Duration::ZERO, 200, json!({"upload": up})));
+    }
+    None
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -159,6 +266,7 @@ impl Default for Opts {
             extfiles: Arc::default(),
             live: Arc::default(),
             here: Arc::default(),
+            traces: Arc::default(),
         }
     }
 }
@@ -342,6 +450,11 @@ async fn connection(
     if matches!(tcp.peek(&mut head).await, Ok(4)) && &head == b"PUT " {
         return blob(tcp, &want, &opts.blobs, &history).await;
     }
+    // core's JSON calls over HTTPS rather than the stream, as the CLI makes them (`pointman traces backfill`)
+    let first = peeked(&tcp, 11).await;
+    if first.starts_with(b"POST ") || first.starts_with(b"GET /v1/me ") {
+        return http_call(tcp, &want, &opts, &history).await;
+    }
     // a signed link to a file (`/media/{sha256}/{name}?e=…&s=…`), fetched over HTTP
     if peeked(&tcp, 11).await.starts_with(b"GET /media/") {
         return media(tcp, &opts.blobs, &history, opts.media_delay).await;
@@ -417,6 +530,7 @@ async fn connection(
                         let extfiles = opts.extfiles.clone();
                         let live = opts.live.clone();
                         let here = opts.here.clone();
+                        let (traces, blobs) = (opts.traces.clone(), opts.blobs.clone());
                         let frames = frames.clone();
                         tokio::spawn(async move {
                             if hang {
@@ -434,6 +548,7 @@ async fn connection(
                                 .or_else(|| extfiles_answer(&f, &extfiles))
                                 .or_else(|| live_answer(&f, &live))
                                 .or_else(|| here_answer(&f, &here))
+                                .or_else(|| traces_answer(&f, &traces, &blobs))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -492,6 +607,26 @@ async fn blob(
     let _ = r.read_exact(&mut body).await;
     history.lock().unwrap().push(json!({"t": "http", "line": first.trim_end(), "bytes": len}));
     let path = first.split_whitespace().nth(1).unwrap_or("");
+    let mut out = json!({});
+    // an upload's bytes through /v1 (MB-669): all of them in one PUT, kept by their sha256, which finishes it
+    if let Some(id) = path.strip_prefix("/v1/workspaces/ws_1/uploads/").map(|r| r.split('?').next().unwrap_or("")) {
+        use sha2::Digest;
+        let sha: String = sha2::Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+        let n = body.len();
+        let status = if auth != want { "403 Forbidden" } else { "200 OK" };
+        if auth == want {
+            blobs.lock().unwrap().insert(sha.clone(), body);
+            out = json!({"upload": {"id": {"value": id}, "sha256": sha, "size": n.to_string(), "done": true,
+                                    "received": n.to_string(), "via": "VIA_CORE"}});
+        }
+        let text = out.to_string();
+        let reply = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        let _ = r.get_mut().write_all(reply.as_bytes()).await;
+        return;
+    }
     let sha = path.strip_prefix("/v1/node/blobs/").map(|s| s.split('?').next().unwrap_or("").to_string());
     let status = match sha {
         Some(_) if auth != want => "403 Forbidden",
@@ -501,8 +636,59 @@ async fn blob(
         }
         None => "404 Not Found",
     };
+    let text = out.to_string();
     let reply = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = r.get_mut().write_all(reply.as_bytes()).await;
+}
+
+/// One of core's JSON calls over HTTP (the CLI's, which has no stream): answered as the stream's are, and in the
+/// history as `{"t": "http", "line", "bytes"}` and as the call it was (`{"t": "call", …}`).
+async fn http_call(tcp: tokio::net::TcpStream, want: &str, opts: &Opts, history: &Mutex<Vec<Value>>) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let mut r = BufReader::new(tcp);
+    let (mut first, mut len, mut auth) = (String::new(), 0usize, String::new());
+    let _ = r.read_line(&mut first).await;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).await.unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+        let (k, v) = line.split_once(':').unwrap_or((&line, ""));
+        match k.trim().to_ascii_lowercase().as_str() {
+            "content-length" => len = v.trim().parse().unwrap_or(0),
+            "authorization" => auth = v.trim().to_string(),
+            _ => {}
+        }
+    }
+    let mut body = vec![0u8; len];
+    let _ = r.read_exact(&mut body).await;
+    history.lock().unwrap().push(json!({"t": "http", "line": first.trim_end(), "bytes": len}));
+    let mut words = first.split_whitespace();
+    let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let query: serde_json::Map<String, Value> = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+        .collect();
+    let call = json!({"t": "call", "method": method, "path": path, "query": query,
+                      "body": serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)});
+    history.lock().unwrap().push(call.clone());
+    let (status, out) = if auth != want {
+        (403, json!({"error": {"code": "forbidden", "message": "not this core's token"}}))
+    } else {
+        traces_answer(&call, &opts.traces, &opts.blobs)
+            .or_else(|| answer(&call, &opts.vault, &opts.questions, &opts.notes, &opts.oauth, &opts.assets))
+            .map(|(_, s, b)| (s, b))
+            .unwrap_or((404, json!({"detail": "Not Found"})))
+    };
+    let text = out.to_string();
+    let reply = format!(
+        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
     );
     let _ = r.get_mut().write_all(reply.as_bytes()).await;
 }

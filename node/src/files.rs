@@ -299,6 +299,104 @@ impl Files {
         Ok((status, json_of(&r.bytes().await.unwrap_or_default())))
     }
 
+    /// Uploads one file into a workspace's own bytes, through /v1's uploads (UploadService: CreateUpload, its bytes,
+    /// then CompleteUpload unless it's done), and gives its sha256: what a run's log goes up as (MB-669), since only
+    /// these grant the workspace the bytes (the node's own /v1/node/uploads store them for no workspace). Bytes the
+    /// workspace has already go nowhere.
+    pub async fn upload_to_workspace(&self, ws: &str, path: &Path, mime: Option<&str>) -> Result<String> {
+        let name = file_name(path);
+        let (sha, size) = hash_file(path).await?;
+        let base = format!("/v1/workspaces/{ws}/uploads");
+        let ask = json!({"workspace": {"value": ws}, "sha256": sha, "size": size, "mime": mime});
+        // an Upload as /v1 gives it: on its own, or in a CreateUploadResponse
+        let upload = |v: Value| if v["upload"].is_object() { v["upload"].clone() } else { v };
+        let id_of = |up: &Value| up["id"].as_str().or(up["id"]["value"].as_str()).map(str::to_string);
+        let number = |v: &Value| v.as_u64().or(v.as_str().and_then(|s| s.parse().ok()));
+        for _ in 0..ROUNDS {
+            let up = upload(self.core("POST", &base, Some(&ask)).await?);
+            if up["done"] == true {
+                return Ok(sha);
+            }
+            let id = id_of(&up).context("core's upload has no id")?;
+            let via = up["via"].as_str().unwrap_or_default().to_ascii_lowercase();
+            if via.contains("bucket") {
+                let part_size =
+                    number(&up["part_size"]).filter(|n| *n > 0).context("core's upload has no part size")?;
+                let mut failed = 0;
+                for part in up["parts"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                    let (Some(n), Some(url)) = (number(&part["number"]), part["url"].as_str()) else {
+                        bail!("core's upload has a part without a number or URL");
+                    };
+                    let offset = n.saturating_sub(1) * part_size;
+                    if n == 0 || offset >= size {
+                        bail!("core asked for part {n} of {name}, which has {size} bytes");
+                    }
+                    let put = Part {
+                        http: self.http.clone(),
+                        inflight: self.inflight.clone(),
+                        path: path.to_path_buf(),
+                        url: url.to_string(),
+                        offset,
+                        length: part_size.min(size - offset),
+                        retry: self.limits.retry,
+                    };
+                    if let Err(e) = put.send().await {
+                        warn!("uploading {name}: part {n}: {e:#}");
+                        failed += 1;
+                    }
+                }
+                if failed == 0 {
+                    let (status, out) = self.call("POST", &format!("{base}/{id}/complete"), Some(&json!({}))).await?;
+                    if status < 300 {
+                        return Ok(sha);
+                    }
+                    if status != 409 && status != 404 {
+                        bail!("completing the upload of {name} -> {status}: {}", cut(&out.to_string(), 300));
+                    }
+                }
+            } else {
+                // through core: its bytes from what it has, over HTTPS with the node's token; the last one finishes it
+                let mut offset = number(&up["received"]).unwrap_or(0);
+                while offset < size {
+                    let length = self.limits.chunk.min(size - offset);
+                    let chunk = read_range(path, offset, Some(length)).await?;
+                    let sent = self
+                        .to_core(Method::PUT, &format!("{base}/{id}?offset={offset}"))?
+                        .body(chunk)
+                        .timeout(PUT_TIMEOUT)
+                        .send()
+                        .await;
+                    let (status, out) = match sent {
+                        Ok(r) => (r.status().as_u16(), upload(json_of(&r.bytes().await.unwrap_or_default()))),
+                        Err(e) => {
+                            debug!("{name}: bytes at {offset}: {}", e.without_url());
+                            break; // asked again: core says where it got to
+                        }
+                    };
+                    if status == 409 || status >= 500 {
+                        break;
+                    }
+                    if status >= 400 {
+                        bail!("uploading {name} -> {status}: {}", cut(&out.to_string(), 200));
+                    }
+                    if out["done"] == true {
+                        return Ok(sha);
+                    }
+                    offset = number(&out["received"]).context("core didn't say how much it has")?;
+                }
+                if offset >= size {
+                    let (status, out) = self.call("POST", &format!("{base}/{id}/complete"), Some(&json!({}))).await?;
+                    if status < 300 {
+                        return Ok(sha);
+                    }
+                    debug!("{name}: completing -> {status}: {}", cut(&out.to_string(), 200));
+                }
+            }
+            sleep(self.limits.retry).await;
+        }
+        bail!("gave up uploading {name}")
+    }
+
     // ------------------------------------------------------------ the ways bytes go
 
     /// One PUT to core. False when core doesn't take it (an older one) or it didn't work: the
@@ -498,7 +596,7 @@ impl Files {
     /// A JSON call to core over the stream: its status and its body (Null when there's none). A
     /// stream that's down or a 5xx is tried again; core makes uploads and publishes safe to repeat
     /// (an upload resumes, an identical publish is the same version).
-    async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value)> {
+    pub(crate) async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value)> {
         let Some(stream) = &self.stream else { return self.call_https(method, path, body).await };
         let raw = body.map(serde_json::value::to_raw_value).transpose()?;
         let mut delay = self.limits.retry;

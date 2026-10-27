@@ -67,6 +67,10 @@ impl ClientSpec for Claude {
         true
     }
 
+    fn traced(&self) -> bool {
+        true
+    }
+
     fn live(&self) -> bool {
         true
     }
@@ -231,6 +235,8 @@ impl ClientSpec for Claude {
 pub fn print_argv(resident: &[String]) -> Vec<String> {
     let mut a = vec![resident[0].clone()];
     a.extend(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from));
+    // each prompt in the log where the session read it, so a run's trace is its log alone (traces.rs, MB-669)
+    a.push("--replay-user-messages".into());
     a.extend(resident.iter().skip(2).cloned());
     a
 }
@@ -282,6 +288,7 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--replay-user-messages",
                 "--permission-mode",
                 "auto",
                 "--mcp-config",
@@ -321,6 +328,20 @@ mod tests {
         );
         assert!(Claude.events("not json").is_empty());
         assert!(Claude.never_saved("No conversation found with session ID: 3b64"));
+    }
+
+    /// A prompt `--replay-user-messages` echoes (MB-669) says nothing to a live session's extension: not words, not a
+    /// tool's end; and nothing to a run's steps.
+    #[test]
+    fn a_replayed_prompt_is_no_live_event() {
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"Say hi"},"parent_tool_use_id":null,"isReplay":true}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"AAAA"}}]},"parent_tool_use_id":null,"isReplay":true}"#,
+        ];
+        for line in lines {
+            assert!(Claude.live_events(line).is_empty(), "{line}");
+            assert!(Claude.events(line).is_empty(), "{line}");
+        }
     }
 
     /// Lines as Claude Code 2.1.306 wrote them with `--include-partial-messages` (mac-m4, 22 Oct).

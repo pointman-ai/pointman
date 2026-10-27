@@ -12,6 +12,21 @@ use serde_json::json;
 
 use super::api::Core;
 
+/// In an agent's run (MB_RUN_ID, MB_RUN_LOGS): what it's given, as salted hashes in the run's masks file, never the
+/// values, so its trace hides them before they leave the machine (traces.rs, MB-669).
+fn note_for_trace<'a>(values: impl Iterator<Item = &'a str>) {
+    let (Some(run), Some(logs)) = (
+        crate::config::env("RUN_ID").and_then(|r| r.to_str()?.parse::<i64>().ok()),
+        std::env::var_os("MB_RUN_LOGS").map(PathBuf::from),
+    ) else {
+        return;
+    };
+    let hashed: Vec<crate::traces::Hashed> = values.filter(|v| v.len() >= 6).map(crate::traces::Hashed::of).collect();
+    if let Err(e) = crate::traces::note_given(&logs, run, &hashed) {
+        eprintln!("pointman: couldn't note the secret for run {run}'s trace to hide: {e}");
+    }
+}
+
 /// Runs the command with the secret and returns its exit code.
 pub fn run(
     core: &Core,
@@ -41,9 +56,13 @@ pub fn run(
     cmd.args(&command[1..]);
     let mut folder = None;
     if let Ok(vars) = pointman_vault::environment(&payload) {
+        note_for_trace(vars.iter().map(|(_, v)| v.as_str()));
         cmd.envs(vars);
     } else {
         let (file_name, data) = pointman_vault::file_bytes(&payload).map_err(|e| anyhow!("{e}"))?;
+        // a key file's values (a PEM's are hidden by their shape anyway)
+        let values = crate::traces::file_values(&String::from_utf8_lossy(&data));
+        note_for_trace(values.iter().map(String::as_str));
         let dir = private_dir()?;
         let target = dir.join(file_name);
         folder = Some(dir);

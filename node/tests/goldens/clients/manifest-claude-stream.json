@@ -24,6 +24,7 @@
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
         "MB_RUN_ID": "910",
+        "MB_RUN_LOGS": "$DIR/runs",
         "OPENAI_API_KEY": null,
         "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "POINTMAN_CODEX_SESSION": null,

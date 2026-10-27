@@ -123,7 +123,15 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
         return x.perform(cmd).await;
     }
     if is_secret_kind(&cmd.kind) {
-        return ctx.vault.run(&ctx.stream, cmd).await;
+        let out = ctx.vault.run(&ctx.stream, cmd).await;
+        // a secret saved for an agent: its run's trace hides it when it's read back (MB-669)
+        let saved = out.result.as_ref().and_then(|r| r["path"].as_str()).filter(|_| out.status == "done");
+        if let (Some(w), Some(by), Some(path), "secret_save") =
+            (&ctx.waker, cmd.created_by.as_deref(), saved, cmd.kind.as_str())
+        {
+            w.runs.note_saved(by.trim_start_matches('@'), std::path::Path::new(path));
+        }
+        return out;
     }
     let missing =
         || Outcome { status: "failed", message: format!("this node doesn't do {} jobs", cmd.kind), result: None };
