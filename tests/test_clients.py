@@ -34,7 +34,7 @@ def entry(c, h, ext: str) -> dict:
     """One of the workspace's extensions (ListExtensions)."""
     r = c.get("/v1/workspaces/ws_1/extensions", headers=h)
     assert r.status_code == 200, r.text
-    return next(i for i in r.json()["extensions"] if i["id"]["value"] == ext)
+    return next(i for i in r.json()["extensions"] if i["id"] == ext)
 
 
 def test_an_extensions_kind_stays_open_in_the_spec(env):  # noqa: F811
@@ -291,13 +291,13 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, clients=have) as n:
         claude, codex = entry(c, james, "claude"), entry(c, james, "codex")
         assert claude["state"] == "STATE_READY"
-        assert [(x["machine"]["value"], x["state"], x.get("version"), x["status"], x["how"])
+        assert [(x["machine"]["name"], x["state"], x.get("version"), x["status"], x["how"])
                 for x in claude["nodes"]] == [("studio", "installed", None, {"how": "cask"}, "cask")]
         assert (codex["nodes"][0]["version"], codex["nodes"][0]["status"]) == ("0.154.0", {"how": "pointman"})
-        assert codex["scope"] == {"machines": [{"value": "studio"}]}, "where it is, before anyone adds it"
+        assert [m["name"] for m in codex["scope"]["machines"]] == ["studio"], "where it is, before anyone adds it"
         assert entry(c, james, "gemini")["state"] == "STATE_AVAILABLE"
         # `pm add gemini --nodes studio`: a job with only its name (npm's newest, no version, no package)
-        r = c.post("/v1/workspaces/ws_1/extensions/gemini:install", json={"nodes": [{"value": "studio"}]},
+        r = c.post("/v1/workspaces/ws_1/extensions/gemini:install", json={"nodes": [{"name": "studio"}]},
                    headers=james)
         assert r.status_code == 200, r.text
         cmd = n.command()
@@ -305,7 +305,7 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
         n.report(cmd["id"], "done", "Gemini CLI 0.62.0 installed on studio, in ~/.local/share/message-board/clients/gemini")
         # `pm remove codex`: a job for each node that has it
         r = c.post("/v1/workspaces/ws_1/extensions/codex:uninstall", json={}, headers=james)
-        assert r.status_code == 200 and [j["machine"]["value"] for j in r.json()["jobs"]] == ["studio"], r.text
+        assert r.status_code == 200 and [j["machine"]["name"] for j in r.json()["jobs"]] == ["studio"], r.text
         cmd = n.command()
         assert (cmd["kind"], cmd["params"]["id"]) == ("extension.remove", "codex")
         n.report(cmd["id"], "done", "Codex CLI is gone from studio")

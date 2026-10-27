@@ -66,7 +66,7 @@ def test_owners_run_them_privately_as_themselves(env):  # noqa: F811
         f"/machine approve studio {fp}" in new[0]
     actions = [(a["action"], a.get("by")) for a in ok(c.get(f"{BASE}/auditEvents", headers=james))["auditEvents"]]
     for action in ("token.create", "token.revoke", "member.tokens_revoked", "machine.approve", "machine.reject"):
-        assert (action, {"value": member(env, "james")}) in actions, action
+        assert (action, {"id": member(env, "james"), "name": "james"}) in actions, action
 
 
 def test_only_owners_and_admins_from_an_app(env):  # noqa: F811
