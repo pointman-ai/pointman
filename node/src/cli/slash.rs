@@ -107,7 +107,7 @@ pub fn send(core: &Core, text: &str, thread: Option<&str>) -> Result<Value> {
     let (command, args) = split(text)?;
     let mut req = json!({"command": command, "args": args});
     if let Some(t) = thread {
-        req["thread"] = json!({"value": t});
+        req["thread"] = json!({"id": t});
     }
     super::typed::call(core, "CommandService.RunCommand", req)
 }
@@ -128,7 +128,7 @@ pub fn card(slash: &Slash) -> Card {
 /// What to print of core's answer: its reply, plain, else the post it made.
 pub fn said(answer: &Value) -> String {
     let reply = answer["reply"].as_str().unwrap_or_default().replace("**", "");
-    match answer["post"]["value"].as_str() {
+    match answer["post"]["id"].as_str() {
         _ if !reply.trim().is_empty() => reply,
         Some(post) => format!("Posted ({post})"),
         None => "Done".into(),
@@ -233,7 +233,7 @@ fn command_name(name: &str) -> bool {
 pub fn has_commands(listed: &[Value], ext: &str) -> bool {
     listed
         .iter()
-        .any(|e| e["id"]["value"] == ext && e["adds"].as_array().into_iter().flatten().any(|a| a == "ADDS_COMMANDS"))
+        .any(|e| e["id"] == ext && e["adds"].as_array().into_iter().flatten().any(|a| a == "ADDS_COMMANDS"))
 }
 
 /// A command clap doesn't know, as an extension's: its verb run from core's table, or its verbs listed.
@@ -248,7 +248,7 @@ pub fn extension_here(args: &[String]) -> Result<()> {
     let listed = board
         .workspace()
         .and_then(|ws| {
-            let req = json!({"workspace": {"value": ws}});
+            let req = json!({"workspace": {"id": ws}});
             super::typed::every(&board.core(None)?, "ExtensionService.ListExtensions", req, "extensions")
         })
         .map_err(|e| not_one(format!(" (and core couldn't say whether an extension has it: {e:#})")))?;
@@ -261,7 +261,7 @@ pub fn extension_here(args: &[String]) -> Result<()> {
     }
     // its verbs, from core's table with this machine's own token (ListCommands takes nodes): listing them, or `--help`,
     // asks no one (TYPES-24, shipwright thread 4555 [22089])
-    let req = json!({"workspace": {"value": board.workspace()?}});
+    let req = json!({"workspace": {"id": board.workspace()?}});
     let table = super::typed::call(&board.core(None)?, "CommandService.ListCommands", req)?;
     let verbs = verbs_of(&table, ext)
         .ok_or_else(|| anyhow!("{ext} isn't on any machine here, so it has no commands to run: pointman add {ext}"))?;
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn what_core_said_plainly() {
         assert_eq!(said(&json!({"reply": "**cairn** has karpathy now."})), "cairn has karpathy now.");
-        assert_eq!(said(&json!({"post": {"value": "pst_9"}})), "Posted (pst_9)");
+        assert_eq!(said(&json!({"post": {"id": "pst_9"}})), "Posted (pst_9)");
         assert_eq!(said(&json!({})), "Done");
         let c = card(&agent("cairn", None, &[]).unwrap());
         assert_eq!((c.summary.as_str(), c.limit), ("Run /agent cairn", 1));
@@ -405,8 +405,8 @@ mod tests {
         assert!(command_name("rota") && command_name("github") && command_name("x_2"));
         assert!(!command_name("mcp-servers") && !command_name("Rota") && !command_name("x") && !command_name("2fa"));
         let listed = [
-            json!({"id": {"value": "rota"}, "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"]}),
-            json!({"id": {"value": "spacesheep"}, "adds": ["ADDS_MCP"]}),
+            json!({"id": "rota", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"]}),
+            json!({"id": "spacesheep", "adds": ["ADDS_MCP"]}),
         ];
         assert!(has_commands(&listed, "rota"));
         assert!(!has_commands(&listed, "spacesheep") && !has_commands(&listed, "nope"));

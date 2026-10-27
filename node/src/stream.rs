@@ -1063,8 +1063,8 @@ mod tests {
         let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
         let (ctx, mut crx) = mpsc::unbounded_channel();
         s.on_frame(
-            r#"{"command": {"id": {"value": "job_412"}, "kind": "node_ping", "params": {"nodePing": {"delayMs": "1.500s"}},
-                "machine": {"value": "studio"}, "createdAt": "2026-10-24T05:02:00.250Z", "createdBy": {"handle": "scene"}}}"#,
+            r#"{"command": {"id": "job_412", "kind": "node_ping", "params": {"nodePing": {"delayMs": "1.500s"}},
+                "machine": {"name": "studio"}, "createdAt": "2026-10-24T05:02:00.250Z", "createdBy": {"handle": "scene"}}}"#,
             &ctx,
         );
         let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
@@ -1073,14 +1073,14 @@ mod tests {
         assert_eq!(c.params, serde_json::json!({"delayMs": "1.500s"}), "its kind's member");
         // an extension's own kind: its object, whole numbers as integers
         s.on_frame(
-            r#"{"command": {"id": {"value": "job_5"}, "kind": "rota.status", "params": {"extension": {"week": 43}}}}"#,
+            r#"{"command": {"id": "job_5", "kind": "rota.status", "params": {"extension": {"week": 43}}}}"#,
             &ctx,
         );
         let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
         assert_eq!(c.params, serde_json::json!({"week": 43}));
-        s.on_frame(r#"{"cancel": {"id": {"value": "job_412"}}}"#, &ctx);
+        s.on_frame(r#"{"cancel": {"id": "job_412"}}"#, &ctx);
         assert!(matches!(crx.try_recv(), Ok(Order::Cancel(412))));
-        s.on_frame(r#"{"command": {"id": {"value": "job_x"}, "kind": "node_ping"}}"#, &ctx); // not a job's id: dropped
+        s.on_frame(r#"{"command": {"id": "job_x", "kind": "node_ping"}}"#, &ctx); // not a job's id: dropped
         s.on_frame(r#"{"t": "command", "id": 413, "kind": "node_ping", "params": {}}"#, &ctx); // protocol 1's: not a Frame's kind
         s.on_frame(r#"{"hologram": {"id": "h_1"}}"#, &ctx); // a kind from a later core: skipped
         s.on_frame("not json", &ctx);
@@ -1116,13 +1116,13 @@ mod tests {
     fn terminal_frames_go_to_the_terminals_as_todays_and_out_as_frames() {
         let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
         let (ctx, mut crx) = mpsc::unbounded_channel();
-        let term = r#"{"term": {"id": {"value": "term_1"}, "seq": "3", "data": "AA=="}}"#;
+        let term = r#"{"term": {"id": "term_1", "seq": "3", "data": "AA=="}}"#;
         // nobody takes them yet: dropped, never read as a command
         s.on_frame(term, &ctx);
         let (ttx, mut trx) = mpsc::unbounded_channel();
         s.take_terminal_frames(ttx);
         s.on_frame(term, &ctx);
-        s.on_frame(r#"{"termCtl": {"id": {"value": "term_1"}, "keys": {"on": true}}}"#, &ctx);
+        s.on_frame(r#"{"termCtl": {"terminal": {"id": "term_1"}, "keys": {"on": true}}}"#, &ctx);
         assert_eq!(trx.try_recv().unwrap(), serde_json::json!({"t": "term", "id": "term_1", "seq": 3, "data": "AA=="}));
         assert_eq!(
             trx.try_recv().unwrap(),

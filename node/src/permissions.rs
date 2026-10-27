@@ -770,7 +770,7 @@ mod tests {
             }
         };
         assert_eq!(jobparams::value(&done), add["result"]);
-        let bad = Command { params: json!({"request": {"value": "perm_1"}, "rule": ["Read"]}), ..cmd };
+        let bad = Command { params: json!({"request": {"id": "perm_1"}, "rule": ["Read"]}), ..cmd };
         let out = f.perms.perform(&bad).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("PermissionAddParams: "), "{}", out.message);

@@ -1,7 +1,8 @@
 //! What a command from the .proto files prints for people (TYPES-8; shipwright, 5918 [19887]): core's answer as
 //! text, from its response message alone, as core's MCP tools give it to agents (src/messageboard/typed/text.py, whose
-//! docstring has the rules; typesmcp, 5918 [19966]): ids named by Linked, an item as `field: value` lines, a list of
-//! flat items as a table, enums as the words inputs take, a block as its id and words. The one difference is the
+//! docstring has the rules; typesmcp, 5918 [19966]): a reference as Linked's summary of it, else its name and id
+//! (`@scene (mem_7)`; TYPES-20), an item as `field: value` lines, a list of flat items as a table, enums as the words
+//! inputs take, a block as its id and words. The one difference is the
 //! paging line: `more: --after <next>`. A test holds this equal to proto/tools/text.py over sample answers.
 
 use std::collections::HashMap;
@@ -77,12 +78,12 @@ fn message_of<'a>(pool: &'a DescriptorPool, f: &FieldDescriptor) -> Option<&'a M
     }
 }
 
-/// An id: a message of one field, `value`.
-fn is_id(m: &MessageDescriptor) -> bool {
-    m.fields().len() == 1 && m.fields()[0].name() == "value"
+/// A reference (TYPES-20): one kind's Ref, its `id` and, for a kind with a name, its `name`.
+fn is_ref(m: &MessageDescriptor) -> bool {
+    short(m.full_name()).ends_with("Ref") && m.fields().first().is_some_and(|f| f.name() == "id")
 }
 
-/// A ref's members (TaskRef: an id or a ref), not the oneof proto3 makes for each `optional` field.
+/// A ref's members (ObjectRef: one kind's Ref, or a link), not the oneof proto3 makes for each `optional` field.
 fn ref_members(m: &MessageDescriptor) -> Vec<&FieldDescriptor> {
     m.oneofs()
         .iter()
@@ -100,7 +101,7 @@ fn short(full: &str) -> &str {
 fn names(linked: &Value) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let each = |kind: &str| linked[kind].as_array().cloned().unwrap_or_default();
-    let id = |v: &Value| v["id"]["value"].as_str().unwrap_or("").to_string();
+    let id = |v: &Value| v["id"].as_str().unwrap_or("").to_string();
     let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
     for m in each("members") {
         out.insert(id(&m), format!("@{} ({})", s(&m, "handle"), id(&m)));
@@ -136,9 +137,9 @@ struct Printer<'a> {
 }
 
 impl Printer<'_> {
-    /// A message shown as one value: an id, a ref, a time, a date, any of Google's.
+    /// A message shown as one value: a reference, a link to any object, a time, a date, any of Google's.
     fn special(&self, m: &MessageDescriptor) -> bool {
-        is_id(m)
+        is_ref(m)
             || (short(m.full_name()).ends_with("Ref") && !ref_members(m).is_empty())
             || m.full_name().starts_with("google.")
     }
@@ -240,7 +241,7 @@ impl Printer<'_> {
     /// A post's block: its id and words (a text block; a heading's starting `#`), or its family as compact JSON.
     fn block(&self, b: &Value, depth: usize) -> Vec<String> {
         let pad = INDENT.repeat(depth);
-        let head = b["id"]["value"].as_str().map(|id| format!("[{id}]")).unwrap_or_default();
+        let head = b["id"].as_str().filter(|id| !id.is_empty()).map(|id| format!("[{id}]")).unwrap_or_default();
         let block = self.pool.message_by_name("pointman.v1.Block").expect("Block");
         let family = ref_members(block).into_iter().map(|f| f.json_name()).find(|k| !b[*k].is_null());
         match family {
@@ -275,15 +276,32 @@ impl Printer<'_> {
         }
     }
 
-    /// One value: an id as Linked names it (an item's own id as its text), a ref as its member's, a date as YYYY-MM-DD,
-    /// a time or duration as its JSON, an enum as the word inputs take, a number as the shortest that reads back.
+    /// One value: a reference as Linked's summary of it, else its name and id (`@scene (mem_7)`, `#general (ch_2)`,
+    /// `MB-12 (task_412)`), else its id; a link to any object as its member's; a date as YYYY-MM-DD, a time or duration
+    /// as its JSON, an enum as the word inputs take, a number as the shortest that reads back.
     fn value(&self, k: SingularKind, v: &Value, own_id: bool) -> String {
         match k {
             SingularKind::Message(i) => {
                 let m = self.pool.message(i);
-                if is_id(m) {
-                    let id = plain(&v["value"]);
-                    return if own_id { id } else { self.names.get(&id).cloned().unwrap_or(id) };
+                if is_ref(m) {
+                    let id = v["id"].as_str().unwrap_or("").to_string();
+                    if own_id {
+                        return id;
+                    }
+                    if let Some(linked) = self.names.get(&id) {
+                        return linked.clone();
+                    }
+                    let name = v["name"].as_str().unwrap_or("");
+                    let mark = match short(m.full_name()) {
+                        "MemberRef" => "@",
+                        "ChannelRef" => "#",
+                        _ => "",
+                    };
+                    return match (name, id.as_str()) {
+                        ("", _) => id,
+                        (name, "") => format!("{mark}{name}"),
+                        (name, id) => format!("{mark}{name} ({id})"),
+                    };
                 }
                 if short(m.full_name()).ends_with("Ref") && !ref_members(m).is_empty() {
                     return ref_members(m)
@@ -360,44 +378,44 @@ mod tests {
                 "pointman.v1.ListTasksResponse",
                 json!({
                     "tasks": [
-                        {"id": {"value": "task_12"}, "ref": "MB-12", "project": {"value": "project_3"},
+                        {"id": "task_12", "ref": "MB-12", "project": {"id": "project_3"},
                          "work": {"title": "Voice picker", "body": "Line one.\n\nLine two.",
-                                  "state": {"kind": "in_review", "name": "In review"}, "owner": {"value": "mem_7"},
+                                  "state": {"kind": "in_review", "name": "In review"}, "owner": {"id": "mem_7"},
                                   "doneWhen": ["it rings", "it answers"]}},
-                        {"id": {"value": "task_13"}, "ref": "MB-13", "work": {"title": "Calls"}}
+                        {"id": "task_13", "ref": "MB-13", "work": {"title": "Calls"}}
                     ],
                     "page": {"next": "c2"},
-                    "linked": {"members": [{"id": {"value": "mem_7"}, "handle": "loupe", "name": "Loupe"}],
-                               "projects": [{"id": {"value": "project_3"}, "key": "MB", "title": "Message Board"}]}
+                    "linked": {"members": [{"id": "mem_7", "handle": "loupe", "name": "Loupe"}],
+                               "projects": [{"id": "project_3", "key": "MB", "title": "Message Board"}]}
                 }),
             ),
             (
                 "pointman.v1.GetPostResponse",
-                json!({"post": {"id": {"value": "post_1"}, "thread": {"value": "thr_868"},
-                                "author": {"value": "mem_7"}, "createdAt": "2026-10-23T10:11:00Z",
+                json!({"post": {"id": "post_1", "thread": {"id": "thr_868"},
+                                "author": {"id": "mem_7"}, "createdAt": "2026-10-23T10:11:00Z",
                                 "blocks": [
-                                    {"id": {"value": "block_101"}, "text": {"markdown": "Release 50 is live.\n\nNotes."}},
-                                    {"id": {"value": "block_102"}, "text": {"markdown": "Tests", "heading": {"level": 2}}},
-                                    {"id": {"value": "block_103"}, "chart": {"type": "TYPE_STAT", "title": "Tests"}}
+                                    {"id": "block_101", "text": {"markdown": "Release 50 is live.\n\nNotes."}},
+                                    {"id": "block_102", "text": {"markdown": "Tests", "heading": {"level": 2}}},
+                                    {"id": "block_103", "chart": {"type": "TYPE_STAT", "title": "Tests"}}
                                 ]},
-                       "linked": {"members": [{"id": {"value": "mem_7"}, "handle": "loupe"}],
-                                  "threads": [{"id": {"value": "thr_868"}, "title": "Architecture",
-                                               "channel": {"value": "chan_2"}}]}}),
+                       "linked": {"members": [{"id": "mem_7", "handle": "loupe"}],
+                                  "threads": [{"id": "thr_868", "title": "Architecture",
+                                               "channel": {"id": "ch_2"}}]}}),
             ),
             (
                 "pointman.v1.ListGithubFollowsResponse",
                 json!({"follows": [
-                          {"id": {"value": "ghf_1"}, "repo": "pointman-ai/pointman", "channel": {"value": "chan_2"},
+                          {"id": "ghf_1", "repo": "pointman-ai/pointman", "channel": {"id": "ch_2"},
                            "createdAt": "2026-10-23T10:11:00Z"},
-                          {"id": {"value": "ghf_2"}, "repo": "odd|name", "channel": {"value": "chan_9"}}],
-                       "linked": {"channels": [{"id": {"value": "chan_2"}, "name": "general"}]}}),
+                          {"id": "ghf_2", "repo": "odd|name", "channel": {"id": "ch_9", "name": "random"}}],
+                       "linked": {"channels": [{"id": "ch_2", "name": "general"}]}}),
             ),
             (
                 "pointman.v1.ListGithubInstallationsResponse",
                 json!({"installations": [
-                    {"id": {"value": "ghi_1"}, "account": "pointman-ai", "accountKind": "ACCOUNT_KIND_ORGANIZATION",
+                    {"id": "ghi_1", "account": "pointman-ai", "accountKind": "ACCOUNT_KIND_ORGANIZATION",
                      "repos": "REPOS_SELECTED", "suspended": true},
-                    {"id": {"value": "ghi_2"}, "account": "jamesbriggs", "accountKind": "ACCOUNT_KIND_USER"}]}),
+                    {"id": "ghi_2", "account": "jamesbriggs", "accountKind": "ACCOUNT_KIND_USER"}]}),
             ),
             ("pointman.v1.DeletePostResponse", json!({})),
             ("pointman.v1.ListPostsResponse", json!({"linked": {}})),
@@ -437,8 +455,9 @@ mod tests {
         let text = readable(response, &answer).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "| id | repo | channel | created_at |", "{text}");
-        assert_eq!(lines[2], "| ghf_1 | pointman-ai/pointman | #general (chan_2) | 2026-10-23T10:11:00Z |", "{text}");
-        assert_eq!(lines[3], "| ghf_2 | odd\\|name | chan_9 |  |", "{text}");
+        assert_eq!(lines[2], "| ghf_1 | pointman-ai/pointman | #general (ch_2) | 2026-10-23T10:11:00Z |", "{text}");
+        // (a reference the answer doesn't link: its name and id)
+        assert_eq!(lines[3], "| ghf_2 | odd\\|name | #random (ch_9) |  |", "{text}");
     }
 
     #[test]

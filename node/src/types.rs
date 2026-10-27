@@ -55,8 +55,8 @@ mod tests {
         }
     }
 
-    const WIRE: &str = r#"{"workspace": {"value": "ws_1"}, "thread": {"value": "thr_868"},
-        "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"value": "post_19443"}}"#;
+    const WIRE: &str = r#"{"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"},
+        "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"id": "post_19443"}}"#;
 
     #[test]
     fn a_post_is_standard_json_both_ways() {
@@ -73,7 +73,7 @@ mod tests {
     fn what_core_answers_reads_as_its_message() {
         // ids, a time, an optional id left out, a page; and an unknown field skipped (rule 4: skip the unknown)
         let wire = json!({
-            "posts": [{"id": {"value": "post_19443"}, "thread": {"value": "thr_5918"}, "author": {"value": "mem_7"},
+            "posts": [{"id": "post_19443", "thread": {"id": "thr_5918"}, "author": {"id": "mem_7"},
                        "createdAt": "2026-10-23T10:11:00Z", "blocks": [{"text": {"markdown": "On it."}}]}],
             "linked": {},
             "page": {"next": "c2"},

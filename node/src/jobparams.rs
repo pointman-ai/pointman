@@ -8,10 +8,12 @@
 //!
 //! A kind's message is JobParams' (or JobResult's) member named for it, dots as underscores (secret.reveal is
 //! secret_reveal); any other kind is an extension's command, kept whole in `extension`. Today's JSON has the same
-//! fields under the same names. Where they differ, the type says how, or the field's `v1_form` does: an id is its text
-//! (term_5) or core's number (12), a Timestamp RFC 3339 or unix seconds, a Duration seconds or milliseconds, an enum
-//! its word in lower case (KIND_SHELL is shell). A null, an empty list and an empty map are the same as leaving the
-//! field out. Readers skip what they don't know: a field, an enum's word, a kind.
+//! fields under the same names, or the name a field's `v1_key` gives (an agent's `handle`). Where they differ, the type
+//! says how, or the field's `v1_form` does: a reference (TYPES-20) is one word, its id's text (term_5) or core's
+//! number (12), or a named kind's name (a stored handle, scene: `{"name": "scene"}`), a Timestamp RFC 3339 or unix
+//! seconds, a Duration seconds or milliseconds, an enum its word in lower case (KIND_SHELL is shell). A null, an empty
+//! list and an empty map are the same as leaving the field out. Readers skip what they don't know: a field, an enum's
+//! word, a kind.
 
 use buffa::{ExtensionSet, MessageName};
 use buffa_descriptor::{FieldDescriptor, FieldKind, MessageDescriptor, ScalarType, SingularKind};
@@ -44,12 +46,21 @@ fn form(f: &FieldDescriptor) -> i32 {
     f.options().and_then(|o| o.extension(&ext::V1_FORM)).unwrap_or(0)
 }
 
-fn is_id(m: &MessageDescriptor) -> bool {
-    m.full_name().starts_with("pointman.")
-        && m.full_name().ends_with("Id")
-        && m.fields().len() == 1
-        && m.fields()[0].name() == "value"
-        && matches!(m.fields()[0].kind(), FieldKind::Singular(SingularKind::Scalar(ScalarType::String)))
+/// One kind's Ref (refs.proto, TYPES-20): its `id`, and its `name` when the kind has one.
+fn is_ref(m: &MessageDescriptor) -> bool {
+    m.full_name().starts_with("pointman.v1.")
+        && m.full_name().ends_with("Ref")
+        && m.fields().first().is_some_and(|f| f.name() == "id")
+}
+
+/// Text shaped like an id (`thr_5`), which a name never is (refs.toml's rule).
+fn id_shaped(s: &str) -> bool {
+    s.split_once('_').is_some_and(|(kind, n)| {
+        !kind.is_empty()
+            && kind.bytes().all(|b| b.is_ascii_lowercase())
+            && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 fn camel(name: &str) -> String {
@@ -65,17 +76,32 @@ fn camel(name: &str) -> String {
     out
 }
 
-/// A field's name in today's JSON: its own, or the JSON name it was given (`from`, `for`).
-fn key(f: &FieldDescriptor) -> &str {
-    if f.json_name() != camel(f.name()) {
-        f.json_name()
-    } else {
-        f.name()
+fn v1_key(f: &FieldDescriptor) -> Option<String> {
+    f.options().and_then(|o| o.extension(&ext::V1_KEY)).filter(|k| !k.is_empty())
+}
+
+/// A field's name in today's JSON: the one its `v1_key` says (`handle` for an agent), else its own, or the JSON name it
+/// was given (`for`).
+fn key(f: &FieldDescriptor) -> String {
+    match v1_key(f) {
+        Some(k) => k,
+        None if f.json_name() != camel(f.name()) => f.json_name().to_string(),
+        None => f.name().to_string(),
     }
 }
 
+/// A field by its name in the standard JSON.
 fn field<'a>(m: &'a MessageDescriptor, key: &str) -> Option<&'a FieldDescriptor> {
     m.field_by_name(key).or_else(|| m.fields().iter().find(|f| f.json_name() == key))
+}
+
+/// A field by its name in today's JSON: its `v1_key` first, so secret.reveal's `secret` is its secret_version (and
+/// `name` its secret), never the field named `secret`; else its own name, for one without a `v1_key`.
+fn today_field<'a>(m: &'a MessageDescriptor, k: &str) -> Option<&'a FieldDescriptor> {
+    m.fields()
+        .iter()
+        .find(|f| key(f) == k)
+        .or_else(|| m.fields().iter().find(|f| v1_key(f).is_none() && (f.name() == k || f.json_name() == k)))
 }
 
 fn enum_prefix(kind: SingularKind) -> Option<String> {
@@ -184,13 +210,19 @@ fn standard_value(f: &FieldDescriptor, kind: SingularKind, v: &Value, path: &str
                     };
                     Ok(serde_json::to_value(Duration { seconds, nanos, ..Default::default() }).ok())
                 }
-                _ if is_id(m) => match (v, whole(v)) {
-                    (Value::String(s), _) => Ok(Some(json!({"value": s}))),
+                // a reference: an id (by its shape: a name never has it), or a named kind's name
+                _ if is_ref(m) => match (v, whole(v)) {
+                    (Value::String(s), _) if id_shaped(s) || m.field_by_name("name").is_none() => {
+                        Ok(Some(json!({"id": s})))
+                    }
+                    (Value::String(s), _) => Ok(Some(json!({"name": s}))),
                     (Value::Number(_), Some(n)) => {
                         let prefix = m.options().and_then(|o| o.extension(&ext::ID_PREFIX)).unwrap_or_default();
-                        Ok(Some(json!({"value": format!("{prefix}_{n}")})))
+                        Ok(Some(json!({"id": format!("{prefix}_{n}")})))
                     }
-                    _ => bad(path, v, "an id", strict),
+                    // (already typed: a test's job, or a later core's)
+                    (Value::Object(_), _) => standard_in(m, v, path, strict).map(Some),
+                    _ => bad(path, v, "an id or a name", strict),
                 },
                 _ if v.is_object() => standard_in(m, v, path, strict).map(Some),
                 _ => bad(path, v, "an object", strict),
@@ -253,7 +285,7 @@ fn standard_field(f: &FieldDescriptor, v: &Value, path: &str, strict: bool) -> G
 fn standard_in(m: &MessageDescriptor, today: &Value, at: &str, strict: bool) -> Result<Value, String> {
     let mut out = Map::new();
     for (k, v) in today.as_object().into_iter().flatten() {
-        let Some(f) = field(m, k) else { continue };
+        let Some(f) = today_field(m, k) else { continue };
         let value_typed = matches!(f.kind(), FieldKind::Singular(SingularKind::Message(idx))
             if pool().message(idx).full_name() == "google.protobuf.Value");
         if v.is_null() && !value_typed {
@@ -293,11 +325,13 @@ fn today_value(f: &FieldDescriptor, kind: SingularKind, v: Value) -> Value {
                     Ok(d) => number(d.seconds, d.nanos),
                     Err(_) => v,
                 },
-                _ if is_id(m) => {
-                    let text = v.get("value").and_then(Value::as_str).unwrap_or_default();
-                    match text.rsplit_once('_').and_then(|(_, n)| n.parse::<i64>().ok()) {
+                // a reference: its id's number (v1_form), a named kind's name, else its id
+                _ if is_ref(m) => {
+                    let half = |h: &str| v.get(h).and_then(Value::as_str).filter(|t| !t.is_empty());
+                    let id = half("id").unwrap_or_default();
+                    match id.rsplit_once('_').and_then(|(_, n)| n.parse::<i64>().ok()) {
                         Some(n) if form(f) == V1Form::V1_FORM_NUMBER as i32 => json!(n),
-                        _ => json!(text),
+                        _ => json!(half("name").unwrap_or(id)),
                     }
                 }
                 _ => today(m, v),
@@ -342,7 +376,7 @@ pub fn today(m: &MessageDescriptor, standard: Value) -> Value {
             }
             FieldKind::Singular(kind) => today_value(f, kind, v),
         };
-        out.insert(key(f).to_string(), got);
+        out.insert(key(f), got);
     }
     Value::Object(out)
 }

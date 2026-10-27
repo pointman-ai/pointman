@@ -439,7 +439,7 @@ pub fn workspace(core: &Core) -> Result<String> {
     }
     // MeService.GetMe, its route as the paths below have it (typed.rs's `call` needs the workspace this finds)
     let me = core.get(&format!("{}/v1/me", super::typed::BASE))?;
-    match me["me"]["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()) {
+    match me["me"]["workspaces"].get(0).and_then(|w| w["id"].as_str()) {
         Some(id) => Ok(id.to_string()),
         None => bail!("this token's person isn't in a workspace"),
     }

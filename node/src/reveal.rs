@@ -268,7 +268,7 @@ mod tests {
     fn secret_ids_as_core_sends_them() {
         // through the job's message, as perform reads them
         let secret_id = |v: &str| {
-            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secret": {"value": v}})).unwrap().secret.value)
+            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secret": {"id": v}})).unwrap().secret.value)
         };
         assert_eq!(secret_id("sec_412"), Some(412));
         assert_eq!(secret_id("sec_0"), None);

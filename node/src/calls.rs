@@ -312,12 +312,12 @@ fn ts(t: SystemTime) -> Timestamp {
     Timestamp { seconds: d.as_secs() as i64, nanos: d.subsec_nanos() as i32, ..Default::default() }
 }
 
-fn call_id(id: &str) -> pb::CallId {
-    pb::CallId { value: id.to_string(), ..Default::default() }
+fn call_id(id: &str) -> pb::CallRef {
+    pb::CallRef { id: id.to_string(), ..Default::default() }
 }
 
-fn workspace_id(ws: &str) -> pb::WorkspaceId {
-    pb::WorkspaceId { value: ws.to_string(), ..Default::default() }
+fn workspace_id(ws: &str) -> pb::WorkspaceRef {
+    pb::WorkspaceRef { id: ws.to_string(), ..Default::default() }
 }
 
 fn event(pane: &str, e: &Value) -> wire::PaneEventRequest {
@@ -450,16 +450,16 @@ impl Hosted {
     }
 
     async fn start(self: &Arc<Self>, p: pb::CallStartParams) -> Outcome {
-        let id = p.call.value.clone();
+        let id = p.call.id.clone();
         let Some(thread) = wire::thread_number(&p.thread).map(|t| t as u64) else {
             return failed(format!("call.start {id}: no thread"));
         };
-        let workspace = p.workspace.value.clone();
+        let workspace = p.workspace.id.clone();
         if workspace.is_empty() {
             return failed(format!("call.start {id}: no workspace"));
         }
         let agents: Vec<String> =
-            p.agents.iter().map(|a| a.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
+            p.agents.iter().map(|a| a.name.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
         let (tx, rx) = mpsc::unbounded_channel();
         let (asks, asked) = mpsc::unbounded_channel();
         {
@@ -518,16 +518,16 @@ impl Hosted {
         });
         info!(
             "call {id} hosted here, in thread {thread}, started by {}, with {}",
-            p.started_by,
+            p.started_by.name,
             if agents.is_empty() { "no agents".to_string() } else { agents.join(", ") }
         );
         done(format!("hosting {id}"))
     }
 
     async fn invite(&self, p: pb::CallInviteParams) -> Outcome {
-        let id = p.call.value.clone();
+        let id = p.call.id.clone();
         let agents: Vec<String> =
-            p.agents.iter().map(|a| a.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
+            p.agents.iter().map(|a| a.name.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
         let (answer, answered) = oneshot::channel();
         {
             let calls = self.calls.lock().unwrap();
@@ -545,20 +545,20 @@ impl Hosted {
     }
 
     fn show(&self, p: pb::CallShowParams) -> Outcome {
-        let id = p.call.value.clone();
-        let post = p.post.value.clone();
-        let by = p.by.trim_start_matches('@').to_string();
+        let id = p.call.id.clone();
+        let post = p.post.id.clone();
+        let by = p.by.name.trim_start_matches('@').to_string();
         let mut calls = self.calls.lock().unwrap();
         let Some(c) = calls.get_mut(&id) else { return failed(format!("call.show: {id} isn't hosted here")) };
         let mut events = vec![];
         for (i, block) in p.blocks.iter().enumerate() {
             let mut block = serde_json::to_value(block).unwrap_or_else(|_| json!({}));
             // the same id replaces it on the devices: a post's block's own, else the post's place for it
-            let bid = match block["id"]["value"].as_str() {
+            let bid = match block["id"].as_str() {
                 Some(b) if !b.is_empty() => b.to_string(),
                 _ => {
                     let b = format!("{post}.{i}");
-                    block["id"] = json!({"value": b});
+                    block["id"] = json!(b);
                     b
                 }
             };
@@ -578,8 +578,8 @@ impl Hosted {
     }
 
     fn member(self: &Arc<Self>, p: pb::CallMemberParams) -> Outcome {
-        let id = p.call.value.clone();
-        let who = p.member.trim_start_matches('@').to_string();
+        let id = p.call.id.clone();
+        let who = p.member.name.trim_start_matches('@').to_string();
         if !self.calls.lock().unwrap().contains_key(&id) {
             return failed(format!("call.member: {id} isn't hosted here"));
         }
@@ -601,8 +601,8 @@ impl Hosted {
     }
 
     async fn end_job(self: &Arc<Self>, p: pb::CallEndParams) -> Outcome {
-        let id = p.call.value.clone();
-        let by = Some(p.by.trim_start_matches('@').to_string()).filter(|b| !b.is_empty());
+        let id = p.call.id.clone();
+        let by = Some(p.by.name.trim_start_matches('@').to_string()).filter(|b| !b.is_empty());
         if !self.calls.lock().unwrap().contains_key(&id) {
             return done(format!("{id} isn't hosted here (ended already)"));
         }
@@ -614,7 +614,7 @@ impl Hosted {
     /// [`SHARE_WITHIN`], it ends, and core hears.
     fn share(self: &Arc<Self>, p: pb::CallShareParams) -> Outcome {
         use pb::call_share::Kind as K;
-        let (id, share) = (p.call.value.clone(), p.share.value.clone());
+        let (id, share) = (p.call.id.clone(), p.share.id.clone());
         let Some(no) = u16::try_from(p.no).ok().filter(|n| *n > 0) else {
             return failed(format!("call.share {id}: {share}'s no {} isn't 1..65535", p.no));
         };
@@ -624,7 +624,7 @@ impl Hosted {
             Some(K::KIND_PANE) => call_shares::Kind::Pane,
             _ => return failed(format!("call.share {id}: {share} has no kind")),
         };
-        let who = p.member.trim_start_matches('@').to_string();
+        let who = p.member.name.trim_start_matches('@').to_string();
         let store = {
             let calls = self.calls.lock().unwrap();
             let Some(c) = calls.get(&id) else { return failed(format!("call.share: {id} isn't hosted here")) };
@@ -656,7 +656,7 @@ impl Hosted {
 
     /// A share ended (StopCallShare, or core ended it): it's off every device, and its frames go.
     fn unshare(&self, p: pb::CallUnshareParams) -> Outcome {
-        let (id, share) = (p.call.value.clone(), p.share.value.clone());
+        let (id, share) = (p.call.id.clone(), p.share.id.clone());
         let calls = self.calls.lock().unwrap();
         let Some(c) = calls.get(&id) else { return done(format!("{id} isn't hosted here (ended already)")) };
         let Some(gone) = c.shares.remove(&share) else { return done(format!("{id}: {share} isn't on")) };
@@ -1090,7 +1090,7 @@ impl Hosted {
         for (handle, agent, at, muted, hand) in members {
             match self.member_id(ws, &handle).await {
                 Ok(id) => out.push(pb::CallMember {
-                    member: pb::MemberId { value: id, ..Default::default() }.into(),
+                    member: pb::MemberRef { id, ..Default::default() }.into(),
                     agent,
                     joined_at: ts(at).into(),
                     muted,
@@ -1120,7 +1120,7 @@ impl Hosted {
             for (speaker, text, at) in chunk {
                 match self.member_id(ws, speaker).await {
                     Ok(id) => out.push(pb::Caption {
-                        speaker: pb::MemberId { value: id, ..Default::default() }.into(),
+                        speaker: pb::MemberRef { id, ..Default::default() }.into(),
                         text: text.clone(),
                         at: ts(*at).into(),
                         ..Default::default()
@@ -1150,7 +1150,7 @@ impl Hosted {
         let req = pb::ReportCallShareRequest {
             workspace: workspace_id(ws).into(),
             call: call_id(call).into(),
-            share: pb::CallShareId { value: share.to_string(), ..Default::default() }.into(),
+            share: pb::CallShareRef { id: share.to_string(), ..Default::default() }.into(),
             live_at: live_at.map(ts).into(),
             ended: live_at.is_none(),
             ..Default::default()
@@ -1179,9 +1179,9 @@ impl Hosted {
         if let Some(id) = self.ids.lock().unwrap().get(handle) {
             return Ok(id.clone());
         }
-        let req = json!({"workspace": {"value": ws}, "member": {"handle": handle}});
+        let req = json!({"workspace": {"id": ws}, "member": {"name": handle}});
         let (status, out) = self.core.call("MemberService.GetMember", req).await?;
-        let id = out["member"]["id"]["value"].as_str().filter(|_| status < 300).map(str::to_string);
+        let id = out["member"]["id"].as_str().filter(|_| status < 300).map(str::to_string);
         let id = id.ok_or_else(|| format!("GetMember {status}: {out}"))?;
         self.ids.lock().unwrap().insert(handle.to_string(), id.clone());
         Ok(id)
@@ -1256,13 +1256,13 @@ mod tests {
         fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>> {
             Box::pin(async move {
                 if method == "MemberService.GetMember" {
-                    let id = match req["member"]["handle"].as_str() {
+                    let id = match req["member"]["name"].as_str() {
                         Some("james") => "mem_2",
                         Some("scout") => "mem_3",
                         Some("cairn") => "mem_4",
                         _ => return Ok((404, json!({"code": "not_found"}))),
                     };
-                    return Ok((200, json!({"member": {"id": {"value": id}}})));
+                    return Ok((200, json!({"member": {"id": id}})));
                 }
                 self.calls.lock().unwrap().push((method.to_string(), req));
                 Ok((200, json!({})))
@@ -1284,7 +1284,7 @@ mod tests {
                 .flatten()
                 .map(|m| {
                     (
-                        m["member"]["value"].as_str().unwrap().to_string(),
+                        m["member"]["id"].as_str().unwrap().to_string(),
                         m["agent"].as_bool().unwrap_or(false),
                         m["muted"].as_bool().unwrap_or(false),
                         m["hand"].as_bool().unwrap_or(false),
@@ -1323,8 +1323,8 @@ mod tests {
     fn start_job() -> Command {
         job(
             "call.start",
-            json!({"call": {"value": "call_7"}, "thread": {"value": "thr_4159"}, "agents": ["@scout"],
-                   "startedBy": "james", "workspace": {"value": "ws_1"}}),
+            json!({"call": {"id": "call_7"}, "thread": {"id": "thr_4159"}, "agents": [{"name": "scout"}],
+                   "startedBy": {"name": "james"}, "workspace": {"id": "ws_1"}}),
         )
     }
 
@@ -1362,7 +1362,7 @@ mod tests {
         until("live", || r.core.of("CallService.ReportCall").len() == 1).await;
         let live = &r.core.of("CallService.ReportCall")[0];
         assert_eq!(
-            (live["workspace"]["value"].as_str(), live["call"]["value"].as_str()),
+            (live["workspace"]["id"].as_str(), live["call"]["id"].as_str()),
             (Some("ws_1"), Some("call_7"))
         );
         assert!(r.core.members().is_empty());
@@ -1437,27 +1437,27 @@ mod tests {
 
         // call.invite: the engine brings the agents in
         let out =
-            r.hosted.perform(&job("call.invite", json!({"call": {"value": "call_7"}, "agents": ["design"]}))).await;
+            r.hosted.perform(&job("call.invite", json!({"call": {"id": "call_7"}, "agents": [{"name": "design"}]}))).await;
         assert_eq!(out.status, "done", "{}", out.message);
         assert_eq!(
             r.engine.asked.lock().unwrap().last().unwrap(),
-            &("engine.invite".to_string(), json!({"call": "call_7", "agents": ["design"]}))
+            &("engine.invite".to_string(), json!({"call": "call_7", "agents": [{"name": "design"}]}))
         );
 
         // call.show: every device shows it under whoever showed it
-        let block = json!({"id": {"value": "block_9"}, "text": {"markdown": "the plan"}});
+        let block = json!({"id": "block_9", "text": {"markdown": "the plan"}});
         let out = r
             .hosted
             .perform(&job(
                 "call.show",
-                json!({"call": {"value": "call_7"}, "post": {"value": "post_12"}, "blocks": [block], "by": "cairn"}),
+                json!({"call": {"id": "call_7"}, "post": {"id": "post_12"}, "blocks": [block], "by": {"name": "cairn"}}),
             ))
             .await;
         assert_eq!(out.status, "done", "{}", out.message);
         for p in [&p1, &p2] {
             let shown = p.held_for_test().into_iter().find(|e| e["kind"] == "block").expect("shown");
             assert_eq!(
-                (shown["handle"].as_str(), shown["block"]["id"]["value"].as_str()),
+                (shown["handle"].as_str(), shown["block"]["id"].as_str()),
                 (Some("cairn"), Some("block_9"))
             );
         }
@@ -1465,7 +1465,7 @@ mod tests {
         // call.member: a hand goes up for everyone, and core hears; a mute too
         let out = r
             .hosted
-            .perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "james", "hand": true})))
+            .perform(&job("call.member", json!({"call": {"id": "call_7"}, "member": {"name": "james"}, "hand": true})))
             .await;
         assert_eq!(out.status, "done", "{}", out.message);
         assert_eq!(p2.held_for_test().last().unwrap(), &json!({"kind": "floor", "hands": ["james"]}));
@@ -1486,22 +1486,22 @@ mod tests {
         // call.member left: their panes go
         let out = r
             .hosted
-            .perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "cairn", "left": true})))
+            .perform(&job("call.member", json!({"call": {"id": "call_7"}, "member": {"name": "cairn"}, "left": true})))
             .await;
         assert_eq!(out.status, "done", "{}", out.message);
         assert!(r.closed.lock().unwrap().contains(&("pane_2".to_string(), "left".to_string())));
         until("cairn out", || r.core.members().iter().all(|m| m.0 != "mem_4")).await;
 
         // call.end: everyone hears who ended it, its panes close, the engine ends it; core ended it, so no CloseCall
-        let out = r.hosted.perform(&job("call.end", json!({"call": {"value": "call_7"}, "by": "james"}))).await;
+        let out = r.hosted.perform(&job("call.end", json!({"call": {"id": "call_7"}, "by": {"name": "james"}}))).await;
         assert_eq!(out.status, "done", "{}", out.message);
-        assert_eq!(p3.held_for_test().last().unwrap(), &json!({"kind": "ended", "reason": "ended", "by": "james"}));
+        assert_eq!(p3.held_for_test().last().unwrap(), &json!({"kind": "ended", "reason": "ended", "by": {"name": "james"}}));
         assert!(r.closed.lock().unwrap().iter().any(|(p, why)| p == "pane_3" && why == "ended"));
         until("ended", || r.engine.methods().contains(&"engine.end".to_string())).await;
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert!(r.core.of("CallService.CloseCall").is_empty());
         // and a job for a call it no longer hosts
-        let out = r.hosted.perform(&job("call.show", json!({"call": {"value": "call_7"}, "blocks": []}))).await;
+        let out = r.hosted.perform(&job("call.show", json!({"call": {"id": "call_7"}, "blocks": []}))).await;
         assert_eq!(out.status, "failed");
     }
 
@@ -1539,7 +1539,7 @@ mod tests {
         let lines: Vec<(String, String)> = sent
             .iter()
             .flat_map(|c| c["captions"].as_array().cloned().unwrap_or_default())
-            .map(|c| (c["speaker"]["value"].as_str().unwrap().into(), c["text"].as_str().unwrap().into()))
+            .map(|c| (c["speaker"]["id"].as_str().unwrap().into(), c["text"].as_str().unwrap().into()))
             .collect();
         assert_eq!(lines, [("mem_3".to_string(), "Hello both.".to_string())]);
         assert!(sent[0]["captions"][0]["at"].as_str().is_some_and(|t| t.ends_with('Z')), "{}", sent[0]);
@@ -1599,15 +1599,15 @@ mod tests {
         let r = rig(ALONE);
         r.hosted.perform(&start_job()).await;
         let mut second = start_job();
-        second.params["call"] = json!({"value": "call_8"});
-        second.params["thread"] = json!({"value": "thr_12"});
+        second.params["call"] = json!({"id": "call_8"});
+        second.params["thread"] = json!({"id": "thr_12"});
         r.hosted.perform(&second).await;
         let p1 = pane("pane_1");
         r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
         r.hosted.viewers("pane_1", 1);
         r.hosted.shutdown(Duration::from_secs(1)).await;
         let closes = r.core.of("CallService.CloseCall");
-        let mut ids: Vec<&str> = closes.iter().map(|c| c["call"]["value"].as_str().unwrap()).collect();
+        let mut ids: Vec<&str> = closes.iter().map(|c| c["call"]["id"].as_str().unwrap()).collect();
         ids.sort();
         assert_eq!(ids, ["call_7", "call_8"]);
         assert!(closes.iter().all(|c| c["reason"] == "END_REASON_SHUTDOWN"));
@@ -1624,7 +1624,7 @@ mod tests {
         r.hosted.mark_calls_in(dir.clone());
         r.hosted.perform(&start_job()).await;
         until("marked", || dir.join("call_7").exists()).await;
-        r.hosted.perform(&job("call.end", json!({"call": {"value": "call_7"}, "by": "james"}))).await;
+        r.hosted.perform(&job("call.end", json!({"call": {"id": "call_7"}, "by": {"name": "james"}}))).await;
         // gone at its next touch (10 s): not waited for here
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1632,7 +1632,7 @@ mod tests {
     fn share_job(share: &str, no: u32, member: &str, kind: &str) -> Command {
         job(
             "call.share",
-            json!({"call": {"value": "call_7"}, "share": {"value": share}, "no": no, "member": member, "kind": kind,
+            json!({"call": {"id": "call_7"}, "share": {"id": share}, "no": no, "member": {"name": member}, "kind": kind,
                    "title": "Display 1"}),
         )
     }
@@ -1680,7 +1680,7 @@ mod tests {
         assert!(t1.shares().is_empty(), "never back to the sharer");
         until("live", || !r.core.of("CallService.ReportCallShare").is_empty()).await;
         let live = &r.core.of("CallService.ReportCallShare")[0];
-        assert_eq!(live["share"]["value"], "share_7");
+        assert_eq!(live["share"]["id"], "share_7");
         assert!(live["liveAt"].as_str().is_some_and(|t| t.ends_with('Z')) && live.get("ended").is_none(), "{live}");
         let store = r.hosted.shares_of_pane("pane_2").unwrap();
         assert_eq!(store.live().iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["share_7"]);
@@ -1712,7 +1712,7 @@ mod tests {
         assert!(t1.shares().is_empty() && t3.shares().is_empty());
 
         // it ends: off every stage; frames after it are dropped
-        let unshare = job("call.unshare", json!({"call": {"value": "call_7"}, "share": {"value": "share_7"}}));
+        let unshare = job("call.unshare", json!({"call": {"id": "call_7"}, "share": {"id": "share_7"}}));
         assert_eq!(r.hosted.perform(&unshare).await.status, "done");
         let mut off = on.clone();
         off["on"] = json!(false);
@@ -1747,7 +1747,7 @@ mod tests {
         let reports = r.core.of("CallService.ReportCallShare");
         let ended: Vec<&Value> = reports.iter().filter(|q| q["ended"] == true).collect();
         assert_eq!(ended.len(), 1);
-        assert_eq!(ended[0]["share"]["value"], "share_8");
+        assert_eq!(ended[0]["share"]["id"], "share_8");
         assert!(ended[0].get("liveAt").is_none(), "{}", ended[0]);
         p2.share_up_for_test(0, 8, 2_000, b"too late").unwrap();
         assert_eq!(p2.shares_dropped().0, 1, "it ended");

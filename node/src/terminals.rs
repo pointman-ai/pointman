@@ -3314,7 +3314,7 @@ mod tests {
             (drive.pattern.as_deref(), drive.timeout.seconds, drive.handle.as_str()),
             (Some("\\$ $"), 20, "scene")
         );
-        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"value": "term_88"}, "op": "OP_SCROLL"}))
+        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"id": "term_88"}, "op": "OP_SCROLL"}))
             .unwrap_err()
             .starts_with("TerminalDriveParams: "));
     }

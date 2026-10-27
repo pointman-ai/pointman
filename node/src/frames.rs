@@ -12,7 +12,8 @@
 //!   `app`.
 //! - **Lists stay open:** a kind or an op this side doesn't know is None (skipped), and so is a frame with a field of
 //!   the wrong type: never an error.
-//! - **Ids** are their messages (`term_7` a TerminalId, a command's 412 the JobId `job_412`), times Timestamps (a
+//! - **References** are their Refs (TYPES-20: `term_7` a TerminalRef's id, a machine's name `{"name": "studio"}`, a
+//!   handle a MemberRef's name), a command's own id its text (412 is `job_412`), times Timestamps (a
 //!   command's `created_at` in unix seconds, a driver's `until`) and Durations (welcome's `ping`, `pane_resume`,
 //!   `term_resume`, in seconds today), a terminal's and a page's bytes base64 both ways, a file's `last` is `!more`.
 //! - **A command's params** are its kind's message (jobs.proto's JobParams, through jobparams.rs), an extension's
@@ -44,9 +45,17 @@ const B64: GeneralPurpose =
 /// A Timestamp's range: years 1 to 9999.
 const SECONDS: std::ops::RangeInclusive<i64> = -62_135_596_800..=253_402_300_799;
 
+/// A reference by its id: `id!(PaneRef, "pane_12")`.
 macro_rules! id {
     ($ty:ident, $value:expr) => {
-        pb::$ty { value: $value, ..Default::default() }
+        pb::$ty { id: $value, ..Default::default() }
+    };
+}
+
+/// A reference by its name: a machine's (`studio`), a member's handle.
+macro_rules! named {
+    ($ty:ident, $value:expr) => {
+        pb::$ty { name: $value, ..Default::default() }
     };
 }
 
@@ -247,24 +256,51 @@ fn handle(v: &Value) -> Option<pb::MemberRef> {
 }
 
 fn handle_of(h: &str) -> pb::MemberRef {
-    pb::MemberRef { kind: Some(pb::member_ref::Kind::Handle(h.into())), ..Default::default() }
+    named!(MemberRef, h.into())
 }
 
-/// A MemberRef's handle: "" when it names a member by id.
+/// A MemberRef's handle: its name, "" when it has none.
 fn handle_out(m: &pb::MemberRef) -> Value {
-    match &m.kind {
-        Some(pb::member_ref::Kind::Handle(h)) => Value::from(h.as_str()),
-        _ => Value::from(""),
+    Value::from(m.name.as_str())
+}
+
+/// A machine's name, from its MachineRef.
+fn machine_out(m: &pb::MachineRef) -> &str {
+    m.name.as_str()
+}
+
+/// A job's number, from its id (`job_412`).
+fn job_number(id: &str) -> Option<i64> {
+    id.strip_prefix("job_").unwrap_or(id).parse().ok()
+}
+
+fn job(v: &Value) -> Option<String> {
+    Some(format!("job_{}", int::<i128>(v)?))
+}
+
+/// Text shaped like an id (`task_412`), which a name never is (refs.toml's rule).
+fn id_shaped(s: &str) -> bool {
+    s.split_once('_').is_some_and(|(k, n)| {
+        !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase()) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// An item as today writes it, its id or its name (`task_412`, `MB-12`), as its ItemRef.
+fn item(t: &str) -> pb::ItemRef {
+    if id_shaped(t) {
+        id!(ItemRef, t.into())
+    } else {
+        named!(ItemRef, t.into())
     }
 }
 
-/// A job's number, from its JobId (`job_412`).
-fn job_number(id: &pb::JobId) -> Option<i64> {
-    id.value.strip_prefix("job_").unwrap_or(&id.value).parse().ok()
-}
-
-fn job(v: &Value) -> Option<pb::JobId> {
-    Some(id!(JobId, format!("job_{}", int::<i128>(v)?)))
+/// An ItemRef as today writes it: its name, else its id.
+fn item_out(i: &pb::ItemRef) -> &str {
+    if i.name.is_empty() {
+        &i.id
+    } else {
+        &i.name
+    }
 }
 
 fn direct(v: &Value) -> Option<pb::DirectPath> {
@@ -331,25 +367,25 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
         "call" => call(d)?.into(),
         "reply" => reply(d)?.into(),
         "command" => command(d)?.into(),
-        "cancel" => pb::CancelFrame { id: job(d.get("id")?)?.into(), ..Default::default() }.into(),
+        "cancel" => pb::CancelFrame { job: id!(JobRef, job(d.get("id")?)?).into(), ..Default::default() }.into(),
         "update" => pb::UpdateFrame { offer: offer(d)?.into(), ..Default::default() }.into(),
         "error" => pb::ErrorFrame { message: text(d.get("error")?)?, ..Default::default() }.into(),
         "config" => config(v)?.into(),
         "themes" => themes(v)?.into(),
-        "gap" => pb::GapFrame { cursor: id!(EventId, text(d.get("cursor")?)?).into(), ..Default::default() }.into(),
+        "gap" => pb::GapFrame { cursor: id!(EventRef, text(d.get("cursor")?)?).into(), ..Default::default() }.into(),
         "term" => term(v)?.into(),
         "term_ctl" => term_ctl(v)?.into(),
         "pane" => pane(v)?.into(),
         "pane_ctl" => pane_ctl(v)?.into(),
         "panes_held" => pb::PanesHeldFrame {
-            ids: texts(d, "ids")?.into_iter().map(|i| id!(PaneId, i)).collect(),
+            ids: texts(d, "ids")?.into_iter().map(|i| id!(PaneRef, i)).collect(),
             ..Default::default()
         }
         .into(),
         // the traces an app shows (MB-669): core follows their runs' events to it
         "traces_held" => pb::TracesHeldFrame {
-            runs: texts(d, "runs")?.into_iter().map(|i| id!(RunId, i)).collect(),
-            threads: texts(d, "threads")?.into_iter().map(|i| id!(ThreadId, i)).collect(),
+            runs: texts(d, "runs")?.into_iter().map(|i| id!(RunRef, i)).collect(),
+            threads: texts(d, "threads")?.into_iter().map(|i| id!(ThreadRef, i)).collect(),
             ..Default::default()
         }
         .into(),
@@ -363,7 +399,7 @@ fn offer(d: &Obj) -> Option<pb::NodeOffer> {
     let mut out = pb::NodeOffer { kinds: texts(d, "kinds")?, ..Default::default() };
     for e in list(d, "extensions")? {
         let e = e.as_object()?;
-        let mut x = node_offer::Extension { id: id!(ExtensionId, text(e.get("id")?)?).into(), ..Default::default() };
+        let mut x = node_offer::Extension { id: text(e.get("id")?)?, ..Default::default() };
         if let Some(v) = given(e, "version") {
             x.version = text(v)?;
         }
@@ -404,7 +440,7 @@ fn hello(d: &Obj) -> Option<frame::Kind> {
             ..Default::default()
         };
         if let Some(v) = given(d, "after") {
-            h.after = id!(EventId, text(v)?).into();
+            h.after = id!(EventRef, text(v)?).into();
         }
         return Some(h.into());
     }
@@ -416,11 +452,11 @@ fn hello(d: &Obj) -> Option<frame::Kind> {
         ..Default::default()
     };
     if let Some(v) = given(d, "machine") {
-        h.machine = id!(MachineId, text(v)?).into();
+        h.machine = named!(MachineRef, text(v)?).into();
     }
     // the calls it hosts (VOICE-16)
     if let Some(v) = given(d, "calls") {
-        h.calls = v.as_array()?.iter().map(|c| Some(id!(CallId, text(c)?))).collect::<Option<_>>()?;
+        h.calls = v.as_array()?.iter().map(|c| Some(id!(CallRef, text(c)?))).collect::<Option<_>>()?;
     }
     Some(h.into())
 }
@@ -435,7 +471,7 @@ fn welcome(d: &Obj) -> Option<frame::Kind> {
                 protocol,
                 core,
                 app: text(d.get("app")?)?,
-                cursor: id!(EventId, text(d.get("cursor")?)?).into(),
+                cursor: id!(EventRef, text(d.get("cursor")?)?).into(),
                 ping,
                 keeps_shells: d.get("keeps_shells").map_or(Some(false), boolean)?,
                 ..Default::default()
@@ -487,9 +523,9 @@ fn reply(d: &Obj) -> Option<pb::ReplyFrame> {
 fn command(d: &Obj) -> Option<pb::CommandFrame> {
     let kind = text(d.get("kind")?)?;
     let params = job_params(&kind, d.get("params"))?;
-    let mut c = pb::CommandFrame { id: job(d.get("id")?)?.into(), kind, params: params.into(), ..Default::default() };
+    let mut c = pb::CommandFrame { id: job(d.get("id")?)?, kind, params: params.into(), ..Default::default() };
     if let Some(v) = given(d, "machine") {
-        c.machine = id!(MachineId, text(v)?).into();
+        c.machine = named!(MachineRef, text(v)?).into();
     }
     if let Some(v) = given(d, "created_at") {
         c.created_at = time(v)?.into();
@@ -514,7 +550,7 @@ pub fn themes(v: &Value) -> Option<pb::ThemesFrame> {
 pub fn term(v: &Value) -> Option<pb::TermFrame> {
     let d = v.as_object()?;
     Some(pb::TermFrame {
-        id: id!(TerminalId, text(d.get("id")?)?).into(),
+        terminal: id!(TerminalRef, text(d.get("id")?)?).into(),
         seq: int(d.get("seq")?)?,
         data: bytes(d.get("data")?)?,
         ..Default::default()
@@ -527,7 +563,7 @@ pub fn term_ctl(v: &Value) -> Option<pb::TermCtlFrame> {
     let d = v.as_object()?;
     let mut out = pb::TermCtlFrame::default();
     if let Some(v) = given(d, "id") {
-        out.id = id!(TerminalId, text(v)?).into();
+        out.terminal = id!(TerminalRef, text(v)?).into();
     }
     let op: tc::Op = match d.get("op").and_then(Value::as_str)? {
         "resize" => tc::Resize { cols: int(d.get("cols")?)?, rows: int(d.get("rows")?)?, ..Default::default() }.into(),
@@ -589,7 +625,7 @@ pub fn term_ctl(v: &Value) -> Option<pb::TermCtlFrame> {
             let claim = |c: &Value| {
                 let c = c.as_object()?;
                 Some(tc::resume::Claim {
-                    id: id!(TerminalId, text(c.get("id")?)?).into(),
+                    terminal: id!(TerminalRef, text(c.get("id")?)?).into(),
                     epoch: int(c.get("epoch")?)?,
                     ..Default::default()
                 })
@@ -628,7 +664,7 @@ pub fn pane(v: &Value) -> Option<pb::PaneFrame> {
     use pane_frame as p;
     let d = v.as_object()?;
     let mut out =
-        pb::PaneFrame { id: id!(PaneId, text(d.get("id")?)?).into(), seq: int(d.get("seq")?)?, ..Default::default() };
+        pb::PaneFrame { pane: id!(PaneRef, text(d.get("id")?)?).into(), seq: int(d.get("seq")?)?, ..Default::default() };
     let op: p::Op = match d.get("op").and_then(Value::as_str)? {
         "set" => {
             let mut s = pb::PaneContent::default();
@@ -693,7 +729,7 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
     let d = v.as_object()?;
     let mut out = pb::PaneCtlFrame::default();
     if let Some(v) = given(d, "id") {
-        out.id = id!(PaneId, text(v)?).into();
+        out.pane = id!(PaneRef, text(v)?).into();
     }
     let op: pc::Op = match d.get("op").and_then(Value::as_str)? {
         "opened" => {
@@ -740,16 +776,16 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
             };
             let mut ctx = pb::PaneContext::default();
             if let Some(v) = given(c, "thread") {
-                ctx.thread = id!(ThreadId, text(v)?).into();
+                ctx.thread = id!(ThreadRef, text(v)?).into();
             }
             if let Some(v) = given(c, "post") {
-                ctx.post = id!(PostId, text(v)?).into();
+                ctx.post = id!(PostRef, text(v)?).into();
             }
             if let Some(v) = given(c, "file") {
-                ctx.file = id!(FileId, text(v)?).into();
+                ctx.file = id!(FileRef, text(v)?).into();
             }
             if let Some(v) = given(c, "item") {
-                ctx.item = Some(text(v)?);
+                ctx.item = item(&text(v)?).into();
             }
             if let Some(v) = given(c, "agent") {
                 ctx.agent = handle(v)?.into();
@@ -799,7 +835,7 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
             if let Some(by) = given(d, "by") {
                 x.by = pc::controlled::Controller {
                     person: handle(by.get("person")?)?.into(),
-                    device: text(by.get("device")?)?,
+                    device: named!(DeviceRef, text(by.get("device")?)?).into(),
                     ..Default::default()
                 }
                 .into();
@@ -835,13 +871,13 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
                 let call = c.get("call").and_then(Value::as_str).map(str::to_string);
                 let (extension, open) = match &call {
                     Some(_) => (None, String::new()),
-                    None => (Some(id!(ExtensionId, text(c.get("extension")?)?)), text(c.get("open")?)?),
+                    None => (Some(id!(ExtensionRef, text(c.get("extension")?)?)), text(c.get("open")?)?),
                 };
                 Some(pc::resume::Claim {
-                    id: id!(PaneId, text(c.get("id")?)?).into(),
+                    pane: id!(PaneRef, text(c.get("id")?)?).into(),
                     extension: extension.into(),
                     open,
-                    call: call.map(|v| id!(CallId, v)).into(),
+                    call: call.map(|v| id!(CallRef, v)).into(),
                     target: target.into(),
                     person: handle(c.get("person")?)?.into(),
                     up: maybe(c, "up", int)?,
@@ -891,8 +927,8 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
     use call_relay_frame as cr;
     let d = v.as_object()?;
     let mut out = pb::CallRelayFrame {
-        call: id!(CallId, text(d.get("call")?)?).into(),
-        agent: text(d.get("agent")?)?,
+        call: id!(CallRef, text(d.get("call")?)?).into(),
+        agent: handle_of(&text(d.get("agent")?)?).into(),
         ..Default::default()
     };
     // VOICE-28: the sender's count of its frames in the session; none, or 0, for core's own
@@ -920,7 +956,7 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
         "hello" => cr::Hello { secret: bytes(d.get("secret")?)?, ..Default::default() }.into(),
         "ack" => cr::Ack { n: int(d.get("acked")?)?, ..Default::default() }.into(),
         "joined" => {
-            let mut j = cr::Joined { live: id!(RunId, text(d.get("live")?)?).into(), ..Default::default() };
+            let mut j = cr::Joined { live: id!(RunRef, text(d.get("live")?)?).into(), ..Default::default() };
             if let Some(v) = given(d, "voice") {
                 j.voice = Some(text(v)?);
             }
@@ -934,7 +970,7 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
         "look" => {
             let mut l = cr::Look { id: int(d.get("id")?)?, ..Default::default() };
             if let Some(v) = given(d, "share") {
-                l.share = id!(CallShareId, text(v)?).into();
+                l.share = id!(CallShareRef, text(v)?).into();
             }
             if let Some(v) = given(d, "region") {
                 let r = v.as_object()?;
@@ -990,17 +1026,17 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::NodeHello(h) => {
             let mut out = json!({"t": "hello", "protocol": h.protocol, "node": h.node, "version": h.version});
             let o = out.as_object_mut()?;
-            insert_some(o, "machine", h.machine.as_option().map(|m| m.value.as_str()));
+            insert_some(o, "machine", h.machine.as_option().map(machine_out));
             offer_out(&h.offer, o);
             if !h.calls.is_empty() {
-                o.insert("calls".into(), h.calls.iter().map(|c| c.value.as_str()).collect::<Vec<_>>().into());
+                o.insert("calls".into(), h.calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().into());
             }
             out
         }
         K::AppHello(h) => {
             let mut out = json!({"t": "hello", "protocol": h.protocol, "kind": "app", "app": h.app,
                                  "version": h.version});
-            insert_some(out.as_object_mut()?, "after", h.after.as_option().map(|a| a.value.as_str()));
+            insert_some(out.as_object_mut()?, "after", h.after.as_option().map(|a| a.id.as_str()));
             out
         }
         K::NodeWelcome(w) => {
@@ -1012,7 +1048,7 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
             out
         }
         K::AppWelcome(w) => json!({"t": "welcome", "protocol": w.protocol, "core": w.core, "app": w.app,
-                                   "cursor": w.cursor.value, "ping": duration_out(&w.ping),
+                                   "cursor": w.cursor.id, "ping": duration_out(&w.ping),
                                    "keeps_shells": w.keeps_shells}),
         // as proto.rs's Call writes it: query and headers always, body null when there's none
         K::Call(c) => json!({"t": "call", "id": c.id, "method": c.method, "path": c.path,
@@ -1023,10 +1059,10 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         // as core's stream._command writes it: machine and created_by null when there's none
         K::Command(c) => json!({"t": "command", "id": job_number(&c.id)?, "kind": c.kind,
                                 "params": crate::jobparams::params_value(&c.params),
-                                "machine": c.machine.as_option().map(|m| m.value.as_str()),
+                                "machine": c.machine.as_option().map(machine_out),
                                 "created_at": c.created_at.as_option().map(time_out),
                                 "created_by": c.created_by.as_option().map(handle_out)}),
-        K::Cancel(c) => json!({"t": "cancel", "id": job_number(&c.id)?}),
+        K::Cancel(c) => json!({"t": "cancel", "id": job_number(&c.job.id)?}),
         K::Update(u) => {
             let mut out = json!({"t": "update"});
             offer_out(&u.offer, out.as_object_mut()?);
@@ -1035,17 +1071,17 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::Error(e) => json!({"t": "error", "error": e.message}),
         K::Config(c) => json!({"t": "config", "version": c.version}),
         K::Themes(c) => json!({"t": "themes", "version": c.version}),
-        K::Gap(g) => json!({"t": "gap", "cursor": g.cursor.value}),
-        K::Term(t) => json!({"t": "term", "id": t.id.value, "seq": t.seq, "data": B64.encode(&t.data)}),
+        K::Gap(g) => json!({"t": "gap", "cursor": g.cursor.id}),
+        K::Term(t) => json!({"t": "term", "id": t.terminal.id, "seq": t.seq, "data": B64.encode(&t.data)}),
         K::TermCtl(x) => term_ctl_out(x)?,
         K::Pane(x) => pane_out(x)?,
         K::PaneCtl(x) => pane_ctl_out(x)?,
         K::PanesHeld(p) => {
-            json!({"t": "panes_held", "ids": p.ids.iter().map(|i| i.value.as_str()).collect::<Vec<_>>()})
+            json!({"t": "panes_held", "ids": p.ids.iter().map(|i| i.id.as_str()).collect::<Vec<_>>()})
         }
         K::TracesHeld(h) => {
-            let runs: Vec<&str> = h.runs.iter().map(|i| i.value.as_str()).collect();
-            let threads: Vec<&str> = h.threads.iter().map(|i| i.value.as_str()).collect();
+            let runs: Vec<&str> = h.runs.iter().map(|i| i.id.as_str()).collect();
+            let threads: Vec<&str> = h.threads.iter().map(|i| i.id.as_str()).collect();
             json!({"t": "traces_held", "runs": runs, "threads": threads})
         }
         K::CallRelay(r) => call_relay_out(r)?,
@@ -1063,7 +1099,7 @@ pub(crate) fn extensions_out(extensions: &[node_offer::Extension]) -> Vec<Value>
     extensions
         .iter()
         .map(|e| {
-            let mut x = json!({"id": e.id.value, "version": e.version, "state": e.state});
+            let mut x = json!({"id": e.id, "version": e.version, "state": e.state});
             if !e.today.is_empty() {
                 let today: Vec<Value> = e
                     .today
@@ -1091,7 +1127,7 @@ fn term_ctl_out(f: &pb::TermCtlFrame) -> Option<Value> {
     let op = f.op.as_ref()?;
     let mut out = Obj::new();
     out.insert("t".into(), "term_ctl".into());
-    insert_some(&mut out, "id", f.id.as_option().map(|i| i.value.as_str()));
+    insert_some(&mut out, "id", f.terminal.as_option().map(|i| i.id.as_str()));
     let (word, fields) = match op {
         Op::Resize(x) => ("resize", json!({"cols": x.cols, "rows": x.rows})),
         Op::Keys(x) => ("keys", json!({"on": x.on})),
@@ -1136,7 +1172,7 @@ fn term_ctl_out(f: &pb::TermCtlFrame) -> Option<Value> {
         }
         Op::Resume(x) => {
             let terminals: Vec<Value> =
-                x.terminals.iter().map(|c| json!({"id": c.id.value, "epoch": c.epoch})).collect();
+                x.terminals.iter().map(|c| json!({"id": c.terminal.id, "epoch": c.epoch})).collect();
             ("resume", json!({"terminals": terminals}))
         }
         Op::Away(_) => ("away", json!({})),
@@ -1150,7 +1186,7 @@ fn pane_out(f: &pb::PaneFrame) -> Option<Value> {
     use pane_frame::Op;
     let mut out = Obj::new();
     out.insert("t".into(), "pane".into());
-    out.insert("id".into(), f.id.value.as_str().into());
+    out.insert("id".into(), f.pane.id.as_str().into());
     out.insert("seq".into(), f.seq.into());
     let (word, fields) = match f.op.as_ref()? {
         Op::Set(x) => match x.board.as_option() {
@@ -1197,7 +1233,7 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
     let op = r.op.as_ref()?;
     let mut out = Obj::new();
     out.insert("t".into(), "call_relay".into());
-    out.insert("call".into(), r.call.value.clone().into());
+    out.insert("call".into(), r.call.id.clone().into());
     out.insert("agent".into(), r.agent.clone().into());
     if r.n != 0 {
         out.insert("n".into(), r.n.into());
@@ -1221,7 +1257,7 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
             "ack"
         }
         Op::Joined(j) => {
-            out.insert("live".into(), j.live.value.clone().into());
+            out.insert("live".into(), j.live.id.clone().into());
             insert_some(&mut out, "voice", j.voice.clone());
             insert_some(&mut out, "voice_speed", j.voice_speed);
             "joined"
@@ -1235,7 +1271,7 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
         }
         Op::Look(x) => {
             out.insert("id".into(), x.id.into());
-            insert_some(&mut out, "share", x.share.as_option().map(|s| s.value.as_str()));
+            insert_some(&mut out, "share", x.share.as_option().map(|s| s.id.as_str()));
             if let Some(r) = x.region.as_option() {
                 out.insert("region".into(), serde_json::json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h}));
             }
@@ -1284,7 +1320,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
     let op = f.op.as_ref()?;
     let mut out = Obj::new();
     out.insert("t".into(), "pane_ctl".into());
-    insert_some(&mut out, "id", f.id.as_option().map(|i| i.value.as_str()));
+    insert_some(&mut out, "id", f.pane.as_option().map(|i| i.id.as_str()));
     let mut o = Obj::new();
     let word = match op {
         Op::Opened(x) => {
@@ -1319,11 +1355,11 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
         Op::Context(x) => {
             let c = &x.context;
             let mut ctx = Obj::new();
-            insert_some(&mut ctx, "thread", c.thread.as_option().map(|i| i.value.as_str()));
-            insert_some(&mut ctx, "item", c.item.as_deref());
+            insert_some(&mut ctx, "thread", c.thread.as_option().map(|i| i.id.as_str()));
+            insert_some(&mut ctx, "item", c.item.as_option().map(item_out));
             insert_some(&mut ctx, "agent", c.agent.as_option().map(handle_out));
-            insert_some(&mut ctx, "post", c.post.as_option().map(|i| i.value.as_str()));
-            insert_some(&mut ctx, "file", c.file.as_option().map(|i| i.value.as_str()));
+            insert_some(&mut ctx, "post", c.post.as_option().map(|i| i.id.as_str()));
+            insert_some(&mut ctx, "file", c.file.as_option().map(|i| i.id.as_str()));
             insert_some(&mut ctx, "path", c.path.as_deref());
             insert_some(&mut ctx, "line", c.line);
             insert_some(&mut ctx, "end", c.end);
@@ -1356,7 +1392,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
         }
         Op::Controlled(x) => {
             o.insert("until".into(), x.until.as_option().map(|t| t.seconds).into());
-            let by = x.by.as_option().map(|b| json!({"person": handle_out(&b.person), "device": b.device}));
+            let by = x.by.as_option().map(|b| json!({"person": handle_out(&b.person), "device": b.device.name}));
             o.insert("by".into(), by.into());
             insert_some(&mut o, "reason", x.reason.as_deref());
             "controlled"
@@ -1376,9 +1412,9 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
                 .map(|c| {
                     let mut claim = match c.call.as_option() {
                         // a hosted call's pane, by its call (VOICE-16)
-                        Some(call) => json!({"id": c.id.value, "call": call.value,
+                        Some(call) => json!({"id": c.pane.id, "call": call.id,
                                              "target": plain_struct(&c.target), "person": handle_out(&c.person)}),
-                        None => json!({"id": c.id.value, "extension": c.extension.value, "open": c.open,
+                        None => json!({"id": c.pane.id, "extension": c.extension.id, "open": c.open,
                                        "target": plain_struct(&c.target), "person": handle_out(&c.person)}),
                     };
                     if let Some(up) = c.up {
@@ -1424,7 +1460,7 @@ fn offer_pb(kinds: &[String], extensions: &[Extension], clients: &[crate::client
         extensions: extensions
             .iter()
             .map(|e| node_offer::Extension {
-                id: id!(ExtensionId, e.id.clone()).into(),
+                id: e.id.clone(),
                 version: e.version.clone(),
                 state: e.state.clone(),
                 today: e
@@ -1465,10 +1501,10 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
         pb::NodeHelloFrame {
             protocol: h.protocol,
             node: h.node.into(),
-            machine: id!(MachineId, h.machine.into()).into(),
+            machine: named!(MachineRef, h.machine.into()).into(),
             version: h.version.into(),
             offer: offer_pb(h.kinds, h.extensions, h.clients).into(),
-            calls: h.calls.iter().take(64).map(|c| id!(CallId, c.clone())).collect(),
+            calls: h.calls.iter().take(64).map(|c| id!(CallRef, c.clone())).collect(),
             ..Default::default()
         }
     }
@@ -1512,18 +1548,15 @@ pub fn command_of(c: &pb::CommandFrame) -> Option<Command> {
         id: job_number(&c.id)?,
         kind: c.kind.clone(),
         params: crate::jobparams::params_of(&c.params),
-        machine: c.machine.as_option().map(|m| m.value.clone()),
+        machine: c.machine.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
         created_at: c.created_at.as_option().map(|t| t.seconds as f64 + f64::from(t.nanos) / 1e9),
-        created_by: c.created_by.as_option().and_then(|m| match &m.kind {
-            Some(pb::member_ref::Kind::Handle(h)) => Some(h.clone()),
-            _ => None,
-        }),
+        created_by: c.created_by.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
     })
 }
 
 /// A cancel's job, as core's number.
 pub fn cancel_of(c: &pb::CancelFrame) -> Option<i64> {
-    job_number(&c.id)
+    job_number(&c.job.id)
 }
 
 /// A Duration in seconds (welcome's ping and resumes).
@@ -1621,7 +1654,7 @@ mod tests {
         hosting.calls = vec!["call_7".into(), "call_9".into()];
         let f = frame(pb::NodeHelloFrame::from(&hosting));
         let calls: Vec<&str> = match f.kind.as_ref() {
-            Some(frame::Kind::NodeHello(h)) => h.calls.iter().map(|c| c.value.as_str()).collect(),
+            Some(frame::Kind::NodeHello(h)) => h.calls.iter().map(|c| c.id.as_str()).collect(),
             _ => vec![],
         };
         assert_eq!(calls, ["call_7", "call_9"]);
@@ -1694,7 +1727,7 @@ mod tests {
             }
         }
         assert_eq!(read, 3, "core's commands and cancel");
-        let f = pb::CancelFrame { id: id!(JobId, "job_x".into()).into(), ..Default::default() };
+        let f = pb::CancelFrame { job: id!(JobRef, "job_x".into()).into(), ..Default::default() };
         assert_eq!(cancel_of(&f), None);
         // welcome's durations in seconds
         let Some(frame::Kind::NodeWelcome(w)) = frame_of(&case("welcome.json", "node")["typed"]).kind else {
@@ -1747,7 +1780,7 @@ mod tests {
         let Some(frame::Kind::PaneCtl(p)) = f.kind else { panic!("a pane_ctl: {f:?}") };
         let Some(pane_ctl_frame::Op::Opened(o)) = p.op.as_ref() else { panic!("opened: {p:?}") };
         assert_eq!((o.title.as_str(), o.format.to_i32()), ("T", 0));
-        assert_eq!(p.id.as_option().map(|i| i.value.as_str()), Some("pane_12"));
+        assert_eq!(p.pane.as_option().map(|i| i.id.as_str()), Some("pane_12"));
         // and so is a kind: a Frame with none set, which today() doesn't write
         let tomorrow = frame_of(&json!({"hologram": {"id": "h_1"}}));
         assert_eq!(tomorrow.kind, None);
@@ -1822,7 +1855,7 @@ mod tests {
     #[test]
     fn a_job_id_that_isnt_a_number_isnt_written() {
         let f = pb::Frame {
-            kind: Some(pb::CancelFrame { id: id!(JobId, "job_x".into()).into(), ..Default::default() }.into()),
+            kind: Some(pb::CancelFrame { job: id!(JobRef, "job_x".into()).into(), ..Default::default() }.into()),
             ..Default::default()
         };
         assert_eq!(today(&f), None);

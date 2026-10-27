@@ -20,7 +20,7 @@ use crate::{config, signed};
 
 /// Each of the workspace's nodes (this machine's token) with its key's state (yours).
 pub fn list(board: &super::Board) -> Result<()> {
-    let ws = json!({"value": board.workspace()?});
+    let ws = json!({"id": board.workspace()?});
     let req = json!({"workspace": ws, "page": {"limit": 200}});
     let nodes = typed::every(&board.core(None)?, "NodeService.ListNodes", req.clone(), "nodes")?;
     let card = Card::new("List the workspace's machines and their keys for secrets", 1)
@@ -37,11 +37,11 @@ fn list_lines(nodes: &[Value], keys: &[Value]) -> Vec<String> {
     let mut out = vec![];
     for n in nodes {
         let name = n["name"].as_str().unwrap_or("");
-        let k = keys.iter().position(|k| k["name"]["value"] == name).map(|i| keys.remove(i));
+        let k = keys.iter().position(|k| k["name"] == name).map(|i| keys.remove(i));
         out.push(format!("{name:<24} {}{}", if n["online"] == true { "online" } else { "offline" }, key_line(k)));
     }
     for k in keys {
-        out.push(format!("{:<24} no node{}", k["name"]["value"].as_str().unwrap_or(""), key_line(Some(k))));
+        out.push(format!("{:<24} no node{}", k["name"].as_str().unwrap_or(""), key_line(Some(k))));
     }
     out
 }
@@ -70,7 +70,7 @@ pub fn approve(name: &str, fingerprint: Option<&str>) -> Result<()> {
     let card = Card::new(format!("Approve {name}'s key {fp}, so secrets can be sealed to it"), 1)
         .route("POST", "/v1/workspaces/{ws}/machines/{machine}:approve");
     let core = super::board()?.as_person(card)?;
-    let req = json!({"machine": {"value": name}, "fingerprint": fp});
+    let req = json!({"machine": {"name": name}, "fingerprint": fp});
     let k = typed::call(&core, "MachineService.ApproveMachine", req)?;
     let fp = k["machine"]["fingerprint"].as_str().unwrap_or(fp);
     println!("Approved {name} ({fp}): secrets can be sealed to it now.");
@@ -81,7 +81,7 @@ pub fn reject(name: &str) -> Result<()> {
     let card = Card::new(format!("Turn down the key {name} sent"), 1)
         .route("POST", "/v1/workspaces/{ws}/machines/{machine}:reject");
     let core = super::board()?.as_person(card)?;
-    typed::call(&core, "MachineService.RejectMachine", json!({"machine": {"value": name}}))?;
+    typed::call(&core, "MachineService.RejectMachine", json!({"machine": {"name": name}}))?;
     println!("Turned down the key {name} sent: nothing is sealed to it.");
     Ok(())
 }
@@ -205,10 +205,10 @@ mod tests {
         // ListNodes' nodes and ListMachines' machines
         let nodes = [json!({"name": "studio", "online": true}), json!({"name": "laptop"})];
         let keys = [
-            json!({"name": {"value": "studio"}, "state": "STATE_APPROVED", "fingerprint": "AAAA-BBBB"}),
-            json!({"name": {"value": "nixos"}, "state": "STATE_PENDING", "fingerprint": "CCCC-DDDD"}),
-            json!({"name": {"value": "old"}, "state": "STATE_CHANGED", "fingerprint": "EEEE", "approvedFingerprint": "FFFF"}),
-            json!({"name": {"value": "gone"}, "state": "STATE_REJECTED", "fingerprint": "9999"}),
+            json!({"name": "studio", "state": "STATE_APPROVED", "fingerprint": "AAAA-BBBB"}),
+            json!({"name": "nixos", "state": "STATE_PENDING", "fingerprint": "CCCC-DDDD"}),
+            json!({"name": "old", "state": "STATE_CHANGED", "fingerprint": "EEEE", "approvedFingerprint": "FFFF"}),
+            json!({"name": "gone", "state": "STATE_REJECTED", "fingerprint": "9999"}),
         ];
         let got = list_lines(&nodes, &keys);
         assert_eq!(

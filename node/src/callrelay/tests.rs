@@ -179,7 +179,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
         .take(from_core(json!({"op": "joined", "live": "run_812", "voice": "am_michael", "voice_speed": 1.1})));
     let joined = joining.await.unwrap().unwrap();
     assert_eq!(
-        (joined.live.value.as_str(), joined.voice.as_deref(), joined.voice_speed),
+        (joined.live.id.as_str(), joined.voice.as_deref(), joined.voice_speed),
         ("run_812", Some("am_michael"), Some(1.1))
     );
     assert!(local.did().is_empty(), "nothing ran here: {:?}", local.did());
@@ -225,7 +225,7 @@ async fn a_local_agent_joins_here_and_a_refused_one_says_why() {
     let (core, local) = (Core0::new(true), Arc::new(Local0::default()));
     let relay = Relay::new(core.clone(), local.clone());
     let joined = relay.join(host_join("scene"), engine().0).await.unwrap();
-    assert_eq!(joined.live.value, "run_900");
+    assert_eq!(joined.live.id, "run_900");
     assert_eq!(local.did(), [r#"join @scene pane "pane_7" call Some("call_2")"#]);
     assert!(core.sent().is_empty());
 
@@ -369,7 +369,7 @@ async fn a_node_going_away_or_the_stream_dropping_ends_relayed_sessions() {
     text.agent = "nixbot".into();
     relay.clone().take(text);
     let mut here = from_core(json!({"op": "join"}));
-    here.call = pb::CallId { value: "call_9".into(), ..Default::default() }.into();
+    here.call = pb::CallRef { id: "call_9".into(), ..Default::default() }.into();
     relay.clone().take(here);
     until("joined here", || local.did().len() == 1).await;
     until("joined sent", || core.sent().len() == 3).await;
@@ -458,7 +458,7 @@ impl Wire for NetWire {
         let to = if hosts {
             self.net.agents.lock().unwrap().get(&f.agent).cloned()
         } else {
-            self.net.hosts.lock().unwrap().get(&f.call.value).cloned()
+            self.net.hosts.lock().unwrap().get(&f.call.id).cloned()
         };
         self.net.note("core", &self.me, &f);
         let inbox = to.and_then(|to| self.net.inboxes.lock().unwrap().get(&to).cloned());
@@ -552,7 +552,7 @@ async fn a_session_goes_direct_once_joined() {
     let _agent = node(&net, "nixos", local.clone(), true);
     let (out, heard) = engine();
     let joined = host.join(host_join("irohnix"), out).await.unwrap();
-    assert_eq!(joined.live.value, "run_900");
+    assert_eq!(joined.live.id, "run_900");
     let join = net.core_frame("join");
     assert_eq!((join["n"].clone(), join["direct"].clone()), (json!(1), json!({"iroh": "mac"})));
     let secret = match crate::frames::call_relay(&join).unwrap().op {
@@ -659,7 +659,7 @@ async fn agents_on_two_machines_go_direct_at_once() {
     let _b = node(&net, "air", air.clone(), true);
     let ((out_a, heard_a), (out_b, heard_b)) = (engine(), engine());
     let (a, b) = tokio::join!(host.join(host_join("irohnix"), out_a), host.join(host_join("nixbot"), out_b));
-    assert_eq!((a.unwrap().live.value.clone(), b.unwrap().live.value.clone()), ("run_900".into(), "run_910".into()));
+    assert_eq!((a.unwrap().live.id.clone(), b.unwrap().live.id.clone()), ("run_900".into(), "run_910".into()));
     until("both direct", || net.direct_for("irohnix") && net.direct_for("nixbot")).await;
     host.say(900, "To nixos".into(), vec![]).await.unwrap();
     host.say(910, "To the Air".into(), vec![]).await.unwrap();

@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(wire("secret_save", json!({"path": "~/x"})).unwrap().secret_id, None);
         assert_eq!(wire("secret_save", json!({"secret_id": 0, "path": "~/x"})).unwrap().secret_id, Some(0));
         assert_eq!(wire("secret_reseal", json!({"secret_id": -1})).unwrap().secret_id, Some(-1));
-        let e = vault_params("secret_read", &json!({"secretId": {"value": "sec_5"}, "path": "a", "keys": "OPENAI_API_KEY"}));
+        let e = vault_params("secret_read", &json!({"secretId": {"id": "sec_5"}, "path": "a", "keys": "OPENAI_API_KEY"}));
         assert!(e.unwrap_err().starts_with("SecretReadParams: "));
     }
 

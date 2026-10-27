@@ -7,10 +7,10 @@
 //! read (printer.rs), or as it is with --json. Their twins are core's slash commands, from the same doors
 //! (cli_mirror.rs keeps them mirrored).
 //!
-//! An argument is read as its field's type says: an id as its text (`post_19443`, or its number), a task as its id or
-//! ref (MB-12), a block as words (a text block) or `@file.json` (a block from a file), a map's entry as `key=value`, a
-//! list's page as `--after` and `--limit`. The request is checked against its message before it's sent, and the answer
-//! against its own.
+//! An argument is read as its field's type says: an id as its text (`post_19443`, or its number), a reference by its
+//! name (`--task MB-12`, an @ or # taken off) or its id (`--task-id task_412`; TYPES-20), a block as words (a text
+//! block) or `@file.json` (a block from a file), a map's entry as `key=value`, a list's page as `--after` and
+//! `--limit`. The request is checked against its message before it's sent, and the answer against its own.
 
 use std::sync::OnceLock;
 
@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use buffa_descriptor::{
     DescriptorPool, DynamicMessage, FieldKind, MessageDescriptor, MessageIndex, ScalarType, SingularKind,
 };
-use clap::{Arg, ArgAction, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use serde_json::{json, Map, Value};
 
 use super::api::{self, Core};
@@ -139,13 +139,24 @@ pub fn command(d: &Door) -> Command {
     let mut c = Command::new(words(d).1.to_string()).about(d.doc.clone()).override_usage(d.usage.clone());
     for p in &d.positional {
         let Some(f) = d.fields.iter().find(|f| &f.name == p) else { continue };
-        let a = Arg::new(p.clone()).value_name(p.clone()).required(true).help(help(f));
+        let a = Arg::new(p.clone()).value_name(p.clone()).required(f.either.is_none()).help(help(f));
         c = c.arg(if f.typ.starts_with("list of") { a.num_args(1..) } else { a });
     }
     for f in d.fields.iter().filter(|f| !d.positional.contains(&f.name)) {
         let a =
             Arg::new(f.name.clone()).long(kebab(&f.name)).value_name(f.typ.clone()).required(f.required).help(help(f));
         c = c.arg(if f.typ.starts_with("list of") { a.action(ArgAction::Append) } else { a });
+    }
+    // a required reference: its name or its id (`<task>` or `--task-id`), or both when they agree
+    let mut pairs: Vec<&str> = vec![];
+    for g in d.fields.iter().filter_map(|f| f.either.as_deref()) {
+        if !pairs.contains(&g) {
+            pairs.push(g);
+        }
+    }
+    for g in pairs {
+        let both = d.fields.iter().filter(|f| f.either.as_deref() == Some(g)).map(|f| f.name.clone());
+        c = c.group(ArgGroup::new(format!("{g} (either)")).args(both).required(true).multiple(true));
     }
     let free = |name: &str| !d.fields.iter().any(|f| f.name == name);
     if free("json") {
@@ -220,7 +231,7 @@ pub fn send(core: &Core, method: &str, mut req: Value) -> Result<(u16, Value)> {
     let d = door_of(method)?;
     let pool = types::pool();
     if in_workspace(d)? && req.get("workspace").is_none() {
-        req["workspace"] = json!({"value": api::workspace(core)?});
+        req["workspace"] = json!({"id": api::workspace(core)?});
     }
     let idx = pool.message_index(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
     DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
@@ -279,8 +290,8 @@ pub fn every(core: &Core, method: &str, mut req: Value, list: &str) -> Result<Ve
 /// True when this call is a method's route (api.rs checks each call the CLI makes against what it knows).
 pub fn routed(method: &str, path: &str) -> bool {
     services().iter().flat_map(|s| &s.methods).any(|d| {
-        let pattern = d.path.as_deref().map(|p| format!("{BASE}{}", p.replace("{workspace}", "{ws}")));
-        d.http == method && pattern.is_some_and(|p| api::matches(&p, path))
+        let patterns = [&d.path, &d.twin].into_iter().flatten().map(|p| format!("{BASE}{}", p.replace("{workspace.id}", "{ws}")));
+        d.http == method && patterns.into_iter().any(|p| api::matches(&p, path))
     })
 }
 
@@ -327,8 +338,11 @@ fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> 
 /// This machine's person, once their device approves the one call: its summary, the method's first sentence.
 fn as_person(d: &Door) -> Result<Core> {
     let summary = d.doc.split_inclusive(". ").next().unwrap_or(&d.doc).trim().to_string();
-    let pattern = format!("{BASE}{}", d.path.as_deref().unwrap_or("")).replace("{workspace}", "{ws}");
-    let card = api::Card::new(summary, 1).route(&d.http, &pattern);
+    // (by a name, the twin's route: TYPES-20)
+    let mut card = api::Card::new(summary, 1);
+    for p in [&d.path, &d.twin].into_iter().flatten() {
+        card = card.route(&d.http, &format!("{BASE}{p}").replace("{workspace.id}", "{ws}"));
+    }
     super::board()?.as_person(card)
 }
 
@@ -337,10 +351,14 @@ fn as_person(d: &Door) -> Result<Core> {
 pub fn request(d: &Door, ws: Option<&str>, args: &[(&Field, Vec<String>)]) -> Result<Value> {
     let pool = types::pool();
     let mut req = match ws {
-        Some(ws) => json!({"workspace": {"value": ws}}),
+        Some(ws) => json!({"workspace": {"id": ws}}),
         None => json!({}),
     };
     for (f, given) in args.iter().filter(|(_, g)| !g.is_empty()) {
+        if let Some(half) = f.half.as_deref() {
+            reference(pool, d, f, half, given, &mut req)?;
+            continue;
+        }
         let (names, kind) = leaf(pool, &d.input, &f.at)?;
         let value = match kind {
             FieldKind::List(k) => Value::Array(given.iter().map(|g| read(pool, k, g, &f.name)).collect::<Result<_>>()?),
@@ -362,6 +380,41 @@ pub fn request(d: &Door, ws: Option<&str>, args: &[(&Field, Vec<String>)]) -> Re
     DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
         .with_context(|| format!("{}: these arguments don't make a {}", d.cli, d.input))?;
     Ok(req)
+}
+
+/// A reference's half as given (TYPES-20): `--task MB-12` sets the request's `task.name`, `--task-id task_412` (or
+/// its number) its `task.id`; a list's go in as one each (`--reviewers scene --reviewers-ids mem_7`: two). A name's
+/// leading @ or # comes off: the wire has neither.
+fn reference(pool: &DescriptorPool, d: &Door, f: &Field, half: &str, given: &[String], req: &mut Value) -> Result<()> {
+    let (names, kind) = leaf(pool, &d.input, &f.at[..f.at.len() - 1])?;
+    let (FieldKind::Singular(SingularKind::Message(idx)) | FieldKind::List(SingularKind::Message(idx))) = kind else {
+        bail!("--{}: {} isn't a reference", kebab(&f.name), names.join("."))
+    };
+    let prefix = id_prefix(pool.message(idx)).unwrap_or_default();
+    let text = |g: &str| {
+        if half == "id" {
+            id(&prefix, g)
+        } else {
+            g.strip_prefix(['@', '#']).unwrap_or(g).to_string()
+        }
+    };
+    let mut at = &mut *req;
+    for n in &names {
+        at = at.as_object_mut().expect("an object").entry(n.clone()).or_insert(Value::Null);
+    }
+    if matches!(kind, FieldKind::List(_)) {
+        if !at.is_array() {
+            *at = json!([]);
+        }
+        let items = at.as_array_mut().expect("a list");
+        items.extend(given.iter().map(|g| Value::Object(Map::from_iter([(half.to_string(), json!(text(g)))]))));
+    } else {
+        if !at.is_object() {
+            *at = json!({});
+        }
+        at[half] = json!(text(&given[0]));
+    }
+    Ok(())
 }
 
 /// A map's entries as typed, `key=value` each (its value as its type reads it); a `_remove` input's are its keys,
@@ -436,14 +489,12 @@ fn read(pool: &DescriptorPool, kind: SingularKind, text: &str, name: &str) -> Re
 
 /// An argument whose field is a message: an id as its text, a ref as its id or name, a block as words or a file, a
 /// time as it's written; any other message as its JSON, or `@file.json`.
-fn message(pool: &DescriptorPool, msg: &MessageDescriptor, text: &str, flag: &str) -> Result<Value> {
+fn message(_pool: &DescriptorPool, msg: &MessageDescriptor, text: &str, flag: &str) -> Result<Value> {
+    // a reference that isn't a door's pair (a map's value): an id by its shape, which a name never has, else a name
     if let Some(prefix) = id_prefix(msg) {
-        return Ok(json!({"value": id(&prefix, text)}));
-    }
-    // an id with no prefix, keyed by a name (MachineId mac-m4, ExtensionId rota): its text too (typesattn, 5918
-    // [19779])
-    if msg.fields().len() == 1 && msg.fields()[0].name() == "value" {
-        return Ok(json!({"value": text}));
+        let named = msg.field_by_name("name").is_some();
+        let by_id = !named || text.starts_with(&format!("{prefix}_")) || text.bytes().all(|b| b.is_ascii_digit());
+        return Ok(if by_id { json!({"id": id(&prefix, text)}) } else { json!({"name": text}) });
     }
     match msg.full_name() {
         "pointman.v1.Block" => return block(text),
@@ -457,40 +508,21 @@ fn message(pool: &DescriptorPool, msg: &MessageDescriptor, text: &str, flag: &st
         }
         _ => {}
     }
-    // a ref (TaskRef): one of an id and the name people use (MB-12)
-    let oneof = msg.oneofs().iter().find(|o| !o.is_synthetic());
-    if let Some(o) = oneof {
-        let fields: Vec<_> = o.field_indices().iter().map(|&i| &msg.fields()[usize::from(i)]).collect();
-        let by_id = fields.iter().find_map(|f| match f.kind() {
-            FieldKind::Singular(SingularKind::Message(i)) => id_prefix(pool.message(i)).map(|p| (f, p)),
-            _ => None,
-        });
-        let by_name =
-            fields.iter().find(|f| matches!(f.kind(), FieldKind::Singular(SingularKind::Scalar(ScalarType::String))));
-        if let (Some((f, prefix)), Some(name)) = (by_id, by_name) {
-            let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-            let (key, value) = if digits || text.starts_with(&format!("{prefix}_")) {
-                (f.json_name(), json!({"value": id(&prefix, text)}))
-            } else {
-                (name.json_name(), json!(text))
-            };
-            return Ok(Value::Object(Map::from_iter([(key.to_string(), value)])));
-        }
-    }
     json_of(text).with_context(|| format!("{flag}: a {} as JSON, or @file.json", msg.full_name()))
 }
 
-/// An id message's prefix (`post` makes post_19443): our option `id_prefix`, read by reflection.
+/// A reference's id prefix (`post` makes post_19443): our option `id_prefix` on its Ref, read by reflection; none for
+/// a kind whose id isn't a prefix and a number (an extension's), or any other message.
 fn id_prefix(msg: &MessageDescriptor) -> Option<String> {
     use buffa::ExtensionSet;
-    let only_value = msg.fields().len() == 1 && msg.fields()[0].name() == "value";
+    let first_id = msg.fields().first().is_some_and(|f| f.name() == "id");
     let prefix = msg.options().and_then(|o| o.extension(&types::pointman::v1::__buffa::ext::ID_PREFIX));
-    prefix.filter(|p| only_value && !p.is_empty())
+    prefix.filter(|p| first_id && !p.is_empty())
 }
 
 /// An id as it's typed: its text (post_19443), or its number with the type's prefix.
 fn id(prefix: &str, text: &str) -> String {
-    if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+    if !prefix.is_empty() && !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
         format!("{prefix}_{text}")
     } else {
         text.to_string()
@@ -520,28 +552,42 @@ fn json_of(text: &str) -> Result<Value> {
 }
 
 /// The route's path under [`BASE`], each `{variable}` the request's value there (an id as its text), and the query
-/// of what isn't in the path, when the request goes in the query (GET, DELETE): an id as its text, the page's
-/// `after` and `limit` by their names.
+/// of what isn't in the path, when the request goes in the query (GET, DELETE): an id as its text, a reference's half
+/// by its place (`task.name`, `side_of.id`), the page's `after` and `limit` by their names. A named kind given by its
+/// name alone, where the path wants its id, goes to the door's twin instead (`…/tasks:get?task.name=MB-12`; TYPES-20).
 pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(String, String)> {
     let Some(pattern) = d.path.as_deref() else { bail!("{} has no route", d.method) };
     let pool = types::pool();
     let input = pool.message_by_name(&d.input).with_context(|| format!("no {}", d.input))?;
-    let mut path = String::from(BASE);
-    for (i, part) in pattern.split('{').enumerate() {
-        let Some((var, rest)) = part.split_once('}').filter(|_| i > 0) else {
-            path.push_str(part);
-            continue;
-        };
+    let at = |var: &str| {
         let mut v = req;
         for n in var.split('.') {
             let json = input.field_by_name(n).map(|f| f.json_name().to_string()).unwrap_or_else(|| n.to_string());
             v = &v[json.as_str()];
         }
-        let text = plain(v).with_context(|| format!("{}: no {var} for its route", d.cli))?;
+        plain(v)
+    };
+    // the reference the twin leaves out of the path (the last part's), when it has a name and no id
+    let by_name = d.twin.as_deref().and_then(|_| {
+        let last = pattern.rsplit('/').next().unwrap_or("");
+        let var = last.strip_prefix('{')?.split_once(".id}")?.0;
+        (at(&format!("{var}.id")).is_none()).then_some(var)
+    });
+    let mut path = String::from(BASE);
+    for (i, part) in by_name.and(d.twin.as_deref()).unwrap_or(pattern).split('{').enumerate() {
+        let Some((var, rest)) = part.split_once('}').filter(|_| i > 0) else {
+            path.push_str(part);
+            continue;
+        };
+        let text = at(var).with_context(|| format!("{}: no {var} for its route", d.cli))?;
         path.push_str(&api::part(&text));
         path.push_str(rest);
     }
     let mut pairs: Vec<(String, String)> = vec![];
+    if let (Some(var), "query") = (by_name, d.place.as_str()) {
+        let name = format!("{var}.name");
+        pairs.push((name.clone(), at(&name).with_context(|| format!("{}: no {var} for its route", d.cli))?));
+    }
     if d.place == "query" {
         for (f, given) in args.iter().filter(|(f, g)| d.rest.contains(&f.name) && !g.is_empty()) {
             let (names, _) = leaf(pool, &d.input, &f.at)?;
@@ -554,21 +600,20 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
                 v => plain(v).map(|t| vec![t]),
             };
             let values = values.with_context(|| format!("--{}: {given:?} doesn't go in a query", kebab(&f.name)))?;
-            pairs.extend(values.into_iter().map(|t| (f.name.clone(), t)));
+            let key = if f.half.is_some() { f.at.join(".") } else { f.name.clone() };
+            pairs.extend(values.into_iter().map(|t| (key.clone(), t)));
         }
     }
     let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     Ok((path, api::query(&pairs)))
 }
 
-/// A value as one word: text, a number, true or false, an id (`{"value": "post_1"}`) as its text, or a ref as the one
-/// it was given as (`{"key": "MB"}`, `{"id": {"value": "project_5"}}`), which core reads back by its pattern.
+/// A value as one word: text, a number, true or false.
 fn plain(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
         Value::Bool(b) => Some(b.to_string()),
-        Value::Object(o) if o.len() == 1 => o.values().next().and_then(plain),
         _ => None,
     }
 }

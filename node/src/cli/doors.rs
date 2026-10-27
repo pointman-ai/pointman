@@ -40,6 +40,9 @@ pub struct Door {
     pub doc: String,
     pub http: String,
     pub path: Option<String>,
+    /// The same call by a name (TYPES-20): its path without the reference's id, which goes in the query or the body
+    /// as its name (`…/tasks:get?task.name=MB-12`); none when the path's last part isn't a named kind's id.
+    pub twin: Option<String>,
     #[serde(rename = "where")]
     pub place: String,
     pub rest: Vec<String>,
@@ -71,6 +74,12 @@ pub struct Field {
     /// Plain words where a block goes are a text block (5918 [19472]); unsaid for the page's inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<bool>,
+    /// Which half of a reference it is (TYPES-20): `name` or `id`; unsaid for any other input.
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub half: Option<String>,
+    /// A required reference's inputs, one of which is needed (`task` for `task` and `task_id`); unsaid otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub either: Option<String>,
     /// Where it goes in the request: its fields' names from the top (`thread`, `page.after`).
     #[serde(skip)]
     pub at: Vec<String>,
@@ -304,6 +313,8 @@ impl<'a> Schema<'a> {
             doc: "Take these keys off.".into(),
             limits: vec![],
             words: Some(false),
+            half: None,
+            either: None,
             at: at.to_vec(),
         }]
     }
@@ -427,8 +438,69 @@ impl<'a> Schema<'a> {
             doc,
             limits,
             words: Some(tn == ".pointman.v1.Block"),
+            half: None,
+            either: None,
             at,
         }
+    }
+
+    /// One kind's Ref (refs.proto, TYPES-20): its kind in words and whether it has a name; none for anything else
+    /// (ObjectRef, a oneof of them, is one value).
+    fn ref_of(&self, type_name: &str) -> Option<(String, bool)> {
+        let kind = type_name.strip_prefix(".pointman.v1.")?.strip_suffix("Ref")?;
+        let msg = self.message(type_name)?;
+        if kind.contains('.') || msg.field.first().map(name) != Some("id") {
+            return None;
+        }
+        let words = if kind == "Item" { "task, epic, project or initiative".into() } else { snake(kind).replace('_', " ") };
+        Some((words, msg.field.iter().any(|f| name(f) == "name")))
+    }
+
+    /// A reference's inputs, which say which half they are by their names (TYPES-20, docs/dev/types.md): `task`, its
+    /// name (MB-12), and `task_id`, its id (a list: `reviewers` and `reviewers_ids`); one of the two when it's
+    /// required. A kind with no name: its id alone, under the field's name (`thread`); a named kind's id alone,
+    /// `secret_id`, when the path holds it before its last part (`by_id`).
+    fn ref_docs(&self, msg_full: &str, field: &FieldDescriptorProto, at: Vec<String>, needed: bool, by_id: bool) -> Vec<Field> {
+        let (kind, named) = self.ref_of(type_name(field)).expect("a kind's Ref");
+        let d = self.field_doc(msg_full, field, at.clone());
+        let many = repeated(field);
+        let list = if many { "list of " } else { "" };
+        let fname = name(field);
+        let inner = |half: &str| {
+            let r = self.message(type_name(field)).expect("a kind's Ref");
+            let f = r.field.iter().find(|f| name(f) == half).expect("its half");
+            [d.limits.clone(), self.field_doc(type_name(field), f, vec![]).limits].concat()
+        };
+        let id = Field {
+            name: if named { format!("{fname}_id{}", if many { "s" } else { "" }) } else { fname.to_string() },
+            typ: format!("{list}{kind} id"),
+            limits: inner("id"),
+            half: Some("id".into()),
+            at: [at.clone(), vec!["id".into()]].concat(),
+            ..d.clone()
+        };
+        if !named || by_id {
+            return vec![id];
+        }
+        let either = (d.required || needed).then(|| fname.to_string());
+        let doc = if many {
+            format!("`{fname}` by their ids, instead of their names.")
+        } else {
+            format!("`{fname}` by its id, instead of its name.")
+        };
+        // (neither is required alone: one of the two is, when the field is)
+        vec![
+            Field {
+                typ: format!("{list}{kind} name"),
+                limits: inner("name"),
+                half: Some("name".into()),
+                either: either.clone(),
+                required: false,
+                at: [at, vec!["name".into()]].concat(),
+                ..d
+            },
+            Field { doc, either, required: false, ..id },
+        ]
     }
 
     /// A resource's fields as inputs, one each (cairn, 5918 [19459]): never what core sets (output only, its id),
@@ -456,6 +528,16 @@ impl<'a> Schema<'a> {
                 out.extend(self.settable(inner, update, depth + 1, &here));
                 continue;
             }
+            if self.ref_of(inner).is_some() {
+                for mut d in self.ref_docs(msg_full, g, here.clone(), false, false) {
+                    if update {
+                        d.required = false;
+                        d.either = None;
+                    }
+                    out.push(d);
+                }
+                continue;
+            }
             let mut d = self.field_doc(msg_full, g, here.clone());
             if update {
                 d.required = false;
@@ -466,6 +548,14 @@ impl<'a> Schema<'a> {
             }
         }
         out
+    }
+}
+
+/// The request field an input sets: a reference's (`reviewers` for `reviewers_ids`), else its own name.
+fn field_of(d: &Field) -> &str {
+    match d.half {
+        Some(_) => d.at.get(d.at.len().wrapping_sub(2)).map_or(d.name.as_str(), String::as_str),
+        None => &d.name,
     }
 }
 
@@ -540,14 +630,34 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                             &verb[1..]
                         ),
                     };
-                    // a path variable is the request's field of that name, or the resource inside it (its id)
+                    // a path variable is the request's field of that name, or the resource inside it (its id), or
+                    // a reference's id (TYPES-20)
                     for var in vars(&path.clone()) {
                         let held = fields.get(var);
-                        if held.is_some_and(|h| message_typed(h) && type_name(h).ends_with(&format!(".{noun}"))) {
+                        if held.is_some_and(|h| {
+                            message_typed(h)
+                                && (type_name(h).ends_with(&format!(".{noun}")) || s.ref_of(type_name(h)).is_some())
+                        }) {
                             path = path.replace(&format!("{{{var}}}"), &format!("{{{var}.id}}"));
                         }
                     }
                     path
+                });
+                // the same call by a name: when the path ends in a named kind's id (not the workspace's), the path
+                // without it, the name going in the query or the body (`…/tasks:get?task.name=MB-12`)
+                let by_name = path.as_deref().and_then(|p| {
+                    let last = p.rsplit('/').next().unwrap_or("");
+                    let var = last.strip_prefix('{')?.split_once(".id}")?.0;
+                    let named = fields.get(var).and_then(|h| s.ref_of(type_name(h))).is_some_and(|(_, n)| n);
+                    (named && var != "workspace").then(|| var.to_string())
+                });
+                let twin = by_name.as_ref().zip(path.as_deref()).map(|(var, p)| {
+                    let bare = p.replacen(&format!("/{{{var}.id}}"), "", 1);
+                    if bare.rsplit('/').next().unwrap_or("").contains(':') {
+                        bare
+                    } else {
+                        format!("{bare}:{}", verb.to_lowercase())
+                    }
                 });
                 let http = match verb.as_str() {
                     "Create" => "POST",
@@ -583,20 +693,26 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                                 let edits: HashSet<&str> =
                                     fields.keys().filter_map(|n| n.strip_suffix("_add")).collect();
                                 let set = s.settable(type_name(fl), verb == "Update", 0, &[fname.into()]);
-                                docs.extend(set.into_iter().filter(|d| !edits.contains(d.name.as_str())));
+                                docs.extend(set.into_iter().filter(|d| !edits.contains(field_of(d))));
                             }
                             continue;
                         }
                     }
                     if fname.ends_with("_add") || fname.ends_with("_remove") {
-                        let mut d = s.field_doc(&req_full, fl, vec![fname.into()]);
                         let (base, op) = fname.rsplit_once('_').unwrap_or((fname, ""));
-                        d.doc = if op == "add" {
+                        let doc = if op == "add" {
                             format!("Add to its {base}, keeping what's there.")
                         } else {
                             format!("Take these from its {base}.")
                         };
-                        docs.push(d);
+                        let mut ds = if s.ref_of(type_name(fl)).is_some() {
+                            s.ref_docs(&req_full, fl, vec![fname.into()], false, false)
+                        } else {
+                            vec![s.field_doc(&req_full, fl, vec![fname.into()])]
+                        };
+                        // (a reference's id input keeps its own words)
+                        ds[0].doc = doc;
+                        docs.extend(ds);
                         continue;
                     }
                     if type_name(fl).ends_with(".PageRequest") {
@@ -609,10 +725,19 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                             doc: doc.into(),
                             limits: vec![],
                             words: None,
+                            half: None,
+                            either: None,
                             at: vec![fname.into(), n.into()],
                         };
                         docs.push(page("after", "text", "The page after this one: the `next` of the last."));
                         docs.push(page("limit", "integer", "How many at most."));
+                        continue;
+                    }
+                    if s.ref_of(type_name(fl)).is_some() {
+                        // a named kind in the path before its last part: by its id alone
+                        let held = in_path.contains(fname);
+                        let by_id = held && by_name.as_deref() != Some(fname);
+                        docs.extend(s.ref_docs(&req_full, fl, vec![fname.into()], held, by_id));
                         continue;
                     }
                     docs.push(s.field_doc(&req_full, fl, vec![fname.into()]));
@@ -620,11 +745,14 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                         docs.extend(s.removal(fl, &[fname.into()]));
                     }
                 }
-                for d in docs.iter_mut().filter(|d| in_path.contains(d.name.as_str())) {
+                // (a reference in the path, by either half: `secret_id`, `task` and `task_id`)
+                let pathed = |d: &Field| {
+                    in_path.contains(d.name.as_str()) || (d.half.is_some() && d.at.len() == 2 && in_path.contains(field_of(d)))
+                };
+                for d in docs.iter_mut().filter(|d| pathed(d) && d.either.is_none()) {
                     d.required = true;
                 }
-                let rest: Vec<String> =
-                    docs.iter().filter(|d| !in_path.contains(d.name.as_str())).map(|d| d.name.clone()).collect();
+                let rest: Vec<String> = docs.iter().filter(|d| !pathed(d)).map(|d| d.name.clone()).collect();
                 let mut callers = m
                     .options
                     .as_option()
@@ -657,6 +785,8 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                             doc: format!("The {own}."),
                             limits: vec![],
                             words: None,
+                            half: None,
+                            either: None,
                             at: vec![w.clone(), "id".into()],
                         },
                     );
@@ -684,7 +814,23 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                 for d in flags.iter().filter(|d| d.required) {
                     usage.push_str(&format!(" --{} <{}>", kebab(&d.name), d.typ));
                 }
-                if flags.iter().any(|d| !d.required) {
+                // one of a required reference's two: (--to <project name> | --to-id <project id>)
+                let mut pairs: Vec<&str> = vec![];
+                for g in flags.iter().filter_map(|d| d.either.as_deref()) {
+                    if !pairs.contains(&g) && !positional.iter().any(|p| p == g) {
+                        pairs.push(g);
+                    }
+                }
+                for g in pairs.iter().copied() {
+                    let half = |h: &str| {
+                        flags.iter().find(|d| d.either.as_deref() == Some(g) && d.half.as_deref() == Some(h)).copied()
+                    };
+                    if let (Some(n), Some(i)) = (half("name"), half("id")) {
+                        usage.push_str(&format!(" (--{} <{}> | --{} <{}>)", kebab(&n.name), n.typ, kebab(&i.name), i.typ));
+                    }
+                }
+                // (a pair shown above isn't among them)
+                if flags.iter().any(|d| !d.required && !d.either.as_deref().is_some_and(|g| pairs.contains(&g))) {
                     usage.push_str(" [flags]");
                 }
                 let callers: Vec<String> = callers
@@ -716,6 +862,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                     input: req_full.trim_start_matches('.').to_string(),
                     output: output.trim_start_matches('.').to_string(),
                     path,
+                    twin,
                 });
             }
             services.push(Service {

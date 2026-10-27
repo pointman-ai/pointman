@@ -1025,7 +1025,7 @@ impl TraceCore for Files {
             if status >= 300 {
                 return Err(failed("GetMe", status, &out));
             }
-            out["me"]["workspaces"][0]["id"]["value"]
+            out["me"]["workspaces"][0]["id"]
                 .as_str()
                 .map(str::to_string)
                 .ok_or_else(|| Failed::Again(format!("GetMe: no workspace in {out}")))
@@ -1635,7 +1635,7 @@ mod tests {
         ];
         for key in keys {
             assert_eq!(m().mask(&format!("the key is {key}.")), format!("the key is {SECRET}."), "{key}");
-            assert_eq!(m().mask(&format!(r#"{{"value": "{key}"}}"#)), format!(r#"{{"value": "{SECRET}"}}"#), "{key}");
+            assert_eq!(m().mask(&format!(r#"{{"id": "{key}"}}"#)), format!(r#"{{"id": "{SECRET}"}}"#), "{key}");
             assert_eq!(
                 m().mask(&format!(r#"const KEY: &str = "{key}";"#)),
                 format!(r#"const KEY: &str = "{SECRET}";"#)
