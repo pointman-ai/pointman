@@ -13,6 +13,10 @@ use crate::proto::TodaySection;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Manifest {
+    /// Set only by the node when creating a host from its installed version folder.
+    /// An extension's TOML cannot claim release provenance.
+    #[serde(skip)]
+    pub(super) installed_release: bool,
     pub extension: Ext,
     #[serde(default)]
     pub run: Option<Run>,

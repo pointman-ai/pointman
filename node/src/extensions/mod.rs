@@ -1028,7 +1028,7 @@ impl Extensions {
     /// As [`Extensions::make`], with its manifest already read ([`Extensions::looked_up`] reads it off the
     /// runtime, so a folder that makes the node wait never holds up the others here either).
     fn make_from(self: &Arc<Self>, id: &str, root: &Path, manifest: anyhow::Result<Manifest>) -> Option<Arc<Host>> {
-        let manifest = match manifest {
+        let mut manifest = match manifest {
             Ok(m) => m,
             Err(e) => {
                 warn!("extension {id} can't start: {e:#}");
@@ -1038,6 +1038,7 @@ impl Extensions {
         if manifest.id() != id || !manifest.runs_here() {
             return None; // a behaviour, or a service
         }
+        manifest.installed_release = root == self.opts.extensions_dir.join(id).join(&manifest.extension.version);
         for why in manifest.today().1 {
             warn!("extension {id}: {why}; left out of Today");
         }
@@ -2353,7 +2354,12 @@ impl Extensions {
         Ok((format!("{item} is in the vault, version {version}"), version.as_i64()))
     }
 
-    async fn open_secret(&self, name: &str, extension: &str) -> Result<String, String> {
+    async fn open_secret(&self, name: &str, extension: &str, installed_release: bool) -> Result<String, String> {
+        if !legacy_vault_item(name) && !installed_release {
+            return Err(format!(
+                "{extension} may not use named vault items from a development copy: install a released version"
+            ));
+        }
         let key = self.vault.key().map_err(|e| format!("{}'s key for secrets: {e}", self.opts.machine))?;
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.opts.machine));
@@ -2445,7 +2451,7 @@ impl NodeMethods for Extensions {
                     if !manifest.allows_secret(&name) {
                         return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
                     }
-                    let value = self.open_secret(&name, id).await?;
+                    let value = self.open_secret(&name, id, manifest.installed_release).await?;
                     info!("extension {id} used the secret {name}");
                     Ok(Reply::SecretGet(SecretGetResponse { value, ..Default::default() }))
                 }
@@ -2806,6 +2812,36 @@ for line in sys.stdin:
             Stream::with_wait(Duration::from_millis(50), Default::default()),
             Vault::new(dir.join("k"), "studio".into(), dir.to_path_buf()),
         )
+    }
+
+    #[tokio::test]
+    async fn a_development_copy_cannot_open_named_robot_secrets() {
+        let dir = std::env::temp_dir().join(format!("mbn-dev-secret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let x = demo_node(&dir, "/nowhere/python3");
+        let released = dir.join("ext/demo/0.1.0");
+        let dev = dir.join("ext/demo");
+        let mut text = std::fs::read_to_string(released.join("extension.toml")).unwrap();
+        // Neither a forged provenance flag nor the same id/version as an installed release helps.
+        text.insert_str(0, "installed_release = true\n");
+        text.push_str("[permissions]\nsecrets = [\"MIXPANEL_SA_SECRET\"]\n");
+        std::fs::write(dev.join("extension.toml"), text).unwrap();
+        let root = x.root_for("demo").unwrap();
+        assert_eq!(root, dev);
+        let host = x.make("demo", &root).unwrap();
+        assert!(!host.manifest.installed_release);
+        // Removing the override later must not relabel an already-created development host.
+        std::fs::remove_file(dev.join("extension.toml")).unwrap();
+        assert_eq!(x.root_for("demo").unwrap(), released);
+        let call = wire::call("secret.get", json!({"name": "MIXPANEL_SA_SECRET"})).unwrap().unwrap();
+        let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core");
+        assert!(error.contains("development copy") && error.contains("install a released version"), "{error}");
+        assert!(x.make("demo", &released).unwrap().manifest.installed_release);
+        // Existing extension-owned credentials retain their previous route.
+        let error = x.open_secret("demo.token", "demo", false).await.err().unwrap();
+        assert!(!error.contains("development copy"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn python3() -> Option<&'static str> {

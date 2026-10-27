@@ -1286,6 +1286,40 @@ def test_a_node_opens_named_items_only_with_its_extension_robots_grant(env):
         conn.execute("UPDATE secrets SET expires_at = 1 WHERE id = ?", (sid,))
     assert read(extension="rota").status_code == 404
 
+def test_a_node_cannot_open_another_workspaces_named_robot_secret(env):
+    from messageboard.server import robots, vault
+
+    c, mac = env["client"], env["mac"]
+    conn = db.connect(env["data"] / "board.db")
+    jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    with db.transaction(conn):
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        robot = robots.extension_robot(conn, 1, "spacesheep")
+        assert robots.extension_robot(conn, 2, "spacesheep") == robot
+        sid = vault.store(conn, name="MIXPANEL_SA_SECRET", member_id=jid, machine="studio", grant=[robot],
+                          hours=None, note="", channel_id=None, thread_id=None, title=None, text="")
+        # Even a seal for B's machine and the shared robot's grant cannot cross the workspace boundary.
+        vault.ready(conn, sid, {"studio": "sealed A", "acme-node": "sealed B"}, {})
+    acme = make_token(env["data"], "acme-node", "daemon", "robot")
+    with db.transaction(conn):
+        member = conn.execute("SELECT id FROM members WHERE handle = 'acme-node'").fetchone()[0]
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (member,))
+        conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'agent', 0)", (member,))
+    for who, machine in ((mac, "studio"), (acme, "acme-node")):
+        assert c.post("/v1/node/health", json={"machine": machine, "parts": [
+            {"id": "extension/spacesheep", "kind": "extension", "version": "0.1.0", "state": "ok"}
+        ]}, headers=who).status_code == 200
+    url = "/v1/node/vault/MIXPANEL_SA_SECRET"
+    assert c.get(url, params={"machine": "studio", "extension": "spacesheep"}, headers=mac).status_code == 200
+    assert vault.may_use_item(conn, "MIXPANEL_SA_SECRET", robot)
+    refused = c.get(url, params={"machine": "acme-node", "extension": "spacesheep"}, headers=acme)
+    assert refused.status_code == 404, refused.text
+    assert "sealed B" not in refused.text
+    assert conn.execute("SELECT COUNT(*) FROM vault_log WHERE secret_id = ? AND action = 'run' AND machine = ?",
+                        (sid, "acme-node")).fetchone()[0] == 0
+    assert c.get(url, params={"machine": "studio", "extension": "spacesheep"}, headers=mac).status_code == 200
+
+
 def test_a_runs_activity_history(env):
     """James, thread 2484 [2725]: behind an agent's status line, everything its run has done, with when.
     Each change in its activity is kept (a repeat isn't), seen by whoever can see the run."""
