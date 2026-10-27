@@ -194,10 +194,9 @@ def UpdatePaneLayout(req: panes_service_pb2.UpdatePaneLayoutRequest, x: Call):
 
 
 # ---------------------------------------------------------------- an agent's person's panes (TYPES-14, MB-344)
-# The pane tools' work (open_pane, move_pane, close_pane, update_pane, read_layout), moved here from
-# server/mcp_tools.py as it was: the tools call these until AgentPaneService is typed, whose implementations they then
-# are. An agent arranges only the panes of the person it works for (pane_agents.person_for), never one it names, and
-# only while they let it; it sees kinds, titles and places, never what's in a pane.
+# AgentPaneService's work (open_pane, move_pane, close_pane, set_pane, read_pane_layout), once hand-written MCP tools.
+# An agent arranges only the panes of the person it works for (pane_agents.person_for), never one it names, and only
+# while they let it; it sees kinds, titles and places, never what's in a pane.
 
 
 def refused(e) -> ApiError:
@@ -329,7 +328,7 @@ def close_pane(x: Call, *, address: str) -> dict:
 
 
 def set_pane(x: Call, *, address: str, state: dict) -> dict:
-    """update_pane: where a pane is at (a project's view, filter and open card; a thread's post), which their app
+    """set_pane: where a pane is at (a project's view, filter and open card; a thread's post), which their app
     follows. {version, state: now, handle, device, open_now}."""
     person, ws, handle = for_person(x)
     on, (place,) = on_device(x, person, None, address)
@@ -342,7 +341,7 @@ def set_pane(x: Call, *, address: str, state: dict) -> dict:
 
 
 def shell_of(x: Call, ws: int, person: int, place: dict) -> dict | None:
-    """A shell pane's terminal now, as read_layout says it: {open, driver, mode}; None for any other pane."""
+    """A shell pane's terminal now, as read_pane_layout says it: {open, driver, mode}; None for any other pane."""
     term = place.get("terminal") or {}
     if place.get("kind") != "terminal" or term.get("kind") != "shell":
         return None
@@ -354,8 +353,8 @@ def shell_of(x: Call, ws: int, person: int, place: dict) -> dict | None:
     return {"open": True, "driver": None, "mode": None}
 
 
-def read_layout(x: Call) -> dict:
-    """read_layout: the person's panes, device by device (each has its own, unless it shares them), each pane's address,
+def pane_layout(x: Call) -> dict:
+    """read_pane_layout: the person's panes, device by device (each has its own, unless it shares them), each pane's address,
     tab and what it is, never what's in it. {handle, devices: [{device, open, version, panes, same_as}]}, or with no
     device yet {handle, version, panes, open_now}; each pane a pane_agents.places entry with its `shell`."""
     person, ws, handle = for_person(x)
@@ -465,7 +464,7 @@ def placed_pb(place: dict) -> panes_service_pb2.PlacedPane:
 
 
 def ReadPaneLayout(req: panes_service_pb2.ReadPaneLayoutRequest, x: Call):
-    got = read_layout(x)
+    got = pane_layout(x)
     out = panes_service_pb2.ReadPaneLayoutResponse(person=person_ref(got["person"]))
     if "devices" not in got:
         out.version, out.open_now = got["version"], got["open_now"]

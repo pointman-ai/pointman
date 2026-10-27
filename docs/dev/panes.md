@@ -459,7 +459,7 @@ can't: a person's panes are theirs alone.
   to has no run); else whoever spawned it; else its workspace's owner. So an agent always has someone's
   screen to show things on (James, thread 4815 [5541]), and only one person's at a time.
 - **Which device.** Each device keeps its own panes, so the agent picks one (James, thread 7235 [7335]).
-  `read_layout` lists each of the person's devices, whether its app is open now, and its panes.
+  `read_pane_layout` lists each of the person's devices, whether its app is open now, and its panes.
   Addresses start with a short name made from the device's name (`iphone:w1:t1:p2`: "James's
   iPhone" is `iphone`, "Pointman on this iPad" is `ipad`). `open_pane` takes `device=`, which it needs
   when the person has more than one; the error lists them. With one device it's that one. A person
@@ -473,9 +473,9 @@ can't: a person's panes are theirs alone.
   | `open_pane(extension, pane, target \| thread_id \| terminal_of \| project \| list \| page \| shell, device?, at?, split?, new_tab?)` | Opens one on `device`: an extension's pane, a thread, a terminal on an agent's session, a shell it types in (`{machine, folder, command?}`: `command` starts a program there, like `nvim .`), a project's board (its key), one of the app's lists (`list`: an inbox pane's, below; FLOW-6), or a web page by its https:// link (the apps' own `page` pane, as a Spacesheep page an agent made; thread 6914). Beside `at` (a pane, or into a tab), else beside the thread the agent is working in, else in the front tab; `new_tab` puts it in a new tab. Answers its address and whether that device's app is open now |
   | `move_pane(pane, to, split?)` | Moves one beside another, or into a tab, on the same device |
   | `close_pane(pane)` | Closes one |
-  | `read_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, and where it's at (its `state`), never what's in it; for a shell, who may read or type in it |
-  | `update_pane(pane, state)` | Changes where a pane is at: a project pane's view, open card and filter, a thread's post ([Pane state](#pane-state-both-ways)) |
-  | `terminal_send(pane, text?, keys?)`, `terminal_read(pane, lines?)`, `terminal_wait(pane, pattern, timeout?)` | Type in, read, or wait on a shell the agent was let drive ([agent-terminals.md](agent-terminals.md)) |
+  | `read_pane_layout()` | Each device (open now or not), then each of its panes' address, tab and what it is, and where it's at (its `state`), never what's in it; for a shell, who may read or type in it |
+  | `set_pane(address, state)` | Changes where a pane is at: a project pane's view, open card and filter, a thread's post ([Pane state](#pane-state-both-ways)) |
+  | `send_terminal(address, text?, keys?)`, `read_terminal(address, lines?)`, `wait_terminal(address, pattern, timeout?)` | Type in, read, or wait on a shell the agent was let drive ([agent-terminals.md](agent-terminals.md)) |
 
   The person's switch is two settings ([config.md](config.md)): `app.panes.agents` (all agents) and
   `app.panes.blocked` (some, by handle). A web page also needs `app.links.open` at `pane`, the default: at
@@ -490,7 +490,7 @@ can't: a person's panes are theirs alone.
   my panes") or for one agent, and the tools then say so to the agent.
 - **Shells an agent types in** ([agent-terminals.md](agent-terminals.md), MB-386): `open_pane(shell=…)`
   puts a shell on the person's screen that their app opens at once, signed by its device, with the agent
-  let type there; `terminal_send`, `terminal_read` and `terminal_wait` drive it. A person also lets an
+  let type there; `send_terminal`, `read_terminal` and `wait_terminal` drive it. A person also lets an
   agent read or type in a shell of their own (Let @x read, Let @x type), and takes it back with a tap.
 - **What an agent can't do with them:** see inside a pane, unless it's a shell it was let read or type in;
   open anything for someone else.
@@ -519,19 +519,19 @@ looking at it. A workflow's panel step sets it (docs/dev/workflows.md, FLOW-3), 
 Text of at most 4,000 characters, shown as written (no Markdown run, no links opened); dismissing it
 drops the field with the app's next layout save.
 
-- **Agent → app.** `update_pane(pane, state)` merges the fields into the pane's state and saves a layout
+- **Agent → app.** `set_pane(address, state)` merges the fields into the pane's state and saves a layout
   version (`layout.updated`, audited as `layout.updated` with the fields' names). The app follows at once:
   switches the view, opens the card, applies the filter, scrolls to the post. Undo works as for any
   change an agent makes.
 - **App → agent.** When the person changes view, opens or closes a card, filters, or scrolls a thread to
   a post they then act on, the app writes the same `state` with its next layout save (`PUT …/layout`),
-  debounced to 300 ms so one gesture is one version. `read_layout` shows it ("project MB · board · MB-12
+  debounced to 300 ms so one gesture is one version. `read_pane_layout` shows it ("project MB · board · MB-12
   open"), so an agent going through tasks with someone knows where they are.
 - **Checked by core** on every save: an object of at most 4 KiB, with only the kind's fields, each well
   formed. Anything else is 400.
 - **The same layout, two writers.** Saves carry `version`, as always. A save that loses (409) reads the
   layout again and writes its change on top. The app keeps the person's own change in front: an agent's
-  `update_pane` never moves a pane the person is using right now. The app shows it as a highlight they
+  `set_pane` never moves a pane the person is using right now. The app shows it as a highlight they
   can follow instead, when they've touched that pane in the last 5 seconds.
 
 ## Terminals: built in, or your own

@@ -99,9 +99,8 @@ def DeleteTerminal(req: terminals_service_pb2.DeleteTerminalRequest, x: Call):
 
 
 # ---------------------------------------------------------------- a shell on an agent's person's screen (TYPES-14)
-# The terminal tools' work (terminal_send, terminal_read, terminal_wait), moved here from server/mcp_tools.py as it
-# was: the tools call these until SendTerminal, ReadTerminal and WaitTerminal are typed, whose implementations they then
-# are. A shell is one on the screen of the person the agent works for (typed/panes.for_person) that they let it read or
+# SendTerminal's, ReadTerminal's and WaitTerminal's work (send_terminal, read_terminal, wait_terminal), once
+# hand-written MCP tools. A shell is one on the screen of the person the agent works for (typed/panes.for_person) that they let it read or
 # type in; its node does the typing and reading (terminal_drive), and what's typed or read goes no further than the
 # answer.
 
@@ -122,11 +121,11 @@ def shell_at(x: Call, address: str):
     except pane_agents.Refused as e:
         raise ApiError(409, "refused", e.message) from None
     if pane.get("kind") != "terminal" or (pane.get("terminal") or {}).get("kind") != "shell":
-        raise ApiError(409, "conflict", f"{address} isn't a shell: read_layout says which panes are")
+        raise ApiError(409, "conflict", f"{address} isn't a shell: read_pane_layout says which panes are")
     term = terminals.driven(x.c, ws, person, pane.get("ref"))
     if term is None:
         raise ApiError(409, "not_open", f"the shell at {address} isn't open yet: @{handle}'s app opens it once it's on "
-                                        "their screen (terminal_wait gives it a moment)")
+                                        "their screen (wait_terminal gives it a moment)")
     return term
 
 
@@ -180,7 +179,7 @@ async def drive(x: Call, address: str, op: str, params: dict, wait: float) -> di
 
 
 async def send(x: Call, *, address: str, text: str | None = None, keys=None) -> dict:
-    """terminal_send: `text` typed as it is, then `keys` pressed in order; the screen a moment after."""
+    """send_terminal: `text` typed as it is, then `keys` pressed in order; the screen a moment after."""
     if not text and not keys:
         raise ApiError(422, "invalid_request", "give text, keys, or both")
     if text is not None and len(text) > MAX_SEND:
@@ -192,12 +191,12 @@ async def send(x: Call, *, address: str, text: str | None = None, keys=None) -> 
 
 
 async def read(x: Call, *, address: str, lines: int = 40) -> dict:
-    """terminal_read: its last `lines` lines (the screen and its scrollback, at most 1000)."""
+    """read_terminal: its last `lines` lines (the screen and its scrollback, at most 1000)."""
     return await drive(x, address, "read", {"lines": max(1, min(int(lines), 1000))}, 5)
 
 
 async def wait(x: Call, *, address: str, pattern: str, timeout: int = 30) -> dict:
-    """terminal_wait: until its last lines show `pattern` (a regex the node's Rust regex takes), at most MAX_WAIT
+    """wait_terminal: until its last lines show `pattern` (a regex the node's Rust regex takes), at most MAX_WAIT
     seconds. {text, matched, timeout}."""
     try:
         re.compile(pattern)

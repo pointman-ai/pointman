@@ -468,7 +468,7 @@ def update_pane(conn, agent, person: int, workspace_id: int, address: str, state
 
 
 def pane_at(conn, person: int, workspace_id: int, address: str, device: dict | None = None) -> dict:
-    """The pane at an address in the person's layout on `device` (read_layout's, without the device)."""
+    """The pane at an address in the person's layout on `device` (read_pane_layout's, without the device)."""
     _, layout = current(conn, person, workspace_id, device)
     wi, ti, path = resolve(layout, address)
     if path is None:

@@ -206,10 +206,8 @@ def AnswerSignIn(req: secrets_service_pb2.AnswerSignInRequest, x: Call):
 
 
 # ---------------------------------------------------------------- on the caller's own machine (TYPES-14)
-# The secrets MCP tools' work (share_secret, store_secret, save_secret, use_secret), moved here from
-# server/mcp_tools.py as it was: its tools call these until ShareSecret, StoreSecret, SaveSecret and UseSecret are
-# typed (options.proto `from_machine`), whose implementations they then are. The caller's machine and folder are
-# x.machine()'s, never the request's.
+# ShareSecret's, StoreSecret's, SaveSecret's and UseSecret's work (options.proto `from_machine`), once hand-written MCP
+# tools. The caller's machine and folder are x.machine()'s, never the request's.
 
 MAX_WAIT = 120   # seconds a call waits at most for a machine to read, seal or save
 

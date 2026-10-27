@@ -242,8 +242,7 @@ def DeleteNote(req: files_service_pb2.DeleteNoteRequest, x: Call) -> files_servi
 
 
 # ---------------------------------------------------------------- shared from a machine (TYPES-14)
-# share_file's work, moved here from server/mcp_tools.py as it was: the tool calls these until ShareFile is typed,
-# whose implementation they then are. A file shared in a thread is read by the node with the watched folder (the Mac's
+# ShareFile's work, once a hand-written MCP tool. A file shared in a thread is read by the node with the watched folder (the Mac's
 # `publish`); one sent to an agent or a machine goes node to node from the caller's own (deliveries.py).
 
 SHARE_WAIT = 300   # seconds a share waits at most for its post
