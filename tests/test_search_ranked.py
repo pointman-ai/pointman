@@ -248,8 +248,9 @@ def test_ranked_on_v1_and_api(env):
     got = r.json()["hits"]
     assert {found(h) for h in got} == {"thread", "item"}
     assert next(h for h in got if found(h) == "thread")["thread"]["title"] == "Herdr"
-    task = next(h for h in got if found(h) == "item")["item"]["task"]
-    assert next(x for x in r.json()["linked"]["tasks"] if x["id"] == task)["title"] == "Herdr on Rust"
+    task = next(h for h in got if found(h) == "item")["item"]
+    assert task["id"].startswith("task_") and task["name"] == "MB-1"
+    assert next(x for x in r.json()["linked"]["tasks"] if x["id"] == task["id"])["title"] == "Herdr on Rust"
     only = c.post(f"{base}/threads:search", json={"query": "herdr", "kinds": ["KIND_ITEM"]}, headers=james)
     assert [found(h) for h in only.json()["hits"]] == ["item"]
     assert c.post(f"{base}/threads:search", json={"query": "herdr", "kinds": ["KIND_POST"]},
@@ -347,7 +348,7 @@ def test_the_apps_search_has_the_tasks_a_ref_names(env):
     assert task_refs(got) == [ref] and got["posts"][0]["blocks"][0]["text"]["markdown"] == f"{ref} is next"
     # words: tasks, never a project
     assert set(task_refs(find("herdr"))) == {ref, other.json()["task"]["ref"]}
-    assert [next(iter(i)) for i in find("mb")["items"]] == ["task", "task"]
+    assert [i["id"].split("_")[0] for i in find("mb")["items"]] == ["task", "task"]
     assert find("nothing like it").get("items", []) == []
 
 

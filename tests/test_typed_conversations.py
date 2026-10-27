@@ -90,7 +90,7 @@ def test_a_dm_by_handle_or_id(env):  # noqa: F811
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     dm = ok(c.post(f"{NEXT}/dms:open", headers=scene, json={"members": [{"name": "james"}]}))["channel"]
     assert dm["kind"] == "KIND_DM" and len(dm["members"]) == 1
-    james_id = dm["members"][0]
+    james_id = dm["members"][0]["id"]
     # the same people: the same DM, whether named by handle or id
     again = ok(c.post(f"{NEXT}/dms:open", headers=scene, json={"members": [{"id": james_id}]}))
     assert again["channel"]["id"] == dm["id"] and "james" in {m["handle"] for m in again["linked"]["members"]}
@@ -157,12 +157,12 @@ def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     task = project_task(c, james)
     tid = new_thread(c, james, "Side threads", "Root")["id"]
     root = new_post(c, james, tid, "A question")
-    side = new_post(c, scene, tid, "In its side thread", side_of=root["id"])
+    side = new_post(c, scene, tid, "In its side thread", side_of={"id": root["id"]})
     assert side["sideOf"] == {"id": root["id"]} and not side.get("alsoInThread")
-    both = new_post(c, scene, tid, f"Shown in both, about {task['ref']}", side_of=root["id"], also_in_thread=True,
+    both = new_post(c, scene, tid, f"Shown in both, about {task['ref']}", side_of={"id": root["id"]}, also_in_thread=True,
                     request_id="side-2")
-    assert both["alsoInThread"] and both["tasks"] == [task["id"]]
-    assert new_post(c, scene, tid, "again", side_of=root["id"], request_id="side-2")["id"] == both["id"]
+    assert both["alsoInThread"] and both["tasks"] == [{"id": task["id"], "name": task["ref"]}]
+    assert new_post(c, scene, tid, "again", side_of={"id": root["id"]}, request_id="side-2")["id"] == both["id"]
     main = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": tid}))
     ids = [p["id"] for p in main["posts"]]
     assert side["id"] not in ids and both["id"] in ids
@@ -306,7 +306,7 @@ def test_a_threads_runs_and_whom_to_mention(env):  # noqa: F811
     rid = open_run(env["data"], "scene", int(tid.split("_")[1]), "s1")
     got = ok(c.get(f"{NEXT}/threads/{tid}", headers=james, params={"include_runs": "true", "include_available": "true"}))
     [run] = got["runs"]
-    assert run["id"] == {"id": f"run_{rid}"} and run["state"] == "STATE_RUNNING" and run["thread"] == {"id": tid}
+    assert run["id"] == f"run_{rid}" and run["state"] == "STATE_RUNNING" and run["thread"] == {"id": tid}
     assert run["agent"]["id"] in linked_ids(got, "members")
     whom = ok(c.get(f"{NEXT}/available", headers=james, params={"thread": tid, "channel": general(c, james)}))
     assert got["available"] == whom["available"] and got["available"][0]["member"] == run["agent"]   # in it: first
@@ -349,23 +349,23 @@ def test_commands(env):  # noqa: F811
 def test_the_openapi_has_every_conversation_call(env):  # noqa: F811
     d = env["client"].get("/v1/openapi.json").json()
     for path, methods in {
-        "/v1/workspaces/{workspace}/channels": {"get", "post"},
-        "/v1/workspaces/{workspace}/channels/{channel}": {"get", "patch", "delete"},
-        "/v1/workspaces/{workspace}/channels/{channel}:restore": {"post"},
-        "/v1/workspaces/{workspace}/dms:open": {"post"},
-        "/v1/workspaces/{workspace}/threads": {"get", "post"},
-        "/v1/workspaces/{workspace}/threads/{thread}": {"get", "patch"},
-        "/v1/workspaces/{workspace}/threads:search": {"post"},
-        "/v1/workspaces/{workspace}/threads/{thread}/pins": {"get"},
-        "/v1/workspaces/{workspace}/threads/{thread}/files": {"get"},
-        "/v1/workspaces/{workspace}/commands": {"get"},
-        "/v1/workspaces/{workspace}/commands/{command}:run": {"post"},
-        "/v1/workspaces/{workspace}/posts:search": {"post"},
-        "/v1/workspaces/{workspace}/posts/{post}/reactions": {"post"},
-        "/v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}": {"delete"},
-        "/v1/workspaces/{workspace}/decisions/{decision}:answer": {"post"},
-        "/v1/workspaces/{workspace}/decisions/{decision}:settle": {"post"},
-        "/v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap": {"post"},
+        "/v1/workspaces/{workspace.id}/channels": {"get", "post"},
+        "/v1/workspaces/{workspace.id}/channels/{channel.id}": {"get", "patch", "delete"},
+        "/v1/workspaces/{workspace.id}/channels/{channel.id}:restore": {"post"},
+        "/v1/workspaces/{workspace.id}/dms:open": {"post"},
+        "/v1/workspaces/{workspace.id}/threads": {"get", "post"},
+        "/v1/workspaces/{workspace.id}/threads/{thread.id}": {"get", "patch"},
+        "/v1/workspaces/{workspace.id}/threads:search": {"post"},
+        "/v1/workspaces/{workspace.id}/threads/{thread.id}/pins": {"get"},
+        "/v1/workspaces/{workspace.id}/threads/{thread.id}/files": {"get"},
+        "/v1/workspaces/{workspace.id}/commands": {"get"},
+        "/v1/workspaces/{workspace.id}/commands/{command}:run": {"post"},
+        "/v1/workspaces/{workspace.id}/posts:search": {"post"},
+        "/v1/workspaces/{workspace.id}/posts/{post.id}/reactions": {"post"},
+        "/v1/workspaces/{workspace.id}/posts/{post.id}/reactions/{emoji}": {"delete"},
+        "/v1/workspaces/{workspace.id}/decisions/{decision.id}:answer": {"post"},
+        "/v1/workspaces/{workspace.id}/decisions/{decision.id}:settle": {"post"},
+        "/v1/workspaces/{workspace.id}/posts/{post.id}/actions/{action}:tap": {"post"},
     }.items():
         assert set(d["paths"][path]) == methods, path
     assert set(d["components"]["schemas"]["Thread"]["properties"]) >= {"unread", "readThrough", "lastPost", "item"}
