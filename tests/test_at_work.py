@@ -44,9 +44,9 @@ def named(got: dict, key: str):
     refs = {t["id"]: t["ref"] for t in linked.get("tasks", [])}
 
     def one(row):
-        out = {**row, "handle": handles[row["agent"]["id"]], "title": titles.get(row.get("thread", {}).get("value"))}
+        out = {**row, "handle": handles[row["agent"]["id"]], "title": titles.get(row.get("thread", {}).get("id"))}
         if "item" in row:
-            out["ref"] = refs[row["item"]["item"]["task"]["id"]]
+            out["ref"] = refs[row["item"]["item"]["id"]]
         return out
     rows = got.get(key, [])
     return [one(r) for r in rows] if isinstance(rows, list) else one(rows)

@@ -259,7 +259,7 @@ def spans_of(view: dict, handles: dict[str, str]) -> list[dict]:
 
     return [{"id": s["id"], "parent": s.get("parent"), "kind": s["kind"].removeprefix("KIND_").lower(),
              "name": s["name"], "detail": s.get("detail", ""),
-             "agent": handles.get(s.get("agent", {}).get("id", {}).get("value")), "model": s.get("model"),
+             "agent": handles.get(s.get("agent", {}).get("id")), "model": s.get("model"),
              "service": s.get("service"), "start_ms": int(s.get("startMs", 0)), "end_ms": n(s, "endMs"),
              "cost_usd": s.get("costUsd"), "tokens_in": n(s, "tokensIn"), "tokens_out": n(s, "tokensOut"),
              "tokens_cached": n(s, "tokensCached"), "state": s["state"].removeprefix("STATE_").lower(),
@@ -570,7 +570,7 @@ def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
     by_agent: dict[str, list[dict]] = {}
     ids = {f"mem_{r['id']}": r["handle"] for r in sql(core, "SELECT id, handle FROM members")}
     for s in view["spans"]:
-        by_agent.setdefault(ids.get(s.get("agent", {}).get("id", {}).get("value"), "?"), []).append(s)
+        by_agent.setdefault(ids.get(s.get("agent", {}).get("id"), "?"), []).append(s)
     kip, scene = by_agent["kip"], by_agent["scene"]
     assert {s["id"] for s in kip} >= {"a:kip", "r:44", "t:k_1", "t:k_2"}           # its agent, run, task, sub-agent call
     assert all(s.get("withheld") for s in kip)

@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.extensions.manifest import parse
-from messageboard.server import db, panes
+from messageboard.server import db, names, panes
 from messageboard.server.app import create_app
 from tests import stream_wire
 from tests.conftest import put_in_catalogue
@@ -80,7 +80,13 @@ def made(c, tmp_path) -> dict:
     r = c.post("/v1/me/devices", headers=james, json={"device": {"label": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
     assert r.status_code == 201, r.text
     fp = r.json()["device"]["fingerprint"]
-    return {"c": c, "data": tmp_path, "james": james, "k": k, "fp": fp, "mac": make_token(tmp_path, "mac", "agent")}
+    conn = db.connect(tmp_path / "board.db")
+    try:      # the Mac's machine, as core knows it (a request names one it knows; an answer gives both halves)
+        studio = {"id": f"machine_{names.machine_number(conn, 'studio')}", "name": "studio"}
+    finally:
+        conn.close()
+    return {"c": c, "data": tmp_path, "james": james, "k": k, "fp": fp, "mac": make_token(tmp_path, "mac", "agent"),
+            "studio": studio}
 
 
 def video_open(core, **over) -> tuple[dict, dict]:
@@ -163,7 +169,7 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         pid = out["id"]
-        assert (out["state"], out["format"], out["machine"]) == ("STATE_OPENING", "PANE_FORMAT_VIDEO", {"name": "studio"})
+        assert (out["state"], out["format"], out["machine"]) == ("STATE_OPENING", "PANE_FORMAT_VIDEO", core["studio"])
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["params"] == {

@@ -135,7 +135,7 @@ def test_a_call_pane_opens_as_a_video_pane_does(core):
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         pid = out["id"]
-        assert (out["state"], out["format"], out["machine"]) == ("STATE_OPENING", "PANE_FORMAT_CALL", {"name": "studio"})
+        assert (out["state"], out["format"], out["machine"]) == ("STATE_OPENING", "PANE_FORMAT_CALL", core["studio"])
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["params"] == {

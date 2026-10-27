@@ -220,7 +220,7 @@ def test_who_controls_a_pane(core):  # noqa: F811
         [e] = of(page, "paneControlled")
         said = e["paneControlled"]
         assert (said["pane"], said["machine"], said["extension"]) == (
-            {"id": pid}, {"name": "studio"}, {"id": "cam"})
+            {"id": pid}, core["studio"], {"id": "cam"})
         assert said["by"] == {"id": members(page)["james"], "name": "james"} and said["device"] == "iPhone"
         assert said["until"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until)) and "reason" not in said
         # it closes: nobody controls it now, and why
@@ -229,7 +229,7 @@ def test_who_controls_a_pane(core):  # noqa: F811
         [e] = of(since(c, james, page["next"]), "paneControlled")
         said = e["paneControlled"]
         assert (said["pane"], said["machine"], said["reason"]) == (
-            {"id": pid}, {"name": "studio"}, "the pane closed")
+            {"id": pid}, core["studio"], "the pane closed")
         assert "until" not in said and "by" not in said
 
 

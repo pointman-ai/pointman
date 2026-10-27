@@ -32,7 +32,7 @@ def controls(c, headers, after: str) -> list[dict]:
 
 
 def member(core, handle: str) -> dict:
-    return {"id": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}"}
+    return {"id": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}", "name": handle}
 
 
 def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core):
@@ -56,7 +56,7 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         # a video pane's frames still go direct, but for control's input, which comes this way
         assert next_of(node, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": pointer}
         eventually(lambda: controls(c, james, since)[-1:] == [
-            {"pane": {"id": pid}, "machine": {"name": "studio"}, "extension": {"id": "cam"},
+            {"pane": {"id": pid}, "machine": core["studio"], "extension": {"id": "cam"},
              "by": member(core, "james"), "device": "iPhone",
              "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until))}])
 
