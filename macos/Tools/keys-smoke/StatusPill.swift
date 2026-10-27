@@ -19,23 +19,29 @@ import SwiftUI
     guard var cached = model.threadCache[101] else { check("statuspill: the smoke's thread 101", false); return }
     cached.status = three
     model.threadCache[101] = cached
-    model.threadStatus[101] = nil
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
-    nav.show(thread: 101)
+    // closing panels and opening the channel land a moment later and can put thread 100 back over 101 as they do, so ⌥⌘S
+    // went to 100's empty set ("No agent is at work here"; the gate's statuspill failed twice so on 9e3b7fb2): let them
+    // land first, and press only once 101 is the thread shown
+    await settle(0.8)
+    for _ in 0..<8 where nav.thread != 101 {
+        nav.show(thread: 101)
+        await settle(0.4)
+    }
     nav.detailPath = []
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.2)
-    // a thread view already up (a panel kept from an earlier run) never reads the cache again, so the three come as core's
-    // live status does too (the gate's statuspill failed twice in a row on 9e3b7fb2 with them only cached)
-    model.threadStatus[101] = three
-    await settle(0.6)
 
     let pills = StatusPills.shared
     let set = ThreadStatusSet(status: three, runs: [])
     func open() -> Bool { pills.isOpen(101, set) }
-    func said() -> String { "pill \(set.summary), open \(open()), notice \(model.notice ?? "-")" }
+    func said() -> String {
+        "pill \(set.summary), open \(open()), notice \(model.notice ?? "-"); cached \(model.threadCache[101]?.status?.count ?? -1), "
+            + "live \(model.threadStatus[101]?.count ?? -1), thread \(nav.thread ?? 0), panels \(nav.panels.count), "
+            + "key \(window.isKeyWindow), app active \(NSApp.isActive)"
+    }
     let act = MacActions(model: model, nav: nav)
 
     // 1. one pill, folded; ⌥⌘S opens it, ⌥⌘S again folds it
