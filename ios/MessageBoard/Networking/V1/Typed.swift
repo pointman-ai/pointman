@@ -44,6 +44,7 @@ extension TypedRef {
 /// knows (renamed since) stays as written and shows as gone, rather than failing.
 final class MachineNames: @unchecked Sendable {
     static let shared = MachineNames()
+    init() {}
     private let lock = NSLock()
     private var names: [String: String] = [:]     // id -> its name now
     private var ids: [String: String] = [:]       // a name -> its id

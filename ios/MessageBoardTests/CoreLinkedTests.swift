@@ -61,4 +61,47 @@ final class CoreLinkedTests: XCTestCase {
         XCTAssertEqual(blocks.problems, [], "none left out")
         XCTAssertEqual(blocks.blocks.map(\.id), ["block_2", "block_3"])
     }
+
+    // MARK: TYPES-20: store the id, show the name
+
+    /// Machines are kept by core's id and shown by their name now (shipwright, thread 24392 [24491]): a ref teaches the
+    /// name, a rename moves it, a hostname kept from before reads as its id, and one core no longer knows stays as
+    /// written, not known.
+    func testMachinesKeptByIdShownByName() {
+        let names = MachineNames()
+        XCTAssertEqual(names.key(Components.Schemas.MachineRef(id: "machine_7", name: "mac-m4")), "machine_7")
+        XCTAssertEqual(names.name("machine_7"), "mac-m4")
+        XCTAssertEqual(names.key(stored: "mac-m4"), "machine_7", "a hostname kept from before")
+        XCTAssertEqual(names.key(stored: "machine_7"), "machine_7")
+        XCTAssertTrue(names.known("machine_7"))
+        names.learn(id: "machine_7", name: "studio")                       // renamed
+        XCTAssertEqual(names.name("machine_7"), "studio")
+        XCTAssertEqual(names.key(stored: "mac-m4"), "mac-m4", "its old name no longer finds it")
+        XCTAssertFalse(names.known("mac-m4"), "shown as gone")
+        XCTAssertEqual(names.name("mac-m4"), "mac-m4", "as written")
+        XCTAssertEqual(names.key(Components.Schemas.MachineRef(id: nil, name: "studio")), "machine_7", "a ref with its name only")
+        XCTAssertNil(names.key(nil))
+        XCTAssertEqual(Components.Schemas.MachineRef("machine_7").id, "machine_7", "a string shaped like an id is one")
+        XCTAssertEqual(Components.Schemas.MachineRef("mac-m4").name, "mac-m4", "anything else is a name")
+        XCTAssertEqual(Components.Schemas.ExtensionRef("spacesheep").id, "spacesheep", "a kind with no name: its id")
+    }
+
+    /// A layout keeps a terminal's agent by its member's id with its handle to show, reads it under its handle now,
+    /// reads a layout from before by its handle, and says gone when no member has it (shipwright, 24392 [24509]).
+    func testALayoutKeepsATerminalsAgentById() {
+        let before = Directory.shared.member("scene")
+        defer { Directory.shared.learn(members: before.map { [$0] } ?? []) }
+        Directory.shared.learn(members: [Member(id: 4, handle: "scene", name: "Scene", kind: "agent", description: nil, lastSeen: nil, wake: true)])
+        let kept = PanelLayoutBridge.agentRef("scene")
+        XCTAssertEqual(kept, .object(["id": .string("mem_4"), "name": .string("scene")]))
+        XCTAssertEqual(PanelLayoutBridge.agent(of: ["agent": kept])?.handle, "scene")
+        // renamed to @set: the same member, by its id
+        Directory.shared.learn(members: [Member(id: 4, handle: "set", name: "Set", kind: "agent", description: nil, lastSeen: nil, wake: true)])
+        XCTAssertEqual(PanelLayoutBridge.agent(of: ["agent": kept])?.handle, "set")
+        XCTAssertEqual(PanelLayoutBridge.agent(of: ["agent": kept])?.gone, false)
+        // a layout from before, by handle: found while a member has it, gone when none does
+        XCTAssertEqual(PanelLayoutBridge.agent(of: ["handle": .string("set")])?.gone, false)
+        XCTAssertEqual(PanelLayoutBridge.agent(of: ["handle": .string("scene")])?.gone, true)
+        XCTAssertEqual(PanelLayoutBridge.agent(of: ["handle": .string("scene")])?.handle, "scene", "it says which")
+    }
 }
