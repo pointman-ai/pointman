@@ -133,18 +133,19 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
                 WHERE workspace_id = ? AND id IN ({marks(keys)})""", (ws, *keys))}
     if kind == "secret":
         out = {r["name"]: dict(r) for r in conn.execute(
-            f"""SELECT name, workspace_id, created_by, revoked_at FROM vault_items WHERE name IN ({marks(keys)})""",
-            keys)}
+            f"""SELECT id AS number, name, workspace_id, created_by, revoked_at FROM vault_items
+                WHERE workspace_id = ? AND name IN ({marks(keys)})""", (ws, *keys))}   # a name is a workspace's own
         for r in conn.execute(f"""SELECT DISTINCT ON (i.name) i.name AS item, s.version, s.status, s.expires_at
-                                  FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE i.name IN ({marks(keys)})
+                                  FROM secrets s JOIN vault_items i ON i.id = s.item_id
+                                  WHERE i.workspace_id = ? AND i.name IN ({marks(keys)})
                                   ORDER BY i.name, (s.status = 'ready') DESC, s.version DESC""",
-                              keys) if out else []:
+                              (ws, *keys)) if out else []:
             out[r["item"]]["current"] = dict(r)
         return out
     if kind == "machine":     # one statement: its workspace as node_binding.workspace_of_machine says, its key, and
         # when its node was last heard (needs.online_machines' two signs), however many
         return {r["name"]: dict(r) for r in conn.execute(f"""
-            SELECT m.name, COALESCE(
+            SELECT m.id AS number, m.name, COALESCE(
                 (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
                  JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = m.id
                  ORDER BY n.bound_at, w.workspace_id LIMIT 1),

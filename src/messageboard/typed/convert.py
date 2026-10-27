@@ -520,7 +520,7 @@ def _machine(x, out, k, r, at):
     from ..server import db as core_db, needs, vault
     since = core_db.now() - needs.OFFLINE
     online = k in needs.streaming() or any(t is not None and t > since for t in (r["last_seen"], r["reported_at"]))
-    s = out.machines.add(name=k, online=online,
+    s = out.machines.add(id=f"machine_{r['number']}", name=k, online=online,
                          state=state_of(nodes_pb2.Machine.State, vault.key_status(r)) if r["public_key"] else 0)
     if r["last_seen"] is not None:
         s.last_seen_at.CopyFrom(at(r["last_seen"]))
@@ -611,7 +611,7 @@ def _terminal(x, out, k, r, at):
 def _secret(x, out, k, r, at):
     from ..server import vault
     cur = r.get("current") or {}
-    s = out.secrets.add(name=k, shared=k in vault.usable(x.c, [k], x.p.member_id),
+    s = out.secrets.add(id=f"secret_{r['number']}", name=k, shared=k in vault.usable(x.c, [k], x.p.member_id),
                         status=state_of(secrets_pb2.SecretVersion.Status, cur.get("status"), "STATUS_"),
                         expired=bool(cur.get("expires_at") and cur["expires_at"] < __import__("time").time()))
     if cur.get("version") is not None:
