@@ -183,14 +183,15 @@ pub fn command(d: &Door) -> Command {
 
 /// Whether `pointman <group> <verb>` is a method's command.
 pub fn is_method(group: &str, verb: &str) -> bool {
-    services().iter().flat_map(|s| &s.methods).any(|d| words(d) == (group, verb) && !app_only(d))
+    services().iter().flat_map(|s| &s.methods).any(|d| words(d) == (group, verb) && commanded(d))
 }
 
 /// The door of the command `m` holds, and that command's own matches, when it's one of these.
 pub fn matched(m: &ArgMatches) -> Option<(&'static Door, &ArgMatches)> {
     let (group, sub) = m.subcommand()?;
     let (verb, args) = sub.subcommand()?;
-    let door = services().iter().flat_map(|s| &s.methods).find(|d| words(d) == (group, verb) && !app_only(d))?;
+    // only a door with a command: a from_machine one's words may be a hand verb's (`secrets share`), which clap matched
+    let door = services().iter().flat_map(|s| &s.methods).find(|d| words(d) == (group, verb) && commanded(d))?;
     Some((door, args))
 }
 
