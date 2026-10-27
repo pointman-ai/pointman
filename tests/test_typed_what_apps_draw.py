@@ -2,7 +2,7 @@
 a file's renditions for its inline view, an extension's answer, a post's own task, a thread's synced folder, the
 activity beside inbox and Needs you rows, and the summary of a session's parent beside the members list."""
 
-from messageboard.server import db, decisions
+from messageboard.server import db, decisions, names
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
 from tests.test_v1 import machine_ref, png, upload
@@ -141,7 +141,7 @@ def test_the_members_list_links_a_sessions_parent(env):  # noqa: F811
     try:
         scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
         session = db.ensure_member(conn, "zz-scene-1", "Scene's session", "agent", None)
-        conn.execute("""UPDATE members SET session_id = 's-1', session_status = 'idle', parent_id = ?, machine = 'studio',
+        conn.execute(f"""UPDATE members SET session_id = 's-1', session_status = 'idle', parent_id = ?, machine_id = {names.machine_number(conn, 'studio')},
                         cwd = '~/loft' WHERE id = ?""", (scene_id, session))
     finally:
         conn.close()

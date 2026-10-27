@@ -21,10 +21,10 @@ def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811
     r = c.post(watches, headers=james, json={"pr": PR_URL})
     assert r.status_code == 201, r.text
     w = r.json()["githubWatch"]
-    assert w["id"]["value"].startswith("ghw_") and w["thread"] == {"value": thr}
+    assert w["id"].startswith("ghw_") and w["thread"] == {"id": thr}
     assert (w["repo"], w["number"], w["sha"]) == ("pointman-ai/message-board", 42, "abc1234")
-    assert w["askedBy"]["value"] in {m["id"]["value"] for m in r.json()["linked"]["members"]}
-    note = c.get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=james).json()["post"]
+    assert w["askedBy"]["id"] in {m["id"] for m in r.json()["linked"]["members"]}
+    note = c.get(f"{NEXT}/posts/{r.json()['post']['id']}", headers=james).json()["post"]
     assert note["blocks"][0]["text"]["markdown"].startswith(f"👀 Watching CI on {PR_URL} at `abc1234`")
     # an agent watches the same PR from here too; the same person twice is once (/v1's words)
     r = c.post(watches, headers=scene, json={"pr": "pointman-ai/message-board#42"})
@@ -36,13 +36,13 @@ def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811
     assert {m["handle"] for m in listed["linked"]["members"]} == {"james", "scene"}
     # stopping one stops the thread's watch of that PR, for everyone, as /github unwatch does
     r = c.delete(f"{watches}/{w['id']['value']}", headers=scene)
-    assert r.status_code == 200 and r.json()["post"]["value"].startswith("post_"), r.text
+    assert r.status_code == 200 and r.json()["post"]["id"].startswith("post_"), r.text
     assert c.get(watches, headers=james).json().get("githubWatches") is None
     assert c.delete(f"{watches}/{w['id']['value']}", headers=james).status_code == 404
     # CI already finished: the note says how, and nothing is watched
     fake.checks = PASSED
     r = c.post(watches, headers=james, json={"pr": PR_URL})
-    assert r.status_code == 201 and "githubWatch" not in r.json() and r.json()["post"]["value"].startswith("post_")
+    assert r.status_code == 201 and "githubWatch" not in r.json() and r.json()["post"]["id"].startswith("post_")
     assert c.get(watches, headers=james).json().get("githubWatches") is None
 
 

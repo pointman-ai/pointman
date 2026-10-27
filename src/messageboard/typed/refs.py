@@ -211,6 +211,7 @@ MAY_BE_NEW = {("pointman.v1.AskSecretRequest", "secret"), ("pointman.v1.CreateSe
               ("pointman.v1.CreateMyMachineRequest", "my_machine.machine"),
               ("pointman.v1.SaveWorkflowRequest", "workflow"), ("pointman.v1.TestWorkflowRequest", "workflow"),
               ("pointman.v1.UpdateProjectFileRequest", "project"), ("pointman.v1.RegisterAgentRequest", "machine"),
+              ("pointman.v1.CreatePermissionRequest", "machine"),   # a person's rule waits for a node core hasn't met
               ("pointman.v1.StoreSecretRequest", "secret")}
 
 

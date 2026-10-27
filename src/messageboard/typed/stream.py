@@ -28,6 +28,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import math
 import re
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,7 @@ from pointman.v1 import stream_pb2 as S
 from . import jobparams
 from .jsonout import as_json, ints
 
+log = logging.getLogger(__name__)
 Frame = S.Frame
 TermCtl, PaneCtl, Pane = S.TermCtlFrame, S.PaneCtlFrame, S.PaneFrame
 FORMATS = {"blocks": panes_pb2.PANE_FORMAT_BLOCKS, "board": panes_pb2.PANE_FORMAT_BOARD,
@@ -317,13 +319,19 @@ def _command(d: dict) -> Frame:
 def command_frame(c, workspace_id: int | None, d: dict) -> Frame:
     """A job for a node as its Frame, from today's command (server/stream.py's): each reference in its params with both
     halves (refs.fill, TYPES-20), since the node finds an agent by its handle and a machine by its name, so it reads
-    `name`. A reference nothing has keeps the half it came with."""
+    `name`. A reference nothing has keeps the half it came with. Core fills it as itself, for no reader (p None).
+    Never raises: it runs in the stream's job loop, where an exception would stop every job after it; a fill that
+    fails is logged, and the frame goes with the halves the job has."""
     from types import SimpleNamespace
 
     from . import refs
     f = _command(d)
-    refs.fill(f.command.params, SimpleNamespace(c=c, w=SimpleNamespace(id=workspace_id) if workspace_id else None,
-                                                p=None))
+    try:
+        refs.fill(f.command.params, SimpleNamespace(c=c, w=SimpleNamespace(id=workspace_id) if workspace_id else None,
+                                                    p=None))
+    except Exception:  # noqa: BLE001 - the job still goes: the node reads the half it was stored with
+        log.exception("stream: job %s's params couldn't be filled; sent as stored", d.get("id"))
+        f = _command(d)
     return f
 
 
@@ -632,11 +640,12 @@ _IN = {
 def event_frame(x, out) -> Frame | None:
     """An event for an app, from its EventOut (typed/events.py: `x` has the connection, the reader and ctx), with
     the summaries of what it names; None for a kind the .proto has no payload for."""
-    from . import convert, events
+    from . import convert, events, refs
 
     event = events.event_pb(x, out)
     if event is None:
         return None
+    refs.fill(event, x)   # both halves of what it names, as ListEvents answers them (its reader's, member_seen)
     return Frame(event=S.EventFrame(event=event, linked=convert.linked(x, event)))
 
 

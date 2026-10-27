@@ -204,7 +204,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
         (hello, "workflow", "STATE_OPEN"), (f"flowrun_{done}", "workflowRun", "STATE_DONE"),
         (ci, "workflow", "STATE_OPEN"), (run_at, "workflowRun", "STATE_OPEN"),
         (f"[the CI flow](pointman://workflow/{ci})", "workflow", "STATE_OPEN")], refs
-    assert refs[0]["object"] == {"workflow": {"id": hello}} and refs[4]["object"] == refs[2]["object"]
+    assert refs[0]["object"] == {"workflow": {"id": hello, "name": "say"}} and refs[4]["object"] == refs[2]["object"]
     assert refs[3]["object"] == {"workflowRun": {"id": f"flowrun_{waiting}"}}
     assert not any("label" in r for r in refs)          # their words are in Linked
     flows, runs = got["linked"]["workflows"], got["linked"]["workflowRuns"]

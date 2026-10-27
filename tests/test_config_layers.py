@@ -113,7 +113,7 @@ def test_your_groups_in_their_order(env):  # noqa: F811
 def test_each_app_hears_its_own_view(env):  # noqa: F811
     c, james = env["client"], env["james"]
     d = devices(env)
-    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["value"] for k, h in d.items()}
+    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["id"] for k, h in d.items()}
     assert put(c, james, {SECTIONS: ["needs_you"]}, on="mobile").status_code == 200
     seen = {}
     for k, h in d.items():

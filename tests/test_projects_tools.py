@@ -112,7 +112,7 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     text, err = call(c, scene, "update_project_file", project="MB", text=edited, revision=revision)
     assert not err and line(text, "saved") == "true" and '"parser":"MB-4"' in line(text, "created"), text
     assert task(c, james, "MB-3")["work"]["title"] == "Core model and routes"
-    assert task(c, james, "MB-4")["work"]["owner"] == {"id": member(env, "scene")}
+    assert task(c, james, "MB-4")["work"]["owner"] == {"id": member(env, "scene"), "name": "scene"}
 
     # mistakes come back with their line; a stale edit that crosses someone else's is a conflict
     text, err = call(c, scene, "update_project_file", project="MB", text=toml + "\n[task.bad]\nownr = 3\n",
@@ -131,7 +131,7 @@ def test_a_project_file_makes_a_new_project_without_a_revision(env):
                      text='[project]\nkey = "SR"\ntitle = "semantic-router"\n'
                           '[task.docs]\ntitle = "Docs refresh"\nowner = "@scene"\n')
     assert not err and line(text, "saved") == "true" and '"docs":"SR-1"' in line(text, "created"), text
-    assert task(c, env["james"], "SR-1")["work"]["owner"] == {"id": member(env, "scene")}
+    assert task(c, env["james"], "SR-1")["work"]["owner"] == {"id": member(env, "scene"), "name": "scene"}
 
 
 

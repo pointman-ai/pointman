@@ -31,7 +31,7 @@ def board(c, who, env, key="MB", owner=None, auto=False) -> list[str]:  # noqa: 
     assert r.status_code == 201, r.text
     refs = []
     for title in ("Archive a board", "Restore it"):
-        r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"key": key}, "task": {
+        r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"name": key}, "task": {
             "work": {"title": title, "owner": {"id": member(env, "james")}}}})
         assert r.status_code == 201, r.text
         refs.append(r.json()["task"]["ref"])
@@ -217,7 +217,7 @@ def test_an_archived_board_is_out_of_auto_mode(env):  # noqa: F811
         made.append(ok(c.post(f"{BASE}/tasks", headers=james, json={
             "project": {"name": "PFE"}, "state": "Todo", "task": {"work": {
                 "title": title, "doers": [{"id": member(env, "scene")}],
-                **({"needs": [{"task": made[0]["id"]}]} if title == "Grade it" else {})}}}), 201)["task"])
+                **({"needs": [{"id": made[0]["id"]}]} if title == "Grade it" else {})}}}), 201)["task"])
     first, second = (t["ref"] for t in made)
     alerts = lambda: sql(env, "SELECT i.ref FROM messages m JOIN items i ON i.id = m.item_id "  # noqa: E731
                               "WHERE (m.meta::jsonb -> 'ready') IS NOT NULL ORDER BY m.id")

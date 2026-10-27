@@ -5,7 +5,7 @@ no stream (an app's stream makes calls that write) and no MCP (every call a POST
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from messageboard.server import admin, db
+from messageboard.server import admin, db, names
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.stream_wire import opened
 
@@ -21,7 +21,7 @@ def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
     general = channel_id(c, james, "general")
     assert c.get("/v1/workspaces/ws_1/threads", params={"channel": f"ch_{general}"}, headers=reader).status_code == 200
     assert c.head("/v1/me", headers=reader).status_code in (200, 405)
-    new = {"channel": {"value": f"ch_{general}"}, "title": "x", "blocks": [{"text": {"markdown": "x"}}]}
+    new = {"channel": {"id": f"ch_{general}"}, "title": "x", "blocks": [{"text": {"markdown": "x"}}]}
     for method, path, body in (("POST", "/v1/workspaces/ws_1/threads", new),
                                ("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
                                ("PATCH", "/v1/me", {"changes": {"name": "Not James"}}),
@@ -45,7 +45,8 @@ def test_revoking_a_bound_node_token_takes_its_binding_with_it(env):  # noqa: F8
     conn = db.connect(env["data"] / "board.db")
     token = admin.create_token(conn, "old-node", "daemon")
     tid = conn.execute("SELECT id FROM tokens WHERE name = 'old-node'").fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, 'studio', 0)", (tid,))
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, 0)",
+                 (tid, names.machine_number(conn, "studio")))
     assert admin.revoke_token(conn, "old-node") == 1
     assert conn.execute("SELECT COUNT(*) FROM node_machines WHERE token_id = ?", (tid,)).fetchone()[0] == 0
     assert env["client"].get("/v1/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401

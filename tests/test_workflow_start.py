@@ -65,7 +65,7 @@ def test_its_starters_start_it_with_its_inputs_and_its_run_names_them(env, conn)
     assert [(i["name"], i["type"], i.get("required", False), i.get("help")) for i in m["inputs"]] == [
         ("sha", "TYPE_TEXT", True, "the commit"), ("ask", "TYPE_BOOL", False, "wait for a go"),
         ("count", "TYPE_NUMBER", False, None)]
-    assert m["starters"] == [{"id": member_id(conn, "scene")}] and m["canStart"] is True     # rose isn't here yet
+    assert m["starters"] == [{"id": member_id(conn, "scene"), "name": "scene"}] and m["canStart"] is True     # rose isn't here yet
     assert ok(c.get(f"{FLOWS}/release", headers=env["editor"]))["workflow"]["manual"].get("canStart", False) is False
     run = ok(start(c, scene, inputs={"sha": "abc1234", "ask": True}))["run"]
     assert run["state"] == "STATE_QUEUED" and run["event"] == {"sha": "abc1234", "ask": True, "by": "scene"}

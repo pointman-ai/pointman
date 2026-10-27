@@ -10,8 +10,7 @@ from tests.fake_ext_node import stream_node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import gh, other_workspace  # noqa: F401  (gh is a fixture)
 from tests.test_node_health import PARTS
-from tests.test_typed_jobs import machine
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref as machine
 
 KINDS = ["extension.install", "extension.remove"]
 W = "/v1/workspaces/ws_1"

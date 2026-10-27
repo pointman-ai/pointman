@@ -172,7 +172,7 @@ def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     # what a post's words name: the task, in the post's text block, with its summary in Linked
     ref = activity[both["id"]]["refs"][0]
     assert ref["written"] == task["ref"] and ref["object"] == {"task": both["tasks"][0]} and ref["state"] == "STATE_OPEN"
-    assert ref["block"] == both["blocks"][0]["id"]
+    assert ref["block"] == {"id": both["blocks"][0]["id"]}
     assert [t["ref"] for t in main["linked"]["tasks"]] == [task["ref"]]
     newest = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": tid, "order": "newest", "limit": 2}))
     assert [p["id"] for p in newest["posts"]] == [both["id"], root["id"]] and newest["page"]["next"]

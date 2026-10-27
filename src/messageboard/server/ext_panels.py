@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import charts, db, ext_commands
+from . import charts, db, ext_commands, names
 
 STALE_SECONDS = 300
 ASK_AGAIN_SECONDS = 120          # a refresh that hasn't come back is asked for again after this
@@ -57,8 +57,8 @@ def specs(registry, conn, workspace_id: int, wanted: list[str]) -> dict[str, dic
         p = there.get(pid)
         if p is None:
             continue
-        key = (workspace_id, p["machine"], p["ext"], p["id"])
-        row = conn.execute("""SELECT * FROM extension_panels WHERE workspace_id = ? AND machine = ? AND ext = ?
+        key = (workspace_id, names.machine_number(conn, p["machine"], make=False), p["ext"], p["id"])
+        row = conn.execute("""SELECT * FROM extension_panels WHERE workspace_id = ? AND machine_id = ? AND ext = ?
                               AND panel = ?""", key).fetchone()
         seen = _events(conn, p["machine"], p["ext"], p["refresh"])
         if row is not None and row["spec"]:
@@ -67,14 +67,16 @@ def specs(registry, conn, workspace_id: int, wanted: list[str]) -> dict[str, dic
         asked = row is not None and row["job"] and now - (row["asked_at"] or 0) < ASK_AGAIN_SECONDS
         if stale and not asked:
             with db.transaction(conn):
-                rid = conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id,
+                rid = conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id,
                                                             created_at, updated_at)
                                       VALUES (?, '{}', 'telemetry', ?, ?, ?, ?) RETURNING id""",
-                                   (p["command"], p["machine"], workspace_id, now, now)).fetchone()[0]
-                conn.execute("""INSERT INTO extension_panels (workspace_id, machine, ext, panel, job, asked_at, seen)
+                                   (p["command"], names.machine_number(conn, p["machine"]), workspace_id, now,
+                                    now)).fetchone()[0]
+                conn.execute("""INSERT INTO extension_panels (workspace_id, machine_id, ext, panel, job, asked_at, seen)
                                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                                ON CONFLICT (workspace_id, machine, ext, panel) DO UPDATE SET job = excluded.job,
-                                    asked_at = excluded.asked_at, seen = excluded.seen""", (*key, rid, now, seen))
+                                ON CONFLICT (workspace_id, machine_id, ext, panel) DO UPDATE SET job = excluded.job,
+                                    asked_at = excluded.asked_at, seen = excluded.seen""",
+                             (workspace_id, names.machine_number(conn, p["machine"]), p["ext"], p["id"], rid, now, seen))
     return out
 
 

@@ -18,7 +18,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import board, db, ext_commands, sessions
+from . import board, db, ext_commands, names, sessions
 
 INSTRUCTIONS = """\
 Pointman is where James and his agents talk: channels (one per project, plus
@@ -117,7 +117,7 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     # a machine had is a member (4,653 on mac-m4 by 9 Oct); reading them all on each rebuild was most of it
     # (optimisation sprint, thread 6216)
     open_ = tuple(sessions.OPEN)
-    listable = conn.execute(f"""SELECT m.*, p.handle AS parent_handle FROM members m
+    listable = conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle FROM members m
                                 LEFT JOIN members p ON p.id = m.parent_id
                                 WHERE m.despawned_at IS NULL AND (m.session_id IS NULL OR (
                                     m.session_status IN ({','.join('?' * len(open_))}) AND m.id = ANY(?)))

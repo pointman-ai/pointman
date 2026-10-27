@@ -205,10 +205,9 @@ def stored(core, name="DEER_API_KEY"):  # noqa: F811
     """James stores `name` from the app, sealed to studio."""
     c, james = core["c"], core["james"]
     cx = db.connect(core["data"] / "board.db")
-    if not cx.execute("SELECT 1 FROM machine_keys WHERE machine = 'studio'").fetchone():
-        cx.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                   "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
-    names.machine_number(cx, "studio")        # (a machine core knows, as its node's report makes it: TYPES-19)
+    if not cx.execute("SELECT 1 FROM machine_keys WHERE machine_id = ?", (names.machine_number(cx, "studio"),)).fetchone():
+        cx.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                   "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(cx, "studio"),))
     cx.close()
     made = c.post(f"{NEXT}/secrets/{name}/versions", headers=james, json={})
     assert made.status_code == 201, made.text
@@ -301,7 +300,7 @@ def test_add_list_upgrade_remove_and_the_catalogue(core, monkeypatch):  # noqa: 
     assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
     out = said(run(core, "/add blender --nodes studio"))
     assert out.startswith("Adding **Blender** 0.1.1 on studio.") and "- studio: installing (job_" in out
-    assert rows(core, "SELECT machine FROM requests WHERE kind = 'extension.install'") == [{"machine": "studio"}]
+    assert rows(core, "SELECT (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'extension.install'") == [{"machine": "studio"}]
     assert "kept to ==0.1.1" in said(run(core, "/add blender==0.1.1 --nodes studio"))
     assert "**Blender** · extension" in said(run(core, "/list"))
     assert "- studio: upgrading blender (job_" in said(run(core, "/upgrade blender --nodes studio"))
@@ -458,7 +457,7 @@ def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noq
     r = run(core, "/permissions create 'Bash(gh pr merge:*)' --list allow --why 'merge reviewed PRs' --machine studio",
             thread=core["thread"])
     assert typed(r)["permission"]["rule"] == "Bash(gh pr merge:*)"
-    assert rows(core, "SELECT rule, machine FROM permission_requests") == [{"rule": "Bash(gh pr merge:*)",
+    assert rows(core, "SELECT r.rule, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id") == [{"rule": "Bash(gh pr merge:*)",
                                                                             "machine": "studio"}]
 
 

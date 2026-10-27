@@ -16,7 +16,7 @@ from messageboard.typed import calls
 from tests.fake_waker import general, on_node, post, world  # noqa: F401  (world is a fixture)
 from tests.test_calls import WS, core, jobs, member, ok, report, sql, start, thread  # noqa: F401  (core is a fixture)
 from tests.test_terminals import eventually, next_of, stream
-from tests.test_typed_jobs import machine
+from tests.test_v1 import machine_ref as machine
 
 HOST = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open", "call.start", "call.relay"]}
@@ -235,7 +235,7 @@ def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # 
     root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["id"][4:])
     r = live(c, core["nixos"], "cairn", "nixos", call=cid, thread=root)
     assert r.status_code == 201, r.text
-    run = sql(core, "SELECT * FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
+    run = sql(core, "SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
     assert run["call_pane"] == cid and run["asked_by"] == int(member(core, "james")[4:])     # the starter's
     assert run["status"] == "running" and run["activity"].startswith("In a call in #")
     sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (run["id"],))
@@ -260,7 +260,7 @@ def test_the_agents_node_names_only_the_call_and_core_takes_its_thread(core):  #
     r = live(c, core["nixos"], "cairn", "nixos", call=cid)           # a join frame has no thread: the call's own
     assert r.status_code == 201, r.text
     assert r.json()["thread"] == root
-    run = sql(core, "SELECT * FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
+    run = sql(core, "SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
     assert run["thread_id"] == root and run["call_pane"] == cid
     sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (run["id"],))
     elsewhere = int(thread(core)[4:])

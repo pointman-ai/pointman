@@ -19,7 +19,7 @@ import json
 import math
 import re
 
-from . import audit, db
+from . import audit, db, names
 
 KEY = re.compile(r"app(\.[a-z][a-z0-9_]{0,31}){1,6}")
 MOST_KEY = 128              # characters in a key
@@ -238,8 +238,8 @@ def speaker(conn, machine: str | None) -> str | None:
     other token saying the same machine name speaks for nobody (MB-382's review, thread 5827 [6370], [6400]):
     a token binds to the first name it says, and sending the approved key again from another token is a
     change to approve, not a takeover."""
-    row = conn.execute("SELECT approved_token_name FROM machine_keys WHERE machine = ?", (machine,)).fetchone() \
-        if machine else None
+    row = conn.execute("SELECT approved_token_name FROM machine_keys WHERE machine_id = ?",
+                       (names.machine_number(conn, machine, make=False),)).fetchone() if machine else None
     return row["approved_token_name"] if row else None
 
 
@@ -255,10 +255,11 @@ def owner_of(conn, machine: str) -> int | None:
     while it's theirs; else the person who approved its key; else (one an agent approved, or none yet) its
     workspace's owner, as an agent works for its workspace's owner after everything else
     (pane_agents.person_for). The Mac's key was approved by neither a person's handle (10 Oct, a 404)."""
-    row = conn.execute("SELECT member_id FROM owned_machines WHERE machine = ? AND token_id IS NOT NULL",
-                       (machine,)).fetchone() \
+    n = names.machine_number(conn, machine, make=False)
+    row = conn.execute("SELECT member_id FROM owned_machines WHERE machine_id = ? AND token_id IS NOT NULL",
+                       (n,)).fetchone() \
         or conn.execute("""SELECT m.id FROM machine_keys k JOIN members m ON m.handle = k.approved_by
-                           WHERE k.machine = ? AND m.kind = 'human'""", (machine,)).fetchone()
+                           WHERE k.machine_id = ? AND m.kind = 'human'""", (n,)).fetchone()
     if row is not None:
         return row[0]
     from . import node_binding

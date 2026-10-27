@@ -14,7 +14,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, pairing, terminals
+from messageboard.server import db, names, pairing, terminals
 from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_waker import open_run
@@ -601,8 +601,9 @@ def test_terminals_left_open_by_the_last_core_close_at_start(tmp_path, monkeypat
     with TestClient(create_app(tmp_path)):
         make_token(tmp_path, "james", "admin")
         cx = db.connect(tmp_path / "board.db")
-        cx.execute("INSERT INTO terminals (workspace_id, member_id, machine, kind, folder, opened_at) "
-                   "VALUES (1, (SELECT id FROM members WHERE handle = 'james'), 'studio', 'shell', '~', ?)", (db.now(),))
+        cx.execute("INSERT INTO terminals (workspace_id, member_id, machine_id, kind, folder, opened_at) "
+                   "VALUES (1, (SELECT id FROM members WHERE handle = 'james'), ?, 'shell', '~', ?)",
+                   (names.machine_number(cx, "studio"), db.now()))
     with TestClient(create_app(tmp_path)):
         deadline = time.time() + 5
         while time.time() < deadline and cx.execute("SELECT closed_at FROM terminals").fetchone()[0] is None:
@@ -1002,11 +1003,11 @@ def test_heartbeats_say_which_devices_each_machine_pinned(core):
     assert c.post("/v1/node/agent/heartbeat", headers=mac,
                   json={"info": {"hostname": "studio", "node": "rust", "devices": two}}).status_code == 200
     assert pinned() == two
-    written = rows(core, "SELECT updated_at FROM machine_devices WHERE machine = 'studio'")
+    written = rows(core, "SELECT updated_at FROM machine_devices WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')")
     c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "version": "py"}})   # the Python node
     c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "devices": two}})
     assert pinned() == two
-    assert rows(core, "SELECT updated_at FROM machine_devices WHERE machine = 'studio'") == written   # unchanged: not written
+    assert rows(core, "SELECT updated_at FROM machine_devices WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')") == written   # unchanged: not written
     c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"devices": "293E-0000-0000-0000"}})
     assert pinned() == two                                       # not a list: not a report
     c.post("/v1/node/agent/heartbeat", headers=mac,
@@ -1020,7 +1021,7 @@ def test_heartbeats_say_which_devices_each_machine_pinned(core):
     # a node token bound to no machine says nothing about any
     other = make_token(core["data"], "nixos", "agent")
     c.post("/v1/node/agent/heartbeat", headers=other, json={"info": {"hostname": "studio", "devices": two}})
-    assert pinned() == [] and [r["machine"] for r in rows(core, "SELECT machine FROM machine_devices")] == ["studio"]
+    assert pinned() == [] and [r["machine"] for r in rows(core, "SELECT mc.name AS machine FROM machine_devices d JOIN machines mc ON mc.id = d.machine_id")] == ["studio"]
 
 
 # ---------------------------------------------------------------- coming back to a shell (James, thread 6653 [7831])
