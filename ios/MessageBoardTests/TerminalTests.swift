@@ -672,17 +672,17 @@ final class TerminalTests: XCTestCase {
 
     func testAQuestionComesWithItsPost() throws {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: Data(#"""
-        {"id": {"id": "post_3850"}, "thread": {"id": "thr_868"}, "author": {"id": "mem_4"}, "createdAt": "2026-10-07T10:00:00Z",
+        {"id": "post_3850", "thread": {"id": "thr_868"}, "author": {"id": "mem_4"}, "createdAt": "2026-10-07T10:00:00Z",
          "blocks": [{"ask": {"asker": {"id": "mem_4"}, "state": "STATE_ANSWERED",
-                             "question": {"id": {"id": "q_12"}, "kind": "KIND_PERMISSION", "machine": {"name": "mac-m4"},
+                             "question": {"id": "q_12", "kind": "KIND_PERMISSION", "machine": {"name": "mac-m4"},
                                           "text": "Bash command\n  rm -rf build\nDo you want to proceed?",
                                           "options": [{"key": "1", "label": "Yes"}, {"key": "3", "label": "No"}]},
                              "answer": {"by": {"id": "mem_1"}, "text": "1", "at": "2026-10-07T10:01:00Z"}}}]}
         """#.utf8))
         let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: Data(#"""
-        {"members": [{"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"},
-                     {"id": {"id": "mem_4"}, "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"}],
-         "threads": [{"id": {"id": "thr_868"}, "channel": {"id": "ch_5"}, "title": "Architecture"}]}
+        {"members": [{"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON"},
+                     {"id": "mem_4", "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"}],
+         "threads": [{"id": "thr_868", "channel": {"id": "ch_5"}, "title": "Architecture"}]}
         """#.utf8))
         let m = try XCTUnwrap(V1Models.message(post, activity: nil, linked: Linked(linked)))
         let q = try XCTUnwrap(m.question)

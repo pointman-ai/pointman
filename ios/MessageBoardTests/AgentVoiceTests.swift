@@ -22,11 +22,11 @@ final class AgentVoiceTests: XCTestCase {
 
     /// The workspace's agents: @scene has Bella, @Cairn (a capital, as an old handle might be) has George, @ux2 has Heart.
     nonisolated static let agents = """
-    [{"id": {"id": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
-     {"id": {"id": "mem_14"}, "handle": "scene", "name": "Scene", "machine": {"name": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
-     {"id": {"id": "mem_15"}, "handle": "Cairn", "name": "Cairn", "machine": {"name": "mac-m4"}, "voice": "bm_george"},
-     {"id": {"id": "mem_16"}, "handle": "loupe", "name": "Loupe", "machine": {"name": "mac-m4"}},
-     {"id": {"id": "mem_17"}, "handle": "patchbay", "name": "Patchbay", "machine": {"name": "mac-m4"}, "voice": ""}]
+    [{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
+     {"id": "mem_14", "handle": "scene", "name": "Scene", "machine": {"name": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
+     {"id": "mem_15", "handle": "Cairn", "name": "Cairn", "machine": {"name": "mac-m4"}, "voice": "bm_george"},
+     {"id": "mem_16", "handle": "loupe", "name": "Loupe", "machine": {"name": "mac-m4"}},
+     {"id": "mem_17", "handle": "patchbay", "name": "Patchbay", "machine": {"name": "mac-m4"}, "voice": ""}]
     """
 
     /// The agents above as the app keeps them (core's typed Agent, read as ListAgents answers it).
@@ -160,7 +160,7 @@ final class AgentVoiceTests: XCTestCase {
     private func standInWorkspace(_ api: API) {
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -175,7 +175,7 @@ final class AgentVoiceTests: XCTestCase {
             guard req.httpMethod == "PATCH", req.url?.path == Typed.path("/agents/ux2") else {
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
-            return (200, ["agent": ["id": ["id": "mem_12"], "handle": "ux2", "name": "UX2", "machine": ["name": "mac-m4"],
+            return (200, ["agent": ["id": "mem_12", "handle": "ux2", "name": "UX2", "machine": ["name": "mac-m4"],
                                     "voice": "bf_emma", "voiceSpeed": 0.9] as [String: Any],
                           "linked": [String: Any]()] as [String: Any])
         }
@@ -318,10 +318,10 @@ final class AgentVoiceRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_voice_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"agent": {"id": {"id": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "limits": {}, "profile": {"id": "loupe"}, "source": "SOURCE_NODE", "wakes": true, "voice": "af_heart", "voiceSpeed": 1.2}, "linked": {}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "limits": {}, "profile": {"id": "loupe"}, "source": "SOURCE_NODE", "wakes": true, "voice": "af_heart", "voiceSpeed": 1.2}, "linked": {}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })

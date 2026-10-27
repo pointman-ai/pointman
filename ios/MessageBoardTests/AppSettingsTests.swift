@@ -166,7 +166,7 @@ final class AppSettingsTests: XCTestCase {
                     "sources": {"app.panes.bar": "app.mobile.toml", "app.vignette": "app.toml"},
                     "groups": [{"name": "work", "devices": ["macbook-pro-3", "nixos"]}, {"name": "studio", "devices": ["iphone"]}],
                     "updatedBy": {"id": "mem_1"}},
-         "linked": {"members": [{"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+         "linked": {"members": [{"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
         """#.utf8))
         XCTAssertEqual(AppConfig(try XCTUnwrap(typed.config), linked: Linked(typed.linked)), c, "GetConfig and config.updated keep them")
 

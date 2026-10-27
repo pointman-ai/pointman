@@ -139,8 +139,8 @@ final class RefCardsTests: XCTestCase {
                 ["start": start, "end": start + (written as NSString).length, "written": written, "object": object, "state": state]))
         }
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
-            "tasks": [["id": ["id": "task_660"], "ref": "MB-660", "title": "Apps"]],
-            "projects": [["id": ["id": "proj_1"], "key": "MB", "title": "Message board"]]])))
+            "tasks": [["id": "task_660", "ref": "MB-660", "title": "Apps"]],
+            "projects": [["id": "proj_1", "key": "MB", "title": "Message board"]]])))
         let text = "Built on mac-m4 by run_5611 for MB, see MB-660, @loupe and `mac-m4`."
         let refs = PostRefs.of([
             try ref(9, "mac-m4", ["machine": ["name": "mac-m4"]]),
@@ -176,15 +176,15 @@ final class RefCardsTests: XCTestCase {
                 ["start": 0, "end": (written as NSString).length, "written": written, "object": object, "state": "STATE_OPEN"]))
         }
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
-            "extensions": [["id": ["id": "youtube"], "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
-            "calls": [["id": ["id": "call_5"], "state": "STATE_LIVE", "members": [["id": "mem_1"], ["id": "mem_2"]]]],
-            "jobs": [["id": ["id": "job_9"], "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
-            "approvals": [["id": ["id": "apr_4"], "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
-            "needRecords": [["id": ["id": "workflows/canary/draft"], "title": "Canary's draft", "state": "STATE_BLOCKED"]],
+            "extensions": [["id": "youtube", "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
+            "calls": [["id": "call_5", "state": "STATE_LIVE", "members": [["id": "mem_1"], ["id": "mem_2"]]]],
+            "jobs": [["id": "job_9", "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
+            "approvals": [["id": "apr_4", "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
+            "needRecords": [["id": "workflows/canary/draft", "title": "Canary's draft", "state": "STATE_BLOCKED"]],
             "secrets": [["name": ["name": "github-token"], "shared": false]],
             "machines": [["name": ["name": "nixos"], "online": false]],
-            "runs": [["id": ["id": "run_5611"], "state": "STATE_CANCELLING"]],
-            "projects": [["id": ["id": "proj_2"], "key": "OLD", "archived": true]]])))
+            "runs": [["id": "run_5611", "state": "STATE_CANCELLING"]],
+            "projects": [["id": "proj_2", "key": "OLD", "archived": true]]])))
         let refs = PostRefs.of([
             try ref("youtube", ["extension": ["id": "youtube"]]),
             try ref("call_5", ["call": ["id": "call_5"]]),
@@ -589,7 +589,7 @@ final class RefCardsTests: XCTestCase {
     /// 404). Nothing goes to a real board.
     private static func model(answer: @escaping @Sendable (String) -> (Int, String)?) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://refcards-\(UUID().uuidString).invalid")!, token: "mb_refcards")
-        let me = #"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let projects = Typed.string(["projects": ["VOICE", "AGC", "MB"].enumerated().map { i, key in
             Typed.project(10 + i, key: key, title: key)
         }])

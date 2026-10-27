@@ -8,7 +8,7 @@ import OpenAPIRuntime
 extension BoardV1 {
     /// Yours, newest first: those still waiting on you, or (pending false) the last hundred, however they ended.
     func approvals(in ws: String, pending: Bool = true) async throws -> [Approval] {
-        switch try await client.listApprovals(path: .init(workspace: ws),
+        switch try await client.listApprovals(path: .init(workspace_id: ws),
                                               query: .init(state: pending ? BoardV1.enumValue("pending", "STATE_") : nil)) {
         case .ok(let ok):
             let got = try ok.body.json, linked = Linked(got.linked)
@@ -19,7 +19,7 @@ extension BoardV1 {
 
     /// One of yours as it is now (404: not yours, or no such approval).
     func approval(_ id: String, in ws: String) async throws -> Approval {
-        switch try await client.getApproval(path: .init(workspace: ws, approval: id)) {
+        switch try await client.getApproval(path: .init(workspace_id: ws, approval_id: id)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) }.orThrow()
@@ -32,7 +32,7 @@ extension BoardV1 {
     /// signature, a card that's changed; 409: decided or expired already.
     func approve(_ id: String, signed: SignedRequest, in ws: String) async throws -> Approval {
         let body = Components.Schemas.ApproveApprovalRequest(approval: .init(id), signed: Self.signed(signed))
-        switch try await client.approveApproval(path: .init(workspace: ws, approval: id), body: .json(body)) {
+        switch try await client.approveApproval(path: .init(workspace_id: ws, approval_id: id), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) }.orThrow()
@@ -42,7 +42,7 @@ extension BoardV1 {
 
     /// Denies it, unsigned: it grants nothing. 409 if it was decided or expired already.
     func deny(_ id: String, in ws: String) async throws -> Approval {
-        switch try await client.denyApproval(path: .init(workspace: ws, approval: id), body: .json(.init(approval: .init(id)))) {
+        switch try await client.denyApproval(path: .init(workspace_id: ws, approval_id: id), body: .json(.init(approval: .init(id)))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) }.orThrow()

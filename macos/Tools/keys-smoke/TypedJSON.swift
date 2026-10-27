@@ -7,7 +7,7 @@ enum TypedJSON {
 
     /// A member's summary, as Linked carries it.
     static func member(_ n: Int, _ handle: String, _ name: String, person: Bool = false) -> [String: Any] {
-        ["id": id("mem", n), "handle": handle, "name": name, "kind": person ? "KIND_PERSON" : "KIND_AGENT"]
+        ["id": "mem_\(n)", "handle": handle, "name": name, "kind": person ? "KIND_PERSON" : "KIND_AGENT"]
     }
 
     static let james = member(9, "james", "James Briggs", person: true)
@@ -17,7 +17,7 @@ enum TypedJSON {
     /// A post: its words as its one text block; in a side thread (answering its root) when `sideOf`.
     static func post(_ n: Int, thread: Int, by: Int, _ text: String, at: String, sideOf: Int? = nil,
                      extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": id("post", n), "thread": id("thr", thread), "author": id("mem", by), "createdAt": at,
+        var p: [String: Any] = ["id": "post_\(n)", "thread": id("thr", thread), "author": id("mem", by), "createdAt": at,
                                 "blocks": [["text": ["markdown": text]]]]
         if let sideOf {
             p["sideOf"] = id("post", sideOf)
@@ -29,7 +29,7 @@ enum TypedJSON {
 
     /// A thread's summary, as Linked carries it.
     static func threadSummary(_ n: Int, channel: Int = 3, title: String) -> [String: Any] {
-        ["id": id("thr", n), "channel": id("ch", channel), "title": title]
+        ["id": "thr_\(n)", "channel": id("ch", channel), "title": title]
     }
 
     /// What's around a root: its side thread's line.
@@ -38,8 +38,8 @@ enum TypedJSON {
     }
 
     /// GetMe's answer: James, owner of ws_1.
-    static let me: [String: Any] = ["me": ["id": id("mem", 9), "handle": "james", "name": "James", "kind": "KIND_PERSON",
-                                           "workspaces": [["id": id("ws", 1), "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"]]]]
+    static let me: [String: Any] = ["me": ["id": "mem_\(9)", "handle": "james", "name": "James", "kind": "KIND_PERSON",
+                                           "workspaces": [["id": "ws_\(1)", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"]]]]
 
     static func data(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 }

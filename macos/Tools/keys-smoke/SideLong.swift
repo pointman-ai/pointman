@@ -128,20 +128,20 @@ struct SideReading {
     let posted = Locked<String?>(nil), sent = Locked<[String]>([])
     // the typed calls' answers (TYPES-11): posts by their ids, the root's side thread in its activity, the people in Linked
     @Sendable func out(_ id: Int, _ text: String, james: Bool, side: Bool) -> [String: Any] {
-        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_108"], "author": ["id": james ? "mem_9" : "mem_6"],
+        var p: [String: Any] = ["id": "post_\(id)", "thread": ["id": "thr_108"], "author": ["id": james ? "mem_9" : "mem_6"],
                                 "createdAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 600 + Double(id - 1890) * 60)),
                                 "blocks": [["text": ["markdown": text]]]]
         if side { p["sideOf"] = ["id": "post_1890"]; p["replyTo"] = ["id": "post_1890"] }
         return p
     }
     let linked: [String: Any] = [
-        "members": [["id": ["id": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
-                    ["id": ["id": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
-        "threads": [["id": ["id": "thr_108"], "channel": ["id": "ch_3"], "title": "Bug reports"]]]
+        "members": [["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                    ["id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+        "threads": [["id": "thr_108", "channel": ["id": "ch_3"], "title": "Bug reports"]]]
     @Sendable func json(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data() }
     BoardV1.answer(api, with: SideLongStub(delay: .milliseconds(400), sent: sent) { method, path, body in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_108"), path.contains("side_of=post_1890") {
             var posts = [out(1890, rootText, james: false, side: false)]
@@ -157,7 +157,7 @@ struct SideReading {
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_108") { return (200, Data("{}".utf8)) }   // nothing newer
         if method == "GET", path.contains("/threads/thr_108") {               // the thread, its root's side thread on it
-            return (200, json(["thread": ["id": ["id": "thr_108"], "channel": ["id": "ch_3"], "title": "Bug reports",
+            return (200, json(["thread": ["id": "thr_108", "channel": ["id": "ch_3"], "title": "Bug reports",
                                           "createdAt": "2026-10-21T06:00:00Z"],
                                "posts": [out(1890, rootText, james: false, side: false)],
                                "activity": [["post": ["id": "post_1890"],

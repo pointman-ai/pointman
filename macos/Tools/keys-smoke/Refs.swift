@@ -76,29 +76,29 @@ import SwiftUI
     // the thread Relay, as the typed GetThread answers it: Loupe's post from the machine studio, about PFE-12 and PFE-13
     func post(_ id: Int, _ text: String, by: Int, extra: [String: Any] = [:]) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
-        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_160"], "author": ["id": "mem_\(by)"],
+        var p: [String: Any] = ["id": "post_\(id)", "thread": ["id": "thr_160"], "author": ["id": "mem_\(by)"],
                                 "createdAt": at, "blocks": [["text": ["markdown": text]]]]
         p.merge(extra) { _, new in new }
         return p
     }
     let head: [String: Any] = [
-        "thread": ["id": ["id": "thr_160"], "channel": ["id": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 2],
+        "thread": ["id": "thr_160", "channel": ["id": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 2],
         "posts": [post(1600, "The relay's plan, for the board's traffic in Asia.", by: 9),
                   post(1601, "Its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: 6,
                        extra: ["machine": ["name": "studio"], "tasks": [["id": "task_12"], ["id": "task_13"]]]),
                   post(1602, "Thanks, switching it over.", by: 9)],
-        "linked": ["members": [["id": ["id": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
-                               ["id": ["id": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
-                   "threads": [["id": ["id": "thr_160"], "channel": ["id": "ch_3"], "title": "Relay"]],
-                   "tasks": [["id": ["id": "task_12"], "ref": "PFE-12", "title": "Ship the relay",
+        "linked": ["members": [["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                               ["id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+                   "threads": [["id": "thr_160", "channel": ["id": "ch_3"], "title": "Relay"]],
+                   "tasks": [["id": "task_12", "ref": "PFE-12", "title": "Ship the relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]],
-                             ["id": ["id": "task_13"], "ref": "PFE-13", "title": "Relay numbers",
+                             ["id": "task_13", "ref": "PFE-13", "title": "Relay numbers",
                               "state": ["name": "Done", "category": "CATEGORY_DONE"]]]]]
     let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, json(head)) }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }

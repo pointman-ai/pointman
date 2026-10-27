@@ -14,7 +14,7 @@ extension BoardV1 {
     /// (through the node) and answers with the question as it is now.
     func answerQuestion(_ id: String, key: String, signed: SignedRequest? = nil, in ws: String) async throws -> SessionQuestion {
         let body = Components.Schemas.AnswerQuestionRequest(key: key, question: .init(id), signed: signed.map(Self.signed))
-        switch try await client.answerQuestion(path: .init(workspace: ws, question: id), body: .json(body)) {
+        switch try await client.answerQuestion(path: .init(workspace_id: ws, question_id: id), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.question.flatMap { V1Models.question($0, linked: Linked(got.linked)) }.orThrow()
@@ -26,7 +26,7 @@ extension BoardV1 {
     /// key, and answers with the terminal's id for the frames (201). 409: no node there takes
     /// terminals; 400: that agent isn't on that machine.
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
-        switch try await client.createTerminal(path: .init(workspace: ws), body: .json(Self.newTerminal(r))) {
+        switch try await client.createTerminal(path: .init(workspace_id: ws), body: .json(Self.newTerminal(r))) {
         case .created(let made): return try (try made.body.json.terminal?.id).orThrow()
         case .undocumented(let status, let payload):
             let failure = await Failure(status, payload)
@@ -53,7 +53,7 @@ extension BoardV1 {
     /// (docs/dev/relays.md): a relay lets through only the IDs core has. A token that isn't a paired
     /// device's is refused (403), with core's reason.
     func relays(endpoint: String, in ws: String) async throws -> [IrohRelay] {
-        switch try await client.registerRelays(path: .init(workspace: ws), body: .json(.init(endpointId: endpoint))) {
+        switch try await client.registerRelays(path: .init(workspace_id: ws), body: .json(.init(endpointId: endpoint))) {
         case .ok(let ok):
             return (try ok.body.json.relays ?? []).compactMap { r in r.url.map { IrohRelay(url: $0, quicPort: r.quicPort.map(Int.init)) } }
         case .undocumented(let status, let payload):

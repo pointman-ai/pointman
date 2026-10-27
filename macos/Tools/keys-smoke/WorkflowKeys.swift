@@ -116,17 +116,17 @@ enum WorkflowFixtures {
 
     static let list = #"""
     {"workflows": [
-     {"id": {"id": "flow_1"}, "name": "canary", "title": "Canary fired", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY", "revision": 3, "liveRevision": 2, "updatedAt": "2026-10-22T13:00:00Z", "lastRun": "STATE_DONE", "lastRunAt": "2026-10-22T05:12:00Z"},
-     {"id": {"id": "flow_2"}, "name": "pr-review", "title": "PR opened → review", "trigger": "WORKFLOW_TRIGGER_KIND_WEBHOOK", "revision": 1, "updatedAt": "2026-10-22T13:00:00Z"},
-     {"id": {"id": "flow_3"}, "name": "releases", "title": "Releases at 09:00 @james\nnow", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE", "revision": 2, "liveRevision": 2, "updatedAt": "2026-10-22T13:00:00Z", "lastRun": "STATE_FAILED", "lastRunAt": "2026-10-22T09:00:00Z"}]}
+     {"id": "flow_1", "name": "canary", "title": "Canary fired", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY", "revision": 3, "liveRevision": 2, "updatedAt": "2026-10-22T13:00:00Z", "lastRun": "STATE_DONE", "lastRunAt": "2026-10-22T05:12:00Z"},
+     {"id": "flow_2", "name": "pr-review", "title": "PR opened → review", "trigger": "WORKFLOW_TRIGGER_KIND_WEBHOOK", "revision": 1, "updatedAt": "2026-10-22T13:00:00Z"},
+     {"id": "flow_3", "name": "releases", "title": "Releases at 09:00 @james\nnow", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE", "revision": 2, "liveRevision": 2, "updatedAt": "2026-10-22T13:00:00Z", "lastRun": "STATE_FAILED", "lastRunAt": "2026-10-22T09:00:00Z"}]}
     """#
 
     static let runs = #"""
     {"runs": [
-     {"id": {"id": "flowrun_12"}, "state": "STATE_DONE", "step": 2, "revision": 2, "startedAt": "2026-10-22T05:12:00Z", "updatedAt": "2026-10-22T05:12:04Z",
+     {"id": "flowrun_12", "state": "STATE_DONE", "step": 2, "revision": 2, "startedAt": "2026-10-22T05:12:00Z", "updatedAt": "2026-10-22T05:12:04Z",
       "log": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "2026-10-22T05:12:00Z", "did": "posted post 18640"}, {"step": "check", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "2026-10-22T05:12:01Z", "did": "woke @shipwright in post 18641"}],
       "event": {"memo": "aws keys on mac-m4", "src_ip": "203.0.113.7"}},
-     {"id": {"id": "flowrun_11"}, "state": "STATE_FAILED", "step": 1, "revision": 2, "startedAt": "2026-10-21T18:40:00Z", "updatedAt": "2026-10-21T18:43:00Z",
+     {"id": "flowrun_11", "state": "STATE_FAILED", "step": 1, "revision": 2, "startedAt": "2026-10-21T18:40:00Z", "updatedAt": "2026-10-21T18:43:00Z",
       "error": "tried 3 times: @shipwright is busy in another session",
       "log": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "2026-10-21T18:40:00Z", "did": "posted post 18001"}, {"step": "check", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "2026-10-21T18:43:00Z", "error": "@shipwright is busy in another session"}],
       "event": {"memo": "a test token", "src_ip": "198.51.100.4"}}]}
@@ -147,7 +147,7 @@ enum WorkflowFixtures {
         if method == "GET", path == base { return ok(WorkflowFixtures.list) }
         if method == "GET", path == TypedJSON.path("/workflowSchema") { return ok(WorkflowFixtures.schema) }
         if method == "GET", route.hasSuffix("/events") {
-            return ok(#"{"events": [{"id": {"id": "flowevt_2"}, "at": "2026-10-22T10:58:00Z", "matched": true, "run": {"id": "flowrun_7"}, "event": \#(WorkflowFixtures.github)}, {"id": {"id": "flowevt_1"}, "at": "2026-10-22T10:40:00Z", "event": {"action": "closed", "number": 41}}]}"#)
+            return ok(#"{"events": [{"id": "flowevt_2", "at": "2026-10-22T10:58:00Z", "matched": true, "run": {"id": "flowrun_7"}, "event": \#(WorkflowFixtures.github)}, {"id": "flowevt_1", "at": "2026-10-22T10:40:00Z", "event": {"action": "closed", "number": 41}}]}"#)
         }
         if method == "GET", route == base + "/canary/runs" { return ok(WorkflowFixtures.runs) }
         if method == "GET", route.hasSuffix("/runs") { return ok("{}") }

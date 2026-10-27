@@ -16,7 +16,7 @@ final class TaskCloseTests: XCTestCase {
     func testDoneSendsAMoveToDoneCompleted() async throws {
         let model = try await board("done")
         await model.closeTask("item_1", as: .done)
-        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id":{"id": "task_1"}},"to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id": "task_1"},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.category, "done")
         XCTAssertNil(ProjectsModel.outcome(of: it))                 // done is done: nothing more on its card
@@ -27,7 +27,7 @@ final class TaskCloseTests: XCTestCase {
     func testNotNeededSendsAMoveToDoneNotPlanned() async throws {
         let model = try await board("notneeded")
         await model.closeTask("item_1", as: .notNeeded)
-        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"id": "task_1"}},"to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id": "task_1"},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.state, "Done")
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Not needed")
@@ -37,7 +37,7 @@ final class TaskCloseTests: XCTestCase {
     func testDuplicateSendsItsOriginalAndTheCardLinksIt() async throws {
         let model = try await board("duplicate")
         await model.closeTask("item_1", as: .duplicate(of: "MB-3"))
-        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"duplicateOf":{"ref":"MB-3"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"id": "task_1"}},"to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"duplicateOf":{"ref":"MB-3"},"outcome":"OUTCOME_DUPLICATE","task":{"id": "task_1"},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.duplicateKeys, ["MB-3"])                     // core's copy, read after the move
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Duplicate of MB-3")
@@ -163,7 +163,7 @@ final class TaskCloseTests: XCTestCase {
             if method != "GET" { sent.withLock { $0.append("\(method) \(path) \(body)") } }
             switch (method, path) {
             case ("GET", Typed.mePath):
-                return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\#(role.uppercased())"}]}}"#)
+                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\#(role.uppercased())"}]}}"#)
             case ("GET", Typed.path("/tasks")):
                 return (200, Typed.string(["tasks": [first, Typed.task(2, "Watch the relay", "In progress", "active", rank: "b"),
                                                      Typed.task(3, "Read the logs", rank: "c"),

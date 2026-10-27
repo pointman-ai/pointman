@@ -20,7 +20,7 @@ final class MoveTaskCore: @unchecked Sendable {
 
     static let cards = Locked<[Card]>([])
     static let next = Locked<[String: Int]>([:])
-    /// "POST /v1/workspaces/ws_1/tasks/task_12:move {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id":{"id": "task_12"}},"to":{"key":"VOICE"}}"
+    /// "POST /v1/workspaces/ws_1/tasks/task_12:move {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id": "task_12"},"to":{"key":"VOICE"}}"
     static let changes = Locked<[String]>([])
     /// the projects list: PFE alone until its board is open, so the sidebar's walk to it is taskclose's
     static let listsAll = Locked(false)
@@ -257,7 +257,7 @@ private struct MoveTaskTransport: ClientTransport {
     for _ in 0..<20 where card(12)?.ref != "VOICE-7" || card(17)?.ref != "VOICE-9" { await settle(0.25) }
     await settle(0.6)
     check("↓ and Return moves it under VOICE-3: one MoveTask with its revision, \"PFE-12 is now VOICE-7\", it and its subtasks off PFE's board",
-          changes() == [#"POST \#(TypedJSON.path("/tasks/task_12:move")) {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id":{"id": "task_12"}},"to":{"key":"VOICE"}}"#]
+          changes() == [#"POST \#(TypedJSON.path("/tasks/task_12:move")) {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id": "task_12"},"to":{"key":"VOICE"}}"#]
           && window.attachedSheet == nil && model.taskAsked == nil && model.notice == "PFE-12 is now VOICE-7"
           && card(12)?.projectKey == "VOICE" && card(12)?.sprintName == nil && card(16)?.ref == "VOICE-8" && card(17)?.ref == "VOICE-9"
           && onBoard("PFE").sorted() == ["PFE-13", "PFE-14"], said())
@@ -302,7 +302,7 @@ private struct MoveTaskTransport: ClientTransport {
     await settle(0.4)
     check("a refused move shows core's words, the card left on PFE's board",
           model.notice == "Couldn't move PFE-13: \(MoveTaskCore.refusal)" && card(13)?.ref == "PFE-13" && onBoard("PFE") == ["PFE-13"]
-          && changes().last == #"POST \#(TypedJSON.path("/tasks/task_13:move")) {"revision":1,"task":{"id":{"id": "task_13"}},"to":{"key":"GTM"}}"#, said())
+          && changes().last == #"POST \#(TypedJSON.path("/tasks/task_13:move")) {"revision":1,"task":{"id": "task_13"},"to":{"key":"GTM"}}"#, said())
     await shoot("refused")
 
     // the task's menu (its card's ⋯, a card's menu, My work, the Schedule and Timeline rows): Move to Project… first

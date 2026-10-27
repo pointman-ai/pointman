@@ -77,7 +77,7 @@ final class PaneFramesTests: XCTestCase {
         try assertWire(link.frames.last, is: editors, "context")
         pane.context(PaneContext())
         XCTAssertEqual(PaneFrames.json(try XCTUnwrap(link.frames.last)) as NSDictionary,
-                       ["paneCtl": ["id": ["id": "pane_12"], "context": [:]]] as NSDictionary, "looking at nothing: none said")
+                       ["paneCtl": ["id": "pane_12", "context": [:]]] as NSDictionary, "looking at nothing: none said")
     }
 
     /// panes_held, from the hub: the ids it holds, and none as no field at all.

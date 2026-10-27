@@ -202,7 +202,7 @@ final class TodayStoreTests: XCTestCase {
     func testTheLaunchsTodayIsThePage() throws {
         let r = try BoardV1.decode(Components.Schemas.GetTodayResponse.self, from: Data(#"""
         {"today": {"day": {"year": 2026, "month": 10, "day": 12}, "version": {"id": "evt_7"}, "sections": [
-          {"id": "rings", "blocks": [{"id": {"id": "block_1"}, "text": {"markdown": "rings"}}]},
+          {"id": "rings", "blocks": [{"id": "block_1", "text": {"markdown": "rings"}}]},
           {"id": "ext:rota/accounts", "title": "Claude accounts",
            "pane": {"extension": {"id": "rota"}, "pane": "accounts", "target": {}}}]}}
         """#.utf8))

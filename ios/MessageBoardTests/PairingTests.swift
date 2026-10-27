@@ -30,7 +30,7 @@ final class PairingTests: XCTestCase {
         let core = URL(string: "https://core.test")!
         BoardV1.answer(API(baseURL: core, token: ""), with: CoreRoutes.transport)
         CoreRoutes.start { _, _ in
-            (201, #"{"token": "mb_ipad", "app": {"id": {"id": "app_9"}, "name": "Test iPad", "current": true, "lastUsedAt": "2026-10-24T05:00:00Z"}, "member": {"id": {"id": "mem_1"}, "handle": "james"}}"#)
+            (201, #"{"token": "mb_ipad", "app": {"id": "app_9", "name": "Test iPad", "current": true, "lastUsedAt": "2026-10-24T05:00:00Z"}, "member": {"id": "mem_1", "handle": "james"}}"#)
         }
         let token = try await Pairing.redeem(code: "abcd1234efgh", name: "Test iPad", at: core)
         XCTAssertEqual(token, "mb_ipad")

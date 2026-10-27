@@ -6335,6 +6335,25 @@ extension Components {
                 case params
             }
         }
+        /// A command an extension runs: the node's own id, also its work folder's name (req-412 for core's job, local-… for the node socket's ext.call).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CommandRef`.
+        internal struct CommandRef: Codable, Hashable, Sendable {
+            /// Its id. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `CommandRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Its id. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CommandVerb`.
         internal struct CommandVerb: Codable, Hashable, Sendable {
             /// the credentials form it opens in the apps
@@ -7851,6 +7870,62 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case mcpServer
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateMemberRequest`.
+        internal struct CreateMemberRequest: Codable, Hashable, Sendable {
+            /// Its handle: lowercase letters, digits, - and _ (gtm-refresh). No member may have it already.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateMemberRequest/handle`.
+            internal var handle: Swift.String?
+            /// KIND_ROBOT: the only kind made here.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateMemberRequest/kind`.
+            internal var kind: Components.Schemas.MemberKind?
+            /// Its name, as it shows (GTM refresh).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateMemberRequest/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CreateMemberRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CreateMemberRequest`.
+            ///
+            /// - Parameters:
+            ///   - handle: Its handle: lowercase letters, digits, - and _ (gtm-refresh). No member may have it already.
+            ///   - kind: KIND_ROBOT: the only kind made here.
+            ///   - name: Its name, as it shows (GTM refresh).
+            ///   - workspace:
+            internal init(
+                handle: Swift.String? = nil,
+                kind: Components.Schemas.MemberKind? = nil,
+                name: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.handle = handle
+                self.kind = kind
+                self.name = name
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+                case kind
+                case name
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateMemberResponse`.
+        internal struct CreateMemberResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CreateMemberResponse/member`.
+            internal var member: Components.Schemas.Member?
+            /// Creates a new `CreateMemberResponse`.
+            ///
+            /// - Parameters:
+            ///   - member:
+            internal init(member: Components.Schemas.Member? = nil) {
+                self.member = member
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case member
             }
         }
         /// - Remark: Generated from `#/components/schemas/CreateMemoryRequest`.
@@ -18041,6 +18116,8 @@ extension Components {
             internal var terminalDrive: Components.Schemas.TerminalDriveParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/terminalOpen`.
             internal var terminalOpen: Components.Schemas.TerminalOpenParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/workflowRun`.
+            internal var workflowRun: Components.Schemas.WorkflowRunParams?
             /// Creates a new `JobParams`.
             ///
             /// - Parameters:
@@ -18088,6 +18165,7 @@ extension Components {
             ///   - spawn:
             ///   - terminalDrive:
             ///   - terminalOpen:
+            ///   - workflowRun:
             internal init(
                 agentPrompt: Components.Schemas.AgentPromptParams? = nil,
                 agentStop: Components.Schemas.AgentStopParams? = nil,
@@ -18132,7 +18210,8 @@ extension Components {
                 sessionAnswer: Components.Schemas.SessionAnswerParams? = nil,
                 spawn: Components.Schemas.SpawnParams? = nil,
                 terminalDrive: Components.Schemas.TerminalDriveParams? = nil,
-                terminalOpen: Components.Schemas.TerminalOpenParams? = nil
+                terminalOpen: Components.Schemas.TerminalOpenParams? = nil,
+                workflowRun: Components.Schemas.WorkflowRunParams? = nil
             ) {
                 self.agentPrompt = agentPrompt
                 self.agentStop = agentStop
@@ -18178,6 +18257,7 @@ extension Components {
                 self.spawn = spawn
                 self.terminalDrive = terminalDrive
                 self.terminalOpen = terminalOpen
+                self.workflowRun = workflowRun
             }
             internal enum CodingKeys: String, CodingKey {
                 case agentPrompt
@@ -18224,6 +18304,7 @@ extension Components {
                 case spawn
                 case terminalDrive
                 case terminalOpen
+                case workflowRun
             }
         }
         /// A job a node runs.
@@ -18317,6 +18398,8 @@ extension Components {
             internal var terminalDrive: Components.Schemas.TerminalDriveResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/terminalOpen`.
             internal var terminalOpen: Components.Schemas.TerminalOpenResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/workflowRun`.
+            internal var workflowRun: Components.Schemas.WorkflowRunResult?
             /// Creates a new `JobResult`.
             ///
             /// - Parameters:
@@ -18353,6 +18436,7 @@ extension Components {
             ///   - spawn:
             ///   - terminalDrive:
             ///   - terminalOpen:
+            ///   - workflowRun:
             internal init(
                 agentPrompt: Components.Schemas.AgentPromptResult? = nil,
                 agentStop: Components.Schemas.AgentStopResult? = nil,
@@ -18386,7 +18470,8 @@ extension Components {
                 sessionAnswer: Components.Schemas.SessionAnswerResult? = nil,
                 spawn: Components.Schemas.SpawnResult? = nil,
                 terminalDrive: Components.Schemas.TerminalDriveResult? = nil,
-                terminalOpen: Components.Schemas.TerminalOpenResult? = nil
+                terminalOpen: Components.Schemas.TerminalOpenResult? = nil,
+                workflowRun: Components.Schemas.WorkflowRunResult? = nil
             ) {
                 self.agentPrompt = agentPrompt
                 self.agentStop = agentStop
@@ -18421,6 +18506,7 @@ extension Components {
                 self.spawn = spawn
                 self.terminalDrive = terminalDrive
                 self.terminalOpen = terminalOpen
+                self.workflowRun = workflowRun
             }
             internal enum CodingKeys: String, CodingKey {
                 case agentPrompt
@@ -18456,6 +18542,7 @@ extension Components {
                 case spawn
                 case terminalDrive
                 case terminalOpen
+                case workflowRun
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_DONE, STATE_FAILED, STATE_CANCELLED
@@ -23470,6 +23557,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/protocol`.
             internal var _protocol: Swift.Int64?
+            /// The run steps (workflow.run jobs) it holds now (FLOW-37): taken and not yet reported. Core never sends a run step again on a reconnect, and fails this node's other running ones as `its node restarted; not run again`, since a node keeps the jobs it has taken only in memory and a script mustn't run twice.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/runSteps`.
+            internal var runSteps: [Components.Schemas.JobRef]?
             /// The node's version. Core keeps 32 characters.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/version`.
@@ -23482,6 +23573,7 @@ extension Components {
             ///   - node: What it goes by, like studio. Core keeps 64 characters.
             ///   - offer:
             ///   - _protocol: The protocol it speaks: 2.
+            ///   - runSteps: The run steps (workflow.run jobs) it holds now (FLOW-37): taken and not yet reported. Core never sends a run step again on a reconnect, and fails this node's other running ones as `its node restarted; not run again`, since a node keeps the jobs it has taken only in memory and a script mustn't run twice.
             ///   - version: The node's version. Core keeps 32 characters.
             internal init(
                 calls: [Components.Schemas.CallRef]? = nil,
@@ -23489,6 +23581,7 @@ extension Components {
                 node: Swift.String? = nil,
                 offer: Components.Schemas.NodeOffer? = nil,
                 _protocol: Swift.Int64? = nil,
+                runSteps: [Components.Schemas.JobRef]? = nil,
                 version: Swift.String? = nil
             ) {
                 self.calls = calls
@@ -23496,6 +23589,7 @@ extension Components {
                 self.node = node
                 self.offer = offer
                 self._protocol = _protocol
+                self.runSteps = runSteps
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
@@ -23504,6 +23598,7 @@ extension Components {
                 case node
                 case offer
                 case _protocol = "protocol"
+                case runSteps
                 case version
             }
         }
@@ -23980,6 +24075,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/core`.
             internal var core: Swift.String?
+            /// This node's machine, both halves (TYPES-20): what it names itself by in its answers. Unset for a node bound to none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/machine`.
+            internal var machine: Components.Schemas.MachineRef?
             /// The name core knows the node by.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeWelcomeFrame/node`.
@@ -24002,6 +24101,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - core: Core's version.
+            ///   - machine: This node's machine, both halves (TYPES-20): what it names itself by in its answers. Unset for a node bound to none.
             ///   - node: The name core knows the node by.
             ///   - paneResume: How long core holds a dropped node's panes for it to claim back; unset from a core that doesn't.
             ///   - ping: How often to ping; the node takes 5 to 120 s.
@@ -24009,6 +24109,7 @@ extension Components {
             ///   - termResume: The same for its terminals.
             internal init(
                 core: Swift.String? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 node: Swift.String? = nil,
                 paneResume: Swift.String? = nil,
                 ping: Swift.String? = nil,
@@ -24016,6 +24117,7 @@ extension Components {
                 termResume: Swift.String? = nil
             ) {
                 self.core = core
+                self.machine = machine
                 self.node = node
                 self.paneResume = paneResume
                 self.ping = ping
@@ -24024,6 +24126,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case core
+                case machine
                 case node
                 case paneResume
                 case ping
@@ -24291,6 +24394,8 @@ extension Components {
             internal var callShare: Components.Schemas.CallShareRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/channel`.
             internal var channel: Components.Schemas.ChannelRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/command`.
+            internal var command: Components.Schemas.CommandRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/device`.
             internal var device: Components.Schemas.DeviceRef?
             /// - Remark: Generated from `#/components/schemas/ObjectRef/engagement`.
@@ -24392,6 +24497,7 @@ extension Components {
             ///   - call:
             ///   - callShare:
             ///   - channel:
+            ///   - command:
             ///   - device:
             ///   - engagement:
             ///   - epic:
@@ -24444,6 +24550,7 @@ extension Components {
                 call: Components.Schemas.CallRef? = nil,
                 callShare: Components.Schemas.CallShareRef? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
+                command: Components.Schemas.CommandRef? = nil,
                 device: Components.Schemas.DeviceRef? = nil,
                 engagement: Components.Schemas.EngagementRef? = nil,
                 epic: Components.Schemas.EpicRef? = nil,
@@ -24496,6 +24603,7 @@ extension Components {
                 self.call = call
                 self.callShare = callShare
                 self.channel = channel
+                self.command = command
                 self.device = device
                 self.engagement = engagement
                 self.epic = epic
@@ -24549,6 +24657,7 @@ extension Components {
                 case call
                 case callShare
                 case channel
+                case command
                 case device
                 case engagement
                 case epic
@@ -41432,6 +41541,93 @@ extension Components {
                 case wires
             }
         }
+        /// workflow.run: a workflow's `run` step (FLOW-37, docs/dev/workflow-graph.md): its script, as the owner-saved file has it, run on this machine as the workflow's robot. Core queues it only for the machine the step names, and only a node bound to that machine takes it. It carries the secrets' names, never their values: the node fetches this job's seals (GET /v1/node/jobs/{job}/secrets, which checks the robot's grants again) and opens them with its own key. The script runs from a fresh empty folder with only PATH (the node's own), HOME and POINTMAN_STATE_DIR (a folder kept for this workflow on this machine), LANG, TZ=UTC, POINTMAN_WORKFLOW, POINTMAN_RUN and the secrets; `input` as JSON on stdin.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowRunParams`.
+        internal struct WorkflowRunParams: Codable, Hashable, Sendable {
+            /// Given as JSON on stdin ({} when none).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/input`.
+            internal var input: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// The step's node in the graph (refresh).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/node`.
+            internal var node: Swift.String?
+            /// The workflow's revision the run started on, whose file has the script.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/revision`.
+            internal var revision: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/run`.
+            internal var run: Components.Schemas.WorkflowRunRef
+            /// The script's text: at most 48 KB.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/script`.
+            internal var script: Swift.String?
+            /// Vault items' names, each given as an env var of its name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/secrets`.
+            internal var secrets: [Swift.String]?
+            /// What runs it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/shell`.
+            internal var shell: Components.Schemas.WorkflowRunParamsShell?
+            /// When it's killed, and the step fails.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/timeoutMinutes`.
+            internal var timeoutMinutes: Swift.Int64?
+            /// Its workflow and run: POINTMAN_WORKFLOW and POINTMAN_RUN. The state folder is the workflow's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunParams/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// Creates a new `WorkflowRunParams`.
+            ///
+            /// - Parameters:
+            ///   - input: Given as JSON on stdin ({} when none).
+            ///   - node: The step's node in the graph (refresh).
+            ///   - revision: The workflow's revision the run started on, whose file has the script.
+            ///   - run:
+            ///   - script: The script's text: at most 48 KB.
+            ///   - secrets: Vault items' names, each given as an env var of its name.
+            ///   - shell: What runs it.
+            ///   - timeoutMinutes: When it's killed, and the step fails.
+            ///   - workflow: Its workflow and run: POINTMAN_WORKFLOW and POINTMAN_RUN. The state folder is the workflow's.
+            internal init(
+                input: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                node: Swift.String? = nil,
+                revision: Swift.Int64? = nil,
+                run: Components.Schemas.WorkflowRunRef,
+                script: Swift.String? = nil,
+                secrets: [Swift.String]? = nil,
+                shell: Components.Schemas.WorkflowRunParamsShell? = nil,
+                timeoutMinutes: Swift.Int64? = nil,
+                workflow: Components.Schemas.WorkflowRef
+            ) {
+                self.input = input
+                self.node = node
+                self.revision = revision
+                self.run = run
+                self.script = script
+                self.secrets = secrets
+                self.shell = shell
+                self.timeoutMinutes = timeoutMinutes
+                self.workflow = workflow
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case input
+                case node
+                case revision
+                case run
+                case script
+                case secrets
+                case shell
+                case timeoutMinutes
+                case workflow
+            }
+        }
+        /// Known values: SHELL_UNSPECIFIED, SHELL_BASH, SHELL_PYTHON3
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowRunParamsShell`.
+        internal typealias WorkflowRunParamsShell = Swift.String
         /// One step as it ran.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRunRan`.
@@ -41498,6 +41694,67 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
+            }
+        }
+        /// What a script gave, each secret's value masked in all of it before it left the node. Done when it exited 0; a non-zero exit, its timeout or too much output fails the job, with this as its result too.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowRunResult`.
+        internal struct WorkflowRunResult: Codable, Hashable, Sendable {
+            /// stdout, when it's a JSON object: each top-level field is an output of the step.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunResult/answer`.
+            internal var answer: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Its exit code (128 + the signal's number when a signal ended it); unset when it was killed at its timeout.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunResult/code`.
+            internal var code: Swift.Int32?
+            /// stderr's last 4 KB.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunResult/stderr`.
+            internal var stderr: Swift.String?
+            /// stdout, when it isn't: as text.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunResult/text`.
+            internal var text: Swift.String?
+            /// Killed at its timeout_minutes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunResult/timedOut`.
+            internal var timedOut: Swift.Bool?
+            /// stdout was over 256 KB: `text` has its first 256 KB.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunResult/tooLong`.
+            internal var tooLong: Swift.Bool?
+            /// Creates a new `WorkflowRunResult`.
+            ///
+            /// - Parameters:
+            ///   - answer: stdout, when it's a JSON object: each top-level field is an output of the step.
+            ///   - code: Its exit code (128 + the signal's number when a signal ended it); unset when it was killed at its timeout.
+            ///   - stderr: stderr's last 4 KB.
+            ///   - text: stdout, when it isn't: as text.
+            ///   - timedOut: Killed at its timeout_minutes.
+            ///   - tooLong: stdout was over 256 KB: `text` has its first 256 KB.
+            internal init(
+                answer: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                code: Swift.Int32? = nil,
+                stderr: Swift.String? = nil,
+                text: Swift.String? = nil,
+                timedOut: Swift.Bool? = nil,
+                tooLong: Swift.Bool? = nil
+            ) {
+                self.answer = answer
+                self.code = code
+                self.stderr = stderr
+                self.text = text
+                self.timedOut = timedOut
+                self.tooLong = tooLong
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case answer
+                case code
+                case stderr
+                case text
+                case timedOut
+                case tooLong
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_WAITING, STATE_DONE, STATE_FAILED

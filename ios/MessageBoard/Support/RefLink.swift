@@ -555,25 +555,25 @@ extension AppModel {
                 return true
             }
             place(of: "call", id, go: go) { v1, ws in
-                guard case .ok(let ok) = try await v1.client.getCall(path: .init(workspace: ws, call: id)),
+                guard case .ok(let ok) = try await v1.client.getCall(path: .init(workspace_id: ws, call_id: id)),
                       let call = try ok.body.json.call, let thread = call.thread?.number else { return nil }
                 return .thread(thread, focus: call.post?.number)
             }
         case .run(let id):
             place(of: "run", id, go: go) { v1, ws in
-                guard case .ok(let ok) = try await v1.client.getRun(path: .init(workspace: ws, run: id)),
+                guard case .ok(let ok) = try await v1.client.getRun(path: .init(workspace_id: ws, run_id: id)),
                       let run = try ok.body.json.run, let thread = run.thread?.number else { return nil }
                 return .thread(thread, focus: run.trigger?.number)
             }
         case .job(let id):
             place(of: "job", id, go: go) { v1, ws in
-                guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace: ws, job: id)),
+                guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace_id: ws, job_id: id)),
                       let machine = MachineNames.shared.key(try ok.body.json.job?.machine) else { return nil }
                 return .machine(machine)
             }
         case .pane(let id):
             place(of: "pane", id, go: go) { [weak self] v1, ws in
-                guard case .ok(let ok) = try await v1.client.getPane(path: .init(workspace: ws, pane: id)),
+                guard case .ok(let ok) = try await v1.client.getPane(path: .init(workspace_id: ws, pane_id: id)),
                       let pane = try ok.body.json.pane else { return nil }
                 if pane.closedAt != nil { await MainActor.run { self?.notice = "That pane is closed" } }
                 return MachineNames.shared.key(pane.machine).map { .machine($0) }

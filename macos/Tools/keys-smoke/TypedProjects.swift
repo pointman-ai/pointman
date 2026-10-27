@@ -31,7 +31,7 @@ extension TypedJSON {
     static func task(_ n: Int, _ title: String, _ state: String, _ category: String, key: String = "PFE", project: Int = 1,
                      rank: String = "a", kind: String = "feature", revision: Int = 1, work: [String: Any] = [:],
                      extra: [String: Any] = [:]) -> [String: Any] {
-        var t: [String: Any] = ["id": id("task", n), "ref": "\(key)-\(n)", "project": id("project", project), "rank": rank,
+        var t: [String: Any] = ["id": "task_\(n)", "ref": "\(key)-\(n)", "project": id("project", project), "rank": rank,
                                 "work": self.work(title, state, category, kind: kind, revision: revision, extra: work)]
         t.merge(extra) { _, new in new }
         return t
@@ -39,33 +39,33 @@ extension TypedJSON {
 
     static func epic(_ n: Int, _ title: String, _ state: String, _ category: String, key: String = "PFE", project: Int = 1,
                      rank: String = "a", work: [String: Any] = [:]) -> [String: Any] {
-        ["id": id("epic", n), "ref": "\(key)-\(n)", "project": id("project", project), "rank": rank,
+        ["id": "epic_\(n)", "ref": "\(key)-\(n)", "project": id("project", project), "rank": rank,
          "work": self.work(title, state, category, kind: "epic", extra: work)]
     }
 
     static func project(_ n: Int, key: String, title: String, rank: String = "a", extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": id("project", n), "key": key, "rank": rank,
+        var p: [String: Any] = ["id": "project_\(n)", "key": key, "rank": rank,
                                 "work": work(title, "Active", "active", kind: "project")]
         p.merge(extra) { _, new in new }
         return p
     }
 
     static func taskSummary(_ n: Int, _ title: String, _ state: String, _ category: String, key: String = "PFE") -> [String: Any] {
-        ["id": id("task", n), "ref": "\(key)-\(n)", "title": title, "state": self.state(state, category)]
+        ["id": "task_\(n)", "ref": "\(key)-\(n)", "title": title, "state": self.state(state, category)]
     }
 
     static func epicSummary(_ n: Int, _ title: String, _ state: String, _ category: String, key: String = "PFE") -> [String: Any] {
-        ["id": id("epic", n), "ref": "\(key)-\(n)", "title": title, "state": self.state(state, category, kind: "epic")]
+        ["id": "epic_\(n)", "ref": "\(key)-\(n)", "title": title, "state": self.state(state, category, kind: "epic")]
     }
 
     static func projectSummary(_ n: Int, key: String, title: String) -> [String: Any] {
-        ["id": id("project", n), "key": key, "title": title]
+        ["id": "project_\(n)", "key": key, "title": title]
     }
 
     /// Task `task`'s move from one state to another (name, category), by member `by`.
     static func move(_ n: Int, task: Int, from: (String, String), to: (String, String), by: Int = 9,
                      at: String = "2026-10-21T09:30:00Z") -> [String: Any] {
-        ["id": id("move", n), "item": ["task": id("task", task)], "fromState": state(from.0, from.1), "toState": state(to.0, to.1),
+        ["id": "move_\(n)", "item": ["task": id("task", task)], "fromState": state(from.0, from.1), "toState": state(to.0, to.1),
          "by": id("mem", by), "at": at]
     }
 

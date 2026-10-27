@@ -189,7 +189,7 @@ final class CallStartTests: XCTestCase {
         XCTAssertEqual(CallStartList.subtitle(Self.helper), "@callview · mac-m4")                       // a session: its own
         XCTAssertEqual(CallStartList.subtitle(Self.member(30, "nomad", "Nomad")), "@nomad")             // nowhere said
         let typed = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"""
-            {"id": {"id": "mem_18"}, "handle": "voicelab", "name": "Voicelab", "kind": "KIND_AGENT", "machine": {"name": "nixos"}}
+            {"id": "mem_18", "handle": "voicelab", "name": "Voicelab", "kind": "KIND_AGENT", "machine": {"name": "nixos"}}
             """#.utf8))
         XCTAssertEqual(V1Models.member(typed).machine, "nixos")
     }

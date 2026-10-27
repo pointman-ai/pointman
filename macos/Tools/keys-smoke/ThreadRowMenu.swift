@@ -25,7 +25,7 @@ enum ThreadMenuCore {
 
     static func answer(_ method: String, _ path: String, _ body: String) -> (Int, String) {
         if path.hasSuffix("/me") {
-            return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if (method == "PATCH" && path.hasSuffix("/readState")) || path.hasSuffix("/needsYou:clear") || path.hasSuffix("/needRecords:dismiss") {
             acts.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) }
@@ -40,9 +40,9 @@ enum ThreadMenuCore {
             let items = threads.map { t -> String in
                 let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - t.ago))
                 let unread = done.contains(t.id) ? 0 : t.unread, mentions = done.contains(t.id) ? 0 : t.mentions
-                return #"{"id": {"id": "thr_\#(t.id)"}, "channel": {"id": "ch_3"}, "title": "\#(t.title)", "createdAt": "\#(at)", "lastPostAt": "\#(at)", "replies": 146, "startedBy": {"id": "mem_6"}, "preview": "Done: mac-m4 and nixos both run release 48's node", "unread": \#(unread), "mentions": \#(mentions)}"#
+                return #"{"id": "thr_\#(t.id)", "channel": {"id": "ch_3"}, "title": "\#(t.title)", "createdAt": "\#(at)", "lastPostAt": "\#(at)", "replies": 146, "startedBy": {"id": "mem_6"}, "preview": "Done: mac-m4 and nixos both run release 48's node", "unread": \#(unread), "mentions": \#(mentions)}"#
             }
-            return (200, #"{"threads": [\#(items.joined(separator: ", "))], "linked": {"members": [{"id": {"id": "mem_6"}, "handle": "shipwright", "name": "Shipwright", "kind": "KIND_AGENT"}]}}"#)
+            return (200, #"{"threads": [\#(items.joined(separator: ", "))], "linked": {"members": [{"id": "mem_6", "handle": "shipwright", "name": "Shipwright", "kind": "KIND_AGENT"}]}}"#)
         }
         return (503, #"{"error": {"code": "unavailable", "message": "core is resting"}}"#)
     }

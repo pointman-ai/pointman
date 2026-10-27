@@ -111,7 +111,7 @@ final class CallPaneTests: XCTestCase {
         XCTAssertNil(CallInfo(opened(["down": ["codec": "opus", "rate": 44100, "channels": 1],
                                               "up": ["codec": "opus", "rate": 16000, "channels": 1]])), "not a rate Opus takes")
         // no `up`: stream.proto's Call needs both, so the frame doesn't read at all (PaneFrames would stop the run on it)
-        let noUp = try JSONSerialization.data(withJSONObject: ["paneCtl": ["id": ["id": "pane_40"], "opened": [
+        let noUp = try JSONSerialization.data(withJSONObject: ["paneCtl": ["id": "pane_40", "opened": [
             "format": "PANE_FORMAT_CALL", "call": ["down": ["codec": "opus", "rate": 48000, "channels": 1]]]]])
         XCTAssertNil(StreamFrames.frame(noUp)?.paneCtl?.opened?.call, "no up: no call")
         XCTAssertNil(CallInfo(opened(["down": ["codec": "aac", "rate": 48000, "channels": 1],

@@ -198,6 +198,11 @@ extension Components.Schemas.ThemeRef: TypedRef {
     var name: String? { nil }
     init(id: String?, name: String?) { self.init(id: id ?? name) }
 }
+extension Components.Schemas.CommandRef: TypedRef {
+    static let prefix: String? = nil
+    var name: String? { nil }
+    init(id: String?, name: String?) { self.init(id: id ?? name) }
+}
 extension Components.Schemas.NeedRecordRef: TypedRef {
     static let prefix: String? = nil
     var name: String? { nil }

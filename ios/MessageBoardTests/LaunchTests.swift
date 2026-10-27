@@ -11,7 +11,7 @@ final class LaunchTests: XCTestCase {
             "cursor": Typed.id("evt_9"),
             "me": Typed.me(role: "admin"),
             "members": ["members": [Typed.member(9, "james", name: "James", kind: "person"), Typed.loupe]],
-            "channels": ["channels": [["id": Typed.id("ch", 3), "name": "board-eng", "kind": "KIND_CHANNEL"]]],
+            "channels": ["channels": [["id": "ch_\(3)", "name": "board-eng", "kind": "KIND_CHANNEL"]]],
             "inbox": ["items": [["post": Typed.post(901, text: "@james look"), "why": "WHY_MENTION", "unread": true]],
                       "unread": 1, "linked": Typed.linked()],
             "themesVersion": 4,

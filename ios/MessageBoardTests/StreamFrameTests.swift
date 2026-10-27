@@ -92,9 +92,9 @@ final class StreamFrameTests: XCTestCase {
     func testWhatThisAppDoesntKnowIsSkipped() throws {
         let unknown = try XCTUnwrap(StreamFrames.frame(Data(#"{"somethingNew": {"x": 1}}"#.utf8)))
         XCTAssertEqual(unknown, Frame(), "a kind it doesn't know: none set")
-        let op = try XCTUnwrap(StreamFrames.frame(Data(#"{"termCtl": {"id": {"id": "term_7"}, "spin": {"fast": true}}}"#.utf8)))
+        let op = try XCTUnwrap(StreamFrames.frame(Data(#"{"termCtl": {"id": "term_7", "spin": {"fast": true}}}"#.utf8)))
         XCTAssertEqual(op.termCtl, .init(terminal: .init("term_7")), "an op it doesn't know: the control with none set")
-        let field = try XCTUnwrap(StreamFrames.frame(Data(#"{"term": {"id": {"id": "term_7"}, "seq": "3", "data": "AA==", "colour": "red"}}"#.utf8)))
+        let field = try XCTUnwrap(StreamFrames.frame(Data(#"{"term": {"id": "term_7", "seq": "3", "data": "AA==", "colour": "red"}}"#.utf8)))
         XCTAssertEqual(StreamFrames.number(field.term?.seq), 3)
         XCTAssertNil(StreamFrames.frame(Data("not json".utf8)))
     }

@@ -119,7 +119,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
     // MARK: every way records come (ss-oai, [9388]): a page of events and the fallback refresh, across a sign-in
 
     /// B's one record, as the typed ListNeedRecords answers it
-    private let otherTyped = #"{"needRecords": [{"id": {"id": "nixos/health/disk"}, "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
+    private let otherTyped = #"{"needRecords": [{"id": "nixos/health/disk", "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
 
     /// A page of needs_you.changed with these records, as ListEvents answers
     private func page(_ records: [Any], next: String) -> String {
@@ -278,7 +278,7 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         }
         switch path {
         case Typed.mePath:
-            return ok(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/launch"): return ok(#"{"launch": {"cursor": {"id": "\#(name)_1"}}}"#)
         case let p where p.hasSuffix("/needRecords"): return ok(records)
         case let p where p.hasSuffix("/channels"): return ok("{}")
@@ -331,7 +331,7 @@ private final class ReviewCore: ClientTransport, @unchecked Sendable {
             return ok(200, records)
         }
         if path == Typed.mePath {
-            return ok(200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return ok(200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         return ok(404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)
     }

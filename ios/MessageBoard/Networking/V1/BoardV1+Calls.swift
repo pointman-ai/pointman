@@ -42,7 +42,7 @@ struct BoardCalls: CallsAPI {
         let ws = try await ws()
         let body = Components.Schemas.StartCallRequest(agents: agents.map { .init($0) }, machine: machine.map { .init($0) },
                                                        thread: .init(thread))
-        switch try await v1.client.startCall(path: .init(workspace: ws), body: .json(body)) {
+        switch try await v1.client.startCall(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(409, let payload):
             // one live call a thread: that one, as core has it now
@@ -53,14 +53,14 @@ struct BoardCalls: CallsAPI {
     }
 
     func join(_ call: String) async throws -> CallState {
-        switch try await v1.client.joinCall(path: .init(workspace: try await ws(), call: call), body: .json(.init(call: .init(call)))) {
+        switch try await v1.client.joinCall(path: .init(workspace_id: try await ws(), call_id: call), body: .json(.init(call: .init(call)))) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
     }
 
     func leave(_ call: String) async throws -> CallState {
-        switch try await v1.client.leaveCall(path: .init(workspace: try await ws(), call: call), body: .json(.init(call: .init(call)))) {
+        switch try await v1.client.leaveCall(path: .init(workspace_id: try await ws(), call_id: call), body: .json(.init(call: .init(call)))) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -68,7 +68,7 @@ struct BoardCalls: CallsAPI {
 
     func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState {
         let body = Components.Schemas.UpdateCallMemberRequest(call: .init(call), hand: hand, member: .init(member), muted: muted)
-        switch try await v1.client.updateCallMember(path: .init(workspace: try await ws(), call: call, member: member), body: .json(body)) {
+        switch try await v1.client.updateCallMember(path: .init(workspace_id: try await ws(), call_id: call, member_id: member), body: .json(body)) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -76,7 +76,7 @@ struct BoardCalls: CallsAPI {
 
     func invite(_ call: String, agents: [String]) async throws -> CallState {
         let body = Components.Schemas.InviteCallRequest(agents: agents.map { .init($0) }, call: .init(call))
-        switch try await v1.client.inviteCall(path: .init(workspace: try await ws(), call: call), body: .json(body)) {
+        switch try await v1.client.inviteCall(path: .init(workspace_id: try await ws(), call_id: call), body: .json(body)) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -84,7 +84,7 @@ struct BoardCalls: CallsAPI {
 
     func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int {
         let body = Components.Schemas.ShowCallRequest(blocks: blocks, call: .init(call), text: text)
-        switch try await v1.client.showCall(path: .init(workspace: try await ws(), call: call), body: .json(body)) {
+        switch try await v1.client.showCall(path: .init(workspace_id: try await ws(), call_id: call), body: .json(body)) {
         case .ok(let ok):
             guard let post = try BoardV1.number(ok.body.json.post?.id) else { throw BoardV1.unread("post") }
             return post
@@ -93,14 +93,14 @@ struct BoardCalls: CallsAPI {
     }
 
     func end(_ call: String) async throws -> CallState {
-        switch try await v1.client.endCall(path: .init(workspace: try await ws(), call: call), body: .json(.init(call: .init(call)))) {
+        switch try await v1.client.endCall(path: .init(workspace_id: try await ws(), call_id: call), body: .json(.init(call: .init(call)))) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
     }
 
     func get(_ call: String) async throws -> CallState {
-        switch try await v1.client.getCall(path: .init(workspace: try await ws(), call: call)) {
+        switch try await v1.client.getCall(path: .init(workspace_id: try await ws(), call_id: call)) {
         case .ok(let ok): return try read(try ok.body.json.call)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -108,7 +108,7 @@ struct BoardCalls: CallsAPI {
 
     func list(thread: Int?, live: Bool?) async throws -> [CallState] {
         let query = Operations.ListCalls.Input.Query(thread: thread.map { "thr_\($0)" }, live: live)
-        switch try await v1.client.listCalls(path: .init(workspace: try await ws()), query: query) {
+        switch try await v1.client.listCalls(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok): return (try ok.body.json.calls ?? []).compactMap(CallState.init)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }

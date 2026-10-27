@@ -201,7 +201,7 @@ extension BoardV1 {
         let query = Operations.ListEvents.Input.Query(after: after, wait: ProtoDuration.text(wait), limit: 500,
                                                       skip: names(Self.ignored), batch: names(Self.gathered),
                                                       batchWait: ProtoDuration.text(Self.gatherFor))
-        switch try await client.listEvents(path: .init(workspace: ws), query: query) {
+        switch try await client.listEvents(path: .init(workspace_id: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)

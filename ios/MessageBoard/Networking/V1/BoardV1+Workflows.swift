@@ -56,7 +56,7 @@ extension BoardV1 {
     }
 
     func workflows(in ws: String) async throws -> [WorkflowListed] {
-        switch try await client.listWorkflows(path: .init(workspace: ws)) {
+        switch try await client.listWorkflows(path: .init(workspace_id: ws)) {
         case .ok(let ok): return (try ok.body.json.workflows ?? []).map(WorkflowListed.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -64,7 +64,7 @@ extension BoardV1 {
 
     /// A workflow's file: the newest revision, or a kept one.
     func workflowFile(_ name: String, revision: Int? = nil, in ws: String) async throws -> WorkflowFileOut {
-        switch try await client.getWorkflow(path: .init(workspace: ws, workflow: name), query: .init(revision: revision.map(Int32.init))) {
+        switch try await client.getWorkflow(path: .init(workspace_id: ws, workflow_id: name), query: .init(revision: revision.map(Int32.init))) {
         case .ok(let ok):
             let got = try ok.body.json
             let w = got.workflow, f = got.file
@@ -77,7 +77,7 @@ extension BoardV1 {
     }
 
     func workflowSchema(in ws: String) async throws -> WorkflowSchema {
-        switch try await client.getWorkflowSchema(path: .init(workspace: ws)) {
+        switch try await client.getWorkflowSchema(path: .init(workspace_id: ws)) {
         case .ok(let ok): return WorkflowSchema(try ok.body.json.workflowSchema ?? .init())
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -87,7 +87,7 @@ extension BoardV1 {
     /// agent that saved it is told. `revision` is the draft's, so a newer one isn't rejected unseen.
     func rejectWorkflow(_ name: String, revision: Int, in ws: String) async throws {
         let body = Components.Schemas.RejectWorkflowRequest(revision: Int32(revision), workflow: .init(name: name))
-        switch try await client.rejectWorkflow(path: .init(workspace: ws, workflow: name), body: .json(body)) {
+        switch try await client.rejectWorkflow(path: .init(workspace_id: ws, workflow_id: name), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -95,7 +95,7 @@ extension BoardV1 {
 
     /// Where its nodes were put on the canvas (points, each node's top-left), by node id; none when nobody has moved one.
     func workflowLayout(_ name: String, in ws: String) async throws -> [String: CGPoint] {
-        switch try await client.getWorkflowLayout(path: .init(workspace: ws, workflow: name)) {
+        switch try await client.getWorkflowLayout(path: .init(workspace_id: ws, workflow_id: name)) {
         case .ok(let ok):
             let nodes = try ok.body.json.layout?.nodes?.additionalProperties ?? [:]
             return nodes.mapValues { CGPoint(x: $0.x ?? 0, y: $0.y ?? 0) }
@@ -105,7 +105,7 @@ extension BoardV1 {
 
     /// What its trigger saw lately (the last 50, a week), newest first, matched or not.
     func workflowEvents(_ name: String, in ws: String) async throws -> [WorkflowEvent] {
-        switch try await client.listWorkflowEvents(path: .init(workspace: ws, workflow: name)) {
+        switch try await client.listWorkflowEvents(path: .init(workspace_id: ws, workflow_id: name)) {
         case .ok(let ok): return (try ok.body.json.events ?? []).map(WorkflowEvent.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -113,7 +113,7 @@ extension BoardV1 {
 
     /// Its runs, newest first, each with its log.
     func workflowRuns(_ name: String, limit: Int = Workflows.runsShown, in ws: String) async throws -> [WorkflowRun] {
-        switch try await client.listWorkflowRuns(path: .init(workspace: ws, workflow: name), query: .init(limit: Int32(limit))) {
+        switch try await client.listWorkflowRuns(path: .init(workspace_id: ws, workflow_id: name), query: .init(limit: Int32(limit))) {
         case .ok(let ok): return (try ok.body.json.runs ?? []).map(WorkflowRun.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -122,7 +122,7 @@ extension BoardV1 {
     /// A new secret for its webhook, shown this once with the address deliveries go to; the old one stops working.
     /// 409: it has one now (or its trigger has no webhook), and core says which.
     func newWorkflowSecret(_ name: String, in ws: String) async throws -> WorkflowSecret {
-        switch try await client.rekeyWorkflow(path: .init(workspace: ws, workflow: name), body: .json(.init(workflow: .init(name: name)))) {
+        switch try await client.rekeyWorkflow(path: .init(workspace_id: ws, workflow_id: name), body: .json(.init(workflow: .init(name: name)))) {
         case .ok(let ok):
             let made = try ok.body.json.workflowSecret
             return WorkflowSecret(secret: made?.secret ?? "", url: made?.url ?? "")
@@ -133,14 +133,14 @@ extension BoardV1 {
     /// The sender's own signing key (Stripe's `whsec_…`), kept encrypted by core and never shown again; nil takes it away.
     func putSenderKey(_ name: String, key: String?, in ws: String) async throws {
         let body = Components.Schemas.UpdateWorkflowSenderKeyRequest(senderKey: .init(key: key), workflow: .init(name: name))
-        switch try await client.updateWorkflowSenderKey(path: .init(workspace: ws, workflow: name), body: .json(body)) {
+        switch try await client.updateWorkflowSenderKey(path: .init(workspace_id: ws, workflow_id: name), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func deleteWorkflow(_ name: String, in ws: String) async throws {
-        switch try await client.deleteWorkflow(path: .init(workspace: ws, workflow: name)) {
+        switch try await client.deleteWorkflow(path: .init(workspace_id: ws, workflow_id: name)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

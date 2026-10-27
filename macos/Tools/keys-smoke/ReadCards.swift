@@ -57,7 +57,7 @@ private struct ReadCardCore: ClientTransport {
     guard let api = model.api else { stop("no API") }
     BoardV1.answer(api, with: ReadCardCore(sent: sent, approveBody: approveBody) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         for a in [reads, other, newer] where path.hasSuffix("/approvals/\(a.id)") && method == "GET" { return (200, out(a, "pending")) }
         if path.hasSuffix("/apr_30:approve") { return (200, out(reads, "approved")) }
@@ -170,6 +170,6 @@ func typedApproval(_ a: Approval, _ state: String, times: Bool = true) -> Data {
         json["approvedAt"] = f.string(from: now)
         json["endsAt"] = f.string(from: now.addingTimeInterval(Double(a.lasts ?? 0)))
     }
-    let linked: [String: Any] = ["members": [["id": ["id": "mem_9"], "handle": "james", "name": "James", "kind": "KIND_PERSON"]]]
+    let linked: [String: Any] = ["members": [["id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"]]]
     return (try? JSONSerialization.data(withJSONObject: ["approval": json, "linked": linked])) ?? Data()
 }

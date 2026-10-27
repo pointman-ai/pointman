@@ -237,7 +237,7 @@ final class SecretPointerTests: XCTestCase {
         SecretCore.answer = { req, body in
             switch (req.httpMethod, req.url?.path) {
             case ("POST", Typed.path("/secrets/OPENAI_KEY/versions")):
-                return (201, ["secretVersion": ["id": ["id": "sec_5"], "secret": "OPENAI_KEY", "version": 2, "status": "STATUS_READING"],
+                return (201, ["secretVersion": ["id": "sec_5", "secret": "OPENAI_KEY", "version": 2, "status": "STATUS_READING"],
                               "sealTo": [["machine": ["name": "mac-m4"], "key": machine.publicKey.rawRepresentation.base64EncodedString()]]]
                              as [String: Any])
             case ("POST", Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal")):
@@ -538,13 +538,13 @@ final class SignInWaitingTests: XCTestCase {
         func state(_ json: String) throws -> ExtensionSignIn.State {
             try XCTUnwrap(ExtensionSignIn.State(try BoardV1.decode(Components.Schemas.GetSignInResponse.self, from: Data(json.utf8)).signIn))
         }
-        let waiting = try state(#"{"signIn": {"id": {"id": "sgn_9"}, "state": "STATE_WAITING", "url": "https://github.com/login/device", "prompt": "Enter WDJB-MJHT at https://github.com/login/device", "code": "WDJB-MJHT", "waits": true}}"#)
+        let waiting = try state(#"{"signIn": {"id": "sgn_9", "state": "STATE_WAITING", "url": "https://github.com/login/device", "prompt": "Enter WDJB-MJHT at https://github.com/login/device", "code": "WDJB-MJHT", "waits": true}}"#)
         XCTAssertEqual(waiting.state, "waiting")
         XCTAssertEqual(waiting.code, "WDJB-MJHT")
         XCTAssertEqual(waiting.waits, true)
         XCTAssertEqual(waiting.url, "https://github.com/login/device")
         XCTAssertFalse(waiting.finished, "it's followed until it's done")
-        let pasteBack = try state(#"{"signIn": {"id": {"id": "sgn_3"}, "state": "STATE_CODE", "url": "https://claude.ai/oauth/authorize", "prompt": "Paste the code the page shows"}}"#)
+        let pasteBack = try state(#"{"signIn": {"id": "sgn_3", "state": "STATE_CODE", "url": "https://claude.ai/oauth/authorize", "prompt": "Paste the code the page shows"}}"#)
         XCTAssertEqual(pasteBack.state, "code")
         XCTAssertNil(pasteBack.code)
         XCTAssertNil(pasteBack.waits)
@@ -590,7 +590,7 @@ final class SignInWaitingTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         let model = AppModel()
-        model.extensions = try AgentProfilesTests.extensions(#"{"extensions": [{"id": {"id": "github"}, "name": "GitHub", "version": "0.7.0"}]}"#)
+        model.extensions = try AgentProfilesTests.extensions(#"{"extensions": [{"id": "github", "name": "GitHub", "version": "0.7.0"}]}"#)
         for style in [UIUserInterfaceStyle.light, .dark] {
             var draft = SecretDraft(form: Self.github)
             draft.label = "work"

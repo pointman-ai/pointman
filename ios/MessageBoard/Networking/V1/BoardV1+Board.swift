@@ -17,7 +17,7 @@ extension BoardV1 {
     func channels(in ws: String) async throws -> (channels: [TypedChannel], linked: Linked) {
         var out: [TypedChannel] = [], linked: [Components.Schemas.Linked] = [], after: String?
         repeat {   // core gives them a page at a time; the sidebar wants them all
-            switch try await client.listChannels(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
+            switch try await client.listChannels(path: .init(workspace_id: ws), query: .init(after: after, limit: 200)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 out += page.channels ?? []
@@ -30,7 +30,7 @@ extension BoardV1 {
     }
 
     func newChannel(_ name: String, topic: String?, in ws: String) async throws -> (TypedChannel, Linked) {
-        switch try await client.createChannel(path: .init(workspace: ws), body: .json(.init(name: name, topic: topic))) {
+        switch try await client.createChannel(path: .init(workspace_id: ws), body: .json(.init(name: name, topic: topic))) {
         case .created(let created): return try Self.channel(created.body.json.channel, created.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -39,7 +39,7 @@ extension BoardV1 {
     /// Renames a channel for everyone (owners and admins, or whoever made it; James, thread 649 [11146]).
     func renameChannel(_ ch: String, in ws: String, to name: String) async throws -> (TypedChannel, Linked) {
         let body = Components.Schemas.UpdateChannelRequest(channel: .init(ch), name: name)
-        switch try await client.updateChannel(path: .init(workspace: ws, channel: ch), body: .json(body)) {
+        switch try await client.updateChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(body)) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -47,14 +47,14 @@ extension BoardV1 {
 
     /// Hides a channel and its threads from everyone; core keeps them, so `restoreChannel` undoes it.
     func deleteChannel(_ ch: String, in ws: String) async throws {
-        switch try await client.deleteChannel(path: .init(workspace: ws, channel: ch)) {
+        switch try await client.deleteChannel(path: .init(workspace_id: ws, channel_id: ch)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func restoreChannel(_ ch: String, in ws: String) async throws -> (TypedChannel, Linked) {
-        switch try await client.restoreChannel(path: .init(workspace: ws, channel: ch), body: .json(.init(channel: .init(ch)))) {
+        switch try await client.restoreChannel(path: .init(workspace_id: ws, channel_id: ch), body: .json(.init(channel: .init(ch)))) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -63,7 +63,7 @@ extension BoardV1 {
     /// The DM with these people, made the first time.
     func openDM(with handles: [String], in ws: String) async throws -> (TypedChannel, Linked) {
         let body = Components.Schemas.OpenDmRequest(members: handles.map { .init($0) })
-        switch try await client.openDm(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.openDm(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -78,7 +78,7 @@ extension BoardV1 {
     /// the archived ones (true), only the open ones (false), or both (nil; MB-638).
     func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30,
                  archived: Bool? = nil) async throws -> (items: [ForumThread], next: String?) {
-        switch try await client.listThreads(path: .init(workspace: ws),
+        switch try await client.listThreads(path: .init(workspace_id: ws),
                                             query: .init(channel: ch, after: after, limit: Int32(limit), archived: archived)) {
         case .ok(let ok):
             let page = try ok.body.json
@@ -92,7 +92,7 @@ extension BoardV1 {
     /// counts (MB-611), a page at a time.
     func mentions(in ch: String, thread: String? = nil, ws: String, after: String? = nil,
                   limit: Int = 200) async throws -> (items: [Components.Schemas.UnreadMention], next: String?) {
-        switch try await client.listUnreadMentions(path: .init(workspace: ws, channel: ch),
+        switch try await client.listUnreadMentions(path: .init(workspace_id: ws, channel_id: ch),
                                                    query: .init(thread: thread, after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let page = try ok.body.json
@@ -113,7 +113,7 @@ extension BoardV1 {
     func newThread(in ch: String, ws: String, title: String, text: String, files: [String], key: String = UUID().uuidString) async throws -> ForumThread {
         let body = Components.Schemas.CreateThreadRequest(blocks: Self.blocks(text: text, files: files), channel: .init(ch),
                                                           requestId: key, title: title)
-        switch try await client.createThread(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createThread(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created):
             let made = try created.body.json
             guard let t = made.thread, let thread = V1Models.thread(t, linked: Linked(made.linked)) else { throw Self.unread("thread") }
@@ -124,7 +124,7 @@ extension BoardV1 {
 
     func renameThread(_ thr: String, in ws: String, to title: String) async throws -> ForumThread {
         let body = Components.Schemas.UpdateThreadRequest(thread: .init(thr), title: title)
-        switch try await client.updateThread(path: .init(workspace: ws, thread: thr), body: .json(body)) {
+        switch try await client.updateThread(path: .init(workspace_id: ws, thread_id: thr), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
@@ -135,7 +135,7 @@ extension BoardV1 {
 
     /// Archives a thread (MB-638): readable, but core takes nothing more in it until it's restored. A person's.
     func archiveThread(_ thr: String, in ws: String) async throws -> ForumThread {
-        switch try await client.archiveThread(path: .init(workspace: ws, thread: thr), body: .json(.init(thread: .init(thr)))) {
+        switch try await client.archiveThread(path: .init(workspace_id: ws, thread_id: thr), body: .json(.init(thread: .init(thr)))) {
         case .ok(let ok):
             let got = try ok.body.json
             guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
@@ -146,7 +146,7 @@ extension BoardV1 {
 
     /// Brings an archived thread back, open for posts again.
     func restoreThread(_ thr: String, in ws: String) async throws -> ForumThread {
-        switch try await client.restoreThread(path: .init(workspace: ws, thread: thr), body: .json(.init(thread: .init(thr)))) {
+        switch try await client.restoreThread(path: .init(workspace_id: ws, thread_id: thr), body: .json(.init(thread: .init(thr)))) {
         case .ok(let ok):
             let got = try ok.body.json
             guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
@@ -158,7 +158,7 @@ extension BoardV1 {
     /// Marks a thread read up to a post, or all of it.
     func read(_ thr: String, in ws: String, through post: String? = nil) async throws {
         let body = Components.Schemas.UpdateThreadReadStateRequest(thread: .init(thr), through: post.map { .init($0) })
-        switch try await client.updateThreadReadState(path: .init(workspace: ws, thread: thr), body: .json(body)) {
+        switch try await client.updateThreadReadState(path: .init(workspace_id: ws, thread_id: thr), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -179,7 +179,7 @@ extension BoardV1 {
                                                         blocks: Self.blocks(text: text, files: files),
                                                         replyTo: answer?.replyTo.map { .init($0) }, requestId: key,
                                                         sideOf: answer?.sideOf.map { .init($0) }, thread: .init(thr))
-        switch try await client.createPost(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createPost(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created): return try Self.message(created.body.json.post, nil, created.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -189,7 +189,7 @@ extension BoardV1 {
     func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200,
                of thread: ForumThread? = nil) async throws -> (items: [Message], next: String?) {
         let query = Operations.ListPosts.Input.Query(thread: thr, after: after, limit: Int32(limit), order: newest ? "ORDER_NEWEST" : nil)
-        switch try await client.listPosts(path: .init(workspace: ws), query: query) {
+        switch try await client.listPosts(path: .init(workspace_id: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
             return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked), in: thread), page.page?.next)
@@ -199,7 +199,7 @@ extension BoardV1 {
 
     /// A side thread's posts (`side_of`): its root first, then its replies in time order, a page at a time.
     func sidePosts(_ thr: String, root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Message], next: String?) {
-        switch try await client.listPosts(path: .init(workspace: ws), query: .init(thread: thr, after: after, limit: Int32(limit), sideOf: root)) {
+        switch try await client.listPosts(path: .init(workspace_id: ws), query: .init(thread: thr, after: after, limit: Int32(limit), sideOf: root)) {
         case .ok(let ok):
             let page = try ok.body.json
             return (V1Models.messages(page.posts ?? [], activity: page.activity, linked: Linked(page.linked)), page.page?.next)
@@ -210,12 +210,12 @@ extension BoardV1 {
     /// Follow a post's side thread, or stop (`on: false`).
     func follow(_ post: String, in ws: String, on: Bool) async throws {
         if on {
-            switch try await client.createFollow(path: .init(workspace: ws), body: .json(.init(post: .init(post)))) {
+            switch try await client.createFollow(path: .init(workspace_id: ws), body: .json(.init(post: .init(post)))) {
             case .created: return
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        switch try await client.deleteFollow(path: .init(workspace: ws, post: post)) {
+        switch try await client.deleteFollow(path: .init(workspace_id: ws, post_id: post)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -223,7 +223,7 @@ extension BoardV1 {
 
     /// Done with a side thread you follow (it's read, too), until something new comes.
     func followDone(_ post: String, in ws: String) async throws {
-        switch try await client.completeFollow(path: .init(workspace: ws), body: .json(.init(post: .init(post)))) {
+        switch try await client.completeFollow(path: .init(workspace_id: ws), body: .json(.init(post: .init(post)))) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -231,7 +231,7 @@ extension BoardV1 {
 
     /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
     func follows(in ws: String, unread: Bool = false) async throws -> [SideFollow] {
-        switch try await client.listFollows(path: .init(workspace: ws), query: .init(unread: unread ? true : nil)) {
+        switch try await client.listFollows(path: .init(workspace_id: ws), query: .init(unread: unread ? true : nil)) {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
@@ -243,7 +243,7 @@ extension BoardV1 {
     /// An extension's button on its post (MB-276): runs its command as you; the post comes back running.
     func tapAction(_ post: String, n: Int, in ws: String) async throws -> Message {
         let body = Components.Schemas.TapActionRequest(action: Int32(n), post: .init(post))
-        switch try await client.tapAction(path: .init(workspace: ws, post: post, action: "\(n)"), body: .json(body)) {
+        switch try await client.tapAction(path: .init(workspace_id: ws, post_id: post, action: "\(n)"), body: .json(body)) {
         case .ok(let ok): return try Self.message(ok.body.json.post, nil, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -252,7 +252,7 @@ extension BoardV1 {
     /// A post's words changed: its first text block replaced (or put first), its other blocks kept as they are.
     func edit(_ post: String, in ws: String, text: String) async throws -> Message {
         let got: Components.Schemas.GetPostResponse
-        switch try await client.getPost(path: .init(workspace: ws, post: post)) {
+        switch try await client.getPost(path: .init(workspace_id: ws, post_id: post)) {
         case .ok(let ok): got = try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -262,14 +262,14 @@ extension BoardV1 {
         } else {
             blocks.insert(.init(text: .init(markdown: text)), at: 0)
         }
-        switch try await client.updatePost(path: .init(workspace: ws, post: post), body: .json(.init(blocks: blocks, post: .init(post)))) {
+        switch try await client.updatePost(path: .init(workspace_id: ws, post_id: post), body: .json(.init(blocks: blocks, post: .init(post)))) {
         case .ok(let ok): return try Self.message(ok.body.json.post, got.activity, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func delete(_ post: String, in ws: String) async throws {
-        switch try await client.deletePost(path: .init(workspace: ws, post: post)) {
+        switch try await client.deletePost(path: .init(workspace_id: ws, post_id: post)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -278,12 +278,12 @@ extension BoardV1 {
     /// Your reaction on a post, on or off.
     func react(_ post: String, in ws: String, emoji: String, on: Bool) async throws {
         if on {
-            switch try await client.createReaction(path: .init(workspace: ws, post: post), body: .json(.init(emoji: emoji, post: .init(post)))) {
+            switch try await client.createReaction(path: .init(workspace_id: ws, post_id: post), body: .json(.init(emoji: emoji, post: .init(post)))) {
             case .created: return
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        switch try await client.deleteReaction(path: .init(workspace: ws, post: post, emoji: emoji)) {
+        switch try await client.deleteReaction(path: .init(workspace_id: ws, post_id: post, emoji: emoji)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -292,7 +292,7 @@ extension BoardV1 {
     /// Answers a decision with an option (from 1), or in your own words: your reply, and the decision now.
     func answer(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> AnswerResult {
         let body = Components.Schemas.AnswerDecisionRequest(choice: choice.map(Int32.init), decision: .init(post), text: text)
-        switch try await client.answerDecision(path: .init(workspace: ws, decision: post), body: .json(body)) {
+        switch try await client.answerDecision(path: .init(workspace_id: ws, decision_id: post), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
@@ -305,7 +305,7 @@ extension BoardV1 {
     /// came to (from 1), or what was decided in words. The decision as it is now.
     func settle(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> Decision {
         let body = Components.Schemas.SettleDecisionRequest(choice: choice.map(Int32.init), decision: .init(post), text: text)
-        switch try await client.settleDecision(path: .init(workspace: ws, decision: post), body: .json(body)) {
+        switch try await client.settleDecision(path: .init(workspace_id: ws, decision_id: post), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             guard let decision = got.ask.flatMap({ V1Models.decision($0, linked: Linked(got.linked)) }) else { throw Self.unread("decision") }
@@ -325,7 +325,7 @@ extension BoardV1 {
 
     /// Mentions, DMs and replies in your threads, newest first, and how many are unread.
     func inbox(in ws: String, after: String? = nil, limit: Int = 100) async throws -> (page: InboxPage, next: String?) {
-        switch try await client.listInbox(path: .init(workspace: ws), query: .init(after: after, limit: Int32(limit))) {
+        switch try await client.listInbox(path: .init(workspace_id: ws), query: .init(after: after, limit: Int32(limit))) {
         case .ok(let ok):
             let got = try ok.body.json
             return (V1Models.inbox(got), got.page?.next)
@@ -335,7 +335,7 @@ extension BoardV1 {
 
     /// Decisions for you and agents' questions you haven't answered, newest first.
     func needsYou(in ws: String) async throws -> [NeedsYouItem] {
-        switch try await client.listNeedsYou(path: .init(workspace: ws)) {
+        switch try await client.listNeedsYou(path: .init(workspace_id: ws)) {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
@@ -349,7 +349,7 @@ extension BoardV1 {
     /// keeps which (MB-616).
     func done(_ post: String, reason: NeedsAct? = nil, in ws: String) async throws {
         let body = Components.Schemas.ClearNeedsYouRequest(post: .init(post), reason: reason == .dismissed ? "REASON_DISMISSED" : "REASON_COMPLETE")
-        switch try await client.clearNeedsYou(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.clearNeedsYou(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -358,7 +358,7 @@ extension BoardV1 {
     /// The records waiting on you, newest first: blocked and error ones, and done ones you haven't seen at their
     /// version (docs/dev/needs-you.md).
     func needsRecords(in ws: String) async throws -> [NeedRecord] {
-        switch try await client.listNeedRecords(path: .init(workspace: ws)) {
+        switch try await client.listNeedRecords(path: .init(workspace_id: ws)) {
         case .ok(let ok):
             let got = try ok.body.json
             let linked = Linked(got.linked)
@@ -370,7 +370,7 @@ extension BoardV1 {
     /// You've seen this version of a record: a done one leaves your Needs you until it changes.
     func recordSeen(_ id: String, version: Int, in ws: String) async throws {
         let body = Components.Schemas.AcknowledgeNeedRecordRequest(record: .init(id), version: "\(version)")
-        switch try await client.acknowledgeNeedRecord(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.acknowledgeNeedRecord(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -380,7 +380,7 @@ extension BoardV1 {
     /// this version (MB-616).
     func recordDismiss(_ id: String, version: Int, in ws: String) async throws {
         let body = Components.Schemas.DismissNeedRecordRequest(record: .init(id), version: "\(version)")
-        switch try await client.dismissNeedRecord(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.dismissNeedRecord(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -389,7 +389,7 @@ extension BoardV1 {
     /// Posts, threads, files and tasks that match, best first.
     func search(_ q: String, in ws: String, limit: Int? = nil) async throws -> SearchResults {
         let body = Components.Schemas.SearchPostsRequest(limit: limit.map(Int32.init), query: q)
-        switch try await client.searchPosts(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.searchPosts(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return V1Models.search(try ok.body.json)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -398,7 +398,7 @@ extension BoardV1 {
     /// Who'd answer a mention now, those most recently in this thread or channel first.
     func available(in ws: String, thread: String? = nil, channel: String? = nil) async throws -> [MentionCandidate] {
         try await Self.everyPage { after in
-            switch try await client.listAvailable(path: .init(workspace: ws),
+            switch try await client.listAvailable(path: .init(workspace_id: ws),
                                                   query: .init(thread: thread, channel: channel, after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
@@ -413,7 +413,7 @@ extension BoardV1 {
     /// The newest runs (`limit` of them), only those going on (`active`), or a channel's.
     func runs(in ws: String, active: Bool? = nil, channel: String? = nil, limit: Int = 30) async throws -> [AgentRun] {
         let query = Operations.ListRuns.Input.Query(active: active, channel: channel, limit: Int32(limit))
-        switch try await client.listRuns(path: .init(workspace: ws), query: query) {
+        switch try await client.listRuns(path: .init(workspace_id: ws), query: query) {
         case .ok(let ok):
             let got = try ok.body.json, linked = Linked(got.linked)
             return (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
@@ -422,7 +422,7 @@ extension BoardV1 {
     }
 
     func stop(_ run: String, in ws: String) async throws -> AgentRun {
-        switch try await client.stopRun(path: .init(workspace: ws, run: run), body: .json(.init(run: .init(run)))) {
+        switch try await client.stopRun(path: .init(workspace_id: ws, run_id: run), body: .json(.init(run: .init(run)))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.run.flatMap { V1Models.run($0, linked: Linked(got.linked)) }.orThrow()
@@ -433,7 +433,7 @@ extension BoardV1 {
     /// What a run has been doing, oldest first: each change in its activity, with when.
     func runActivity(_ run: String, in ws: String) async throws -> [RunStep] {
         try await Self.everyPage { after in
-            switch try await client.listRunActivity(path: .init(workspace: ws, run: run), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listRunActivity(path: .init(workspace_id: ws, run_id: run), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json
                 let steps = (got.activity ?? []).compactMap { a -> RunStep? in
@@ -451,7 +451,7 @@ extension BoardV1 {
         let query = Operations.ListJobs.Input.Query(open: status == "open" ? true : nil,
                                                     state: status.flatMap { $0 == "open" ? nil : BoardV1.enumValue($0, "STATE_") },
                                                     limit: Int32(limit))
-        switch try await client.listJobs(path: .init(workspace: ws), query: query) {
+        switch try await client.listJobs(path: .init(workspace_id: ws), query: query) {
         case .ok(let ok):
             let got = try ok.body.json, linked = Linked(got.linked)
             return (got.jobs ?? []).compactMap { V1Models.job($0, linked: linked) }
@@ -482,7 +482,7 @@ extension BoardV1 {
     func newJob(_ kind: String, params: [String: JSONValue], machine: String? = nil, in ws: String,
                 key: String = UUID().uuidString) async throws -> ReviewRequest {
         let job = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: try Self.jobParams(kind, params))
-        switch try await client.createJob(path: .init(workspace: ws), body: .json(.init(job: job, requestId: key))) {
+        switch try await client.createJob(path: .init(workspace_id: ws), body: .json(.init(job: job, requestId: key))) {
         case .created(let created):
             let got = try created.body.json
             return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
@@ -491,7 +491,7 @@ extension BoardV1 {
     }
 
     func cancel(_ job: String, in ws: String) async throws -> ReviewRequest {
-        switch try await client.cancelJob(path: .init(workspace: ws, job: job), body: .json(.init(job: .init(job)))) {
+        switch try await client.cancelJob(path: .init(workspace_id: ws, job_id: job), body: .json(.init(job: .init(job)))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
@@ -503,7 +503,7 @@ extension BoardV1 {
 
     func secrets(in ws: String) async throws -> [VaultItem] {
         try await Self.everyPage { after in
-            switch try await client.listSecrets(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listSecrets(path: .init(workspace_id: ws), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
                 return ((got.secrets ?? []).compactMap { V1Models.secret($0, linked: linked) }, got.page?.next)
@@ -514,7 +514,7 @@ extension BoardV1 {
 
     /// One secret with its versions and every use (never its value).
     func secret(_ name: String, in ws: String) async throws -> VaultItem {
-        switch try await client.getSecret(path: .init(workspace: ws, secret: name), query: .init(logLimit: 200)) {
+        switch try await client.getSecret(path: .init(workspace_id: ws, secret_id: name), query: .init(logLimit: 200)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.secret.flatMap { V1Models.secret($0, linked: Linked(got.linked)) }.orThrow()
@@ -524,7 +524,7 @@ extension BoardV1 {
 
     /// Revokes a secret everywhere; gives the machines it was saved on.
     func revoke(_ name: String, in ws: String) async throws -> [String] {
-        switch try await client.revokeSecret(path: .init(workspace: ws, secret: name), body: .json(.init(secret: .init(name)))) {
+        switch try await client.revokeSecret(path: .init(workspace_id: ws, secret_id: name), body: .json(.init(secret: .init(name)))) {
         case .ok(let ok): return try ok.body.json.saved ?? []
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -532,7 +532,7 @@ extension BoardV1 {
 
     func removeAccess(to name: String, from handle: String, in ws: String) async throws -> VaultItem {
         let body = Components.Schemas.UpdateSecretRequest(accessRemove: [.init(handle)], secret: .init(name))
-        switch try await client.updateSecret(path: .init(workspace: ws, secret: name), body: .json(body)) {
+        switch try await client.updateSecret(path: .init(workspace_id: ws, secret_id: name), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.secret.flatMap { V1Models.secret($0, linked: Linked(got.linked)) }.orThrow()
@@ -542,7 +542,7 @@ extension BoardV1 {
 
     func machineKeys(in ws: String) async throws -> [MachineKey] {
         try await Self.everyPage { after in
-            switch try await client.listMachines(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listMachines(path: .init(workspace_id: ws), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
                 return ((got.machines ?? []).compactMap { V1Models.machineKey($0, linked: linked) }, got.page?.next)
@@ -554,7 +554,7 @@ extension BoardV1 {
     /// Approves a machine's key, by the fingerprint the person compared.
     func approve(_ machine: String, fingerprint: String, in ws: String) async throws -> MachineKey {
         let body = Components.Schemas.ApproveMachineRequest(fingerprint: fingerprint, machine: .init(machine))
-        switch try await client.approveMachine(path: .init(workspace: ws, machine: machine), body: .json(body)) {
+        switch try await client.approveMachine(path: .init(workspace_id: ws, machine_id: machine), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.machine.flatMap { V1Models.machineKey($0, linked: Linked(got.linked)) }.orThrow()
@@ -563,7 +563,7 @@ extension BoardV1 {
     }
 
     func reject(_ machine: String, in ws: String) async throws {
-        switch try await client.rejectMachine(path: .init(workspace: ws, machine: machine), body: .json(.init(machine: .init(machine)))) {
+        switch try await client.rejectMachine(path: .init(workspace_id: ws, machine_id: machine), body: .json(.init(machine: .init(machine)))) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -573,7 +573,7 @@ extension BoardV1 {
 
     /// A file with every version and each version's renditions; who published each, in `linked`.
     func file(_ id: String, in ws: String) async throws -> (file: Components.Schemas.File, linked: Linked) {
-        switch try await client.getFile(path: .init(workspace: ws, file: id)) {
+        switch try await client.getFile(path: .init(workspace_id: ws, file_id: id)) {
         case .ok(let ok):
             let got = try ok.body.json
             return (got.file ?? .init(), Linked(got.linked))
@@ -587,7 +587,7 @@ extension BoardV1 {
                  key: String = UUID().uuidString) async throws -> Components.Schemas.File {
         let body = Components.Schemas.CreateFileRequest(kind: BoardV1.enumValue(kind, "FILE_KIND_"), name: name, renditions: renditions,
                                                         requestId: key)
-        switch try await client.createFile(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createFile(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created): return try created.body.json.file ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -597,7 +597,7 @@ extension BoardV1 {
     func notes(on file: String, in ws: String) async throws -> (notes: [Components.Schemas.Note], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
         let notes = try await every { (after: String?) -> ([Components.Schemas.Note], String?) in
-            switch try await client.listNotes(path: .init(workspace: ws), query: .init(file: file, after: after, limit: 500)) {
+            switch try await client.listNotes(path: .init(workspace_id: ws), query: .init(file: file, after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 if let l = page.linked { linked.append(l) }
@@ -613,7 +613,7 @@ extension BoardV1 {
                  y: Double?) async throws -> (note: Components.Schemas.Note, linked: Linked) {
         let body = Components.Schemas.CreateNoteRequest(file: .init(file), text: text, timecode: timecode.map { BoardV1.duration($0) },
                                                         version: version.map { .init($0) }, x: x, y: y)
-        switch try await client.createNote(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createNote(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created):
             let got = try created.body.json
             return (got.note ?? .init(), Linked(got.linked))
@@ -624,7 +624,7 @@ extension BoardV1 {
     /// A note's words or whether it's resolved: only what's given.
     func editNote(_ note: String, in ws: String, text: String?, resolved: Bool?) async throws -> (note: Components.Schemas.Note, linked: Linked) {
         let body = Components.Schemas.UpdateNoteRequest(note: .init(note), resolved: resolved, text: text)
-        switch try await client.updateNote(path: .init(workspace: ws, note: note), body: .json(body)) {
+        switch try await client.updateNote(path: .init(workspace_id: ws, note_id: note), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return (got.note ?? .init(), Linked(got.linked))
@@ -633,7 +633,7 @@ extension BoardV1 {
     }
 
     func deleteNote(_ note: String, in ws: String) async throws {
-        switch try await client.deleteNote(path: .init(workspace: ws, note: note)) {
+        switch try await client.deleteNote(path: .init(workspace_id: ws, note_id: note)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -643,7 +643,7 @@ extension BoardV1 {
     /// name.
     func filePosts(_ file: String, in ws: String) async throws -> [Message] {
         try await Self.everyPage { after in
-            switch try await client.listFilePosts(path: .init(workspace: ws, file: file), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listFilePosts(path: .init(workspace_id: ws, file_id: file), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let page = try ok.body.json, found = page.filePosts ?? []
                 // each post's thread as the page gives it, beside what it links
@@ -663,7 +663,7 @@ extension BoardV1 {
 
     /// Deletes a file, its versions and notes, and its place in posts (its uploader, owners, admins).
     func deleteFile(_ file: String, in ws: String) async throws {
-        switch try await client.deleteFile(path: .init(workspace: ws, file: file)) {
+        switch try await client.deleteFile(path: .init(workspace_id: ws, file_id: file)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -673,7 +673,7 @@ extension BoardV1 {
 
     /// A folder of the machine's watched tree (from the file list its node last sent): folders first.
     func folder(_ path: String, in ws: String) async throws -> Components.Schemas.Folder {
-        switch try await client.getFolder(path: .init(workspace: ws), query: .init(path: path)) {
+        switch try await client.getFolder(path: .init(workspace_id: ws), query: .init(path: path)) {
         case .ok(let ok): return try ok.body.json.folder ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -683,7 +683,7 @@ extension BoardV1 {
     func syncs(in ws: String) async throws -> (syncs: [Components.Schemas.Sync], linked: Linked) {
         var linked: [Components.Schemas.Linked] = []
         let syncs = try await every { (after: String?) -> ([Components.Schemas.Sync], String?) in
-            switch try await client.listSyncs(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            switch try await client.listSyncs(path: .init(workspace_id: ws), query: .init(after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 if let l = page.linked { linked.append(l) }
@@ -700,7 +700,7 @@ extension BoardV1 {
                  in ws: String) async throws -> (sync: Components.Schemas.Sync, linked: Linked) {
         let body = Components.Schemas.CreateSyncRequest(channel: channel.map { .init($0) }, includeExisting: includeExisting, path: path,
                                                         thread: thread.map { .init($0) }, title: title)
-        switch try await client.createSync(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createSync(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created):
             let got = try created.body.json
             return (got.sync ?? .init(), Linked(got.linked))
@@ -710,7 +710,7 @@ extension BoardV1 {
 
     /// Stops syncing (what it published stays).
     func deleteSync(_ sync: String, in ws: String) async throws {
-        switch try await client.deleteSync(path: .init(workspace: ws, sync: sync)) {
+        switch try await client.deleteSync(path: .init(workspace_id: ws, sync_id: sync)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -722,7 +722,7 @@ extension BoardV1 {
     func members(in ws: String) async throws -> (members: [Components.Schemas.Member], linked: Linked) {
         var out: [Components.Schemas.Member] = [], linked: [Components.Schemas.Linked] = [], after: String?
         repeat {
-            switch try await client.listMembers(path: .init(workspace: ws), query: .init(after: after, limit: 200)) {
+            switch try await client.listMembers(path: .init(workspace_id: ws), query: .init(after: after, limit: 200)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 out += page.members ?? []
@@ -736,7 +736,7 @@ extension BoardV1 {
 
     /// Someone's profile and their posts you can see, newest first, a page at a time.
     func profile(_ handle: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> MemberProfile {
-        switch try await client.getProfile(path: .init(workspace: ws, member: handle), query: .init(after: after, limit: Int32(limit))) {
+        switch try await client.getProfile(path: .init(workspace_id: ws, member_id: handle), query: .init(after: after, limit: Int32(limit))) {
         case .ok(let ok): return try V1Models.profile(ok.body.json).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -744,7 +744,7 @@ extension BoardV1 {
 
     /// One post, with its thread's title and channel.
     func post(_ post: String, in ws: String) async throws -> Message {
-        switch try await client.getPost(path: .init(workspace: ws, post: post)) {
+        switch try await client.getPost(path: .init(workspace_id: ws, post_id: post)) {
         case .ok(let ok):
             let got = try ok.body.json
             var m = try Self.message(got.post, got.activity, got.linked)
@@ -757,7 +757,7 @@ extension BoardV1 {
     /// Marks a channel's threads read: those started up to `thread`, or all of them.
     func readChannel(_ ch: String, in ws: String, through thread: String? = nil) async throws {
         let body = Components.Schemas.UpdateChannelReadStateRequest(channel: .init(ch), through: thread.map { .init($0) })
-        switch try await client.updateChannelReadState(path: .init(workspace: ws, channel: ch), body: .json(body)) {
+        switch try await client.updateChannelReadState(path: .init(workspace_id: ws, channel_id: ch), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -765,7 +765,7 @@ extension BoardV1 {
 
     /// You've seen your inbox up to this post; gives how many are unread now.
     func inboxSeen(through post: String, in ws: String) async throws -> Int {
-        switch try await client.updateInboxReadState(path: .init(workspace: ws), body: .json(.init(through: .init(post)))) {
+        switch try await client.updateInboxReadState(path: .init(workspace_id: ws), body: .json(.init(through: .init(post)))) {
         case .ok(let ok): return Int(try ok.body.json.readState?.unread ?? 0)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -774,7 +774,7 @@ extension BoardV1 {
     /// The workspace's agents (not their sessions) and their settings: whether a node wakes each.
     func agents(in ws: String) async throws -> [Agent] {
         try await Self.everyPage { after in
-            switch try await client.listAgents(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listAgents(path: .init(workspace_id: ws), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
                 return ((got.agents ?? []).compactMap { Agent($0, linked: linked) }, got.page?.next)
@@ -785,7 +785,7 @@ extension BoardV1 {
 
     /// What typing "/" in a composer offers: each command and its arguments' choices now.
     func commands(in ws: String) async throws -> [BoardCommand] {
-        switch try await client.listCommands(path: .init(workspace: ws)) {
+        switch try await client.listCommands(path: .init(workspace_id: ws)) {
         case .ok(let ok): return (try ok.body.json.commands ?? []).compactMap(V1Models.command)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -798,7 +798,7 @@ extension BoardV1 {
         let (command, args) = Self.command(text)
         let body = Components.Schemas.RunCommandRequest(args: args.isEmpty ? nil : args, command: command,
                                                         thread: thread.map { .init($0) })
-        switch try await client.runCommand(path: .init(workspace: ws, command: command), body: .json(body)) {
+        switch try await client.runCommand(path: .init(workspace_id: ws, command: command), body: .json(body)) {
         case .ok(let ok): return try ok.body.json.reply ?? ""
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -815,7 +815,7 @@ extension BoardV1 {
 
     /// Core's version, where it keeps files and its database, and this workspace's counts.
     func status(in ws: String) async throws -> Components.Schemas.WorkspaceStatus {
-        switch try await client.getWorkspaceStatus(path: .init(workspace: ws)) {
+        switch try await client.getWorkspaceStatus(path: .init(workspace_id: ws)) {
         case .ok(let ok): return try ok.body.json.workspaceStatus.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -828,7 +828,7 @@ extension BoardV1 {
     func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil,
                 in ws: String) async throws -> ExtensionSignIn.State {
         let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
-        switch try await client.createSignIn(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createSignIn(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -836,7 +836,7 @@ extension BoardV1 {
 
     /// A sign-in as it is now.
     func signInState(_ id: String, in ws: String) async throws -> ExtensionSignIn.State {
-        switch try await client.getSignIn(path: .init(workspace: ws, signIn: id)) {
+        switch try await client.getSignIn(path: .init(workspace_id: ws, signIn_id: id)) {
         case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -845,7 +845,7 @@ extension BoardV1 {
     /// The code the sign-in's page showed, for the node to finish with.
     func answerSignIn(_ id: String, code: String, in ws: String) async throws -> ExtensionSignIn.State {
         let body = Components.Schemas.AnswerSignInRequest(code: code, signIn: .init(id))
-        switch try await client.answerSignIn(path: .init(workspace: ws, signIn: id), body: .json(body)) {
+        switch try await client.answerSignIn(path: .init(workspace_id: ws, signIn_id: id), body: .json(body)) {
         case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -897,7 +897,7 @@ extension BoardV1 {
 
     /// Your pinned posts, the newest pin first (ListPostPins): a page, and its `next` for the one after (nil: that's all).
     func pins(in ws: String, after: String? = nil, limit: Int? = nil) async throws -> (items: [PostPin], next: String?) {
-        switch try await client.listPostPins(path: .init(workspace: ws), query: .init(after: after, limit: limit.map(Int32.init))) {
+        switch try await client.listPostPins(path: .init(workspace_id: ws), query: .init(after: after, limit: limit.map(Int32.init))) {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
@@ -908,7 +908,7 @@ extension BoardV1 {
 
     /// Pins a post, with its side thread when `side` (pinned already: only `side` changes); the pin as core has it.
     func pin(_ post: String, side: Bool, in ws: String) async throws -> PostPin? {
-        switch try await client.pinPost(path: .init(workspace: ws, post: post), body: .json(.init(post: .init(post), side: side))) {
+        switch try await client.pinPost(path: .init(workspace_id: ws, post_id: post), body: .json(.init(post: .init(post), side: side))) {
         case .ok(let ok):
             let got = try ok.body.json
             return got.pin.flatMap { PostPin($0, linked: Linked(got.linked)) }
@@ -918,7 +918,7 @@ extension BoardV1 {
 
     /// Unpins it: a 404 of core's own if it wasn't pinned.
     func unpin(_ post: String, in ws: String) async throws {
-        switch try await client.unpinPost(path: .init(workspace: ws, post: post), body: .json(.init(post: .init(post)))) {
+        switch try await client.unpinPost(path: .init(workspace_id: ws, post_id: post), body: .json(.init(post: .init(post)))) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

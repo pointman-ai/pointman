@@ -47,7 +47,7 @@ extension BoardV1 {
     /// Each machine's parts: only what needs something (or is failing), unless `all`.
     func health(machine: String? = nil, all: Bool = false, in ws: String) async throws -> [NodeHealth] {
         try await Self.everyPage { after in
-            switch try await client.listHealth(path: .init(workspace: ws),
+            switch try await client.listHealth(path: .init(workspace_id: ws),
                                                query: .init(machine: machine, all: all ? true : nil, after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
@@ -63,7 +63,7 @@ extension BoardV1 {
             Components.Schemas.FixHealthRequestFix(action: BoardV1.enumValue($0.action, "ACTION_"), force: force, machine: .init($0.machine),
                                                    part: $0.part)
         }
-        switch try await client.fixHealth(path: .init(workspace: ws), body: .json(.init(fixes: fixes))) {
+        switch try await client.fixHealth(path: .init(workspace_id: ws), body: .json(.init(fixes: fixes))) {
         case .ok(let ok): return (try ok.body.json.jobs ?? []).compactMap(HealthJob.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -71,14 +71,14 @@ extension BoardV1 {
 
     /// Asks machines to look again now (all of them, or one).
     func checkHealth(machine: String? = nil, in ws: String) async throws -> [HealthJob] {
-        switch try await client.checkHealth(path: .init(workspace: ws), body: .json(.init(machine: machine.map { .init($0) }))) {
+        switch try await client.checkHealth(path: .init(workspace_id: ws), body: .json(.init(machine: machine.map { .init($0) }))) {
         case .ok(let ok): return (try ok.body.json.jobs ?? []).compactMap(HealthJob.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func job(_ id: String, in ws: String) async throws -> ReviewRequest {
-        switch try await client.getJob(path: .init(workspace: ws, job: id)) {
+        switch try await client.getJob(path: .init(workspace_id: ws, job_id: id)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()

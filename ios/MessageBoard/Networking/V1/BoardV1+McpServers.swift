@@ -303,7 +303,7 @@ extension BoardV1 {
     func saveMcpServer(_ server: Components.Schemas.McpServer, named name: String, adding: Bool, in ws: String) async throws -> McpServer {
         let saved: (Components.Schemas.McpServer?, Components.Schemas.Linked?)
         if adding {
-            switch try await client.createMcpServer(path: .init(workspace: ws), body: .json(.init(mcpServer: server, name: name))) {
+            switch try await client.createMcpServer(path: .init(workspace_id: ws), body: .json(.init(mcpServer: server, name: name))) {
             case .created(let made):
                 let got = try made.body.json
                 saved = (got.mcpServer, got.linked)
@@ -312,7 +312,7 @@ extension BoardV1 {
         } else {
             let body = Components.Schemas.UpdateMcpServerRequest(changes: server, mcpServer: .init(name),
                                                                  updateMask: McpServers.fields.joined(separator: ","))
-            switch try await client.updateMcpServer(path: .init(workspace: ws, mcpServer: name), body: .json(body)) {
+            switch try await client.updateMcpServer(path: .init(workspace_id: ws, mcpServer_id: name), body: .json(body)) {
             case .ok(let ok):
                 let got = try ok.body.json
                 saved = (got.mcpServer, got.linked)
@@ -324,7 +324,7 @@ extension BoardV1 {
 
     /// Takes a server away from every agent and node (owners and admins).
     func removeMcpServer(_ name: String, in ws: String) async throws {
-        switch try await client.deleteMcpServer(path: .init(workspace: ws, mcpServer: name)) {
+        switch try await client.deleteMcpServer(path: .init(workspace_id: ws, mcpServer_id: name)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -334,7 +334,7 @@ extension BoardV1 {
     /// (`claude.ai Gmail`). Its session restarts to pick it up once it's idle.
     func grant(_ ext: String, to handle: String, in ws: String) async throws {
         let body = Components.Schemas.GrantAgentExtensionRequest(agent: .init(handle), name: ext)
-        switch try await client.grantAgentExtension(path: .init(workspace: ws, agent: handle), body: .json(body)) {
+        switch try await client.grantAgentExtension(path: .init(workspace_id: ws, agent_id: handle), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -343,7 +343,7 @@ extension BoardV1 {
     /// Takes an extension away from an agent.
     func revoke(_ ext: String, from handle: String, in ws: String) async throws {
         let body = Components.Schemas.RevokeAgentExtensionRequest(agent: .init(handle), name: ext)
-        switch try await client.revokeAgentExtension(path: .init(workspace: ws, agent: handle), body: .json(body)) {
+        switch try await client.revokeAgentExtension(path: .init(workspace_id: ws, agent_id: handle), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

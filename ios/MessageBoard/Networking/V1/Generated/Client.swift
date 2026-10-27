@@ -371,8 +371,8 @@ internal struct Client: APIProtocol {
     }
     /// Sign an app out: its token stops working at once, and the terminals it opened close. The app you're using too.
     ///
-    /// - Remark: HTTP `DELETE /v1/me/apps/{app}`.
-    /// - Remark: Generated from `#/paths//v1/me/apps/{app}/delete(deleteApp)`.
+    /// - Remark: HTTP `DELETE /v1/me/apps/{app.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/apps/{app.id}/delete(deleteApp)`.
     internal func deleteApp(_ input: Operations.DeleteApp.Input) async throws -> Operations.DeleteApp.Output {
         try await client.send(
             input: input,
@@ -381,7 +381,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/apps/{}",
                     parameters: [
-                        input.path.app
+                        input.path.app_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -917,8 +917,8 @@ internal struct Client: APIProtocol {
     }
     /// Whether a device shares its panes with your other devices that share.
     ///
-    /// - Remark: HTTP `PATCH /v1/me/devices/{device}`.
-    /// - Remark: Generated from `#/paths//v1/me/devices/{device}/patch(updateDevice)`.
+    /// - Remark: HTTP `PATCH /v1/me/devices/{device.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device.id}/patch(updateDevice)`.
     internal func updateDevice(_ input: Operations.UpdateDevice.Input) async throws -> Operations.UpdateDevice.Output {
         try await client.send(
             input: input,
@@ -927,7 +927,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/devices/{}",
                     parameters: [
-                        input.path.device
+                        input.path.device_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -988,8 +988,8 @@ internal struct Client: APIProtocol {
     }
     /// Forget one of your devices' keys: whatever it let in leaves with it. A device's app only.
     ///
-    /// - Remark: HTTP `DELETE /v1/me/devices/{device}`.
-    /// - Remark: Generated from `#/paths//v1/me/devices/{device}/delete(deleteDevice)`.
+    /// - Remark: HTTP `DELETE /v1/me/devices/{device.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device.id}/delete(deleteDevice)`.
     internal func deleteDevice(_ input: Operations.DeleteDevice.Input) async throws -> Operations.DeleteDevice.Output {
         try await client.send(
             input: input,
@@ -998,7 +998,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/devices/{}",
                     parameters: [
-                        input.path.device
+                        input.path.device_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -1050,8 +1050,8 @@ internal struct Client: APIProtocol {
     }
     /// Let one of your devices in, signed by another that's in. A workspace's owners, through a device's app.
     ///
-    /// - Remark: HTTP `POST /v1/me/devices/{device}:join`.
-    /// - Remark: Generated from `#/paths//v1/me/devices/{device}:join/post(joinDevice)`.
+    /// - Remark: HTTP `POST /v1/me/devices/{device.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device.id}:join/post(joinDevice)`.
     internal func joinDevice(_ input: Operations.JoinDevice.Input) async throws -> Operations.JoinDevice.Output {
         try await client.send(
             input: input,
@@ -1060,7 +1060,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/devices/{}:join",
                     parameters: [
-                        input.path.device
+                        input.path.device_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -1121,8 +1121,8 @@ internal struct Client: APIProtocol {
     }
     /// Take one of your devices out everywhere (a lost phone), signed by any of yours that's in, this one too. A workspace's owners, through a device's app.
     ///
-    /// - Remark: HTTP `POST /v1/me/devices/{device}:leave`.
-    /// - Remark: Generated from `#/paths//v1/me/devices/{device}:leave/post(leaveDevice)`.
+    /// - Remark: HTTP `POST /v1/me/devices/{device.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/me/devices/{device.id}:leave/post(leaveDevice)`.
     internal func leaveDevice(_ input: Operations.LeaveDevice.Input) async throws -> Operations.LeaveDevice.Output {
         try await client.send(
             input: input,
@@ -1131,7 +1131,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/devices/{}:leave",
                     parameters: [
-                        input.path.device
+                        input.path.device_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -1169,6 +1169,280 @@ internal struct Client: APIProtocol {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
                             Components.Schemas.LeaveDeviceResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Forget one of your devices' keys: whatever it let in leaves with it. A device's app only.
+    ///
+    /// - Remark: HTTP `DELETE /v1/me/devices:delete`.
+    /// - Remark: Generated from `#/paths//v1/me/devices:delete/delete(deleteDeviceByName)`.
+    internal func deleteDeviceByName(_ input: Operations.DeleteDeviceByName.Input) async throws -> Operations.DeleteDeviceByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteDeviceByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/me/devices:delete",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "device",
+                    value: input.query.device
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteDeviceByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteDeviceResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Let one of your devices in, signed by another that's in. A workspace's owners, through a device's app.
+    ///
+    /// - Remark: HTTP `POST /v1/me/devices:join`.
+    /// - Remark: Generated from `#/paths//v1/me/devices:join/post(joinDeviceByName)`.
+    internal func joinDeviceByName(_ input: Operations.JoinDeviceByName.Input) async throws -> Operations.JoinDeviceByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.JoinDeviceByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/me/devices:join",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.JoinDeviceByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.JoinDeviceResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Take one of your devices out everywhere (a lost phone), signed by any of yours that's in, this one too. A workspace's owners, through a device's app.
+    ///
+    /// - Remark: HTTP `POST /v1/me/devices:leave`.
+    /// - Remark: Generated from `#/paths//v1/me/devices:leave/post(leaveDeviceByName)`.
+    internal func leaveDeviceByName(_ input: Operations.LeaveDeviceByName.Input) async throws -> Operations.LeaveDeviceByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.LeaveDeviceByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/me/devices:leave",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.LeaveDeviceByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.LeaveDeviceResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Whether a device shares its panes with your other devices that share.
+    ///
+    /// - Remark: HTTP `PATCH /v1/me/devices:update`.
+    /// - Remark: Generated from `#/paths//v1/me/devices:update/patch(updateDeviceByName)`.
+    internal func updateDeviceByName(_ input: Operations.UpdateDeviceByName.Input) async throws -> Operations.UpdateDeviceByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateDeviceByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/me/devices:update",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateDeviceByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateDeviceResponse.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -1335,8 +1609,8 @@ internal struct Client: APIProtocol {
     }
     /// Take a machine you added away: its node's token stops working at once. Its name stays yours, to add it again.
     ///
-    /// - Remark: HTTP `DELETE /v1/me/machines/{machine}`.
-    /// - Remark: Generated from `#/paths//v1/me/machines/{machine}/delete(deleteMyMachine)`.
+    /// - Remark: HTTP `DELETE /v1/me/machines/{machine.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/machines/{machine.id}/delete(deleteMyMachine)`.
     internal func deleteMyMachine(_ input: Operations.DeleteMyMachine.Input) async throws -> Operations.DeleteMyMachine.Output {
         try await client.send(
             input: input,
@@ -1345,7 +1619,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/machines/{}",
                     parameters: [
-                        input.path.machine
+                        input.path.machine_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -1364,6 +1638,73 @@ internal struct Client: APIProtocol {
                 case 200:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.DeleteMyMachine.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteMyMachineResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Take a machine you added away: its node's token stops working at once. Its name stays yours, to add it again.
+    ///
+    /// - Remark: HTTP `DELETE /v1/me/machines:delete`.
+    /// - Remark: Generated from `#/paths//v1/me/machines:delete/delete(deleteMyMachineByName)`.
+    internal func deleteMyMachineByName(_ input: Operations.DeleteMyMachineByName.Input) async throws -> Operations.DeleteMyMachineByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteMyMachineByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/me/machines:delete",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "machine",
+                    value: input.query.machine
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteMyMachineByName.Output.Ok.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -1676,8 +2017,8 @@ internal struct Client: APIProtocol {
     }
     /// Add or change one of your themes, with the version you read: refused with `current` if they moved on, and for a file that isn't a theme (each problem with its key and line), one whose [theme] id isn't this one, or a built-in's id. Your apps hear `themes.updated`.
     ///
-    /// - Remark: HTTP `PATCH /v1/me/themes/{theme}`.
-    /// - Remark: Generated from `#/paths//v1/me/themes/{theme}/patch(updateTheme)`.
+    /// - Remark: HTTP `PATCH /v1/me/themes/{theme.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/{theme.id}/patch(updateTheme)`.
     internal func updateTheme(_ input: Operations.UpdateTheme.Input) async throws -> Operations.UpdateTheme.Output {
         try await client.send(
             input: input,
@@ -1686,7 +2027,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/themes/{}",
                     parameters: [
-                        input.path.theme
+                        input.path.theme_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -1747,8 +2088,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete one of your themes, with the version you read: refused with `current` if they moved on.
     ///
-    /// - Remark: HTTP `DELETE /v1/me/themes/{theme}`.
-    /// - Remark: Generated from `#/paths//v1/me/themes/{theme}/delete(deleteTheme)`.
+    /// - Remark: HTTP `DELETE /v1/me/themes/{theme.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/themes/{theme.id}/delete(deleteTheme)`.
     internal func deleteTheme(_ input: Operations.DeleteTheme.Input) async throws -> Operations.DeleteTheme.Output {
         try await client.send(
             input: input,
@@ -1757,7 +2098,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/themes/{}",
                     parameters: [
-                        input.path.theme
+                        input.path.theme_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2040,8 +2381,8 @@ internal struct Client: APIProtocol {
     }
     /// Change its text or link, tick or untick it, or move it before or after another of yours.
     ///
-    /// - Remark: HTTP `PATCH /v1/me/todos/{todo}`.
-    /// - Remark: Generated from `#/paths//v1/me/todos/{todo}/patch(updateTodo)`.
+    /// - Remark: HTTP `PATCH /v1/me/todos/{todo.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/{todo.id}/patch(updateTodo)`.
     internal func updateTodo(_ input: Operations.UpdateTodo.Input) async throws -> Operations.UpdateTodo.Output {
         try await client.send(
             input: input,
@@ -2050,7 +2391,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/todos/{}",
                     parameters: [
-                        input.path.todo
+                        input.path.todo_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2111,8 +2452,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a todo: gone, from history too.
     ///
-    /// - Remark: HTTP `DELETE /v1/me/todos/{todo}`.
-    /// - Remark: Generated from `#/paths//v1/me/todos/{todo}/delete(deleteTodo)`.
+    /// - Remark: HTTP `DELETE /v1/me/todos/{todo.id}`.
+    /// - Remark: Generated from `#/paths//v1/me/todos/{todo.id}/delete(deleteTodo)`.
     internal func deleteTodo(_ input: Operations.DeleteTodo.Input) async throws -> Operations.DeleteTodo.Output {
         try await client.send(
             input: input,
@@ -2121,7 +2462,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/me/todos/{}",
                     parameters: [
-                        input.path.todo
+                        input.path.todo_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2247,8 +2588,8 @@ internal struct Client: APIProtocol {
     }
     /// A package's approved versions, newest first, and the newer ones that wait for an owner's OK.
     ///
-    /// - Remark: HTTP `GET /v1/packages/{package}/versions`.
-    /// - Remark: Generated from `#/paths//v1/packages/{package}/versions/get(listPackageVersions)`.
+    /// - Remark: HTTP `GET /v1/packages/{package.id}/versions`.
+    /// - Remark: Generated from `#/paths//v1/packages/{package.id}/versions/get(listPackageVersions)`.
     internal func listPackageVersions(_ input: Operations.ListPackageVersions.Input) async throws -> Operations.ListPackageVersions.Output {
         try await client.send(
             input: input,
@@ -2257,7 +2598,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/packages/{}/versions",
                     parameters: [
-                        input.path.package
+                        input.path.package_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2397,8 +2738,8 @@ internal struct Client: APIProtocol {
     }
     /// One workspace you're in, with your role.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/get(getWorkspace)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/get(getWorkspace)`.
     internal func getWorkspace(_ input: Operations.GetWorkspace.Input) async throws -> Operations.GetWorkspace.Output {
         try await client.send(
             input: input,
@@ -2407,7 +2748,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2459,8 +2800,8 @@ internal struct Client: APIProtocol {
     }
     /// Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/patch(updateWorkspace)`.
     internal func updateWorkspace(_ input: Operations.UpdateWorkspace.Input) async throws -> Operations.UpdateWorkspace.Output {
         try await client.send(
             input: input,
@@ -2469,7 +2810,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2530,8 +2871,8 @@ internal struct Client: APIProtocol {
     }
     /// The workspace's agents and their settings, by handle.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/get(listAgents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/agents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/get(listAgents)`.
     internal func listAgents(_ input: Operations.ListAgents.Input) async throws -> Operations.ListAgents.Output {
         try await client.send(
             input: input,
@@ -2540,7 +2881,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2606,8 +2947,8 @@ internal struct Client: APIProtocol {
     }
     /// One agent and its settings.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents/{agent}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/get(getAgent)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/agents/{agent.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}/get(getAgent)`.
     internal func getAgent(_ input: Operations.GetAgent.Input) async throws -> Operations.GetAgent.Output {
         try await client.send(
             input: input,
@@ -2616,8 +2957,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2669,8 +3010,8 @@ internal struct Client: APIProtocol {
     }
     /// Change an agent's settings: owners and admins. Its next wake has them.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/agents/{agent}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/patch(updateAgent)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/agents/{agent.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}/patch(updateAgent)`.
     internal func updateAgent(_ input: Operations.UpdateAgent.Input) async throws -> Operations.UpdateAgent.Output {
         try await client.send(
             input: input,
@@ -2679,8 +3020,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2741,8 +3082,8 @@ internal struct Client: APIProtocol {
     }
     /// Give an agent a behaviour, one of the workspace's MCP servers, or a claude.ai connector: owners and admins.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}/extensions:grant`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/extensions:grant/post(grantAgentExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/agents/{agent.id}/extensions:grant`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}/extensions:grant/post(grantAgentExtension)`.
     internal func grantAgentExtension(_ input: Operations.GrantAgentExtension.Input) async throws -> Operations.GrantAgentExtension.Output {
         try await client.send(
             input: input,
@@ -2751,8 +3092,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}/extensions:grant",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2813,8 +3154,8 @@ internal struct Client: APIProtocol {
     }
     /// Take one away from an agent, as granting gives it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}/extensions:revoke`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/extensions:revoke/post(revokeAgentExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/agents/{agent.id}/extensions:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}/extensions:revoke/post(revokeAgentExtension)`.
     internal func revokeAgentExtension(_ input: Operations.RevokeAgentExtension.Input) async throws -> Operations.RevokeAgentExtension.Output {
         try await client.send(
             input: input,
@@ -2823,8 +3164,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}/extensions:revoke",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2885,8 +3226,8 @@ internal struct Client: APIProtocol {
     }
     /// Which conversation an agent is, where, and whether it's open now: owners and admins.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents/{agent}/session`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}/session/get(getAgentSession)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/agents/{agent.id}/session`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}/session/get(getAgentSession)`.
     internal func getAgentSession(_ input: Operations.GetAgentSession.Input) async throws -> Operations.GetAgentSession.Output {
         try await client.send(
             input: input,
@@ -2895,8 +3236,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}/session",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -2948,8 +3289,8 @@ internal struct Client: APIProtocol {
     }
     /// Move an agent's session into a node, on its machine or another: a job for the node it runs on. Owners and admins.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}:move`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}:move/post(moveAgent)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/agents/{agent.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}:move/post(moveAgent)`.
     internal func moveAgent(_ input: Operations.MoveAgent.Input) async throws -> Operations.MoveAgent.Output {
         try await client.send(
             input: input,
@@ -2958,8 +3299,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}:move",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3020,8 +3361,8 @@ internal struct Client: APIProtocol {
     }
     /// Register an agent where it runs, so a mention wakes it there: owners and admins. A session's member too.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/agents/{agent}:register`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/agents/{agent}:register/post(registerAgent)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/agents/{agent.id}:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents/{agent.id}:register/post(registerAgent)`.
     internal func registerAgent(_ input: Operations.RegisterAgent.Input) async throws -> Operations.RegisterAgent.Output {
         try await client.send(
             input: input,
@@ -3030,8 +3371,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/agents/{}:register",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3090,10 +3431,292 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// One agent and its settings.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/agents:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents:get/get(getAgentByName)`.
+    internal func getAgentByName(_ input: Operations.GetAgentByName.Input) async throws -> Operations.GetAgentByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetAgentByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/agents:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "agent",
+                    value: input.query.agent
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetAgentByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetAgentResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move an agent's session into a node, on its machine or another: a job for the node it runs on. Owners and admins.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/agents:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents:move/post(moveAgentByName)`.
+    internal func moveAgentByName(_ input: Operations.MoveAgentByName.Input) async throws -> Operations.MoveAgentByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.MoveAgentByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/agents:move",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.MoveAgentByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.MoveAgentResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Register an agent where it runs, so a mention wakes it there: owners and admins. A session's member too.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/agents:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents:register/post(registerAgentByName)`.
+    internal func registerAgentByName(_ input: Operations.RegisterAgentByName.Input) async throws -> Operations.RegisterAgentByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RegisterAgentByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/agents:register",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RegisterAgentByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RegisterAgentResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change an agent's settings: owners and admins. Its next wake has them.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/agents:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/agents:update/patch(updateAgentByName)`.
+    internal func updateAgentByName(_ input: Operations.UpdateAgentByName.Input) async throws -> Operations.UpdateAgentByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateAgentByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/agents:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateAgentByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateAgentResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Who still calls /api, and how often: by day, route and caller, the busiest first. A workspace's owners and admins.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/apiCalls`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/apiCalls/get(listApiCalls)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/apiCalls`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/apiCalls/get(listApiCalls)`.
     internal func listApiCalls(_ input: Operations.ListApiCalls.Input) async throws -> Operations.ListApiCalls.Output {
         try await client.send(
             input: input,
@@ -3102,7 +3725,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/apiCalls",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3175,8 +3798,8 @@ internal struct Client: APIProtocol {
     }
     /// Commands on machines asking to act as you, newest first (the last 100).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/approvals`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/get(listApprovals)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/approvals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/approvals/get(listApprovals)`.
     internal func listApprovals(_ input: Operations.ListApprovals.Input) async throws -> Operations.ListApprovals.Output {
         try await client.send(
             input: input,
@@ -3185,7 +3808,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/approvals",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3244,8 +3867,8 @@ internal struct Client: APIProtocol {
     }
     /// One of your cards, as it is now.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/approvals/{approval}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}/get(getApproval)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/approvals/{approval.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/approvals/{approval.id}/get(getApproval)`.
     internal func getApproval(_ input: Operations.GetApproval.Input) async throws -> Operations.GetApproval.Output {
         try await client.send(
             input: input,
@@ -3254,8 +3877,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/approvals/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.approval
+                        input.path.workspace_id,
+                        input.path.approval_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3307,8 +3930,8 @@ internal struct Client: APIProtocol {
     }
     /// Approve it, signed by one of your devices that's in: then its calls run as you, up to its limit, for 2 minutes. A setup or upgrade card's calls core runs at once, before it answers.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/approvals/{approval}:approve`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}:approve/post(approveApproval)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/approvals/{approval.id}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/approvals/{approval.id}:approve/post(approveApproval)`.
     internal func approveApproval(_ input: Operations.ApproveApproval.Input) async throws -> Operations.ApproveApproval.Output {
         try await client.send(
             input: input,
@@ -3317,8 +3940,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/approvals/{}:approve",
                     parameters: [
-                        input.path.workspace,
-                        input.path.approval
+                        input.path.workspace_id,
+                        input.path.approval_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3379,8 +4002,8 @@ internal struct Client: APIProtocol {
     }
     /// Turn it down. No signature: it grants nothing.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/approvals/{approval}:deny`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/approvals/{approval}:deny/post(denyApproval)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/approvals/{approval.id}:deny`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/approvals/{approval.id}:deny/post(denyApproval)`.
     internal func denyApproval(_ input: Operations.DenyApproval.Input) async throws -> Operations.DenyApproval.Output {
         try await client.send(
             input: input,
@@ -3389,8 +4012,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/approvals/{}:deny",
                     parameters: [
-                        input.path.workspace,
-                        input.path.approval
+                        input.path.workspace_id,
+                        input.path.approval_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3451,8 +4074,8 @@ internal struct Client: APIProtocol {
     }
     /// Everyone at work now, busiest first: each running run, and each open session nobody woke.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/at-work`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/at-work/get(listAtWork)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/at-work`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/at-work/get(listAtWork)`.
     internal func listAtWork(_ input: Operations.ListAtWork.Input) async throws -> Operations.ListAtWork.Output {
         try await client.send(
             input: input,
@@ -3461,7 +4084,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/at-work",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3527,8 +4150,8 @@ internal struct Client: APIProtocol {
     }
     /// One agent at work: its busiest row. Not found once it's stopped.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/at-work/{agent}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/at-work/{agent}/get(getAtWork)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/at-work/{agent.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/at-work/{agent.id}/get(getAtWork)`.
     internal func getAtWork(_ input: Operations.GetAtWork.Input) async throws -> Operations.GetAtWork.Output {
         try await client.send(
             input: input,
@@ -3537,8 +4160,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/at-work/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.agent
+                        input.path.workspace_id,
+                        input.path.agent_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3588,10 +4211,79 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// One agent at work: its busiest row. Not found once it's stopped.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/at-work:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/at-work:get/get(getAtWorkByName)`.
+    internal func getAtWorkByName(_ input: Operations.GetAtWorkByName.Input) async throws -> Operations.GetAtWorkByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetAtWorkByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/at-work:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "agent",
+                    value: input.query.agent
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetAtWorkByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetAtWorkResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Who did what, newest first. A workspace's owners and admins.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/auditEvents`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/auditEvents/get(listAuditEvents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/auditEvents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/auditEvents/get(listAuditEvents)`.
     internal func listAuditEvents(_ input: Operations.ListAuditEvents.Input) async throws -> Operations.ListAuditEvents.Output {
         try await client.send(
             input: input,
@@ -3600,7 +4292,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/auditEvents",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3666,8 +4358,8 @@ internal struct Client: APIProtocol {
     }
     /// Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/available`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/available/get(listAvailable)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/available`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/available/get(listAvailable)`.
     internal func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output {
         try await client.send(
             input: input,
@@ -3676,7 +4368,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/available",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3756,8 +4448,8 @@ internal struct Client: APIProtocol {
     }
     /// Calls in threads you can see, the newest first: a thread's, or the live ones.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/calls`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/get(listCalls)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/get(listCalls)`.
     internal func listCalls(_ input: Operations.ListCalls.Input) async throws -> Operations.ListCalls.Output {
         try await client.send(
             input: input,
@@ -3766,7 +4458,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3846,8 +4538,8 @@ internal struct Client: APIProtocol {
     }
     /// One call, live or ended, in a thread you can see.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/calls/{call}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/get(getCall)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls/{call.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/get(getCall)`.
     internal func getCall(_ input: Operations.GetCall.Input) async throws -> Operations.GetCall.Output {
         try await client.send(
             input: input,
@@ -3856,8 +4548,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3909,8 +4601,8 @@ internal struct Client: APIProtocol {
     }
     /// Your own mute or hand in a call you're in: every device and its node hear of it (call.member).
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/calls/{call}/members/{member}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/members/{member}/patch(updateCallMember)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/calls/{call.id}/members/{member.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/members/{member.id}/patch(updateCallMember)`.
     internal func updateCallMember(_ input: Operations.UpdateCallMember.Input) async throws -> Operations.UpdateCallMember.Output {
         try await client.send(
             input: input,
@@ -3919,9 +4611,9 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}/members/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call,
-                        input.path.member
+                        input.path.workspace_id,
+                        input.path.call_id,
+                        input.path.member_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -3980,10 +4672,82 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Your own mute or hand in a call you're in: every device and its node hear of it (call.member).
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/calls/{call.id}/members:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/members:update/patch(updateCallMemberByName)`.
+    internal func updateCallMemberByName(_ input: Operations.UpdateCallMemberByName.Input) async throws -> Operations.UpdateCallMemberByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateCallMemberByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/calls/{}/members:update",
+                    parameters: [
+                        input.path.workspace_id,
+                        input.path.call_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateCallMemberByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateCallMemberResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}/shares:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/shares:report/post(reportCallShare)`.
     internal func reportCallShare(_ input: Operations.ReportCallShare.Input) async throws -> Operations.ReportCallShare.Output {
         try await client.send(
             input: input,
@@ -3992,8 +4756,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}/shares:report",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4054,8 +4818,8 @@ internal struct Client: APIProtocol {
     }
     /// Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call ends, and when the node has no frame of it within 15 s.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:start`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:start/post(startCallShare)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}/shares:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/shares:start/post(startCallShare)`.
     internal func startCallShare(_ input: Operations.StartCallShare.Input) async throws -> Operations.StartCallShare.Output {
         try await client.send(
             input: input,
@@ -4064,8 +4828,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}/shares:start",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4126,8 +4890,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop a share of yours.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:stop`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:stop/post(stopCallShare)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}/shares:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/shares:stop/post(stopCallShare)`.
     internal func stopCallShare(_ input: Operations.StopCallShare.Input) async throws -> Operations.StopCallShare.Output {
         try await client.send(
             input: input,
@@ -4136,8 +4900,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}/shares:stop",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4198,8 +4962,8 @@ internal struct Client: APIProtocol {
     }
     /// Its node's only: final captions, in order, kept for the transcript.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:caption`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:caption/post(captionCall)`.
     internal func captionCall(_ input: Operations.CaptionCall.Input) async throws -> Operations.CaptionCall.Output {
         try await client.send(
             input: input,
@@ -4208,8 +4972,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:caption",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4270,8 +5034,8 @@ internal struct Client: APIProtocol {
     }
     /// Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines, and all of it as a file on the card when it doesn't fit.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:close`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:close/post(closeCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:close/post(closeCall)`.
     internal func closeCall(_ input: Operations.CloseCall.Input) async throws -> Operations.CloseCall.Output {
         try await client.send(
             input: input,
@@ -4280,8 +5044,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:close",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4342,8 +5106,8 @@ internal struct Client: APIProtocol {
     }
     /// End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it. An agent ends only a call it started (VOICE-25).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:end`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:end/post(endCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:end`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:end/post(endCall)`.
     internal func endCall(_ input: Operations.EndCall.Input) async throws -> Operations.EndCall.Output {
         try await client.send(
             input: input,
@@ -4352,8 +5116,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:end",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4414,8 +5178,8 @@ internal struct Client: APIProtocol {
     }
     /// Bring more agents into a live call you're in (call.invite).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:invite`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:invite/post(inviteCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:invite`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:invite/post(inviteCall)`.
     internal func inviteCall(_ input: Operations.InviteCall.Input) async throws -> Operations.InviteCall.Output {
         try await client.send(
             input: input,
@@ -4424,8 +5188,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:invite",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4486,8 +5250,8 @@ internal struct Client: APIProtocol {
     }
     /// Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:join`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:join/post(joinCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:join/post(joinCall)`.
     internal func joinCall(_ input: Operations.JoinCall.Input) async throws -> Operations.JoinCall.Output {
         try await client.send(
             input: input,
@@ -4496,8 +5260,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:join",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4558,8 +5322,8 @@ internal struct Client: APIProtocol {
     }
     /// Leave a call: its node lets your devices' panes go (call.member, `left`).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:leave`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:leave/post(leaveCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:leave/post(leaveCall)`.
     internal func leaveCall(_ input: Operations.LeaveCall.Input) async throws -> Operations.LeaveCall.Output {
         try await client.send(
             input: input,
@@ -4568,8 +5332,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:leave",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4630,8 +5394,8 @@ internal struct Client: APIProtocol {
     }
     /// Its node's only: who's in the call now, all of them each time (the first report makes a starting call live).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:report`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:report/post(reportCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:report/post(reportCall)`.
     internal func reportCall(_ input: Operations.ReportCall.Input) async throws -> Operations.ReportCall.Output {
         try await client.send(
             input: input,
@@ -4640,8 +5404,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:report",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4702,8 +5466,8 @@ internal struct Client: APIProtocol {
     }
     /// Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:show`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:show/post(showCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:show`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:show/post(showCall)`.
     internal func showCall(_ input: Operations.ShowCall.Input) async throws -> Operations.ShowCall.Output {
         try await client.send(
             input: input,
@@ -4712,8 +5476,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls/{}:show",
                     parameters: [
-                        input.path.workspace,
-                        input.path.call
+                        input.path.workspace_id,
+                        input.path.call_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4774,8 +5538,8 @@ internal struct Client: APIProtocol {
     }
     /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls:start`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls:start/post(startCall)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls:start/post(startCall)`.
     internal func startCall(_ input: Operations.StartCall.Input) async throws -> Operations.StartCall.Output {
         try await client.send(
             input: input,
@@ -4784,7 +5548,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/calls:start",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4845,8 +5609,8 @@ internal struct Client: APIProtocol {
     }
     /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/get(listChannels)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/get(listChannels)`.
     internal func listChannels(_ input: Operations.ListChannels.Input) async throws -> Operations.ListChannels.Output {
         try await client.send(
             input: input,
@@ -4855,7 +5619,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4921,8 +5685,8 @@ internal struct Client: APIProtocol {
     }
     /// A new channel, open to the workspace (not for guests).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/channels`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/post(createChannel)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/post(createChannel)`.
     internal func createChannel(_ input: Operations.CreateChannel.Input) async throws -> Operations.CreateChannel.Output {
         try await client.send(
             input: input,
@@ -4931,7 +5695,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -4992,8 +5756,8 @@ internal struct Client: APIProtocol {
     }
     /// One channel.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels/{channel}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/get(getChannel)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)`.
     internal func getChannel(_ input: Operations.GetChannel.Input) async throws -> Operations.GetChannel.Output {
         try await client.send(
             input: input,
@@ -5002,8 +5766,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.channel
+                        input.path.workspace_id,
+                        input.path.channel_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5055,8 +5819,8 @@ internal struct Client: APIProtocol {
     }
     /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/channels/{channel}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/patch(updateChannel)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/patch(updateChannel)`.
     internal func updateChannel(_ input: Operations.UpdateChannel.Input) async throws -> Operations.UpdateChannel.Output {
         try await client.send(
             input: input,
@@ -5065,8 +5829,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.channel
+                        input.path.workspace_id,
+                        input.path.channel_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5127,8 +5891,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/channels/{channel}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/delete(deleteChannel)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/delete(deleteChannel)`.
     internal func deleteChannel(_ input: Operations.DeleteChannel.Input) async throws -> Operations.DeleteChannel.Output {
         try await client.send(
             input: input,
@@ -5137,8 +5901,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.channel
+                        input.path.workspace_id,
+                        input.path.channel_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5190,8 +5954,8 @@ internal struct Client: APIProtocol {
     }
     /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels/{channel}/mentions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/mentions/get(listUnreadMentions)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/mentions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/mentions/get(listUnreadMentions)`.
     internal func listUnreadMentions(_ input: Operations.ListUnreadMentions.Input) async throws -> Operations.ListUnreadMentions.Output {
         try await client.send(
             input: input,
@@ -5200,8 +5964,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels/{}/mentions",
                     parameters: [
-                        input.path.workspace,
-                        input.path.channel
+                        input.path.workspace_id,
+                        input.path.channel_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5274,8 +6038,8 @@ internal struct Client: APIProtocol {
     }
     /// Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/channels/{channel}/readState`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}/readState/patch(updateChannelReadState)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/readState/patch(updateChannelReadState)`.
     internal func updateChannelReadState(_ input: Operations.UpdateChannelReadState.Input) async throws -> Operations.UpdateChannelReadState.Output {
         try await client.send(
             input: input,
@@ -5284,8 +6048,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels/{}/readState",
                     parameters: [
-                        input.path.workspace,
-                        input.path.channel
+                        input.path.workspace_id,
+                        input.path.channel_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5346,8 +6110,8 @@ internal struct Client: APIProtocol {
     }
     /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/channels/{channel}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/channels/{channel}:restore/post(restoreChannel)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:restore/post(restoreChannel)`.
     internal func restoreChannel(_ input: Operations.RestoreChannel.Input) async throws -> Operations.RestoreChannel.Output {
         try await client.send(
             input: input,
@@ -5356,8 +6120,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/channels/{}:restore",
                     parameters: [
-                        input.path.workspace,
-                        input.path.channel
+                        input.path.workspace_id,
+                        input.path.channel_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5416,10 +6180,290 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/channels:delete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:delete/delete(deleteChannelByName)`.
+    internal func deleteChannelByName(_ input: Operations.DeleteChannelByName.Input) async throws -> Operations.DeleteChannelByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteChannelByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/channels:delete",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "channel",
+                    value: input.query.channel
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteChannelByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteChannelResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// One channel.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:get/get(getChannelByName)`.
+    internal func getChannelByName(_ input: Operations.GetChannelByName.Input) async throws -> Operations.GetChannelByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetChannelByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/channels:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "channel",
+                    value: input.query.channel
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetChannelByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetChannelResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:restore/post(restoreChannelByName)`.
+    internal func restoreChannelByName(_ input: Operations.RestoreChannelByName.Input) async throws -> Operations.RestoreChannelByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RestoreChannelByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/channels:restore",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RestoreChannelByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RestoreChannelResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:update/patch(updateChannelByName)`.
+    internal func updateChannelByName(_ input: Operations.UpdateChannelByName.Input) async throws -> Operations.UpdateChannelByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateChannelByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/channels:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateChannelByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateChannelResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/commands`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/commands/get(listCommands)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/commands`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/get(listCommands)`.
     internal func listCommands(_ input: Operations.ListCommands.Input) async throws -> Operations.ListCommands.Output {
         try await client.send(
             input: input,
@@ -5428,7 +6472,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/commands",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5480,8 +6524,8 @@ internal struct Client: APIProtocol {
     }
     /// Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/commands/{command}:run`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/commands/{command}:run/post(runCommand)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands/{command}:run`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/{command}:run/post(runCommand)`.
     internal func runCommand(_ input: Operations.RunCommand.Input) async throws -> Operations.RunCommand.Output {
         try await client.send(
             input: input,
@@ -5490,7 +6534,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/commands/{}:run",
                     parameters: [
-                        input.path.workspace,
+                        input.path.workspace_id,
                         input.path.command
                     ]
                 )
@@ -5552,8 +6596,8 @@ internal struct Client: APIProtocol {
     }
     /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/decisions/{decision}:answer`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/decisions/{decision}:answer/post(answerDecision)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/decisions/{decision.id}:answer/post(answerDecision)`.
     internal func answerDecision(_ input: Operations.AnswerDecision.Input) async throws -> Operations.AnswerDecision.Output {
         try await client.send(
             input: input,
@@ -5562,8 +6606,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/decisions/{}:answer",
                     parameters: [
-                        input.path.workspace,
-                        input.path.decision
+                        input.path.workspace_id,
+                        input.path.decision_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5624,8 +6668,8 @@ internal struct Client: APIProtocol {
     }
     /// Mark a decision as already made in the conversation, with no reply posted: by the agent that asked, or someone it's for. An option's number, or what was decided in words.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/decisions/{decision}:settle`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/decisions/{decision}:settle/post(settleDecision)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:settle`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/decisions/{decision.id}:settle/post(settleDecision)`.
     internal func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output {
         try await client.send(
             input: input,
@@ -5634,8 +6678,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/decisions/{}:settle",
                     parameters: [
-                        input.path.workspace,
-                        input.path.decision
+                        input.path.workspace_id,
+                        input.path.decision_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5696,8 +6740,8 @@ internal struct Client: APIProtocol {
     }
     /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/dms:open`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/dms:open/post(openDm)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/dms:open`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/dms:open/post(openDm)`.
     internal func openDm(_ input: Operations.OpenDm.Input) async throws -> Operations.OpenDm.Output {
         try await client.send(
             input: input,
@@ -5706,7 +6750,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/dms:open",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5767,8 +6811,8 @@ internal struct Client: APIProtocol {
     }
     /// The docs and their pages: a link to a doc on GitHub (#anchors too) opens its page in the app.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/docs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/docs/get(listDocs)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/docs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/docs/get(listDocs)`.
     internal func listDocs(_ input: Operations.ListDocs.Input) async throws -> Operations.ListDocs.Output {
         try await client.send(
             input: input,
@@ -5777,7 +6821,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/docs",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5829,8 +6873,8 @@ internal struct Client: APIProtocol {
     }
     /// Build the docs from main and publish the pages that changed, through the Spacesheep integration, as every push to main that changes them does (not for guests).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/docs:publish`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/docs:publish/post(publishDocs)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/docs:publish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/docs:publish/post(publishDocs)`.
     internal func publishDocs(_ input: Operations.PublishDocs.Input) async throws -> Operations.PublishDocs.Output {
         try await client.send(
             input: input,
@@ -5839,7 +6883,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/docs:publish",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5900,8 +6944,8 @@ internal struct Client: APIProtocol {
     }
     /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/engagements`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/engagements/post(createEngagement)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/engagements`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/engagements/post(createEngagement)`.
     internal func createEngagement(_ input: Operations.CreateEngagement.Input) async throws -> Operations.CreateEngagement.Output {
         try await client.send(
             input: input,
@@ -5910,7 +6954,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/engagements",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -5971,8 +7015,8 @@ internal struct Client: APIProtocol {
     }
     /// You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine. Only a person.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/engagements/{engagement}:close`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/engagements/{engagement}:close/post(closeEngagement)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/engagements/{engagement.id}:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/engagements/{engagement.id}:close/post(closeEngagement)`.
     internal func closeEngagement(_ input: Operations.CloseEngagement.Input) async throws -> Operations.CloseEngagement.Output {
         try await client.send(
             input: input,
@@ -5981,8 +7025,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/engagements/{}:close",
                     parameters: [
-                        input.path.workspace,
-                        input.path.engagement
+                        input.path.workspace_id,
+                        input.path.engagement_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6043,8 +7087,8 @@ internal struct Client: APIProtocol {
     }
     /// Epics, in the one manual order (or best match first, for words).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/epics`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/get(listEpics)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/epics`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/get(listEpics)`.
     internal func listEpics(_ input: Operations.ListEpics.Input) async throws -> Operations.ListEpics.Output {
         try await client.send(
             input: input,
@@ -6053,7 +7097,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6168,8 +7212,8 @@ internal struct Client: APIProtocol {
     }
     /// A new epic in a project: under the project itself, or another epic.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/post(createEpic)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/post(createEpic)`.
     internal func createEpic(_ input: Operations.CreateEpic.Input) async throws -> Operations.CreateEpic.Output {
         try await client.send(
             input: input,
@@ -6178,7 +7222,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6239,8 +7283,8 @@ internal struct Client: APIProtocol {
     }
     /// One epic, by id or ref (MB-40).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/epics/{epic}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/get(getEpic)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/epics/{epic.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}/get(getEpic)`.
     internal func getEpic(_ input: Operations.GetEpic.Input) async throws -> Operations.GetEpic.Output {
         try await client.send(
             input: input,
@@ -6249,8 +7293,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6302,8 +7346,8 @@ internal struct Client: APIProtocol {
     }
     /// Change a epic's fields. Its state changes by a transition.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/epics/{epic}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/patch(updateEpic)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/epics/{epic.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}/patch(updateEpic)`.
     internal func updateEpic(_ input: Operations.UpdateEpic.Input) async throws -> Operations.UpdateEpic.Output {
         try await client.send(
             input: input,
@@ -6312,8 +7356,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6374,8 +7418,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a epic for good: owners and admins, through an app. Audited.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/epics/{epic}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}/delete(deleteEpic)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/epics/{epic.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}/delete(deleteEpic)`.
     internal func deleteEpic(_ input: Operations.DeleteEpic.Input) async throws -> Operations.DeleteEpic.Output {
         try await client.send(
             input: input,
@@ -6384,8 +7428,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6437,8 +7481,8 @@ internal struct Client: APIProtocol {
     }
     /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:discuss`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:discuss/post(discussEpic)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:discuss/post(discussEpic)`.
     internal func discussEpic(_ input: Operations.DiscussEpic.Input) async throws -> Operations.DiscussEpic.Output {
         try await client.send(
             input: input,
@@ -6447,8 +7491,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}:discuss",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6509,8 +7553,8 @@ internal struct Client: APIProtocol {
     }
     /// Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still opening them.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:move`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:move/post(moveEpic)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:move/post(moveEpic)`.
     internal func moveEpic(_ input: Operations.MoveEpic.Input) async throws -> Operations.MoveEpic.Output {
         try await client.send(
             input: input,
@@ -6519,8 +7563,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}:move",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6581,8 +7625,8 @@ internal struct Client: APIProtocol {
     }
     /// Put a epic just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:rank`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:rank/post(rankEpic)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:rank/post(rankEpic)`.
     internal func rankEpic(_ input: Operations.RankEpic.Input) async throws -> Operations.RankEpic.Output {
         try await client.send(
             input: input,
@@ -6591,8 +7635,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}:rank",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6653,8 +7697,8 @@ internal struct Client: APIProtocol {
     }
     /// Move a epic to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:transition`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:transition/post(transitionEpic)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:transition/post(transitionEpic)`.
     internal func transitionEpic(_ input: Operations.TransitionEpic.Input) async throws -> Operations.TransitionEpic.Output {
         try await client.send(
             input: input,
@@ -6663,8 +7707,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/epics/{}:transition",
                     parameters: [
-                        input.path.workspace,
-                        input.path.epic
+                        input.path.workspace_id,
+                        input.path.epic_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6723,10 +7767,503 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Delete a epic for good: owners and admins, through an app. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/epics:delete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:delete/delete(deleteEpicByName)`.
+    internal func deleteEpicByName(_ input: Operations.DeleteEpicByName.Input) async throws -> Operations.DeleteEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:delete",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "epic",
+                    value: input.query.epic
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:discuss/post(discussEpicByName)`.
+    internal func discussEpicByName(_ input: Operations.DiscussEpicByName.Input) async throws -> Operations.DiscussEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DiscussEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:discuss",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DiscussEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DiscussEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// One epic, by id or ref (MB-40).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/epics:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:get/get(getEpicByName)`.
+    internal func getEpicByName(_ input: Operations.GetEpicByName.Input) async throws -> Operations.GetEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "epic",
+                    value: input.query.epic
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still opening them.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:move/post(moveEpicByName)`.
+    internal func moveEpicByName(_ input: Operations.MoveEpicByName.Input) async throws -> Operations.MoveEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.MoveEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:move",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.MoveEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.MoveEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Put a epic just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:rank/post(rankEpicByName)`.
+    internal func rankEpicByName(_ input: Operations.RankEpicByName.Input) async throws -> Operations.RankEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RankEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:rank",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RankEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RankEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move a epic to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:transition/post(transitionEpicByName)`.
+    internal func transitionEpicByName(_ input: Operations.TransitionEpicByName.Input) async throws -> Operations.TransitionEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.TransitionEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:transition",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.TransitionEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.TransitionEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change a epic's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/epics:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics:update/patch(updateEpicByName)`.
+    internal func updateEpicByName(_ input: Operations.UpdateEpicByName.Input) async throws -> Operations.UpdateEpicByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateEpicByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/epics:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateEpicByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateEpicResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what you show first). With `wait`, a long poll: it answers as soon as there's something, or, when all there is are `batch` kinds, once they've gathered for `batch_wait`. Too far behind: `gap`, so reload, then follow from `next`.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/events`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/events/get(listEvents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/events/get(listEvents)`.
     internal func listEvents(_ input: Operations.ListEvents.Input) async throws -> Operations.ListEvents.Output {
         try await client.send(
             input: input,
@@ -6735,7 +8272,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/events",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6829,8 +8366,8 @@ internal struct Client: APIProtocol {
     }
     /// Every extension the workspace can use: where each runs, whether it's ready, the nodes that have it, its sign-in.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/extensions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/get(listExtensions)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/extensions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/extensions/get(listExtensions)`.
     internal func listExtensions(_ input: Operations.ListExtensions.Input) async throws -> Operations.ListExtensions.Output {
         try await client.send(
             input: input,
@@ -6839,7 +8376,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/extensions",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6905,8 +8442,8 @@ internal struct Client: APIProtocol {
     }
     /// Add an extension from its own repo to the workspace's catalogue. Later releases come in by themselves.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/post(createExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/extensions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/extensions/post(createExtension)`.
     internal func createExtension(_ input: Operations.CreateExtension.Input) async throws -> Operations.CreateExtension.Output {
         try await client.send(
             input: input,
@@ -6915,7 +8452,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/extensions",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -6976,8 +8513,8 @@ internal struct Client: APIProtocol {
     }
     /// Take an extension out of the workspace's catalogue, every version. Nodes that have it keep it until it's removed there.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/extensions/{extension}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}/delete(deleteExtension)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/extensions/{extension.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/extensions/{extension.id}/delete(deleteExtension)`.
     internal func deleteExtension(_ input: Operations.DeleteExtension.Input) async throws -> Operations.DeleteExtension.Output {
         try await client.send(
             input: input,
@@ -6986,8 +8523,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/extensions/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path._extension
+                        input.path.workspace_id,
+                        input.path.extension_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7039,8 +8576,8 @@ internal struct Client: APIProtocol {
     }
     /// Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins, and the workspace's nodes (an agent's `pointman upgrade`).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:approve`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:approve/post(approveExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/extensions/{extension.id}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/extensions/{extension.id}:approve/post(approveExtension)`.
     internal func approveExtension(_ input: Operations.ApproveExtension.Input) async throws -> Operations.ApproveExtension.Output {
         try await client.send(
             input: input,
@@ -7049,8 +8586,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/extensions/{}:approve",
                     parameters: [
-                        input.path.workspace,
-                        input.path._extension
+                        input.path.workspace_id,
+                        input.path.extension_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7111,8 +8648,8 @@ internal struct Client: APIProtocol {
     }
     /// Add an extension to nodes: every node unless `nodes` names some. Each node there now gets a job; one that's off, or joins later, gets one when it connects. Its required dependencies are installed with it, before it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:install`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:install/post(installExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/extensions/{extension.id}:install`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/extensions/{extension.id}:install/post(installExtension)`.
     internal func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output {
         try await client.send(
             input: input,
@@ -7121,8 +8658,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/extensions/{}:install",
                     parameters: [
-                        input.path.workspace,
-                        input.path._extension
+                        input.path.workspace_id,
+                        input.path.extension_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7183,8 +8720,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop an extension on nodes and turn it off there: every node unless `nodes` names some. It stays in the catalogue.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:uninstall`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:uninstall/post(uninstallExtension)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/extensions/{extension.id}:uninstall`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/extensions/{extension.id}:uninstall/post(uninstallExtension)`.
     internal func uninstallExtension(_ input: Operations.UninstallExtension.Input) async throws -> Operations.UninstallExtension.Output {
         try await client.send(
             input: input,
@@ -7193,8 +8730,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/extensions/{}:uninstall",
                     parameters: [
-                        input.path.workspace,
-                        input.path._extension
+                        input.path.workspace_id,
+                        input.path.extension_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7255,8 +8792,8 @@ internal struct Client: APIProtocol {
     }
     /// Files you can see in the workspace, the most recently changed first, each with its latest version.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/get(listFiles)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/get(listFiles)`.
     internal func listFiles(_ input: Operations.ListFiles.Input) async throws -> Operations.ListFiles.Output {
         try await client.send(
             input: input,
@@ -7265,7 +8802,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/files",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7352,8 +8889,8 @@ internal struct Client: APIProtocol {
     }
     /// A file from uploaded bytes, to attach to a post. Until it's posted, only you see it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/files`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/post(createFile)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/post(createFile)`.
     internal func createFile(_ input: Operations.CreateFile.Input) async throws -> Operations.CreateFile.Output {
         try await client.send(
             input: input,
@@ -7362,7 +8899,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/files",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7423,8 +8960,8 @@ internal struct Client: APIProtocol {
     }
     /// One file and every version, newest first, with signed links to each rendition.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files/{file}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/get(getFile)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/files/{file.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/get(getFile)`.
     internal func getFile(_ input: Operations.GetFile.Input) async throws -> Operations.GetFile.Output {
         try await client.send(
             input: input,
@@ -7433,8 +8970,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/files/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.file
+                        input.path.workspace_id,
+                        input.path.file_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7486,8 +9023,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the workspace's owners and admins, through an app. Audited.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/files/{file}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/delete(deleteFile)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/files/{file.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/delete(deleteFile)`.
     internal func deleteFile(_ input: Operations.DeleteFile.Input) async throws -> Operations.DeleteFile.Output {
         try await client.send(
             input: input,
@@ -7496,8 +9033,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/files/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.file
+                        input.path.workspace_id,
+                        input.path.file_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7549,8 +9086,8 @@ internal struct Client: APIProtocol {
     }
     /// The posts a file is on that you can see, newest first, each with its thread.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/files/{file}/posts`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/posts/get(listFilePosts)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/files/{file.id}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/posts/get(listFilePosts)`.
     internal func listFilePosts(_ input: Operations.ListFilePosts.Input) async throws -> Operations.ListFilePosts.Output {
         try await client.send(
             input: input,
@@ -7559,8 +9096,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/files/{}/posts",
                     parameters: [
-                        input.path.workspace,
-                        input.path.file
+                        input.path.workspace_id,
+                        input.path.file_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7626,8 +9163,8 @@ internal struct Client: APIProtocol {
     }
     /// A new version of a file you can see: the same renditions as the latest is no new version. Not guests.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/files/{file}/versions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/files/{file}/versions/post(createFileVersion)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/files/{file.id}/versions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/versions/post(createFileVersion)`.
     internal func createFileVersion(_ input: Operations.CreateFileVersion.Input) async throws -> Operations.CreateFileVersion.Output {
         try await client.send(
             input: input,
@@ -7636,8 +9173,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/files/{}/versions",
                     parameters: [
-                        input.path.workspace,
-                        input.path.file
+                        input.path.workspace_id,
+                        input.path.file_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7698,8 +9235,8 @@ internal struct Client: APIProtocol {
     }
     /// A folder of the machine's watched tree, to pick one to sync.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/folder`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/folder/get(getFolder)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/folder`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/folder/get(getFolder)`.
     internal func getFolder(_ input: Operations.GetFolder.Input) async throws -> Operations.GetFolder.Output {
         try await client.send(
             input: input,
@@ -7708,7 +9245,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/folder",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7767,8 +9304,8 @@ internal struct Client: APIProtocol {
     }
     /// The side threads you follow: those with unread replies first, then the rest, the latest reply first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/follows`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/get(listFollows)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/get(listFollows)`.
     internal func listFollows(_ input: Operations.ListFollows.Input) async throws -> Operations.ListFollows.Output {
         try await client.send(
             input: input,
@@ -7777,7 +9314,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/follows",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7836,8 +9373,8 @@ internal struct Client: APIProtocol {
     }
     /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/follows`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/post(createFollow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/post(createFollow)`.
     internal func createFollow(_ input: Operations.CreateFollow.Input) async throws -> Operations.CreateFollow.Output {
         try await client.send(
             input: input,
@@ -7846,7 +9383,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/follows",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7907,8 +9444,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/follows/{post}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows/{post}/delete(deleteFollow)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/follows/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/{post.id}/delete(deleteFollow)`.
     internal func deleteFollow(_ input: Operations.DeleteFollow.Input) async throws -> Operations.DeleteFollow.Output {
         try await client.send(
             input: input,
@@ -7917,8 +9454,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/follows/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -7970,8 +9507,8 @@ internal struct Client: APIProtocol {
     }
     /// A side thread you follow is done (and read): it's off your unread follows until something new comes.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/follows:complete`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/follows:complete/post(completeFollow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows:complete/post(completeFollow)`.
     internal func completeFollow(_ input: Operations.CompleteFollow.Input) async throws -> Operations.CompleteFollow.Output {
         try await client.send(
             input: input,
@@ -7980,7 +9517,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/follows:complete",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8041,8 +9578,8 @@ internal struct Client: APIProtocol {
     }
     /// Ask for the board's GitHub App to be made: core sends its owner a one-time link in a DM. Once per core.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/apps:offer`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/apps:offer/post(offerGithubApp)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/github/apps:offer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/apps:offer/post(offerGithubApp)`.
     internal func offerGithubApp(_ input: Operations.OfferGithubApp.Input) async throws -> Operations.OfferGithubApp.Output {
         try await client.send(
             input: input,
@@ -8051,7 +9588,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/apps:offer",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8112,8 +9649,8 @@ internal struct Client: APIProtocol {
     }
     /// The repos this workspace's channels follow.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/follows`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/get(listGithubFollows)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/github/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/follows/get(listGithubFollows)`.
     internal func listGithubFollows(_ input: Operations.ListGithubFollows.Input) async throws -> Operations.ListGithubFollows.Output {
         try await client.send(
             input: input,
@@ -8122,7 +9659,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/follows",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8188,8 +9725,8 @@ internal struct Client: APIProtocol {
     }
     /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there. Not for guests.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/follows`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/post(createGithubFollow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/github/follows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/follows/post(createGithubFollow)`.
     internal func createGithubFollow(_ input: Operations.CreateGithubFollow.Input) async throws -> Operations.CreateGithubFollow.Output {
         try await client.send(
             input: input,
@@ -8198,7 +9735,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/follows",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8259,8 +9796,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop following. Not for guests.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/github/follows/{github_follow}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/follows/{github_follow}/delete(deleteGithubFollow)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/github/follows/{github_follow.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/follows/{github_follow.id}/delete(deleteGithubFollow)`.
     internal func deleteGithubFollow(_ input: Operations.DeleteGithubFollow.Input) async throws -> Operations.DeleteGithubFollow.Output {
         try await client.send(
             input: input,
@@ -8269,8 +9806,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/follows/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.githubFollow
+                        input.path.workspace_id,
+                        input.path.githubFollow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8322,8 +9859,8 @@ internal struct Client: APIProtocol {
     }
     /// The GitHub accounts and organisations connected to this workspace through the App.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/installations`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations/get(listGithubInstallations)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/github/installations`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/installations/get(listGithubInstallations)`.
     internal func listGithubInstallations(_ input: Operations.ListGithubInstallations.Input) async throws -> Operations.ListGithubInstallations.Output {
         try await client.send(
             input: input,
@@ -8332,7 +9869,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/installations",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8398,8 +9935,8 @@ internal struct Client: APIProtocol {
     }
     /// Disconnect an installation from this workspace (uninstalling it is on GitHub): owners and admins.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/github/installations/{github_installation}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations/{github_installation}/delete(deleteGithubInstallation)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/github/installations/{github_installation.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/installations/{github_installation.id}/delete(deleteGithubInstallation)`.
     internal func deleteGithubInstallation(_ input: Operations.DeleteGithubInstallation.Input) async throws -> Operations.DeleteGithubInstallation.Output {
         try await client.send(
             input: input,
@@ -8408,8 +9945,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/installations/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.githubInstallation
+                        input.path.workspace_id,
+                        input.path.githubInstallation_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8461,8 +9998,8 @@ internal struct Client: APIProtocol {
     }
     /// Links to connect GitHub to this workspace: install the App, or connect an installation made before.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/installations:connect`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/installations:connect/post(connectGithubInstallations)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/github/installations:connect`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/installations:connect/post(connectGithubInstallations)`.
     internal func connectGithubInstallations(_ input: Operations.ConnectGithubInstallations.Input) async throws -> Operations.ConnectGithubInstallations.Output {
         try await client.send(
             input: input,
@@ -8471,7 +10008,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/installations:connect",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8532,8 +10069,8 @@ internal struct Client: APIProtocol {
     }
     /// What a GitHub link is now, for its pill. Only for repos the workspace's installations cover.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/link`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/link/get(getGithubLink)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/github/link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/link/get(getGithubLink)`.
     internal func getGithubLink(_ input: Operations.GetGithubLink.Input) async throws -> Operations.GetGithubLink.Output {
         try await client.send(
             input: input,
@@ -8542,7 +10079,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/link",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8601,8 +10138,8 @@ internal struct Client: APIProtocol {
     }
     /// The repos the workspace's installations cover, and which channels follow each.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/github/repos`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/repos/get(listGithubRepos)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/github/repos`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/repos/get(listGithubRepos)`.
     internal func listGithubRepos(_ input: Operations.ListGithubRepos.Input) async throws -> Operations.ListGithubRepos.Output {
         try await client.send(
             input: input,
@@ -8611,7 +10148,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/repos",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8677,8 +10214,8 @@ internal struct Client: APIProtocol {
     }
     /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new one, so its webhooks keep matching. Owners and admins.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/github/repos:rename`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/github/repos:rename/post(renameGithubRepo)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/github/repos:rename`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/repos:rename/post(renameGithubRepo)`.
     internal func renameGithubRepo(_ input: Operations.RenameGithubRepo.Input) async throws -> Operations.RenameGithubRepo.Output {
         try await client.send(
             input: input,
@@ -8687,7 +10224,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/github/repos:rename",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8748,8 +10285,8 @@ internal struct Client: APIProtocol {
     }
     /// Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for every part. A node reads it too.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/health`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health/get(listHealth)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/health`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/health/get(listHealth)`.
     internal func listHealth(_ input: Operations.ListHealth.Input) async throws -> Operations.ListHealth.Output {
         try await client.send(
             input: input,
@@ -8758,7 +10295,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/health",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8838,8 +10375,8 @@ internal struct Client: APIProtocol {
     }
     /// Check now: each node, or the one named, checks its parts again and reports.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/health:check`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health:check/post(checkHealth)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/health:check`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/health:check/post(checkHealth)`.
     internal func checkHealth(_ input: Operations.CheckHealth.Input) async throws -> Operations.CheckHealth.Output {
         try await client.send(
             input: input,
@@ -8848,7 +10385,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/health:check",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8909,8 +10446,8 @@ internal struct Client: APIProtocol {
     }
     /// Fix parts: a job each, all or none. Updates and restarts are for owners, admins and the workspace's nodes; a sign-in is for its person.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/health:fix`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/health:fix/post(fixHealth)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/health:fix`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/health:fix/post(fixHealth)`.
     internal func fixHealth(_ input: Operations.FixHealth.Input) async throws -> Operations.FixHealth.Output {
         try await client.send(
             input: input,
@@ -8919,7 +10456,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/health:fix",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -8980,8 +10517,8 @@ internal struct Client: APIProtocol {
     }
     /// What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/inbox`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/get(listInbox)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/inbox`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/inbox/get(listInbox)`.
     internal func listInbox(_ input: Operations.ListInbox.Input) async throws -> Operations.ListInbox.Output {
         try await client.send(
             input: input,
@@ -8990,7 +10527,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/inbox",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9063,8 +10600,8 @@ internal struct Client: APIProtocol {
     }
     /// You've seen your inbox up to this post: what's older isn't unread any more.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/inbox/readState`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/readState/patch(updateInboxReadState)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/inbox/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/inbox/readState/patch(updateInboxReadState)`.
     internal func updateInboxReadState(_ input: Operations.UpdateInboxReadState.Input) async throws -> Operations.UpdateInboxReadState.Output {
         try await client.send(
             input: input,
@@ -9073,7 +10610,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/inbox/readState",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9134,8 +10671,8 @@ internal struct Client: APIProtocol {
     }
     /// What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions, DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an answer.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/inbox:take`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox:take/post(takeInbox)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/inbox:take`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/inbox:take/post(takeInbox)`.
     internal func takeInbox(_ input: Operations.TakeInbox.Input) async throws -> Operations.TakeInbox.Output {
         try await client.send(
             input: input,
@@ -9144,7 +10681,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/inbox:take",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9205,8 +10742,8 @@ internal struct Client: APIProtocol {
     }
     /// Initiatives, in the one manual order (or best match first, for words).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/get(listInitiatives)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/initiatives`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/get(listInitiatives)`.
     internal func listInitiatives(_ input: Operations.ListInitiatives.Input) async throws -> Operations.ListInitiatives.Output {
         try await client.send(
             input: input,
@@ -9215,7 +10752,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9309,8 +10846,8 @@ internal struct Client: APIProtocol {
     }
     /// A new initiative.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/post(createInitiative)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/post(createInitiative)`.
     internal func createInitiative(_ input: Operations.CreateInitiative.Input) async throws -> Operations.CreateInitiative.Output {
         try await client.send(
             input: input,
@@ -9319,7 +10856,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9380,8 +10917,8 @@ internal struct Client: APIProtocol {
     }
     /// One initiative, by id.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives/{initiative}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/get(getInitiative)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/initiatives/{initiative.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}/get(getInitiative)`.
     internal func getInitiative(_ input: Operations.GetInitiative.Input) async throws -> Operations.GetInitiative.Output {
         try await client.send(
             input: input,
@@ -9390,8 +10927,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.initiative
+                        input.path.workspace_id,
+                        input.path.initiative_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9443,8 +10980,8 @@ internal struct Client: APIProtocol {
     }
     /// Change an initiative's fields. Its state changes by a transition.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/initiatives/{initiative}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/patch(updateInitiative)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/initiatives/{initiative.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}/patch(updateInitiative)`.
     internal func updateInitiative(_ input: Operations.UpdateInitiative.Input) async throws -> Operations.UpdateInitiative.Output {
         try await client.send(
             input: input,
@@ -9453,8 +10990,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.initiative
+                        input.path.workspace_id,
+                        input.path.initiative_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9515,8 +11052,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete an initiative for good: owners and admins, through an app. Audited.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/initiatives/{initiative}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}/delete(deleteInitiative)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/initiatives/{initiative.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}/delete(deleteInitiative)`.
     internal func deleteInitiative(_ input: Operations.DeleteInitiative.Input) async throws -> Operations.DeleteInitiative.Output {
         try await client.send(
             input: input,
@@ -9525,8 +11062,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.initiative
+                        input.path.workspace_id,
+                        input.path.initiative_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9578,8 +11115,8 @@ internal struct Client: APIProtocol {
     }
     /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:discuss`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:discuss/post(discussInitiative)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss/post(discussInitiative)`.
     internal func discussInitiative(_ input: Operations.DiscussInitiative.Input) async throws -> Operations.DiscussInitiative.Output {
         try await client.send(
             input: input,
@@ -9588,8 +11125,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives/{}:discuss",
                     parameters: [
-                        input.path.workspace,
-                        input.path.initiative
+                        input.path.workspace_id,
+                        input.path.initiative_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9650,8 +11187,8 @@ internal struct Client: APIProtocol {
     }
     /// Put an initiative just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:rank`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:rank/post(rankInitiative)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives/{initiative.id}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}:rank/post(rankInitiative)`.
     internal func rankInitiative(_ input: Operations.RankInitiative.Input) async throws -> Operations.RankInitiative.Output {
         try await client.send(
             input: input,
@@ -9660,8 +11197,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives/{}:rank",
                     parameters: [
-                        input.path.workspace,
-                        input.path.initiative
+                        input.path.workspace_id,
+                        input.path.initiative_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9722,8 +11259,8 @@ internal struct Client: APIProtocol {
     }
     /// Move an initiative to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/initiatives/{initiative}:transition`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/initiatives/{initiative}:transition/post(transitionInitiative)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives/{initiative.id}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}:transition/post(transitionInitiative)`.
     internal func transitionInitiative(_ input: Operations.TransitionInitiative.Input) async throws -> Operations.TransitionInitiative.Output {
         try await client.send(
             input: input,
@@ -9732,8 +11269,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/initiatives/{}:transition",
                     parameters: [
-                        input.path.workspace,
-                        input.path.initiative
+                        input.path.workspace_id,
+                        input.path.initiative_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9792,10 +11329,432 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Delete an initiative for good: owners and admins, through an app. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/initiatives:delete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives:delete/delete(deleteInitiativeByName)`.
+    internal func deleteInitiativeByName(_ input: Operations.DeleteInitiativeByName.Input) async throws -> Operations.DeleteInitiativeByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteInitiativeByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/initiatives:delete",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "initiative",
+                    value: input.query.initiative
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteInitiativeByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteInitiativeResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives:discuss/post(discussInitiativeByName)`.
+    internal func discussInitiativeByName(_ input: Operations.DiscussInitiativeByName.Input) async throws -> Operations.DiscussInitiativeByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DiscussInitiativeByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/initiatives:discuss",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DiscussInitiativeByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DiscussInitiativeResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// One initiative, by id.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/initiatives:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives:get/get(getInitiativeByName)`.
+    internal func getInitiativeByName(_ input: Operations.GetInitiativeByName.Input) async throws -> Operations.GetInitiativeByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetInitiativeByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/initiatives:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "initiative",
+                    value: input.query.initiative
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetInitiativeByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetInitiativeResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Put an initiative just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives:rank/post(rankInitiativeByName)`.
+    internal func rankInitiativeByName(_ input: Operations.RankInitiativeByName.Input) async throws -> Operations.RankInitiativeByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RankInitiativeByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/initiatives:rank",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RankInitiativeByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RankInitiativeResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move an initiative to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives:transition/post(transitionInitiativeByName)`.
+    internal func transitionInitiativeByName(_ input: Operations.TransitionInitiativeByName.Input) async throws -> Operations.TransitionInitiativeByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.TransitionInitiativeByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/initiatives:transition",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.TransitionInitiativeByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.TransitionInitiativeResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change an initiative's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/initiatives:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives:update/patch(updateInitiativeByName)`.
+    internal func updateInitiativeByName(_ input: Operations.UpdateInitiativeByName.Input) async throws -> Operations.UpdateInitiativeByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateInitiativeByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/initiatives:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateInitiativeByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateInitiativeResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// The workspace's jobs, the newest first. A node sees only those it asked for.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/jobs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/get(listJobs)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/jobs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/jobs/get(listJobs)`.
     internal func listJobs(_ input: Operations.ListJobs.Input) async throws -> Operations.ListJobs.Output {
         try await client.send(
             input: input,
@@ -9804,7 +11763,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/jobs",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9891,8 +11850,8 @@ internal struct Client: APIProtocol {
     }
     /// Ask for work: a built-in kind, or an extension's command. For a machine, or any that can. Not for guests.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/post(createJob)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/jobs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/jobs/post(createJob)`.
     internal func createJob(_ input: Operations.CreateJob.Input) async throws -> Operations.CreateJob.Output {
         try await client.send(
             input: input,
@@ -9901,7 +11860,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/jobs",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -9962,8 +11921,8 @@ internal struct Client: APIProtocol {
     }
     /// One job (a node: one it asked for).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/jobs/{job}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}/get(getJob)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/jobs/{job.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/jobs/{job.id}/get(getJob)`.
     internal func getJob(_ input: Operations.GetJob.Input) async throws -> Operations.GetJob.Output {
         try await client.send(
             input: input,
@@ -9972,8 +11931,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/jobs/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.job
+                        input.path.workspace_id,
+                        input.path.job_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10025,8 +11984,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop it: its node hears at once. Whoever asked for it, or a person; one that's finished stays as it was.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/jobs/{job}:cancel`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/jobs/{job}:cancel/post(cancelJob)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/jobs/{job.id}:cancel`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/jobs/{job.id}:cancel/post(cancelJob)`.
     internal func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output {
         try await client.send(
             input: input,
@@ -10035,8 +11994,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/jobs/{}:cancel",
                     parameters: [
-                        input.path.workspace,
-                        input.path.job
+                        input.path.workspace_id,
+                        input.path.job_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10097,8 +12056,8 @@ internal struct Client: APIProtocol {
     }
     /// Everything an app's first screen needs, in one answer: each part as its own call answers it, the events cursor read first. A part that fails is left out and named in `errors`.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/launch`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/launch/get(getLaunch)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/launch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/launch/get(getLaunch)`.
     internal func getLaunch(_ input: Operations.GetLaunch.Input) async throws -> Operations.GetLaunch.Output {
         try await client.send(
             input: input,
@@ -10107,7 +12066,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/launch",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10180,8 +12139,8 @@ internal struct Client: APIProtocol {
     }
     /// This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device reads the shared one.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/layout`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/layout/get(getPaneLayout)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout/get(getPaneLayout)`.
     internal func getPaneLayout(_ input: Operations.GetPaneLayout.Input) async throws -> Operations.GetPaneLayout.Output {
         try await client.send(
             input: input,
@@ -10190,7 +12149,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/layout",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10242,8 +12201,8 @@ internal struct Client: APIProtocol {
     }
     /// Save this device's layout, with the version you read (0 for none): refused with the newer one when another device sharing it, or an agent of yours, saved since. The other apps that use it hear `layout.updated`.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/layout`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/layout/patch(updatePaneLayout)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout/patch(updatePaneLayout)`.
     internal func updatePaneLayout(_ input: Operations.UpdatePaneLayout.Input) async throws -> Operations.UpdatePaneLayout.Output {
         try await client.send(
             input: input,
@@ -10252,7 +12211,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/layout",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10313,8 +12272,8 @@ internal struct Client: APIProtocol {
     }
     /// The workspace's machines that sent a key for secrets, each with the devices its node has pinned.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/machines`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/get(listMachines)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/machines`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/machines/get(listMachines)`.
     internal func listMachines(_ input: Operations.ListMachines.Input) async throws -> Operations.ListMachines.Output {
         try await client.send(
             input: input,
@@ -10323,7 +12282,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/machines",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10389,8 +12348,8 @@ internal struct Client: APIProtocol {
     }
     /// The rules in a machine's ~/.claude/settings.json: its node reads its five lists now, and nothing else in the file. See what's there before asking. Not guests; fails while its node isn't there.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/machines/{machine}/permissionRules`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}/permissionRules/get(listPermissionRules)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/machines/{machine.id}/permissionRules`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/machines/{machine.id}/permissionRules/get(listPermissionRules)`.
     internal func listPermissionRules(_ input: Operations.ListPermissionRules.Input) async throws -> Operations.ListPermissionRules.Output {
         try await client.send(
             input: input,
@@ -10399,8 +12358,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/machines/{}/permissionRules",
                     parameters: [
-                        input.path.workspace,
-                        input.path.machine
+                        input.path.workspace_id,
+                        input.path.machine_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10452,8 +12411,8 @@ internal struct Client: APIProtocol {
     }
     /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you compared.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/machines/{machine}:approve`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}:approve/post(approveMachine)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/machines/{machine.id}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/machines/{machine.id}:approve/post(approveMachine)`.
     internal func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output {
         try await client.send(
             input: input,
@@ -10462,8 +12421,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/machines/{}:approve",
                     parameters: [
-                        input.path.workspace,
-                        input.path.machine
+                        input.path.workspace_id,
+                        input.path.machine_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10524,8 +12483,8 @@ internal struct Client: APIProtocol {
     }
     /// Refuse a machine's key: nothing is sealed to it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/machines/{machine}:reject`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/machines/{machine}:reject/post(rejectMachine)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/machines/{machine.id}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/machines/{machine.id}:reject/post(rejectMachine)`.
     internal func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output {
         try await client.send(
             input: input,
@@ -10534,8 +12493,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/machines/{}:reject",
                     parameters: [
-                        input.path.workspace,
-                        input.path.machine
+                        input.path.workspace_id,
+                        input.path.machine_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10594,10 +12553,152 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you compared.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/machines:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/machines:approve/post(approveMachineByName)`.
+    internal func approveMachineByName(_ input: Operations.ApproveMachineByName.Input) async throws -> Operations.ApproveMachineByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ApproveMachineByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/machines:approve",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ApproveMachineByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ApproveMachineResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Refuse a machine's key: nothing is sealed to it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/machines:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/machines:reject/post(rejectMachineByName)`.
+    internal func rejectMachineByName(_ input: Operations.RejectMachineByName.Input) async throws -> Operations.RejectMachineByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RejectMachineByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/machines:reject",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RejectMachineByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RejectMachineResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// A new MCP server for the workspace's agents. It's for no agent until one is given it, unless its name was granted before.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/post(createMcpServer)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/mcp-servers/post(createMcpServer)`.
     internal func createMcpServer(_ input: Operations.CreateMcpServer.Input) async throws -> Operations.CreateMcpServer.Output {
         try await client.send(
             input: input,
@@ -10606,7 +12707,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/mcp-servers",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10667,8 +12768,8 @@ internal struct Client: APIProtocol {
     }
     /// Change an MCP server. It keeps its agents; each node with one writes its config again and restarts its session when it's next idle.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/patch(updateMcpServer)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/mcp-servers/{mcp_server.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/mcp-servers/{mcp_server.id}/patch(updateMcpServer)`.
     internal func updateMcpServer(_ input: Operations.UpdateMcpServer.Input) async throws -> Operations.UpdateMcpServer.Output {
         try await client.send(
             input: input,
@@ -10677,8 +12778,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/mcp-servers/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.mcpServer
+                        input.path.workspace_id,
+                        input.path.mcpServer_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10739,8 +12840,8 @@ internal struct Client: APIProtocol {
     }
     /// Remove an MCP server: its agents restart without it when each is next idle. Its secrets stay in the vault.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/delete(deleteMcpServer)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/mcp-servers/{mcp_server.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/mcp-servers/{mcp_server.id}/delete(deleteMcpServer)`.
     internal func deleteMcpServer(_ input: Operations.DeleteMcpServer.Input) async throws -> Operations.DeleteMcpServer.Output {
         try await client.send(
             input: input,
@@ -10749,8 +12850,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/mcp-servers/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.mcpServer
+                        input.path.workspace_id,
+                        input.path.mcpServer_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10802,8 +12903,8 @@ internal struct Client: APIProtocol {
     }
     /// Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers:ask`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers:ask/post(askMcpServer)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/mcp-servers:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/mcp-servers:ask/post(askMcpServer)`.
     internal func askMcpServer(_ input: Operations.AskMcpServer.Input) async throws -> Operations.AskMcpServer.Output {
         try await client.send(
             input: input,
@@ -10812,7 +12913,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/mcp-servers:ask",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10873,8 +12974,8 @@ internal struct Client: APIProtocol {
     }
     /// Everyone in the workspace, people first, each with their role, picture, description and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/get(listMembers)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members/get(listMembers)`.
     internal func listMembers(_ input: Operations.ListMembers.Input) async throws -> Operations.ListMembers.Output {
         try await client.send(
             input: input,
@@ -10883,7 +12984,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/members",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -10954,10 +13055,81 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Make a robot of the workspace's own, that no extension owns (FLOW-37): a member of kind robot that holds no token, can't sign in and is never woken, for a workflow to run as (`run_as`) and to be granted vault items, as any member is. A robot is the only kind made here: people join by invitation, and agents are spawned. The workspace's owners only; audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members/post(createMember)`.
+    internal func createMember(_ input: Operations.CreateMember.Input) async throws -> Operations.CreateMember.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.CreateMember.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/members",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 201:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.CreateMember.Output.Created.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.CreateMemberResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .created(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// One member, by id or handle.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members/{member}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/get(getMember)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/members/{member.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members/{member.id}/get(getMember)`.
     internal func getMember(_ input: Operations.GetMember.Input) async throws -> Operations.GetMember.Output {
         try await client.send(
             input: input,
@@ -10966,8 +13138,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/members/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.member
+                        input.path.workspace_id,
+                        input.path.member_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11019,8 +13191,8 @@ internal struct Client: APIProtocol {
     }
     /// Change a member: open everything the apps unlock for them, for testing. A workspace's owners and admins, through an app; audited.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/members/{member}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/patch(updateMember)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/members/{member.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members/{member.id}/patch(updateMember)`.
     internal func updateMember(_ input: Operations.UpdateMember.Input) async throws -> Operations.UpdateMember.Output {
         try await client.send(
             input: input,
@@ -11029,8 +13201,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/members/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.member
+                        input.path.workspace_id,
+                        input.path.member_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11091,8 +13263,8 @@ internal struct Client: APIProtocol {
     }
     /// Someone's profile: who they are, what they've done that you can see, and their posts in this workspace, newest first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members/{member}/profile`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/members/{member}/profile/get(getProfile)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/members/{member.id}/profile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members/{member.id}/profile/get(getProfile)`.
     internal func getProfile(_ input: Operations.GetProfile.Input) async throws -> Operations.GetProfile.Output {
         try await client.send(
             input: input,
@@ -11101,8 +13273,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/members/{}/profile",
                     parameters: [
-                        input.path.workspace,
-                        input.path.member
+                        input.path.workspace_id,
+                        input.path.member_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11166,10 +13338,150 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// One member, by id or handle.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/members:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members:get/get(getMemberByName)`.
+    internal func getMemberByName(_ input: Operations.GetMemberByName.Input) async throws -> Operations.GetMemberByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetMemberByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/members:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "member",
+                    value: input.query.member
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetMemberByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetMemberResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change a member: open everything the apps unlock for them, for testing. A workspace's owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/members:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/members:update/patch(updateMemberByName)`.
+    internal func updateMemberByName(_ input: Operations.UpdateMemberByName.Input) async throws -> Operations.UpdateMemberByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateMemberByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/members:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateMemberByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateMemberResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Your memories here, the newest first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/memories`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/get(listMemories)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/memories`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/memories/get(listMemories)`.
     internal func listMemories(_ input: Operations.ListMemories.Input) async throws -> Operations.ListMemories.Output {
         try await client.send(
             input: input,
@@ -11178,7 +13490,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/memories",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11251,8 +13563,8 @@ internal struct Client: APIProtocol {
     }
     /// Keep something in your memory: one statement, with the posts it comes from.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/memories`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/post(createMemory)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/memories`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/memories/post(createMemory)`.
     internal func createMemory(_ input: Operations.CreateMemory.Input) async throws -> Operations.CreateMemory.Output {
         try await client.send(
             input: input,
@@ -11261,7 +13573,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/memories",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11322,8 +13634,8 @@ internal struct Client: APIProtocol {
     }
     /// Change a memory's words, kind or posts.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/memories/{memory}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/{memory}/patch(updateMemory)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/memories/{memory.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/memories/{memory.id}/patch(updateMemory)`.
     internal func updateMemory(_ input: Operations.UpdateMemory.Input) async throws -> Operations.UpdateMemory.Output {
         try await client.send(
             input: input,
@@ -11332,8 +13644,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/memories/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.memory
+                        input.path.workspace_id,
+                        input.path.memory_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11394,8 +13706,8 @@ internal struct Client: APIProtocol {
     }
     /// Forget a memory: recall finds it no more.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/memories/{memory}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories/{memory}/delete(deleteMemory)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/memories/{memory.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/memories/{memory.id}/delete(deleteMemory)`.
     internal func deleteMemory(_ input: Operations.DeleteMemory.Input) async throws -> Operations.DeleteMemory.Output {
         try await client.send(
             input: input,
@@ -11404,8 +13716,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/memories/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.memory
+                        input.path.workspace_id,
+                        input.path.memory_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11457,8 +13769,8 @@ internal struct Client: APIProtocol {
     }
     /// Your memories and the posts you can see that match, best first, the board's notes leading: words and meaning over each, fused. Filters in the query as in search (from:@handle, in:#channel, has:file, before:, after:), and is:<kind> for one kind of memory.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/memories:recall`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/memories:recall/post(recallMemories)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/memories:recall`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/memories:recall/post(recallMemories)`.
     internal func recallMemories(_ input: Operations.RecallMemories.Input) async throws -> Operations.RecallMemories.Output {
         try await client.send(
             input: input,
@@ -11467,7 +13779,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/memories:recall",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11528,8 +13840,8 @@ internal struct Client: APIProtocol {
     }
     /// Milestones, by target date.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/milestones`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/milestones/get(listMilestones)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/milestones`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/milestones/get(listMilestones)`.
     internal func listMilestones(_ input: Operations.ListMilestones.Input) async throws -> Operations.ListMilestones.Output {
         try await client.send(
             input: input,
@@ -11538,7 +13850,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/milestones",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11597,8 +13909,8 @@ internal struct Client: APIProtocol {
     }
     /// A new milestone in a project.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/milestones`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/milestones/post(createMilestone)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/milestones`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/milestones/post(createMilestone)`.
     internal func createMilestone(_ input: Operations.CreateMilestone.Input) async throws -> Operations.CreateMilestone.Output {
         try await client.send(
             input: input,
@@ -11607,7 +13919,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/milestones",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11668,8 +13980,8 @@ internal struct Client: APIProtocol {
     }
     /// Every move an item has made, newest first: who or what moved it, why, on what evidence.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/moves`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/moves/get(listMoves)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/moves`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/moves/get(listMoves)`.
     internal func listMoves(_ input: Operations.ListMoves.Input) async throws -> Operations.ListMoves.Output {
         try await client.send(
             input: input,
@@ -11678,7 +13990,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/moves",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11758,8 +14070,8 @@ internal struct Client: APIProtocol {
     }
     /// Put the item back where that move took it from, if nothing has moved it since.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/moves/{move}:undo`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/moves/{move}:undo/post(undoMove)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/moves/{move.id}:undo`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/moves/{move.id}:undo/post(undoMove)`.
     internal func undoMove(_ input: Operations.UndoMove.Input) async throws -> Operations.UndoMove.Output {
         try await client.send(
             input: input,
@@ -11768,8 +14080,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/moves/{}:undo",
                     parameters: [
-                        input.path.workspace,
-                        input.path.move
+                        input.path.workspace_id,
+                        input.path.move_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11830,8 +14142,8 @@ internal struct Client: APIProtocol {
     }
     /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they changed. Only a person.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needRecords`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords/get(listNeedRecords)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/needRecords`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needRecords/get(listNeedRecords)`.
     internal func listNeedRecords(_ input: Operations.ListNeedRecords.Input) async throws -> Operations.ListNeedRecords.Output {
         try await client.send(
             input: input,
@@ -11840,7 +14152,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needRecords",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11892,8 +14204,8 @@ internal struct Client: APIProtocol {
     }
     /// You've seen this version of a record: a done one leaves your Needs you until it changes. Only a person.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:acknowledge`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:acknowledge/post(acknowledgeNeedRecord)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needRecords:acknowledge`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needRecords:acknowledge/post(acknowledgeNeedRecord)`.
     internal func acknowledgeNeedRecord(_ input: Operations.AcknowledgeNeedRecord.Input) async throws -> Operations.AcknowledgeNeedRecord.Output {
         try await client.send(
             input: input,
@@ -11902,7 +14214,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needRecords:acknowledge",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -11963,8 +14275,8 @@ internal struct Client: APIProtocol {
     }
     /// Take one of your records off Needs you, with every one under its id (deploy takes deploy/creds too). An empty id takes all of yours. Only an agent.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:clear`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:clear/post(clearNeedRecord)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needRecords:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needRecords:clear/post(clearNeedRecord)`.
     internal func clearNeedRecord(_ input: Operations.ClearNeedRecord.Input) async throws -> Operations.ClearNeedRecord.Output {
         try await client.send(
             input: input,
@@ -11973,7 +14285,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needRecords:clear",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12034,8 +14346,8 @@ internal struct Client: APIProtocol {
     }
     /// Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version. Only a person.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:dismiss`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:dismiss/post(dismissNeedRecord)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needRecords:dismiss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needRecords:dismiss/post(dismissNeedRecord)`.
     internal func dismissNeedRecord(_ input: Operations.DismissNeedRecord.Input) async throws -> Operations.DismissNeedRecord.Output {
         try await client.send(
             input: input,
@@ -12044,7 +14356,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needRecords:dismiss",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12105,8 +14417,8 @@ internal struct Client: APIProtocol {
     }
     /// Put something on people's Needs you that waits on them, beside their decisions and questions: you're blocked on them, something failed, or something they asked for is done (shown until they've seen it). Raising an id again replaces it whole. Take it off with ClearNeedRecord once it's dealt with; a post is still how you ask a question. Only an agent.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:raise`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:raise/post(raiseNeedRecord)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needRecords:raise`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needRecords:raise/post(raiseNeedRecord)`.
     internal func raiseNeedRecord(_ input: Operations.RaiseNeedRecord.Input) async throws -> Operations.RaiseNeedRecord.Output {
         try await client.send(
             input: input,
@@ -12115,7 +14427,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needRecords:raise",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12176,8 +14488,8 @@ internal struct Client: APIProtocol {
     }
     /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needsYou`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needsYou/get(listNeedsYou)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/needsYou`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou/get(listNeedsYou)`.
     internal func listNeedsYou(_ input: Operations.ListNeedsYou.Input) async throws -> Operations.ListNeedsYou.Output {
         try await client.send(
             input: input,
@@ -12186,7 +14498,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needsYou",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12238,8 +14550,8 @@ internal struct Client: APIProtocol {
     }
     /// Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needsYou:clear`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needsYou:clear/post(clearNeedsYou)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needsYou:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou:clear/post(clearNeedsYou)`.
     internal func clearNeedsYou(_ input: Operations.ClearNeedsYou.Input) async throws -> Operations.ClearNeedsYou.Output {
         try await client.send(
             input: input,
@@ -12248,7 +14560,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/needsYou:clear",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12309,8 +14621,8 @@ internal struct Client: APIProtocol {
     }
     /// The nodes that run this workspace's agents, online first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/nodes`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/nodes/get(listNodes)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/nodes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/nodes/get(listNodes)`.
     internal func listNodes(_ input: Operations.ListNodes.Input) async throws -> Operations.ListNodes.Output {
         try await client.send(
             input: input,
@@ -12319,7 +14631,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/nodes",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12385,8 +14697,8 @@ internal struct Client: APIProtocol {
     }
     /// A file's notes, in time order (those without a timecode last).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/notes`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/get(listNotes)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/notes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/notes/get(listNotes)`.
     internal func listNotes(_ input: Operations.ListNotes.Input) async throws -> Operations.ListNotes.Output {
         try await client.send(
             input: input,
@@ -12395,7 +14707,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/notes",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12468,8 +14780,8 @@ internal struct Client: APIProtocol {
     }
     /// A note on a file, at a moment and a spot if you give them. The machine with the project applies it (a marker in Resolve); a mention in it is a post.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/notes`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/post(createNote)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/notes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/notes/post(createNote)`.
     internal func createNote(_ input: Operations.CreateNote.Input) async throws -> Operations.CreateNote.Output {
         try await client.send(
             input: input,
@@ -12478,7 +14790,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/notes",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12539,8 +14851,8 @@ internal struct Client: APIProtocol {
     }
     /// Resolve a note, or open it again: anyone but a guest. Change its words: whoever wrote it.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/notes/{note}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/{note}/patch(updateNote)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/notes/{note.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/notes/{note.id}/patch(updateNote)`.
     internal func updateNote(_ input: Operations.UpdateNote.Input) async throws -> Operations.UpdateNote.Output {
         try await client.send(
             input: input,
@@ -12549,8 +14861,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/notes/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.note
+                        input.path.workspace_id,
+                        input.path.note_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12611,8 +14923,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a note: whoever wrote it, or the workspace's owners and admins.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/notes/{note}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/notes/{note}/delete(deleteNote)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/notes/{note.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/notes/{note.id}/delete(deleteNote)`.
     internal func deleteNote(_ input: Operations.DeleteNote.Input) async throws -> Operations.DeleteNote.Output {
         try await client.send(
             input: input,
@@ -12621,8 +14933,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/notes/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.note
+                        input.path.workspace_id,
+                        input.path.note_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12674,8 +14986,8 @@ internal struct Client: APIProtocol {
     }
     /// Your panes open now, oldest first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/panes`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/get(listPanes)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/panes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes/get(listPanes)`.
     internal func listPanes(_ input: Operations.ListPanes.Input) async throws -> Operations.ListPanes.Output {
         try await client.send(
             input: input,
@@ -12684,7 +14996,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/panes",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12750,8 +15062,8 @@ internal struct Client: APIProtocol {
     }
     /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the id this answers; `snapshot` is what it last showed you, so the app draws it at once. With no node running the extension now: away, with that snapshot and no id (refused when there's none either). A video or call pane opens from a device's app on the machine it names, with its sealed key, open id and signature. A pane that opens on every node opens on each when no machine is named, as a group.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/post(createPane)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes/post(createPane)`.
     internal func createPane(_ input: Operations.CreatePane.Input) async throws -> Operations.CreatePane.Output {
         try await client.send(
             input: input,
@@ -12760,7 +15072,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/panes",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12821,8 +15133,8 @@ internal struct Client: APIProtocol {
     }
     /// One of your panes, with what it last showed.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/panes/{pane}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}/get(getPane)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/panes/{pane.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes/{pane.id}/get(getPane)`.
     internal func getPane(_ input: Operations.GetPane.Input) async throws -> Operations.GetPane.Output {
         try await client.send(
             input: input,
@@ -12831,8 +15143,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/panes/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.pane
+                        input.path.workspace_id,
+                        input.path.pane_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12884,8 +15196,8 @@ internal struct Client: APIProtocol {
     }
     /// Close one of your panes: its node and your apps are told. A group's first closes its members still open.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/panes/{pane}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}/delete(deletePane)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/panes/{pane.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes/{pane.id}/delete(deletePane)`.
     internal func deletePane(_ input: Operations.DeletePane.Input) async throws -> Operations.DeletePane.Output {
         try await client.send(
             input: input,
@@ -12894,8 +15206,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/panes/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.pane
+                        input.path.workspace_id,
+                        input.path.pane_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -12947,8 +15259,8 @@ internal struct Client: APIProtocol {
     }
     /// Control one of your panes from this device: a grant one of your devices signed for this pane, for at most an hour; or stop, with no grant. Only from an app paired as a device. Its node checks the grant again, and refuses it unless Pointman is open on that machine.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes/{pane}:control`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}:control/post(controlPane)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes/{pane.id}:control`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes/{pane.id}:control/post(controlPane)`.
     internal func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output {
         try await client.send(
             input: input,
@@ -12957,8 +15269,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/panes/{}:control",
                     parameters: [
-                        input.path.workspace,
-                        input.path.pane
+                        input.path.workspace_id,
+                        input.path.pane_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13019,8 +15331,8 @@ internal struct Client: APIProtocol {
     }
     /// Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/post(createPermission)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/post(createPermission)`.
     internal func createPermission(_ input: Operations.CreatePermission.Input) async throws -> Operations.CreatePermission.Output {
         try await client.send(
             input: input,
@@ -13029,7 +15341,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/permissions",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13090,8 +15402,8 @@ internal struct Client: APIProtocol {
     }
     /// A permission request as it is now.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/permissions/{permission}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}/get(getPermission)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/permissions/{permission.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}/get(getPermission)`.
     internal func getPermission(_ input: Operations.GetPermission.Input) async throws -> Operations.GetPermission.Output {
         try await client.send(
             input: input,
@@ -13100,8 +15412,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/permissions/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.permission
+                        input.path.workspace_id,
+                        input.path.permission_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13153,8 +15465,8 @@ internal struct Client: APIProtocol {
     }
     /// Approve it, signed by your device: its machine's node checks the signature against the devices pinned there and adds the rule, now or when it's back. Owners only, through a device's app; audited.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions/{permission}:approve`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}:approve/post(approvePermission)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions/{permission.id}:approve`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}:approve/post(approvePermission)`.
     internal func approvePermission(_ input: Operations.ApprovePermission.Input) async throws -> Operations.ApprovePermission.Output {
         try await client.send(
             input: input,
@@ -13163,8 +15475,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/permissions/{}:approve",
                     parameters: [
-                        input.path.workspace,
-                        input.path.permission
+                        input.path.workspace_id,
+                        input.path.permission_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13225,8 +15537,8 @@ internal struct Client: APIProtocol {
     }
     /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions/{permission}:decline`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/{permission}:decline/post(declinePermission)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions/{permission.id}:decline`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}:decline/post(declinePermission)`.
     internal func declinePermission(_ input: Operations.DeclinePermission.Input) async throws -> Operations.DeclinePermission.Output {
         try await client.send(
             input: input,
@@ -13235,8 +15547,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/permissions/{}:decline",
                     parameters: [
-                        input.path.workspace,
-                        input.path.permission
+                        input.path.workspace_id,
+                        input.path.permission_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13297,8 +15609,8 @@ internal struct Client: APIProtocol {
     }
     /// Your pinned posts here, the newest pin first. One whose post was deleted since stays, marked missing; one in a channel you can no longer see is left out until you can.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/pins`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/pins/get(listPostPins)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/pins`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/pins/get(listPostPins)`.
     internal func listPostPins(_ input: Operations.ListPostPins.Input) async throws -> Operations.ListPostPins.Output {
         try await client.send(
             input: input,
@@ -13307,7 +15619,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/pins",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13373,8 +15685,8 @@ internal struct Client: APIProtocol {
     }
     /// A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/posts`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/get(listPosts)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/get(listPosts)`.
     internal func listPosts(_ input: Operations.ListPosts.Input) async throws -> Operations.ListPosts.Output {
         try await client.send(
             input: input,
@@ -13383,7 +15695,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13484,8 +15796,8 @@ internal struct Client: APIProtocol {
     }
     /// Post in a thread: the answer first, then the blocks.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/post(createPost)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/post(createPost)`.
     internal func createPost(_ input: Operations.CreatePost.Input) async throws -> Operations.CreatePost.Output {
         try await client.send(
             input: input,
@@ -13494,7 +15806,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13555,8 +15867,8 @@ internal struct Client: APIProtocol {
     }
     /// One post, with what it links and what's around it.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/get(getPost)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/posts/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/get(getPost)`.
     internal func getPost(_ input: Operations.GetPost.Input) async throws -> Operations.GetPost.Output {
         try await client.send(
             input: input,
@@ -13565,8 +15877,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13618,8 +15930,8 @@ internal struct Client: APIProtocol {
     }
     /// Edit your own post: its blocks, replaced whole. Mentions follow the new words.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/patch(updatePost)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/posts/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/patch(updatePost)`.
     internal func updatePost(_ input: Operations.UpdatePost.Input) async throws -> Operations.UpdatePost.Output {
         try await client.send(
             input: input,
@@ -13628,8 +15940,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13690,8 +16002,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a post. Only a person: an agent edits its own posts instead.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/delete(deletePost)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/posts/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/delete(deletePost)`.
     internal func deletePost(_ input: Operations.DeletePost.Input) async throws -> Operations.DeletePost.Output {
         try await client.send(
             input: input,
@@ -13700,8 +16012,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13753,8 +16065,8 @@ internal struct Client: APIProtocol {
     }
     /// Tap a button of an extension's answer, counting its buttons in order: its command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes back while it runs.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/actions/{action}:tap/post(tapAction)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}/actions/{action}:tap`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/actions/{action}:tap/post(tapAction)`.
     internal func tapAction(_ input: Operations.TapAction.Input) async throws -> Operations.TapAction.Output {
         try await client.send(
             input: input,
@@ -13763,8 +16075,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/actions/{}:tap",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post,
+                        input.path.workspace_id,
+                        input.path.post_id,
                         input.path.action
                     ]
                 )
@@ -13826,8 +16138,8 @@ internal struct Client: APIProtocol {
     }
     /// Add a block to one of your posts, after another (in that one's list: a stack's children, or the post's own), or first in the post. It's checked with the rest of the post, as CreatePost checks it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/post(createBlock)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}/blocks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/blocks/post(createBlock)`.
     internal func createBlock(_ input: Operations.CreateBlock.Input) async throws -> Operations.CreateBlock.Output {
         try await client.send(
             input: input,
@@ -13836,8 +16148,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/blocks",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -13898,8 +16210,8 @@ internal struct Client: APIProtocol {
     }
     /// Replace a block, its id saying which: its children sent with their ids keep them, and a layout sent with no children keeps the ones it has.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block.id}/patch(updateBlock)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/posts/{post.id}/blocks/{block.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/blocks/{block.id}/patch(updateBlock)`.
     internal func updateBlock(_ input: Operations.UpdateBlock.Input) async throws -> Operations.UpdateBlock.Output {
         try await client.send(
             input: input,
@@ -13908,8 +16220,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/blocks/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post,
+                        input.path.workspace_id,
+                        input.path.post_id,
                         input.path.block_id
                     ]
                 )
@@ -13971,8 +16283,8 @@ internal struct Client: APIProtocol {
     }
     /// Remove a block, with its children. A post's last block stays: delete the post instead.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}/blocks/{block}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block}/delete(deleteBlock)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/posts/{post.id}/blocks/{block.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/blocks/{block.id}/delete(deleteBlock)`.
     internal func deleteBlock(_ input: Operations.DeleteBlock.Input) async throws -> Operations.DeleteBlock.Output {
         try await client.send(
             input: input,
@@ -13981,9 +16293,9 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/blocks/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post,
-                        input.path.block
+                        input.path.workspace_id,
+                        input.path.post_id,
+                        input.path.block_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14035,8 +16347,8 @@ internal struct Client: APIProtocol {
     }
     /// Move a block after another (into that one's list), or first among its own.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/blocks/{block}:move`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/blocks/{block}:move/post(moveBlock)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}/blocks/{block.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/blocks/{block.id}:move/post(moveBlock)`.
     internal func moveBlock(_ input: Operations.MoveBlock.Input) async throws -> Operations.MoveBlock.Output {
         try await client.send(
             input: input,
@@ -14045,9 +16357,9 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/blocks/{}:move",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post,
-                        input.path.block
+                        input.path.workspace_id,
+                        input.path.post_id,
+                        input.path.block_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14108,8 +16420,8 @@ internal struct Client: APIProtocol {
     }
     /// Add your reaction to a post. Adding it twice is the same as once.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}/reactions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/reactions/post(createReaction)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}/reactions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/reactions/post(createReaction)`.
     internal func createReaction(_ input: Operations.CreateReaction.Input) async throws -> Operations.CreateReaction.Output {
         try await client.send(
             input: input,
@@ -14118,8 +16430,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/reactions",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14180,8 +16492,8 @@ internal struct Client: APIProtocol {
     }
     /// Take your reaction off a post.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}/reactions/{emoji}/delete(deleteReaction)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/posts/{post.id}/reactions/{emoji}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/reactions/{emoji}/delete(deleteReaction)`.
     internal func deleteReaction(_ input: Operations.DeleteReaction.Input) async throws -> Operations.DeleteReaction.Output {
         try await client.send(
             input: input,
@@ -14190,8 +16502,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}/reactions/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post,
+                        input.path.workspace_id,
+                        input.path.post_id,
                         input.path.emoji
                     ]
                 )
@@ -14244,8 +16556,8 @@ internal struct Client: APIProtocol {
     }
     /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}:pin`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}:pin/post(pinPost)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:pin/post(pinPost)`.
     internal func pinPost(_ input: Operations.PinPost.Input) async throws -> Operations.PinPost.Output {
         try await client.send(
             input: input,
@@ -14254,8 +16566,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}:pin",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14316,8 +16628,8 @@ internal struct Client: APIProtocol {
     }
     /// Unpin a post you pinned.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts/{post}:unpin`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts/{post}:unpin/post(unpinPost)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unpin`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unpin/post(unpinPost)`.
     internal func unpinPost(_ input: Operations.UnpinPost.Input) async throws -> Operations.UnpinPost.Output {
         try await client.send(
             input: input,
@@ -14326,8 +16638,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts/{}:unpin",
                     parameters: [
-                        input.path.workspace,
-                        input.path.post
+                        input.path.workspace_id,
+                        input.path.post_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14388,8 +16700,8 @@ internal struct Client: APIProtocol {
     }
     /// Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/posts:search`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/posts:search/post(searchPosts)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts:search/post(searchPosts)`.
     internal func searchPosts(_ input: Operations.SearchPosts.Input) async throws -> Operations.SearchPosts.Output {
         try await client.send(
             input: input,
@@ -14398,7 +16710,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/posts:search",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14459,8 +16771,8 @@ internal struct Client: APIProtocol {
     }
     /// Every live project, or the archived ones, with where each one's board comes from.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/get(listProjects)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/projects`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/get(listProjects)`.
     internal func listProjects(_ input: Operations.ListProjects.Input) async throws -> Operations.ListProjects.Output {
         try await client.send(
             input: input,
@@ -14469,7 +16781,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14528,8 +16840,8 @@ internal struct Client: APIProtocol {
     }
     /// A new project, with its key: core's own, or one an extension serves (any member or agent, not a guest).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/post(createProject)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/post(createProject)`.
     internal func createProject(_ input: Operations.CreateProject.Input) async throws -> Operations.CreateProject.Output {
         try await client.send(
             input: input,
@@ -14538,7 +16850,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14599,8 +16911,8 @@ internal struct Client: APIProtocol {
     }
     /// One project, by id or key (MB).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects/{project}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/get(getProject)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/projects/{project.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}/get(getProject)`.
     internal func getProject(_ input: Operations.GetProject.Input) async throws -> Operations.GetProject.Output {
         try await client.send(
             input: input,
@@ -14609,8 +16921,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14662,8 +16974,8 @@ internal struct Client: APIProtocol {
     }
     /// Change a project's fields. Its state changes by a transition.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/projects/{project}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/patch(updateProject)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/projects/{project.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}/patch(updateProject)`.
     internal func updateProject(_ input: Operations.UpdateProject.Input) async throws -> Operations.UpdateProject.Output {
         try await client.send(
             input: input,
@@ -14672,8 +16984,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14734,8 +17046,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a project for good, or take one an extension serves off the panes (its items stay in the tracker). Owners and admins, through an app.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/projects/{project}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/delete(deleteProject)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/projects/{project.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}/delete(deleteProject)`.
     internal func deleteProject(_ input: Operations.DeleteProject.Input) async throws -> Operations.DeleteProject.Output {
         try await client.send(
             input: input,
@@ -14744,8 +17056,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14797,8 +17109,8 @@ internal struct Client: APIProtocol {
     }
     /// The project's file as it is now, keeping the comments and order of the last one applied.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/projects/{project}/file`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/file/get(getProjectFile)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/projects/{project.id}/file`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}/file/get(getProjectFile)`.
     internal func getProjectFile(_ input: Operations.GetProjectFile.Input) async throws -> Operations.GetProjectFile.Output {
         try await client.send(
             input: input,
@@ -14807,8 +17119,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}/file",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14860,8 +17172,8 @@ internal struct Client: APIProtocol {
     }
     /// Apply a project's file (making the project, if its key is new), in one step. With `revision` (the one you read), what you changed is merged with what changed on the board since, and an item you took out is dropped; without it, the file wins and nothing is dropped. A file with mistakes is refused, each with its line.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/projects/{project}/file`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}/file/patch(updateProjectFile)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/projects/{project.id}/file`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}/file/patch(updateProjectFile)`.
     internal func updateProjectFile(_ input: Operations.UpdateProjectFile.Input) async throws -> Operations.UpdateProjectFile.Output {
         try await client.send(
             input: input,
@@ -14870,8 +17182,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}/file",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -14932,8 +17244,8 @@ internal struct Client: APIProtocol {
     }
     /// Archive a project: it leaves the lists, task search and auto mode, and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it owns.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:archive`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:archive/post(archiveProject)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:archive/post(archiveProject)`.
     internal func archiveProject(_ input: Operations.ArchiveProject.Input) async throws -> Operations.ArchiveProject.Output {
         try await client.send(
             input: input,
@@ -14942,8 +17254,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}:archive",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15004,8 +17316,8 @@ internal struct Client: APIProtocol {
     }
     /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:discuss`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:discuss/post(discussProject)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:discuss/post(discussProject)`.
     internal func discussProject(_ input: Operations.DiscussProject.Input) async throws -> Operations.DiscussProject.Output {
         try await client.send(
             input: input,
@@ -15014,8 +17326,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}:discuss",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15076,8 +17388,8 @@ internal struct Client: APIProtocol {
     }
     /// Put a project just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:rank`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:rank/post(rankProject)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:rank/post(rankProject)`.
     internal func rankProject(_ input: Operations.RankProject.Input) async throws -> Operations.RankProject.Output {
         try await client.send(
             input: input,
@@ -15086,8 +17398,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}:rank",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15148,8 +17460,8 @@ internal struct Client: APIProtocol {
     }
     /// Bring an archived project back as it was. Who may: as for archiving.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:restore/post(restoreProject)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:restore/post(restoreProject)`.
     internal func restoreProject(_ input: Operations.RestoreProject.Input) async throws -> Operations.RestoreProject.Output {
         try await client.send(
             input: input,
@@ -15158,8 +17470,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}:restore",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15220,8 +17532,8 @@ internal struct Client: APIProtocol {
     }
     /// Move a project to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects/{project}:transition`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/{project}:transition/post(transitionProject)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:transition/post(transitionProject)`.
     internal func transitionProject(_ input: Operations.TransitionProject.Input) async throws -> Operations.TransitionProject.Output {
         try await client.send(
             input: input,
@@ -15230,8 +17542,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/projects/{}:transition",
                     parameters: [
-                        input.path.workspace,
-                        input.path.project
+                        input.path.workspace_id,
+                        input.path.project_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15290,10 +17602,574 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Archive a project: it leaves the lists, task search and auto mode, and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it owns.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:archive/post(archiveProjectByName)`.
+    internal func archiveProjectByName(_ input: Operations.ArchiveProjectByName.Input) async throws -> Operations.ArchiveProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ArchiveProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:archive",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ArchiveProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ArchiveProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Delete a project for good, or take one an extension serves off the panes (its items stay in the tracker). Owners and admins, through an app.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/projects:delete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:delete/delete(deleteProjectByName)`.
+    internal func deleteProjectByName(_ input: Operations.DeleteProjectByName.Input) async throws -> Operations.DeleteProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:delete",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "project",
+                    value: input.query.project
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:discuss/post(discussProjectByName)`.
+    internal func discussProjectByName(_ input: Operations.DiscussProjectByName.Input) async throws -> Operations.DiscussProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DiscussProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:discuss",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DiscussProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DiscussProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// One project, by id or key (MB).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/projects:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:get/get(getProjectByName)`.
+    internal func getProjectByName(_ input: Operations.GetProjectByName.Input) async throws -> Operations.GetProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "project",
+                    value: input.query.project
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Put a project just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:rank/post(rankProjectByName)`.
+    internal func rankProjectByName(_ input: Operations.RankProjectByName.Input) async throws -> Operations.RankProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RankProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:rank",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RankProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RankProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Bring an archived project back as it was. Who may: as for archiving.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:restore/post(restoreProjectByName)`.
+    internal func restoreProjectByName(_ input: Operations.RestoreProjectByName.Input) async throws -> Operations.RestoreProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RestoreProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:restore",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RestoreProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RestoreProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move a project to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:transition/post(transitionProjectByName)`.
+    internal func transitionProjectByName(_ input: Operations.TransitionProjectByName.Input) async throws -> Operations.TransitionProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.TransitionProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:transition",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.TransitionProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.TransitionProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change a project's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/projects:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects:update/patch(updateProjectByName)`.
+    internal func updateProjectByName(_ input: Operations.UpdateProjectByName.Input) async throws -> Operations.UpdateProjectByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateProjectByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/projects:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateProjectByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateProjectResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// A question card as it is now.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/questions/{question}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/questions/{question}/get(getQuestion)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/questions/{question.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/questions/{question.id}/get(getQuestion)`.
     internal func getQuestion(_ input: Operations.GetQuestion.Input) async throws -> Operations.GetQuestion.Output {
         try await client.send(
             input: input,
@@ -15302,8 +18178,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/questions/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.question
+                        input.path.workspace_id,
+                        input.path.question_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15355,8 +18231,8 @@ internal struct Client: APIProtocol {
     }
     /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only; audited. Refused once it isn't open, or while the machine's node isn't there to type it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/questions/{question}:answer`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/questions/{question}:answer/post(answerQuestion)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/questions/{question.id}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/questions/{question.id}:answer/post(answerQuestion)`.
     internal func answerQuestion(_ input: Operations.AnswerQuestion.Input) async throws -> Operations.AnswerQuestion.Output {
         try await client.send(
             input: input,
@@ -15365,8 +18241,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/questions/{}:answer",
                     parameters: [
-                        input.path.workspace,
-                        input.path.question
+                        input.path.workspace_id,
+                        input.path.question_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15427,8 +18303,8 @@ internal struct Client: APIProtocol {
     }
     /// The relays this app's iroh endpoint uses, with the endpoint registered for this device so they let it through. Ask at start and whenever the endpoint changes. A paired app's device token only.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/relays:register`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/relays:register/post(registerRelays)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/relays:register`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/relays:register/post(registerRelays)`.
     internal func registerRelays(_ input: Operations.RegisterRelays.Input) async throws -> Operations.RegisterRelays.Output {
         try await client.send(
             input: input,
@@ -15437,7 +18313,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/relays:register",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15498,8 +18374,8 @@ internal struct Client: APIProtocol {
     }
     /// Agents' runs you can see, the newest first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/get(listRuns)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/runs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/get(listRuns)`.
     internal func listRuns(_ input: Operations.ListRuns.Input) async throws -> Operations.ListRuns.Output {
         try await client.send(
             input: input,
@@ -15508,7 +18384,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15602,8 +18478,8 @@ internal struct Client: APIProtocol {
     }
     /// One run.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/get(getRun)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/runs/{run.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/{run.id}/get(getRun)`.
     internal func getRun(_ input: Operations.GetRun.Input) async throws -> Operations.GetRun.Output {
         try await client.send(
             input: input,
@@ -15612,8 +18488,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.run
+                        input.path.workspace_id,
+                        input.path.run_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15665,8 +18541,8 @@ internal struct Client: APIProtocol {
     }
     /// What a run has been doing, oldest first: each change in its activity, with when.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/activity`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/activity/get(listRunActivity)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/runs/{run.id}/activity`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/{run.id}/activity/get(listRunActivity)`.
     internal func listRunActivity(_ input: Operations.ListRunActivity.Input) async throws -> Operations.ListRunActivity.Output {
         try await client.send(
             input: input,
@@ -15675,8 +18551,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs/{}/activity",
                     parameters: [
-                        input.path.workspace,
-                        input.path.run
+                        input.path.workspace_id,
+                        input.path.run_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15742,8 +18618,8 @@ internal struct Client: APIProtocol {
     }
     /// A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/events`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events/get(listRunEvents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/runs/{run.id}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/{run.id}/events/get(listRunEvents)`.
     internal func listRunEvents(_ input: Operations.ListRunEvents.Input) async throws -> Operations.ListRunEvents.Output {
         try await client.send(
             input: input,
@@ -15752,8 +18628,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs/{}/events",
                     parameters: [
-                        input.path.workspace,
-                        input.path.run
+                        input.path.workspace_id,
+                        input.path.run_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15826,8 +18702,8 @@ internal struct Client: APIProtocol {
     }
     /// The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again keeps the first: a retry is safe.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/events:append`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events:append/post(appendRunEvents)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/runs/{run.id}/events:append`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/{run.id}/events:append/post(appendRunEvents)`.
     internal func appendRunEvents(_ input: Operations.AppendRunEvents.Input) async throws -> Operations.AppendRunEvents.Output {
         try await client.send(
             input: input,
@@ -15836,8 +18712,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs/{}/events:append",
                     parameters: [
-                        input.path.workspace,
-                        input.path.run
+                        input.path.workspace_id,
+                        input.path.run_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15898,8 +18774,8 @@ internal struct Client: APIProtocol {
     }
     /// The run's whole log, gzipped, once it ends: what the events' cut text leaves out.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/log:attach`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/log:attach/post(attachRunLog)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/runs/{run.id}/log:attach`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/{run.id}/log:attach/post(attachRunLog)`.
     internal func attachRunLog(_ input: Operations.AttachRunLog.Input) async throws -> Operations.AttachRunLog.Output {
         try await client.send(
             input: input,
@@ -15908,8 +18784,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs/{}/log:attach",
                     parameters: [
-                        input.path.workspace,
-                        input.path.run
+                        input.path.workspace_id,
+                        input.path.run_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -15970,8 +18846,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop a run: its node ends the session. A person, not a guest.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}:stop`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}:stop/post(stopRun)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/runs/{run.id}:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/runs/{run.id}:stop/post(stopRun)`.
     internal func stopRun(_ input: Operations.StopRun.Input) async throws -> Operations.StopRun.Output {
         try await client.send(
             input: input,
@@ -15980,8 +18856,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/runs/{}:stop",
                     parameters: [
-                        input.path.workspace,
-                        input.path.run
+                        input.path.workspace_id,
+                        input.path.run_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16042,8 +18918,8 @@ internal struct Client: APIProtocol {
     }
     /// The workspace's vault, the latest used first, each with its last few uses (never a value).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/secrets`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/get(listSecrets)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/secrets`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/get(listSecrets)`.
     internal func listSecrets(_ input: Operations.ListSecrets.Input) async throws -> Operations.ListSecrets.Output {
         try await client.send(
             input: input,
@@ -16052,7 +18928,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16118,8 +18994,8 @@ internal struct Client: APIProtocol {
     }
     /// An item, with its log of every use (never a value).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/secrets/{secret}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/get(getSecret)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/secrets/{secret.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}/get(getSecret)`.
     internal func getSecret(_ input: Operations.GetSecret.Input) async throws -> Operations.GetSecret.Output {
         try await client.send(
             input: input,
@@ -16128,8 +19004,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret
+                        input.path.workspace_id,
+                        input.path.secret_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16188,8 +19064,8 @@ internal struct Client: APIProtocol {
     }
     /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/secrets/{secret}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/patch(updateSecret)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/secrets/{secret.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}/patch(updateSecret)`.
     internal func updateSecret(_ input: Operations.UpdateSecret.Input) async throws -> Operations.UpdateSecret.Output {
         try await client.send(
             input: input,
@@ -16198,8 +19074,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret
+                        input.path.workspace_id,
+                        input.path.secret_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16260,8 +19136,8 @@ internal struct Client: APIProtocol {
     }
     /// Store a secret from an app: a new version of the named item (made on first store), which can't be used until it's sealed. It says which machines to seal it to, with their approved keys. The app seals the value on the device, bound to this version's id, and sends the sealed copies with SealSecretVersion. Core never has the value.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/post(createSecretVersion)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}/versions`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}/versions/post(createSecretVersion)`.
     internal func createSecretVersion(_ input: Operations.CreateSecretVersion.Input) async throws -> Operations.CreateSecretVersion.Output {
         try await client.send(
             input: input,
@@ -16270,8 +19146,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}/versions",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret
+                        input.path.workspace_id,
+                        input.path.secret_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16332,8 +19208,8 @@ internal struct Client: APIProtocol {
     }
     /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed to, and the version goes live. Only for whoever stored it, once.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal/post(sealSecretVersion)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}/versions/{secret_version.id}:seal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}/versions/{secret_version.id}:seal/post(sealSecretVersion)`.
     internal func sealSecretVersion(_ input: Operations.SealSecretVersion.Input) async throws -> Operations.SealSecretVersion.Output {
         try await client.send(
             input: input,
@@ -16342,9 +19218,9 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}/versions/{}:seal",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret,
-                        input.path.secretVersion
+                        input.path.workspace_id,
+                        input.path.secret_id,
+                        input.path.secretVersion_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16405,8 +19281,8 @@ internal struct Client: APIProtocol {
     }
     /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:ask`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:ask/post(askSecret)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:ask/post(askSecret)`.
     internal func askSecret(_ input: Operations.AskSecret.Input) async throws -> Operations.AskSecret.Output {
         try await client.send(
             input: input,
@@ -16415,8 +19291,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}:ask",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret
+                        input.path.workspace_id,
+                        input.path.secret_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16477,8 +19353,8 @@ internal struct Client: APIProtocol {
     }
     /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:reveal`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:reveal/post(revealSecret)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:reveal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:reveal/post(revealSecret)`.
     internal func revealSecret(_ input: Operations.RevealSecret.Input) async throws -> Operations.RevealSecret.Output {
         try await client.send(
             input: input,
@@ -16487,8 +19363,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}:reveal",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret
+                        input.path.workspace_id,
+                        input.path.secret_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16549,8 +19425,8 @@ internal struct Client: APIProtocol {
     }
     /// Take a vault item away. With `member`: only that member's access (anyone with access may, and you can always give up your own). Without: the whole item, for everyone: its seals go, and it says where it was saved as files, to clean those up too. Only whoever stored it first, or the workspace's owners and admins in an app.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:revoke`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:revoke/post(revokeSecret)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:revoke/post(revokeSecret)`.
     internal func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output {
         try await client.send(
             input: input,
@@ -16559,8 +19435,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/secrets/{}:revoke",
                     parameters: [
-                        input.path.workspace,
-                        input.path.secret
+                        input.path.workspace_id,
+                        input.path.secret_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16619,10 +19495,370 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:ask/post(askSecretByName)`.
+    internal func askSecretByName(_ input: Operations.AskSecretByName.Input) async throws -> Operations.AskSecretByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.AskSecretByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/secrets:ask",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.AskSecretByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.AskSecretResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// An item, with its log of every use (never a value).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/secrets:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:get/get(getSecretByName)`.
+    internal func getSecretByName(_ input: Operations.GetSecretByName.Input) async throws -> Operations.GetSecretByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetSecretByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/secrets:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "secret",
+                    value: input.query.secret
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "log_limit",
+                    value: input.query.logLimit
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetSecretByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetSecretResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:reveal`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:reveal/post(revealSecretByName)`.
+    internal func revealSecretByName(_ input: Operations.RevealSecretByName.Input) async throws -> Operations.RevealSecretByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RevealSecretByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/secrets:reveal",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RevealSecretByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RevealSecretResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Take a vault item away. With `member`: only that member's access (anyone with access may, and you can always give up your own). Without: the whole item, for everyone: its seals go, and it says where it was saved as files, to clean those up too. Only whoever stored it first, or the workspace's owners and admins in an app.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:revoke`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:revoke/post(revokeSecretByName)`.
+    internal func revokeSecretByName(_ input: Operations.RevokeSecretByName.Input) async throws -> Operations.RevokeSecretByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RevokeSecretByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/secrets:revoke",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RevokeSecretByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RevokeSecretResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/secrets:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:update/patch(updateSecretByName)`.
+    internal func updateSecretByName(_ input: Operations.UpdateSecretByName.Input) async throws -> Operations.UpdateSecretByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateSecretByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/secrets:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateSecretByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateSecretResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Sign in, for you. With `form`, one of an extension's accounts, on the one machine `nodes` comes down to. Without, the extension's own: GitHub's App for the workspace, or an MCP server's OAuth, yours, whose link a node makes.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/signIns`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/post(createSignIn)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns/post(createSignIn)`.
     internal func createSignIn(_ input: Operations.CreateSignIn.Input) async throws -> Operations.CreateSignIn.Output {
         try await client.send(
             input: input,
@@ -16631,7 +19867,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/signIns",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16692,8 +19928,8 @@ internal struct Client: APIProtocol {
     }
     /// Where a sign-in you started is: starting, code (open its page), storing, done or failed.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/signIns/{sign_in}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/{sign_in}/get(getSignIn)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/signIns/{sign_in.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns/{sign_in.id}/get(getSignIn)`.
     internal func getSignIn(_ input: Operations.GetSignIn.Input) async throws -> Operations.GetSignIn.Output {
         try await client.send(
             input: input,
@@ -16702,8 +19938,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/signIns/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.signIn
+                        input.path.workspace_id,
+                        input.path.signIn_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16755,8 +19991,8 @@ internal struct Client: APIProtocol {
     }
     /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node only, which turns it into the value and stores it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/signIns/{sign_in}:answer`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/signIns/{sign_in}:answer/post(answerSignIn)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns/{sign_in.id}:answer`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns/{sign_in.id}:answer/post(answerSignIn)`.
     internal func answerSignIn(_ input: Operations.AnswerSignIn.Input) async throws -> Operations.AnswerSignIn.Output {
         try await client.send(
             input: input,
@@ -16765,8 +20001,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/signIns/{}:answer",
                     parameters: [
-                        input.path.workspace,
-                        input.path.signIn
+                        input.path.workspace_id,
+                        input.path.signIn_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16827,8 +20063,8 @@ internal struct Client: APIProtocol {
     }
     /// The workspace's sprints, earliest first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/sprints`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/sprints/get(listSprints)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/sprints`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/sprints/get(listSprints)`.
     internal func listSprints(_ input: Operations.ListSprints.Input) async throws -> Operations.ListSprints.Output {
         try await client.send(
             input: input,
@@ -16837,7 +20073,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/sprints",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16896,8 +20132,8 @@ internal struct Client: APIProtocol {
     }
     /// A new sprint for a team.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/sprints`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/sprints/post(createSprint)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/sprints`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/sprints/post(createSprint)`.
     internal func createSprint(_ input: Operations.CreateSprint.Input) async throws -> Operations.CreateSprint.Output {
         try await client.send(
             input: input,
@@ -16906,7 +20142,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/sprints",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -16967,8 +20203,8 @@ internal struct Client: APIProtocol {
     }
     /// Core's version, where it keeps files and its database, and this workspace's counts: files, versions, open notes and jobs, and the bytes its files use.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/status`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/status/get(getWorkspaceStatus)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/status`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/status/get(getWorkspaceStatus)`.
     internal func getWorkspaceStatus(_ input: Operations.GetWorkspaceStatus.Input) async throws -> Operations.GetWorkspaceStatus.Output {
         try await client.send(
             input: input,
@@ -16977,7 +20213,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/status",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17029,8 +20265,8 @@ internal struct Client: APIProtocol {
     }
     /// What's synced, into threads you can see.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/syncs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/get(listSyncs)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/syncs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/get(listSyncs)`.
     internal func listSyncs(_ input: Operations.ListSyncs.Input) async throws -> Operations.ListSyncs.Output {
         try await client.send(
             input: input,
@@ -17039,7 +20275,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/syncs",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17105,8 +20341,8 @@ internal struct Client: APIProtocol {
     }
     /// Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/syncs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/post(createSync)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/syncs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/post(createSync)`.
     internal func createSync(_ input: Operations.CreateSync.Input) async throws -> Operations.CreateSync.Output {
         try await client.send(
             input: input,
@@ -17115,7 +20351,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/syncs",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17176,8 +20412,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop syncing; what it published stays.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/syncs/{sync}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/syncs/{sync}/delete(deleteSync)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/syncs/{sync.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/{sync.id}/delete(deleteSync)`.
     internal func deleteSync(_ input: Operations.DeleteSync.Input) async throws -> Operations.DeleteSync.Output {
         try await client.send(
             input: input,
@@ -17186,8 +20422,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/syncs/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.sync
+                        input.path.workspace_id,
+                        input.path.sync_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17239,8 +20475,8 @@ internal struct Client: APIProtocol {
     }
     /// Tasks, in the one manual order (or best match first, for words): by project, epic, member, state and more.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/tasks`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/get(listTasks)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/tasks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/get(listTasks)`.
     internal func listTasks(_ input: Operations.ListTasks.Input) async throws -> Operations.ListTasks.Output {
         try await client.send(
             input: input,
@@ -17249,7 +20485,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17399,8 +20635,8 @@ internal struct Client: APIProtocol {
     }
     /// A new task in a project: under the project itself, an epic, or another task.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/post(createTask)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/post(createTask)`.
     internal func createTask(_ input: Operations.CreateTask.Input) async throws -> Operations.CreateTask.Output {
         try await client.send(
             input: input,
@@ -17409,7 +20645,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17470,8 +20706,8 @@ internal struct Client: APIProtocol {
     }
     /// One task, by id or ref (MB-12).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/tasks/{task}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/get(getTask)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/tasks/{task.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}/get(getTask)`.
     internal func getTask(_ input: Operations.GetTask.Input) async throws -> Operations.GetTask.Output {
         try await client.send(
             input: input,
@@ -17480,8 +20716,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17533,8 +20769,8 @@ internal struct Client: APIProtocol {
     }
     /// Change a task's fields. Its state changes by a transition.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/tasks/{task}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/patch(updateTask)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/tasks/{task.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}/patch(updateTask)`.
     internal func updateTask(_ input: Operations.UpdateTask.Input) async throws -> Operations.UpdateTask.Output {
         try await client.send(
             input: input,
@@ -17543,8 +20779,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17605,8 +20841,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a task for good: owners and admins, through an app. Audited.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/tasks/{task}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/delete(deleteTask)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/tasks/{task.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}/delete(deleteTask)`.
     internal func deleteTask(_ input: Operations.DeleteTask.Input) async throws -> Operations.DeleteTask.Output {
         try await client.send(
             input: input,
@@ -17615,8 +20851,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17668,8 +20904,8 @@ internal struct Client: APIProtocol {
     }
     /// Open a task's issue on GitHub, in its project's repo, linked to it. Needs the App on the repo's owner.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}/github-issues`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}/github-issues/post(createGithubIssue)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}/github-issues`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}/github-issues/post(createGithubIssue)`.
     internal func createGithubIssue(_ input: Operations.CreateGithubIssue.Input) async throws -> Operations.CreateGithubIssue.Output {
         try await client.send(
             input: input,
@@ -17678,8 +20914,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}/github-issues",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17740,8 +20976,8 @@ internal struct Client: APIProtocol {
     }
     /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:discuss`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:discuss/post(discussTask)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:discuss/post(discussTask)`.
     internal func discussTask(_ input: Operations.DiscussTask.Input) async throws -> Operations.DiscussTask.Output {
         try await client.send(
             input: input,
@@ -17750,8 +20986,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}:discuss",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17812,8 +21048,8 @@ internal struct Client: APIProtocol {
     }
     /// Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:move`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:move/post(moveTask)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:move/post(moveTask)`.
     internal func moveTask(_ input: Operations.MoveTask.Input) async throws -> Operations.MoveTask.Output {
         try await client.send(
             input: input,
@@ -17822,8 +21058,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}:move",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17884,8 +21120,8 @@ internal struct Client: APIProtocol {
     }
     /// Put a task just before or after another, in the one manual order boards and backlogs use.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:rank`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:rank/post(rankTask)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:rank/post(rankTask)`.
     internal func rankTask(_ input: Operations.RankTask.Input) async throws -> Operations.RankTask.Output {
         try await client.send(
             input: input,
@@ -17894,8 +21130,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}:rank",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -17956,8 +21192,8 @@ internal struct Client: APIProtocol {
     }
     /// Move a task to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/tasks/{task}:transition`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/tasks/{task}:transition/post(transitionTask)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:transition/post(transitionTask)`.
     internal func transitionTask(_ input: Operations.TransitionTask.Input) async throws -> Operations.TransitionTask.Output {
         try await client.send(
             input: input,
@@ -17966,8 +21202,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/tasks/{}:transition",
                     parameters: [
-                        input.path.workspace,
-                        input.path.task
+                        input.path.workspace_id,
+                        input.path.task_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18026,10 +21262,503 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Delete a task for good: owners and admins, through an app. Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/tasks:delete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:delete/delete(deleteTaskByName)`.
+    internal func deleteTaskByName(_ input: Operations.DeleteTaskByName.Input) async throws -> Operations.DeleteTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:delete",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "task",
+                    value: input.query.task
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:discuss`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:discuss/post(discussTaskByName)`.
+    internal func discussTaskByName(_ input: Operations.DiscussTaskByName.Input) async throws -> Operations.DiscussTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DiscussTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:discuss",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DiscussTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DiscussTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// One task, by id or ref (MB-12).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/tasks:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:get/get(getTaskByName)`.
+    internal func getTaskByName(_ input: Operations.GetTaskByName.Input) async throws -> Operations.GetTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "task",
+                    value: input.query.task
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:move/post(moveTaskByName)`.
+    internal func moveTaskByName(_ input: Operations.MoveTaskByName.Input) async throws -> Operations.MoveTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.MoveTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:move",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.MoveTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.MoveTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Put a task just before or after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:rank`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:rank/post(rankTaskByName)`.
+    internal func rankTaskByName(_ input: Operations.RankTaskByName.Input) async throws -> Operations.RankTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RankTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:rank",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RankTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RankTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Move a task to another state, with why: the only way its state changes. Undo it with UndoMove.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:transition`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:transition/post(transitionTaskByName)`.
+    internal func transitionTaskByName(_ input: Operations.TransitionTaskByName.Input) async throws -> Operations.TransitionTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.TransitionTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:transition",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.TransitionTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.TransitionTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change a task's fields. Its state changes by a transition.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/tasks:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:update/patch(updateTaskByName)`.
+    internal func updateTaskByName(_ input: Operations.UpdateTaskByName.Input) async throws -> Operations.UpdateTaskByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateTaskByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateTaskByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is, extensions' among them.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/telemetry`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/get(getTelemetry)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/telemetry`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/telemetry/get(getTelemetry)`.
     internal func getTelemetry(_ input: Operations.GetTelemetry.Input) async throws -> Operations.GetTelemetry.Output {
         try await client.send(
             input: input,
@@ -18038,7 +21767,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/telemetry",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18104,8 +21833,8 @@ internal struct Client: APIProtocol {
     }
     /// The events behind a telemetry panel's points (its drill): from one day to another, in your time zone, newest first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/telemetry/events`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/events/get(listTelemetryEvents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/telemetry/events/get(listTelemetryEvents)`.
     internal func listTelemetryEvents(_ input: Operations.ListTelemetryEvents.Input) async throws -> Operations.ListTelemetryEvents.Output {
         try await client.send(
             input: input,
@@ -18114,7 +21843,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/telemetry/events",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18194,8 +21923,8 @@ internal struct Client: APIProtocol {
     }
     /// Which panels the telemetry board shows, at what size, in what order; none puts the default back.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/telemetry/layout`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/telemetry/layout/patch(updateTelemetryLayout)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/telemetry/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/telemetry/layout/patch(updateTelemetryLayout)`.
     internal func updateTelemetryLayout(_ input: Operations.UpdateTelemetryLayout.Input) async throws -> Operations.UpdateTelemetryLayout.Output {
         try await client.send(
             input: input,
@@ -18204,7 +21933,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/telemetry/layout",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18265,8 +21994,8 @@ internal struct Client: APIProtocol {
     }
     /// Your terminals open now in this workspace, oldest first, opened from any of your devices: `device` says which.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/terminals`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/get(listTerminals)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/terminals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals/get(listTerminals)`.
     internal func listTerminals(_ input: Operations.ListTerminals.Input) async throws -> Operations.ListTerminals.Output {
         try await client.send(
             input: input,
@@ -18275,7 +22004,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/terminals",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18341,8 +22070,8 @@ internal struct Client: APIProtocol {
     }
     /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a shell. Its frames then go on the stream with the id this answers. Owners only, after Face ID or Touch ID in the app; audited, never its content. Refused while the machine's node isn't there.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/terminals`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/post(createTerminal)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals/post(createTerminal)`.
     internal func createTerminal(_ input: Operations.CreateTerminal.Input) async throws -> Operations.CreateTerminal.Output {
         try await client.send(
             input: input,
@@ -18351,7 +22080,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/terminals",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18412,8 +22141,8 @@ internal struct Client: APIProtocol {
     }
     /// Close one of your terminals, from any of your devices. Its node and its app are told. Audited.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/terminals/{terminal}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/terminals/{terminal}/delete(deleteTerminal)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/terminals/{terminal.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals/{terminal.id}/delete(deleteTerminal)`.
     internal func deleteTerminal(_ input: Operations.DeleteTerminal.Input) async throws -> Operations.DeleteTerminal.Output {
         try await client.send(
             input: input,
@@ -18422,8 +22151,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/terminals/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.terminal
+                        input.path.workspace_id,
+                        input.path.terminal_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18475,8 +22204,8 @@ internal struct Client: APIProtocol {
     }
     /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/get(listThreads)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/get(listThreads)`.
     internal func listThreads(_ input: Operations.ListThreads.Input) async throws -> Operations.ListThreads.Output {
         try await client.send(
             input: input,
@@ -18485,7 +22214,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18572,8 +22301,8 @@ internal struct Client: APIProtocol {
     }
     /// Start a thread: a title, and the first post's blocks.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/post(createThread)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/post(createThread)`.
     internal func createThread(_ input: Operations.CreateThread.Input) async throws -> Operations.CreateThread.Output {
         try await client.send(
             input: input,
@@ -18582,7 +22311,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18643,8 +22372,8 @@ internal struct Client: APIProtocol {
     }
     /// One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/get(getThread)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/get(getThread)`.
     internal func getThread(_ input: Operations.GetThread.Input) async throws -> Operations.GetThread.Output {
         try await client.send(
             input: input,
@@ -18653,8 +22382,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18741,8 +22470,8 @@ internal struct Client: APIProtocol {
     }
     /// Rename a thread: whoever started it, or the workspace's owners and admins.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/patch(updateThread)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/patch(updateThread)`.
     internal func updateThread(_ input: Operations.UpdateThread.Input) async throws -> Operations.UpdateThread.Output {
         try await client.send(
             input: input,
@@ -18751,8 +22480,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18813,8 +22542,8 @@ internal struct Client: APIProtocol {
     }
     /// Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/files`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/files/get(listThreadFiles)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/files/get(listThreadFiles)`.
     internal func listThreadFiles(_ input: Operations.ListThreadFiles.Input) async throws -> Operations.ListThreadFiles.Output {
         try await client.send(
             input: input,
@@ -18823,8 +22552,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}/files",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18876,8 +22605,8 @@ internal struct Client: APIProtocol {
     }
     /// The PRs this thread is watching, first first.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/get(listGithubWatches)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches/get(listGithubWatches)`.
     internal func listGithubWatches(_ input: Operations.ListGithubWatches.Input) async throws -> Operations.ListGithubWatches.Output {
         try await client.send(
             input: input,
@@ -18886,8 +22615,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}/github-watches",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -18939,8 +22668,8 @@ internal struct Client: APIProtocol {
     }
     /// Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}/github-watches`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/post(createGithubWatch)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches/post(createGithubWatch)`.
     internal func createGithubWatch(_ input: Operations.CreateGithubWatch.Input) async throws -> Operations.CreateGithubWatch.Output {
         try await client.send(
             input: input,
@@ -18949,8 +22678,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}/github-watches",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19011,8 +22740,8 @@ internal struct Client: APIProtocol {
     }
     /// Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}/delete(deleteGithubWatch)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches/{github_watch.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/github-watches/{github_watch.id}/delete(deleteGithubWatch)`.
     internal func deleteGithubWatch(_ input: Operations.DeleteGithubWatch.Input) async throws -> Operations.DeleteGithubWatch.Output {
         try await client.send(
             input: input,
@@ -19021,9 +22750,9 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}/github-watches/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread,
-                        input.path.githubWatch
+                        input.path.workspace_id,
+                        input.path.thread_id,
+                        input.path.githubWatch_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19075,8 +22804,8 @@ internal struct Client: APIProtocol {
     }
     /// Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/threads/{thread}/pins`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/pins/get(listThreadPins)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}/pins`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/pins/get(listThreadPins)`.
     internal func listThreadPins(_ input: Operations.ListThreadPins.Input) async throws -> Operations.ListThreadPins.Output {
         try await client.send(
             input: input,
@@ -19085,8 +22814,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}/pins",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19138,8 +22867,8 @@ internal struct Client: APIProtocol {
     }
     /// Mark a thread read, up to a post or all of it.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}/readState`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/readState/patch(updateThreadReadState)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/readState/patch(updateThreadReadState)`.
     internal func updateThreadReadState(_ input: Operations.UpdateThreadReadState.Input) async throws -> Operations.UpdateThreadReadState.Output {
         try await client.send(
             input: input,
@@ -19148,8 +22877,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}/readState",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19210,8 +22939,8 @@ internal struct Client: APIProtocol {
     }
     /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:archive`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:archive/post(archiveThread)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:archive/post(archiveThread)`.
     internal func archiveThread(_ input: Operations.ArchiveThread.Input) async throws -> Operations.ArchiveThread.Output {
         try await client.send(
             input: input,
@@ -19220,8 +22949,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}:archive",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19282,8 +23011,8 @@ internal struct Client: APIProtocol {
     }
     /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:restore/post(restoreThread)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:restore/post(restoreThread)`.
     internal func restoreThread(_ input: Operations.RestoreThread.Input) async throws -> Operations.RestoreThread.Output {
         try await client.send(
             input: input,
@@ -19292,8 +23021,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads/{}:restore",
                     parameters: [
-                        input.path.workspace,
-                        input.path.thread
+                        input.path.workspace_id,
+                        input.path.thread_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19354,8 +23083,8 @@ internal struct Client: APIProtocol {
     }
     /// Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often people found what they wanted in it and by recent activity. The same filters as SearchPosts.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads:search`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads:search/post(searchThreads)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads:search/post(searchThreads)`.
     internal func searchThreads(_ input: Operations.SearchThreads.Input) async throws -> Operations.SearchThreads.Output {
         try await client.send(
             input: input,
@@ -19364,7 +23093,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/threads:search",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19425,8 +23154,8 @@ internal struct Client: APIProtocol {
     }
     /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/timings`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/timings/get(listTimings)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/timings`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/timings/get(listTimings)`.
     internal func listTimings(_ input: Operations.ListTimings.Input) async throws -> Operations.ListTimings.Output {
         try await client.send(
             input: input,
@@ -19435,7 +23164,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/timings",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19515,8 +23244,8 @@ internal struct Client: APIProtocol {
     }
     /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/timings:record`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/timings:record/post(recordTimings)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/timings:record`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/timings:record/post(recordTimings)`.
     internal func recordTimings(_ input: Operations.RecordTimings.Input) async throws -> Operations.RecordTimings.Output {
         try await client.send(
             input: input,
@@ -19525,7 +23254,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/timings:record",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19586,8 +23315,8 @@ internal struct Client: APIProtocol {
     }
     /// Today as sections, in your order (app.today.sections): core's with their blocks, an extension's with the pane the app opens for it.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/today`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/get(getToday)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/today`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/today/get(getToday)`.
     internal func getToday(_ input: Operations.GetToday.Input) async throws -> Operations.GetToday.Output {
         try await client.send(
             input: input,
@@ -19596,7 +23325,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/today",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19669,8 +23398,8 @@ internal struct Client: APIProtocol {
     }
     /// What you did on one of core's sections, as a block's input: on todos check, uncheck, add, edit, move and delete; on needs_you swipe (done); on pinned swipe (unpin) or delete. Answers that section again, or 422 `refused` with why, and the app puts back what it showed.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/today/sections/{today_section}:input`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/sections/{today_section}:input/post(inputTodaySection)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/today/sections/{today_section}:input`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/today/sections/{today_section}:input/post(inputTodaySection)`.
     internal func inputTodaySection(_ input: Operations.InputTodaySection.Input) async throws -> Operations.InputTodaySection.Output {
         try await client.send(
             input: input,
@@ -19679,7 +23408,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/today/sections/{}:input",
                     parameters: [
-                        input.path.workspace,
+                        input.path.workspace_id,
                         input.path.todaySection
                     ]
                 )
@@ -19741,8 +23470,8 @@ internal struct Client: APIProtocol {
     }
     /// A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/trace`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/trace/get(getTrace)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/trace`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/trace/get(getTrace)`.
     internal func getTrace(_ input: Operations.GetTrace.Input) async throws -> Operations.GetTrace.Output {
         try await client.send(
             input: input,
@@ -19751,7 +23480,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/trace",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19838,8 +23567,8 @@ internal struct Client: APIProtocol {
     }
     /// The traces list: a row per thread agents worked in, running ones first, then the last days'.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/traces`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces/get(listTraces)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/traces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/traces/get(listTraces)`.
     internal func listTraces(_ input: Operations.ListTraces.Input) async throws -> Operations.ListTraces.Output {
         try await client.send(
             input: input,
@@ -19848,7 +23577,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/traces",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19928,8 +23657,8 @@ internal struct Client: APIProtocol {
     }
     /// Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/traces:search`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces:search/post(searchTraces)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/traces:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/traces:search/post(searchTraces)`.
     internal func searchTraces(_ input: Operations.SearchTraces.Input) async throws -> Operations.SearchTraces.Output {
         try await client.send(
             input: input,
@@ -19938,7 +23667,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/traces:search",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -19999,8 +23728,8 @@ internal struct Client: APIProtocol {
     }
     /// Agents that post under their name but that nothing wakes, with where each seems to run: register one to wake it.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/unregistered-agents`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/unregistered-agents/get(listUnregisteredAgents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/unregistered-agents`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/unregistered-agents/get(listUnregisteredAgents)`.
     internal func listUnregisteredAgents(_ input: Operations.ListUnregisteredAgents.Input) async throws -> Operations.ListUnregisteredAgents.Output {
         try await client.send(
             input: input,
@@ -20009,7 +23738,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/unregistered-agents",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20075,8 +23804,8 @@ internal struct Client: APIProtocol {
     }
     /// Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/uploads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/uploads/post(createUpload)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/uploads`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/uploads/post(createUpload)`.
     internal func createUpload(_ input: Operations.CreateUpload.Input) async throws -> Operations.CreateUpload.Output {
         try await client.send(
             input: input,
@@ -20085,7 +23814,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/uploads",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20146,8 +23875,8 @@ internal struct Client: APIProtocol {
     }
     /// After the last part goes to the bucket: core checks them all, and the workspace has the bytes.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/uploads/{upload}:complete`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/uploads/{upload}:complete/post(completeUpload)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/uploads/{upload.id}:complete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/uploads/{upload.id}:complete/post(completeUpload)`.
     internal func completeUpload(_ input: Operations.CompleteUpload.Input) async throws -> Operations.CompleteUpload.Output {
         try await client.send(
             input: input,
@@ -20156,8 +23885,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/uploads/{}:complete",
                     parameters: [
-                        input.path.workspace,
-                        input.path.upload
+                        input.path.workspace_id,
+                        input.path.upload_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20218,8 +23947,8 @@ internal struct Client: APIProtocol {
     }
     /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to whom, over the last `days` days in your time zone.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/usage`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/usage/get(getUsage)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/usage`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/usage/get(getUsage)`.
     internal func getUsage(_ input: Operations.GetUsage.Input) async throws -> Operations.GetUsage.Output {
         try await client.send(
             input: input,
@@ -20228,7 +23957,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/usage",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20294,8 +24023,8 @@ internal struct Client: APIProtocol {
     }
     /// What a workflow can say, as data: every kind of node with its ports, their types and an example; and the step list's triggers and steps, with their fields.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflowSchema`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflowSchema/get(getWorkflowSchema)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflowSchema`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflowSchema/get(getWorkflowSchema)`.
     internal func getWorkflowSchema(_ input: Operations.GetWorkflowSchema.Input) async throws -> Operations.GetWorkflowSchema.Output {
         try await client.send(
             input: input,
@@ -20304,7 +24033,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflowSchema",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20356,8 +24085,8 @@ internal struct Client: APIProtocol {
     }
     /// The workspace's workflows, by name: whether each is on, what starts it, its last run.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/get(listWorkflows)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflows`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/get(listWorkflows)`.
     internal func listWorkflows(_ input: Operations.ListWorkflows.Input) async throws -> Operations.ListWorkflows.Output {
         try await client.send(
             input: input,
@@ -20366,7 +24095,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20425,8 +24154,8 @@ internal struct Client: APIProtocol {
     }
     /// A workflow and its file: the newest revision, or a kept one (the live one beside an agent's draft, for a diff).
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/get(getWorkflow)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflows/{workflow.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/get(getWorkflow)`.
     internal func getWorkflow(_ input: Operations.GetWorkflow.Input) async throws -> Operations.GetWorkflow.Output {
         try await client.send(
             input: input,
@@ -20435,8 +24164,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20495,8 +24224,8 @@ internal struct Client: APIProtocol {
     }
     /// Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's owners only (FLOW-28; James, #general 17856 [23723]). Audited.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/workflows/{workflow}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/delete(deleteWorkflow)`.
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/workflows/{workflow.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/delete(deleteWorkflow)`.
     internal func deleteWorkflow(_ input: Operations.DeleteWorkflow.Input) async throws -> Operations.DeleteWorkflow.Output {
         try await client.send(
             input: input,
@@ -20505,8 +24234,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20558,8 +24287,8 @@ internal struct Client: APIProtocol {
     }
     /// What a workflow's trigger saw lately (a week, the last 50), newest first, matched or not, and the run each started.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/events`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/events/get(listWorkflowEvents)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflows/{workflow.id}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/events/get(listWorkflowEvents)`.
     internal func listWorkflowEvents(_ input: Operations.ListWorkflowEvents.Input) async throws -> Operations.ListWorkflowEvents.Output {
         try await client.send(
             input: input,
@@ -20568,8 +24297,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}/events",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20635,8 +24364,8 @@ internal struct Client: APIProtocol {
     }
     /// Where a workflow's nodes sit on the canvas: the same on every device. A node with no place is laid out by the apps.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/layout`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/layout/get(getWorkflowLayout)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflows/{workflow.id}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/layout/get(getWorkflowLayout)`.
     internal func getWorkflowLayout(_ input: Operations.GetWorkflowLayout.Input) async throws -> Operations.GetWorkflowLayout.Output {
         try await client.send(
             input: input,
@@ -20645,8 +24374,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}/layout",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20698,8 +24427,8 @@ internal struct Client: APIProtocol {
     }
     /// Move nodes on a workflow's canvas: send only the ones that moved. It makes no revision and is never a draft, so a person's move and an agent's are the same.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/layout`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/layout/patch(updateWorkflowLayout)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/workflows/{workflow.id}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/layout/patch(updateWorkflowLayout)`.
     internal func updateWorkflowLayout(_ input: Operations.UpdateWorkflowLayout.Input) async throws -> Operations.UpdateWorkflowLayout.Output {
         try await client.send(
             input: input,
@@ -20708,8 +24437,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}/layout",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20770,8 +24499,8 @@ internal struct Client: APIProtocol {
     }
     /// A workflow's runs, newest first, each with where it is and its log.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/runs`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/runs/get(listWorkflowRuns)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflows/{workflow.id}/runs`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/runs/get(listWorkflowRuns)`.
     internal func listWorkflowRuns(_ input: Operations.ListWorkflowRuns.Input) async throws -> Operations.ListWorkflowRuns.Output {
         try await client.send(
             input: input,
@@ -20780,8 +24509,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}/runs",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20847,8 +24576,8 @@ internal struct Client: APIProtocol {
     }
     /// Give or take away the sender's own signing key (Stripe's whsec_…), which then checks its deliveries. Only a person.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/senderKey`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/senderKey/patch(updateWorkflowSenderKey)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/workflows/{workflow.id}/senderKey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}/senderKey/patch(updateWorkflowSenderKey)`.
     internal func updateWorkflowSenderKey(_ input: Operations.UpdateWorkflowSenderKey.Input) async throws -> Operations.UpdateWorkflowSenderKey.Output {
         try await client.send(
             input: input,
@@ -20857,8 +24586,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}/senderKey",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20919,8 +24648,8 @@ internal struct Client: APIProtocol {
     }
     /// Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions, runs and events are kept, and its name stays taken. Audited.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:archive`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:archive/post(archiveWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:archive/post(archiveWorkflow)`.
     internal func archiveWorkflow(_ input: Operations.ArchiveWorkflow.Input) async throws -> Operations.ArchiveWorkflow.Output {
         try await client.send(
             input: input,
@@ -20929,8 +24658,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:archive",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -20991,8 +24720,8 @@ internal struct Client: APIProtocol {
     }
     /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:propose/post(proposeWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:propose`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:propose/post(proposeWorkflow)`.
     internal func proposeWorkflow(_ input: Operations.ProposeWorkflow.Input) async throws -> Operations.ProposeWorkflow.Output {
         try await client.send(
             input: input,
@@ -21001,8 +24730,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:propose",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21063,8 +24792,8 @@ internal struct Client: APIProtocol {
     }
     /// Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:reject`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:reject/post(rejectWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:reject/post(rejectWorkflow)`.
     internal func rejectWorkflow(_ input: Operations.RejectWorkflow.Input) async throws -> Operations.RejectWorkflow.Output {
         try await client.send(
             input: input,
@@ -21073,8 +24802,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:reject",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21135,8 +24864,8 @@ internal struct Client: APIProtocol {
     }
     /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:rekey/post(rekeyWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:rekey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:rekey/post(rekeyWorkflow)`.
     internal func rekeyWorkflow(_ input: Operations.RekeyWorkflow.Input) async throws -> Operations.RekeyWorkflow.Output {
         try await client.send(
             input: input,
@@ -21145,8 +24874,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:rekey",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21207,8 +24936,8 @@ internal struct Client: APIProtocol {
     }
     /// Bring an archived workflow back, still off. Who may: as for archiving. Audited.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:restore/post(restoreWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:restore/post(restoreWorkflow)`.
     internal func restoreWorkflow(_ input: Operations.RestoreWorkflow.Input) async throws -> Operations.RestoreWorkflow.Output {
         try await client.send(
             input: input,
@@ -21217,8 +24946,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:restore",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21279,8 +25008,8 @@ internal struct Client: APIProtocol {
     }
     /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:save/post(saveWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:save/post(saveWorkflow)`.
     internal func saveWorkflow(_ input: Operations.SaveWorkflow.Input) async throws -> Operations.SaveWorkflow.Output {
         try await client.send(
             input: input,
@@ -21289,8 +25018,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:save",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21351,8 +25080,8 @@ internal struct Client: APIProtocol {
     }
     /// Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:start`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:start/post(startWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:start/post(startWorkflow)`.
     internal func startWorkflow(_ input: Operations.StartWorkflow.Input) async throws -> Operations.StartWorkflow.Output {
         try await client.send(
             input: input,
@@ -21361,8 +25090,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:start",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21423,8 +25152,8 @@ internal struct Client: APIProtocol {
     }
     /// Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever it was on as before is told when it isn't them. Audited, with who and which revision.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:switch`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:switch/post(switchWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:switch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:switch/post(switchWorkflow)`.
     internal func switchWorkflow(_ input: Operations.SwitchWorkflow.Input) async throws -> Operations.SwitchWorkflow.Output {
         try await client.send(
             input: input,
@@ -21433,8 +25162,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:switch",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21495,8 +25224,8 @@ internal struct Client: APIProtocol {
     }
     /// A dry run: what each step would do with an event, doing none of it.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:test/post(testWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows/{workflow.id}:test`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows/{workflow.id}:test/post(testWorkflow)`.
     internal func testWorkflow(_ input: Operations.TestWorkflow.Input) async throws -> Operations.TestWorkflow.Output {
         try await client.send(
             input: input,
@@ -21505,8 +25234,8 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows/{}:test",
                     parameters: [
-                        input.path.workspace,
-                        input.path.workflow
+                        input.path.workspace_id,
+                        input.path.workflow_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21565,10 +25294,794 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions, runs and events are kept, and its name stays taken. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:archive/post(archiveWorkflowByName)`.
+    internal func archiveWorkflowByName(_ input: Operations.ArchiveWorkflowByName.Input) async throws -> Operations.ArchiveWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ArchiveWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:archive",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ArchiveWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ArchiveWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's owners only (FLOW-28; James, #general 17856 [23723]). Audited.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/workflows:delete`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:delete/delete(deleteWorkflowByName)`.
+    internal func deleteWorkflowByName(_ input: Operations.DeleteWorkflowByName.Input) async throws -> Operations.DeleteWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.DeleteWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:delete",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "workflow",
+                    value: input.query.workflow
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.DeleteWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.DeleteWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// A workflow and its file: the newest revision, or a kept one (the live one beside an agent's draft, for a diff).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workflows:get`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:get/get(getWorkflowByName)`.
+    internal func getWorkflowByName(_ input: Operations.GetWorkflowByName.Input) async throws -> Operations.GetWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GetWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:get",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "workflow",
+                    value: input.query.workflow
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "revision",
+                    value: input.query.revision
+                )
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GetWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.GetWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:propose`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:propose/post(proposeWorkflowByName)`.
+    internal func proposeWorkflowByName(_ input: Operations.ProposeWorkflowByName.Input) async throws -> Operations.ProposeWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ProposeWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:propose",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ProposeWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ProposeWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:reject/post(rejectWorkflowByName)`.
+    internal func rejectWorkflowByName(_ input: Operations.RejectWorkflowByName.Input) async throws -> Operations.RejectWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RejectWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:reject",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RejectWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RejectWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:rekey`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:rekey/post(rekeyWorkflowByName)`.
+    internal func rekeyWorkflowByName(_ input: Operations.RekeyWorkflowByName.Input) async throws -> Operations.RekeyWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RekeyWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:rekey",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RekeyWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RekeyWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Bring an archived workflow back, still off. Who may: as for archiving. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:restore/post(restoreWorkflowByName)`.
+    internal func restoreWorkflowByName(_ input: Operations.RestoreWorkflowByName.Input) async throws -> Operations.RestoreWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RestoreWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:restore",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RestoreWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RestoreWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:save/post(saveWorkflowByName)`.
+    internal func saveWorkflowByName(_ input: Operations.SaveWorkflowByName.Input) async throws -> Operations.SaveWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.SaveWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:save",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.SaveWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.SaveWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:start/post(startWorkflowByName)`.
+    internal func startWorkflowByName(_ input: Operations.StartWorkflowByName.Input) async throws -> Operations.StartWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.StartWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:start",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.StartWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.StartWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever it was on as before is told when it isn't them. Audited, with who and which revision.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:switch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:switch/post(switchWorkflowByName)`.
+    internal func switchWorkflowByName(_ input: Operations.SwitchWorkflowByName.Input) async throws -> Operations.SwitchWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.SwitchWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:switch",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.SwitchWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.SwitchWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// A dry run: what each step would do with an event, doing none of it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:test`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:test/post(testWorkflowByName)`.
+    internal func testWorkflowByName(_ input: Operations.TestWorkflowByName.Input) async throws -> Operations.TestWorkflowByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.TestWorkflowByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows:test",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.TestWorkflowByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.TestWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Check a workflow's file, or a step list, saving nothing: every problem with where it is and how to fix it, the graph it is, and it as a graph file. A file with errors won't save; one with only warnings will.
     ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows:validate`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows:validate/post(validateWorkflow)`.
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/workflows:validate`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workflows:validate/post(validateWorkflow)`.
     internal func validateWorkflow(_ input: Operations.ValidateWorkflow.Input) async throws -> Operations.ValidateWorkflow.Output {
         try await client.send(
             input: input,
@@ -21577,7 +26090,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workflows:validate",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21638,8 +26151,8 @@ internal struct Client: APIProtocol {
     }
     /// The workspace's file as it is now.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workspaceFile`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workspaceFile/get(getWorkspaceFile)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/workspaceFile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workspaceFile/get(getWorkspaceFile)`.
     internal func getWorkspaceFile(_ input: Operations.GetWorkspaceFile.Input) async throws -> Operations.GetWorkspaceFile.Output {
         try await client.send(
             input: input,
@@ -21648,7 +26161,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workspaceFile",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(
@@ -21700,8 +26213,8 @@ internal struct Client: APIProtocol {
     }
     /// Apply the workspace's file, as a project's is. A kind is refused while items would be left in a state it no longer has. Owners and admins.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workspaceFile`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workspaceFile/patch(updateWorkspaceFile)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/workspaceFile`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/workspaceFile/patch(updateWorkspaceFile)`.
     internal func updateWorkspaceFile(_ input: Operations.UpdateWorkspaceFile.Input) async throws -> Operations.UpdateWorkspaceFile.Output {
         try await client.send(
             input: input,
@@ -21710,7 +26223,7 @@ internal struct Client: APIProtocol {
                 let path = try converter.renderedPath(
                     template: "/v1/workspaces/{}/workspaceFile",
                     parameters: [
-                        input.path.workspace
+                        input.path.workspace_id
                     ]
                 )
                 var request: HTTPTypes.HTTPRequest = .init(

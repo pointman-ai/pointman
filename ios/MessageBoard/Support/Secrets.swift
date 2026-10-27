@@ -139,7 +139,7 @@ enum VaultWrite {
                                                                request: draft.request.map { .init($0) }, secret: .init(draft.name),
                                                                thread: draft.thread.map { .init($0) })
         let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
-            switch try await v1.client.createSecretVersion(path: .init(workspace: ws, secret: draft.name), body: .json(ask)) {
+            switch try await v1.client.createSecretVersion(path: .init(workspace_id: ws, secret_id: draft.name), body: .json(ask)) {
             case .created(let made):
                 let got = try made.body.json
                 guard let id = got.secretVersion?.id else { throw BoardV1.Failure.answer("secret version") }
@@ -159,7 +159,7 @@ enum VaultWrite {
         }
         let body = Components.Schemas.SealSecretVersionRequest(seals: seals, secret: .init(draft.name), secretVersion: .init(made.id))
         try await said(missing: "This board can't take secrets from the app yet.") {
-            switch try await v1.client.sealSecretVersion(path: .init(workspace: ws, secret: .init(draft.name), secretVersion: made.id),
+            switch try await v1.client.sealSecretVersion(path: .init(workspace_id: ws, secret_id: .init(draft.name), secretVersion_id: made.id),
                                                          body: .json(body)) {
             case .ok: return
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)

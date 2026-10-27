@@ -224,27 +224,27 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(Marketplace.standing(cam, in: nil), .available)
         XCTAssertEqual(Marketplace.standing(cam, in: []), .available)
         // in the catalogue, on no machine: still to install
-        var list = try record(#"{"extensions": [{"id": {"id": "cam"}, "name": "Camera", "version": "0.1.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}]}"#)
+        var list = try record(#"{"extensions": [{"id": "cam", "name": "Camera", "version": "0.1.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}]}"#)
         XCTAssertEqual(Marketplace.standing(cam, in: list), .available)
         // on a machine at the index's version
-        list = try record(#"{"extensions": [{"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.1", "state": "running"}]}]}"#)
+        list = try record(#"{"extensions": [{"id": "cam", "name": "Camera", "version": "0.1.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.1", "state": "running"}]}]}"#)
         XCTAssertEqual(Marketplace.standing(cam, in: list), .installed("0.1.1"))
         // one machine behind: Update, from the oldest
-        list = try record(#"{"extensions": [{"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.1", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.0.9", "state": "running"}]}]}"#)
+        list = try record(#"{"extensions": [{"id": "cam", "name": "Camera", "version": "0.1.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.1", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.0.9", "state": "running"}]}]}"#)
         XCTAssertEqual(Marketplace.standing(cam, in: list), .update(from: "0.0.9", to: "0.1.1"))
         // no node says its version: the catalogue's
-        list = try record(#"{"extensions": [{"id": {"id": "cam"}, "name": "Camera", "version": "0.1.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}]}"#)
+        list = try record(#"{"extensions": [{"id": "cam", "name": "Camera", "version": "0.1.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}]}"#)
         XCTAssertEqual(Marketplace.standing(cam, in: list), .update(from: "0.1.0", to: "0.1.1"))
         // newer here than the index (a release it hasn't crawled yet): installed
-        list = try record(#"{"extensions": [{"id": {"id": "cam"}, "name": "Camera", "version": "0.2.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}]}]}"#)
+        list = try record(#"{"extensions": [{"id": "cam", "name": "Camera", "version": "0.2.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}]}]}"#)
         XCTAssertEqual(Marketplace.standing(cam, in: list), .installed("0.2.0"))
         // an MCP server made here that shares the name isn't the marketplace's extension
         let linear = try card("linear", version: "0.4.2")
-        list = try record(#"{"extensions": [{"id": {"id": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}]}"#)
+        list = try record(#"{"extensions": [{"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}]}"#)
         XCTAssertEqual(Marketplace.standing(linear, in: list), .available)
         // one in core is installed with no node
         let github = try card("github", version: "0.6.0")
-        list = try record(#"{"extensions": [{"id": {"id": "github"}, "name": "GitHub", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}]}"#)
+        list = try record(#"{"extensions": [{"id": "github", "name": "GitHub", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}]}"#)
         XCTAssertEqual(Marketplace.standing(github, in: list), .installed("0.6.0"))
         XCTAssertFalse(Marketplace.removable(github, in: list), "core's: nothing to remove from a machine")
     }
@@ -255,11 +255,11 @@ final class MarketplaceTests: XCTestCase {
     func testTheVersionShownIsTheOneInstalled() throws {
         let list = try record("""
         {"extensions": [
-          {"id": {"id": "dailies"}, "name": "Dailies", "version": "0.1.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.0", "state": "running"}]},
-          {"id": {"id": "github"}, "name": "GitHub", "version": "0.1.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.6.1", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.6.1", "state": "running"}]},
-          {"id": {"id": "resolve"}, "name": "DaVinci Resolve", "version": "0.4.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.4.1", "state": "running"}]},
-          {"id": {"id": "cam"}, "name": "Camera", "version": "0.1.2", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]},
-          {"id": {"id": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}]}
+          {"id": "dailies", "name": "Dailies", "version": "0.1.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.0", "state": "running"}]},
+          {"id": "github", "name": "GitHub", "version": "0.1.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.6.1", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.6.1", "state": "running"}]},
+          {"id": "resolve", "name": "DaVinci Resolve", "version": "0.4.1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.4.1", "state": "running"}]},
+          {"id": "cam", "name": "Camera", "version": "0.1.2", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]},
+          {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}]}
         """)
         XCTAssertEqual(list.map(Marketplace.lowest), ["0.1.0", "0.6.1", "0.4.1", "0.1.2", "1"], "no node says: the catalogue's")
         // the rows (here and Settings › Extensions) say the same, and nothing for core's own "1"
@@ -306,10 +306,10 @@ final class MarketplaceTests: XCTestCase {
     func testAnInstalledOnesPage() throws {
         let list = try record("""
         {"extensions": [
-          {"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam", "tag": "v0.1.1"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]},
-          {"id": {"id": "darksky"}, "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]},
-          {"id": {"id": "resolve"}, "name": "DaVinci Resolve", "version": "0.2.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
-          {"id": {"id": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}]}
+          {"id": "cam", "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam", "tag": "v0.1.1"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]},
+          {"id": "darksky", "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]},
+          {"id": "resolve", "name": "DaVinci Resolve", "version": "0.2.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
+          {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}]}
         """)
         XCTAssertEqual(list.map { Marketplace.path(of: $0) }, ["pointman-ai/cam", "lumen-dev/darksky", "pointman-ai/resolve", nil])
         XCTAssertEqual(list.filter(Marketplace.isInstalled).map(\.id), ["cam", "darksky"], "core's own, on no machine, isn't")
@@ -442,11 +442,11 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_again")
         BoardV1.answer(api, with: BodyStub { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             if method == "GET", path == Typed.path("/extensions") {
                 reads.withLock { $0 += 1 }
-                return (200, #"{"extensions": [{"id": {"id": "darksky"}, "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]}]}"#)
+                return (200, #"{"extensions": [{"id": "darksky", "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]}]}"#)
             }
             return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
         })
@@ -501,11 +501,11 @@ final class MarketplaceTests: XCTestCase {
         BoardV1.answer(api, with: BodyStub { method, path, body in
             calls.withLock { $0.append("\(method) \(path)" + (body.isEmpty ? "" : " \(body)")) }
             if path.hasSuffix("/me") {
-                return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             switch (method, path) {
             case ("POST", Typed.path("/extensions")):
-                return (201, #"{"extension": {"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1"}}"#)
+                return (201, #"{"extension": {"id": "cam", "name": "Camera", "version": "0.1.1"}}"#)
             case ("POST", Typed.path("/extensions/cam:install")):
                 state.withLock { $0 = $0 == "none" ? "running 0.1.0" : "running 0.1.1" }
                 return (200, #"{"extension": {"id": "cam"}, "scope": {"all": true}, "jobs": [{"machine": {"name": "mac-m4"}, "job": {"id": "job_1"}}]}"#)
@@ -516,7 +516,7 @@ final class MarketplaceTests: XCTestCase {
                 let now = state.withLock { $0 }
                 if now == "none" { return (200, "{}") }
                 let node = now == "off" ? "" : #"{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "running", "version": "\#(now.dropFirst(8))"}"#
-                return (200, #"{"extensions": [{"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1", "state": "STATE_READY", "nodes": [\#(node)]}]}"#)
+                return (200, #"{"extensions": [{"id": "cam", "name": "Camera", "version": "0.1.1", "state": "STATE_READY", "nodes": [\#(node)]}]}"#)
             default:
                 return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
             }
@@ -559,7 +559,7 @@ final class MarketplaceTests: XCTestCase {
         BoardV1.answer(api, with: BodyStub { method, path, body in
             calls.withLock { $0.append("\(method) \(path)" + (body.isEmpty ? "" : " \(body)")) }
             if path.hasSuffix("/me") {
-                return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             switch (method, path) {
             case ("POST", Typed.path("/extensions")):
@@ -567,13 +567,13 @@ final class MarketplaceTests: XCTestCase {
                     return (409, #"{"error": {"code": "unverified_publisher", "message": "jdoe isn't a verified publisher", "publisher": "jdoe", "repo": "jdoe/pointman-pomodoro", "tier": "community"}}"#)
                 }
                 added.withLock { $0 = true }
-                return (201, #"{"extension": {"id": {"id": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0"}}"#)
+                return (201, #"{"extension": {"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0"}}"#)
             case ("POST", Typed.path("/extensions/pomodoro:install")):
                 state.withLock { $0 = "running" }
                 return (200, #"{"extension": {"id": "pomodoro"}, "scope": {"all": true}, "jobs": [{"machine": {"name": "mac-m4"}, "job": {"id": "job_1"}}]}"#)
             case ("GET", Typed.path("/extensions")):
                 if state.withLock({ $0 }) == "none" { return (200, "{}") }
-                return (200, #"{"extensions": [{"id": {"id": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#)
+                return (200, #"{"extensions": [{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#)
             default:
                 return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
             }
@@ -625,7 +625,7 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_no")
         BoardV1.answer(api, with: BodyStub { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+                return (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             if method == "POST" { return (403, #"{"error": {"code": "forbidden", "message": "Only pointman-ai's extensions install here."}}"#) }
             return (200, "{}")
@@ -698,15 +698,15 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") {
                 return (200, Data("""
                 {"extensions": [
-                  {"id": {"id": "rota"}, "name": "Rota", "version": "0.12.0", "summary": "Claude accounts taken in turns.", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}]},
-                  {"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.1", "state": "running"}]},
-                  {"id": {"id": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "agents": [{"id": "mem_16"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"id": "mem_16"}]}}],
-                 "linked": {"members": [{"id": {"id": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
+                  {"id": "rota", "name": "Rota", "version": "0.12.0", "summary": "Claude accounts taken in turns.", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}]},
+                  {"id": "cam", "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.1", "state": "running"}]},
+                  {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "agents": [{"id": "mem_16"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"id": "mem_16"}]}}],
+                 "linked": {"members": [{"id": "mem_16", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
                 """.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -770,15 +770,15 @@ final class MarketplaceTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_versions")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") {
                 return (200, Data("""
                 {"extensions": [
-                  {"id": {"id": "cam"}, "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.0", "state": "running"}]},
-                  {"id": {"id": "github"}, "name": "GitHub", "version": "0.1.0", "source": {"repo": "pointman-ai/pointman-github"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.6.0", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.6.0", "state": "running"}]},
-                  {"id": {"id": "resolve"}, "name": "DaVinci Resolve", "version": "0.4.1", "source": {"repo": "pointman-ai/pointman-resolve"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.4.1", "state": "running"}]},
-                  {"id": {"id": "rota"}, "name": "Rota", "version": "0.13.0", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.13.0", "state": "running"}]}]}
+                  {"id": "cam", "name": "Camera", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.1.0", "state": "running"}]},
+                  {"id": "github", "name": "GitHub", "version": "0.1.0", "source": {"repo": "pointman-ai/pointman-github"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.6.0", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.6.0", "state": "running"}]},
+                  {"id": "resolve", "name": "DaVinci Resolve", "version": "0.4.1", "source": {"repo": "pointman-ai/pointman-resolve"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.4.1", "state": "running"}]},
+                  {"id": "rota", "name": "Rota", "version": "0.13.0", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"name": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.13.0", "state": "running"}]}]}
                 """.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

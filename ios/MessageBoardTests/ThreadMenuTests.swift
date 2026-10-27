@@ -243,7 +243,7 @@ final class ThreadMenuTests: XCTestCase {
     /// Core's `thread` on a record (`{"id": "thr_1018"}`) is the app's thread number.
     func testARecordsThreadFromCore() throws {
         let r = try BoardV1.decode(Components.Schemas.NeedRecord.self, from: Typed.json([
-            "id": ["id": "agents/loupe/ship"], "state": "STATE_BLOCKED", "version": "3", "updatedAt": "2026-10-24T04:50:00Z",
+            "id": "agents/loupe/ship", "state": "STATE_BLOCKED", "version": "3", "updatedAt": "2026-10-24T04:50:00Z",
             "thread": Typed.id("thr", 1018)]))
         XCTAssertEqual(V1Models.needRecord(r, linked: .none)?.thread, 1018)
         XCTAssertEqual(V1Models.needRecord(r, linked: .none)?.version, 3)
@@ -298,7 +298,7 @@ final class ReadCore: ClientTransport, @unchecked Sendable {
         let path = baseURL.path + (request.path ?? "")
         lock.withLock { log.append(Sent(method: request.method.rawValue, path: path, body: data)) }
         let (code, answer): (Int, String) = switch path {
-        case Typed.mePath: (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+        case Typed.mePath: (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/readState") && status == 204: (200, "{}")
         case let p where p.hasSuffix("/readState"): (status, #"{"error": {"code": "internal", "message": "the database is busy"}}"#)
         case let p where Self.acts.contains(where: { p.hasSuffix($0) }): (200, "{}")
