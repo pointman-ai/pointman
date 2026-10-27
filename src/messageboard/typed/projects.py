@@ -99,8 +99,9 @@ def as_item(out) -> ItemOut:
 # ---------------------------------------------------------------- names in, as /v1 takes them
 
 
-# the level an id or ref of each type names (ids.proto); an ItemRef names any
-LEVEL_OF = {f"{name}{kind}": name.lower() for name in ("Task", "Epic", "Project", "Initiative") for kind in ("Id", "Ref")}
+# the level a Ref of each type names; an ItemRef names any, its id's prefix the one it is
+LEVEL_OF = {f"{name}Ref": name.lower() for name in ("Task", "Epic", "Project", "Initiative")}
+LEVEL_OF_PREFIX = {p: level for level, p in PREFIX.items()}
 
 
 @dataclass
@@ -111,11 +112,13 @@ class Names:
     workspace_id: int
 
     def item(self, ref) -> str:
-        """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key. One a level's type
-        names is that level's: a task's needs naming an epic, or a project's own item as an epic, isn't there (404),
-        as a level's call on another level's item isn't (found). An item that isn't there at all is /v1's to say."""
-        key = ref.name or f"item_{number(ref.id)}"
-        level = LEVEL_OF.get(ref.DESCRIPTOR.name)
+        """A TaskRef, EpicRef, ProjectRef, InitiativeRef or ItemRef, as /v1's item key: by its id, looked up in this
+        workspace (refs.fill names an id from any workspace, so its name could find this one's namesake). One a
+        level's type or an ItemRef's id names is that level's: a task's needs naming an epic, or a project's own item
+        as an epic, isn't there (404), as a level's call on another level's item isn't (found). An item that isn't
+        there at all is /v1's to say."""
+        key = f"item_{number(ref.id)}" if ref.id else ref.name
+        level = LEVEL_OF.get(ref.DESCRIPTOR.name) or LEVEL_OF_PREFIX.get(ref.id.rpartition("_")[0])
         if level is not None:
             try:
                 if pj.item(self.c, self.workspace_id, key)["level"] != level:
@@ -343,7 +346,7 @@ class Typed:
             p.archived_at.CopyFrom(stamp(i.archived_at))
         src = self.c.execute("SELECT extension, open, target FROM project_sources WHERE item_id = ?", (n,)).fetchone()
         if src is not None:
-            p.source.extension, p.source.open = src[0], src[1]
+            p.source.extension.id, p.source.open = src[0], src[1]
             p.source.target.update(core_db.loads(src[2], {}) or {})
         return p
 
@@ -447,7 +450,7 @@ def v1_fields(names: Names, level: str, msg, paths: list[str], creating: bool) -
         elif name == "duplicate_of":
             out["duplicates"] = [names.item(value)] if here else []
         elif name == "channel":
-            out[name] = value.value if here else None
+            out[name] = value.id if here else None
         elif name == "source":
             continue   # (a project's source is given when it's made: CreateProject)
         elif f.is_repeated:
@@ -602,7 +605,8 @@ def created(level: str) -> Callable:
 def connected(req, x: Call, names: Names, fields: dict):
     """A project an extension serves (CreateProject with a source): /v1's connect, then the rest of its fields."""
     src = req.project.source
-    source = {"extension": src.extension, "open": src.open or "board", "target": json_format.MessageToDict(src.target)}
+    source = {"extension": src.extension.id, "open": src.open or "board",
+              "target": json_format.MessageToDict(src.target)}
     made = v1_files.connect_project(body(ConnectProject, key=fields.pop("key", ""), name=fields.pop("title", None),
                                          source=source), w=x.w, p=x.p, c=x.c)
     fields.pop("x", None)
@@ -783,7 +787,7 @@ class Moves:
             out.old_ref = m.from_ref
         for ref, field in ((m.from_ref, "from_project"), (m.to_ref, "to_project")):
             if ref and (pid := self.projects.get((self.ws.get(n), ref_key(ref)))) is not None:
-                getattr(out, field).value = f"project_{pid}"
+                getattr(out, field).id = f"project_{pid}"
         return out
 
 
@@ -895,8 +899,8 @@ def applied(resp_cls, file, out: dict, saved: bool):
 
 
 def project_key(x: Call, ref: pr.ProjectRef) -> str:
-    """A project's key: as given, or its id's project's."""
-    if ref.name:
+    """A project's key: its id's project's, in this workspace (Names.item's why); a name with no id, as given."""
+    if not ref.id:
         return ref.name
     return found(x, "project", f"item_{number(ref.id)}").ref
 
