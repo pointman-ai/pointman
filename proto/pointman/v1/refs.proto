@@ -286,6 +286,32 @@ message SecretRef {
   ];
 }
 
+// One of your devices, by its key.
+message DeviceRef {
+  option (pointman.v1.id_prefix) = "dev";
+  option (buf.validate.message).cel = {
+    id: "ref.id_or_name"
+    message: "give its id or its name"
+    expression: "this.id != '' || this.name != ''"
+  };
+  // Core's id: dev_412. It never changes.
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"
+  ];
+  // Its name, as Settings › Apps shows it (James's iPhone), or its short name in pane addresses (iphone), as
+  // devices.name and pane_agents.pick take them.
+  string name = 2 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string = {max_len: 64, pattern: "^.+$"},
+    (buf.validate.field).cel = {
+      id: "ref.name_not_an_id"
+      message: "a name is never shaped like an id"
+      expression: "!this.matches('^[a-z]+_[0-9]+$')"
+    }
+  ];
+}
+
 // A thread.
 message ThreadRef {
   option (pointman.v1.id_prefix) = "thr";
@@ -305,13 +331,6 @@ message BlockRef {
   option (pointman.v1.id_prefix) = "block";
   // Core's id: block_412. It never changes.
   string id = 1 [(buf.validate.field).string.pattern = "^block_[1-9][0-9]*$"];
-}
-
-// One of your devices, by its key.
-message DeviceRef {
-  option (pointman.v1.id_prefix) = "dev";
-  // Core's id: dev_412. It never changes.
-  string id = 1 [(buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"];
 }
 
 // A file.

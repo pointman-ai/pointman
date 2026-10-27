@@ -1054,10 +1054,10 @@ message CallStartParams {
   // Its workspace: the node's calls about it go there.
   WorkspaceRef workspace = 5 [(buf.validate.field).required = true];
   ThreadRef thread = 2 [(buf.validate.field).required = true];
-  // The agents to bring in, by handle.
-  repeated string agents = 3;
-  // Who started it, by handle.
-  string started_by = 4;
+  // The agents to bring in.
+  repeated MemberRef agents = 3;
+  // Who started it.
+  MemberRef started_by = 4;
   // How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it,
   // 10 minutes when an agent did (VOICE-25). Unset: 60 s.
   optional google.protobuf.Duration wait_for_people = 6;
@@ -1066,7 +1066,7 @@ message CallStartParams {
 // call.invite: bring more agents into a call it hosts.
 message CallInviteParams {
   CallRef call = 1 [(buf.validate.field).required = true];
-  repeated string agents = 2;
+  repeated MemberRef agents = 2;
 }
 
 // call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
@@ -1075,15 +1075,15 @@ message CallShowParams {
   // The post it made in the call's thread.
   PostRef post = 2;
   repeated Block blocks = 3;
-  // Who showed it, by handle.
-  string by = 4;
+  // Who showed it.
+  MemberRef by = 4;
 }
 
 // call.member: a person's mute or hand changed, or they left (their panes go).
 message CallMemberParams {
   CallRef call = 1 [(buf.validate.field).required = true];
-  // Who, by handle.
-  string member = 2;
+  // Who.
+  MemberRef member = 2;
   optional bool muted = 3;
   optional bool hand = 4;
   bool left = 5;
@@ -1096,8 +1096,8 @@ message CallShareParams {
   CallRef call = 1 [(buf.validate.field).required = true];
   CallShareRef share = 2 [(buf.validate.field).required = true];
   uint32 no = 3 [(buf.validate.field).uint32 = {gte: 1, lte: 65535}];
-  // Who shares it, by handle.
-  string member = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // Who shares it.
+  MemberRef member = 4 [(buf.validate.field).required = true];
   CallShare.Kind kind = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   string title = 6 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
 }
@@ -1112,6 +1112,6 @@ message CallUnshareParams {
 // call.end: end a call it hosts for everyone, as a person asked (EndCall).
 message CallEndParams {
   CallRef call = 1 [(buf.validate.field).required = true];
-  // Who ended it, by handle.
-  string by = 2;
+  // Who ended it.
+  MemberRef by = 2;
 }

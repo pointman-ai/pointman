@@ -96,6 +96,15 @@ name = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
 name_is = "its name: OPENAI_API_KEY"
 object = 24
 
+[device]
+about = "One of your devices, by its key."
+prefix = "dev"
+name = "^.+$"
+name_max_len = 64
+name_is = """its name, as Settings › Apps shows it (James's iPhone), or its short name in pane addresses (iphone), as \
+devices.name and pane_agents.pick take them"""
+object = 35
+
 # ------------------------------------------------------------------ kinds with only an id
 
 [thread]
@@ -113,10 +122,6 @@ about = "One of a post's blocks."
 prefix = "block"
 object = 34
 
-[device]
-about = "One of your devices, by its key."
-prefix = "dev"
-object = 35
 
 [file]
 about = "A file."

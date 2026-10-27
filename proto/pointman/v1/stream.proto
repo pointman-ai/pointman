@@ -546,8 +546,8 @@ message TracesHeldFrame {
 // side resends what wasn't acked through core, and the receiver takes each frame once, in order.
 message CallRelayFrame {
   CallRef call = 1 [(buf.validate.field).required = true];
-  // The agent, by handle.
-  string agent = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The agent.
+  MemberRef agent = 2 [(buf.validate.field).required = true];
   // The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes
   // each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).
   uint64 n = 12 [(buf.validate.field).uint64.lte = 9007199254740992];
