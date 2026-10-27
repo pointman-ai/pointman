@@ -434,8 +434,9 @@ def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
         finally:
             conn.close()
 
-    got = asyncio.run(after(event_in_acme, lambda said: pg.EVENTS in said and pg.CHANNEL in said))
-    assert got[pg.EVENTS] == {"2"} and pg.JOBS not in got
+    # its own workspace's, among any other: the server's own work can add a workspace-1 event to the window (MB-648)
+    got = asyncio.run(after(event_in_acme, lambda said: "2" in said.get(pg.EVENTS, ()) and pg.CHANNEL in said))
+    assert "2" in got[pg.EVENTS] and pg.JOBS not in got
     got = asyncio.run(after(lambda: core["c"].post("/api/requests", headers=core["james"],
                                                    json={"kind": "node_ping", "params": {}}),
                             lambda said: pg.JOBS in said))
