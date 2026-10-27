@@ -370,7 +370,7 @@ def test_v1_routes(env):
     p = hits[0]["post"]
     assert p["id"] == {"id": post}
     assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]] == ["Memory"]
-    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]] == ["scene"]
+    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]["id"]] == ["scene"]
     assert p["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
     assert hits[0]["lanes"]["memory_words"] == 0
     # a memory without posts comes back itself

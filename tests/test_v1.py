@@ -2528,7 +2528,7 @@ def test_the_apps_timings_are_kept_for_the_bench(env):
         ("send", "0.310s", None, ""), ("launch", "0.640s", None, "inbox"), ("thread", "0.072s", "cache", "50 posts")]
     first = got["timings"][-1]
     assert first["device"] == "James's iPhone" and first["app"] == "TIMING_APP_IOS" and first["build"] == "1.4 (212)"
-    assert [m["handle"] for m in got["linked"]["members"] if m["id"] == first["member"]] == ["james"]
+    assert [m["handle"] for m in got["linked"]["members"] if m["id"] == first["member"]["id"]] == ["james"]
     assert first["at"].startswith("2026-10-06T14:00:00") and first["id"].startswith("tim_")
     assert "page" not in got
     # one name, since a time, and a page at a time
