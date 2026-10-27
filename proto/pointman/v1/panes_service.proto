@@ -25,6 +25,7 @@ import "pointman/v1/panes.proto";
 import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
+// Your panes: an extension's, a video's or a call's, open on a machine beside your threads.
 service PaneService {
   // Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the id this
   // answers; `snapshot` is what it last showed you, so the app draws it at once. With no node running the
@@ -54,6 +55,7 @@ service PaneService {
   }
 }
 
+// Where your panes sit on each of your devices: its layout, which it keeps or shares.
 service PaneLayoutService {
   // This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device
   // reads the shared one.

@@ -100,12 +100,15 @@ def test_a_typed_group_is_the_apps_when_each_verb_is():
 
 def test_every_door_is_a_slash_verb_in_the_table():
     """Each call of the .proto's is `/group verb` as the CLI's `pointman group verb` (TYPES-8), its usage the door's.
-    A group that shares a hand-written command's name is one entry: the typed verbs, then the hand-written ones left."""
+    A group that shares a hand-written command's name is one entry: the typed verbs, then the hand-written ones left.
+    A call on the caller's own machine (`from_machine`, TYPES-14) has no command."""
     from messageboard.typed.doors import descriptors, doors
 
     seen = 0
     for s in doors(descriptors())["services"]:
         for d in s["methods"]:
+            if d["from_machine"]:
+                continue
             _, group, verb = d["cli"].split(" ", 2)
             c = commands.BY_NAME[group]
             assert c.get("typed") and verb in c["verbs"], d["cli"]
