@@ -2865,6 +2865,50 @@ final class SettingsScrollTests: XCTestCase {
     }
 }
 
+/// Settings › Privacy & Security › Traces kept for on the Mac (MB-680): ← and → step an owner's choice; the section as an
+/// owner and as a member, by day and by night, as PNGs in SETTINGS_PROOF_DIR (else the temporary folder).
+@MainActor
+final class TraceKeepMacTests: XCTestCase {
+    func testArrowsStepTheChoices() {
+        var days = 90
+        var seen: [String] = []
+        for by in [1, 1, 1, -1, -1] {
+            days = TraceKeep.stepped(days, by: by)
+            seen.append(TraceKeep.words(days))
+        }
+        XCTAssertEqual(seen, ["1 year", "Forever", "Forever", "1 year", "90 days"], "→ stops at Forever, ← steps back")
+        XCTAssertFalse(TraceKeep.canChange("member"), "a member's row has nothing to change: ← goes back to the sidebar")
+    }
+
+    func testRenderTracesKeptFor() async throws {
+        let dir = ProcessInfo.processInfo.environment["SETTINGS_PROOF_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (who, role, days) in [("owner", "ROLE_OWNER", 90), ("member", "ROLE_MEMBER", 0)] {
+            let ws = Components.Schemas.Workspace(id: .init(value: "ws_1"), name: "Aurelio", role: role, slug: "aurelio", traceDays: Int32(days))
+            for night in [false, true] {
+                let host = NSHostingView(rootView: Form { TraceKeepSection(workspace: ws) }.formStyle(.grouped)
+                    .environment(AppModel()).environment(\.colorScheme, night ? .dark : .light)
+                    .frame(width: 560, height: 260).background(Color(nsColor: .windowBackgroundColor)))
+                host.appearance = NSAppearance(named: night ? .darkAqua : .aqua)
+                let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 560, height: 260),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = host.appearance
+                window.contentView = host
+                window.orderFront(nil)
+                defer { window.orderOut(nil); window.contentView = nil }
+                try await Task.sleep(for: .seconds(1))
+                window.displayIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let url = dir.appendingPathComponent("traces-kept-mac-\(who)-\(night ? "night" : "day").png")
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+                print("render:", url.path)
+            }
+        }
+    }
+}
+
 /// A page in a panel beside the thread it's talked about in (649 [4330]), and what Add to Chat writes.
 @MainActor
 final class PageAboveThreadTests: XCTestCase {
