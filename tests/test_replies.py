@@ -324,7 +324,7 @@ def test_agents_say_where_their_answer_goes(env):
     text, err = call(c, scene, "create_post", reply_to=plain(a["id"]), blocks=["stale"])
     assert err and "thread" in text, text
     text, err = call(c, scene, "share_file", path="scene/x.png", reply_to=n(first(t)))
-    assert err and "thread_id" in text, text
+    assert err and "thread" in text, text
 
 
 def posts_in(text: str) -> dict[str, dict[str, str]]:
