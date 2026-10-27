@@ -8,6 +8,8 @@ node/src/workflow_run.rs's."""
 import hashlib
 import json
 
+import pytest
+
 from messageboard.server import db, robots, vault
 from messageboard.server import workflow_graph as graph
 from messageboard.server import workflows as wf
@@ -103,8 +105,9 @@ def test_a_run_step_is_written_in_a_robots_file_its_script_kept_as_written(cve):
     for at, bad in cases.items():
         got = graph.read(graph.dump("Refresh", False, refresh(**bad), "cve")).errors
         assert [p["at"] for p in got] == [at], (bad, got)
-    # each secret is an env var of its name, never one of the script's own
-    for name in ("rota.work", "MIXPANEL-KEY", "PATH", "HOME", "POINTMAN_RUN"):
+    # each secret is an env var of its name, never one of the script's own, nor one that changes how its shell starts
+    for name in ("rota.work", "MIXPANEL-KEY", "PATH", "HOME", "POINTMAN_RUN", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS",
+                 "PS4", "PYTHONPATH", "PYTHONSTARTUP", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
         got = graph.read(graph.dump("Refresh", False, refresh(secrets=[name]), "cve")).errors
         assert [(p["code"], p["at"]) for p in got] == [("E_LITERAL", "refresh.secrets")], (name, got)
     got = graph.read(graph.dump("Refresh", False, refresh(secrets=[SECRET, SECRET]), "cve")).errors
@@ -263,6 +266,53 @@ def test_a_node_that_never_takes_it_or_never_answers_fails_it_saying_why(cve):  
     run = run_of(cve, rid)
     assert run["gave"]["refresh"]["why"].startswith(f"no answer from workflow.run (job {job['id']}) in 12 min, still "
                                                     "running on mac"), run["gave"]
+
+
+@pytest.fixture
+def stream_on(monkeypatch):
+    """/v1/stream served: before `cve`, which makes the app."""
+    monkeypatch.setenv("MB_STREAM", "1")
+
+
+def test_a_script_its_node_lost_to_a_restart_is_failed_never_sent_again(stream_on, cve):  # noqa: F811
+    """A node keeps the jobs it has taken only in memory, and core sends a node's running jobs again when it comes
+    back: so its hello names the run steps it still holds, the others fail, and none is sent again (boardsmith,
+    thread 24228 [24294])."""
+    from tests.stream_wire import Typed
+
+    conn = cve["conn"]
+    store(cve)
+    node_up(cve)
+    gtm(cve)
+    lost, held = fire(cve, "refresh", {}), fire(cve, "refresh", {})
+    jobs = {rid: job_of(cve, rid)["id"] for rid in (lost, held)}
+    for job in jobs.values():
+        take(cve, job)
+    report(cve, jobs[held], "running", progress=10)
+    ping = cve["c"].post("/api/requests", headers=cve["james"], json={"kind": "node_ping", "params": {}}).json()["id"]
+    take(cve, ping)
+    hello = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+             "kinds": ["workflow.run", "node_ping"], "run_steps": [f"job_{jobs[held]}"]}
+    with cve["c"].websocket_connect("/v1/stream", headers=cve["mac"]) as raw:
+        ws = Typed(raw)
+        ws.send_json(hello)
+        assert ws.receive_json()["t"] == "welcome"
+        again = ws.receive_json()
+        assert (again["t"], again["id"]) == ("command", ping), again      # any other job is sent again, as before
+        ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/status"})
+        assert ws.receive_json()["t"] == "reply"                          # and no run step came before it
+    status = {r["id"]: (r["status"], r["message"]) for r in conn.execute(
+        "SELECT id, status, message FROM requests WHERE kind = 'workflow.run'")}
+    assert status == {jobs[lost]: ("failed", "its node restarted; not run again"),
+                      jobs[held]: ("running", None)}, status
+    jobs_end(cve)
+    assert run_of(cve, lost)["gave"]["refresh"]["why"] == (f"workflow.run (job {jobs[lost]}) failed on studio: its "
+                                                           "node restarted; not run again")
+    assert run_of(cve, held)["state"] == "waiting"
+    # the one it held ends as it reports it
+    report(cve, jobs[held], "done", result={"code": 0, "answer": {"days": 30, "status": "ok"}})
+    jobs_end(cve)
+    assert run_of(cve, held)["state"] == "done"
 
 
 def test_a_dry_run_says_what_it_would_run_and_runs_nothing(cve):  # noqa: F811

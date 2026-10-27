@@ -77,6 +77,9 @@ Frame at the edge.
   out has none. Only with no node of the machine on the stream does the node that takes the job decide.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
+- `runSteps`: the workflow run steps (`workflow.run` jobs) it holds now, taken and not yet reported (FLOW-37). A node
+  keeps the jobs it has taken only in memory, and a script mustn't run twice, so core never sends a run step again:
+  this node's other running ones are failed as `its node restarted; not run again`, and the ones it names go on.
 
 ```json
 {"nodeWelcome": {"protocol": 2, "core": "0.1.0", "node": "studio", "ping": "20s", "paneResume": "60s", "termResume": "60s"}}
@@ -126,7 +129,8 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 - The node does it and reports with calls to `PATCH /v1/node/requests/{id}` (`progress`, then `done` or
   `failed`), the endpoint the Python node already uses.
 - **Nothing is lost on a reconnect:** after `hello`, core sends again every command still running
-  under this node's name. A node treats an `id` it has seen as the same job, not a new one.
+  under this node's name. A node treats an `id` it has seen as the same job, not a new one. A run step
+  (`workflow.run`) is the exception: never sent twice, failed unless the hello's `runSteps` names it.
 
 ## Limits that keep core safe
 

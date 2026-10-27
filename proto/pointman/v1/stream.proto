@@ -119,6 +119,10 @@ message NodeHelloFrame {
   // The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a
   // restart lost (cairn, #pm-voice 21420 [21465]).
   repeated CallId calls = 6 [(buf.validate.field).repeated.max_items = 64];
+  // The run steps (workflow.run jobs) it holds now (FLOW-37): taken and not yet reported. Core never sends a run step
+  // again on a reconnect, and fails this node's other running ones as `its node restarted; not run again`, since a
+  // node keeps the jobs it has taken only in memory and a script mustn't run twice.
+  repeated JobId run_steps = 7 [(buf.validate.field).repeated.max_items = 1024];
 }
 
 // An app's hello (iPhone, iPad, the Mac app, a signed-in CLI). Its token is an app's: it takes no jobs.

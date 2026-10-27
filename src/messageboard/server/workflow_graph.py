@@ -36,6 +36,10 @@ MAX_SECRETS = 20
 SHELLS = ("bash", "python3")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")       # a run step's secret: an env var of its name
 FIXED_ENV = ("PATH", "HOME", "LANG", "TZ")                  # the script's own env, with POINTMAN_*: never a secret's
+# nor what changes how bash or python3 starts: a file it reads first, its options, its trace prompt, python3's own and
+# the libraries the loader takes (the node refuses them too: node/src/workflow_run.rs's reserved)
+STARTUP_ENV = ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4")
+STARTUP_PREFIXES = ("PYTHON", "LD_", "DYLD_")
 COMMAND = re.compile(r"[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*")   # an extension's command: <extension>.<verb>
 ID = re.compile(r"[a-z0-9_]{1,64}")
 RUN_AS = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9_-]{0,63}")    # a member's handle (a robot's: FLOW-29)
@@ -848,6 +852,10 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
                         "Name vault items of letters, digits and _, like MIXPANEL_SA_SECRET.")
                 elif name in FIXED_ENV or name.startswith("POINTMAN_"):
                     bad("secrets", f"{name} is the script's own: PATH, HOME, LANG, TZ and POINTMAN_* are set for it.",
+                        "Store the secret under another name.")
+                elif name in STARTUP_ENV or name.startswith(STARTUP_PREFIXES):
+                    bad("secrets", f"{name} changes how bash or python3 starts: BASH_ENV, ENV, SHELLOPTS, BASHOPTS, "
+                                   "PS4, PYTHON*, LD_* and DYLD_* are never a secret's.",
                         "Store the secret under another name.")
             if names and len(set(map(json.dumps, names))) != len(names):
                 bad("secrets", "A secret is named twice.", "Name each once.")

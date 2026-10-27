@@ -112,7 +112,8 @@ made for it (`CreateMember` with kind robot: no extension, no token), granted va
   `secrets` (vault items' names) are literals written in the file. `script` is kept exactly as written: its `{{ }}`
   are never refs (a Python f-string's are its own). Each secret is given as an env var of its name, so a name is
   letters, digits and `_`, and never `PATH`, `HOME`, `LANG`, `TZ` or `POINTMAN_*` (an item named with `.` or `-` can't
-  be used yet). `input` is the only data in: a record, its `{{ refs }}` filled as a call's `params` are, given as JSON
+  be used yet), nor one that changes how bash or python3 starts: `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`,
+  `PYTHON*`, `LD_*` or `DYLD_*`. `input` is the only data in: a record, its `{{ refs }}` filled as a call's `params` are, given as JSON
   on stdin. `timeout_minutes` is 1 to 1440, 10 by default.
 - **Queued.** As core's own `workflow.run` job, for that machine alone, as the robot, once the machine's node is
   connected and each secret passes: an item of this workspace's vault, not revoked, granted to the robot (EXT-100's
@@ -125,11 +126,17 @@ made for it (`CreateMember` with kind robot: no extension, no token), granted va
   checks it all again: the node's token is bound to the job's machine, the job is running and that node took it, a
   run still open waits on it, and the robot may use each item there now. A grant revoked since the step was queued
   fails it there. Each seal opens only with that machine's own key, and each open is in the item's log as the robot's.
-- **Run.** The node runs it from a fresh empty folder, in its own process group, with only `PATH` (the node's own, so
-  the tools its user has are found), `HOME` and `POINTMAN_STATE_DIR` (a folder kept between runs, one per workflow on
-  each machine: `~/.local/share/message-board/workflows/flow_N`), `LANG`, `TZ=UTC`, `POINTMAN_WORKFLOW` (`flow_N`),
-  `POINTMAN_RUN` (`flowrun_N`) and the secrets. At its timeout it's killed. Every secret's value (and its JSON-escaped
-  form) is masked in stdout and stderr before anything leaves the node.
+- **Run.** The node runs it with `bash`, or `python3 -I` (no `PYTHON*` variables, no user site-packages), from a fresh
+  empty folder, in its own process group, with only `PATH` (the node's own, so the tools its user has are found),
+  `HOME` and `POINTMAN_STATE_DIR` (a folder kept between runs, one per workflow on each machine:
+  `~/.local/share/message-board/workflows/flow_N`), `LANG`, `TZ=UTC`, `POINTMAN_WORKFLOW` (`flow_N`), `POINTMAN_RUN`
+  (`flowrun_N`) and the secrets. At its timeout, when it's cancelled and once it exits, its group gets SIGTERM, then
+  SIGKILL 5 s later if it's still there; when the node stops, SIGKILL at once. Every secret's value (and its
+  JSON-escaped forms) is masked in stdout and stderr before anything leaves the node, so a value under 6 bytes is
+  refused (masking `1` would mangle `{"days": 1}`) and the script doesn't run.
+- **Never twice.** A node keeps the jobs it has taken only in memory, so core never sends a run step again when its
+  node reconnects: the node's hello names the run steps it still holds (stream.md), and core fails the others as
+  `its node restarted; not run again`.
 - **Outputs.** Exit 0 goes out of `done`. stdout that's a JSON object gives `answer`, and each of its top-level fields
   by its name; other stdout is `text` (at most 256 KB: more fails the step). `code` is its exit code. A non-zero
   exit, its timeout or too much output goes out of `failed`, with `why` (`exit 2: ` and stderr's last 4 KB; a timeout
@@ -137,10 +144,11 @@ made for it (`CreateMember` with kind robot: no extension, no token), granted va
   script that failed is never run again: it may have done something (a deploy). Core waits its timeout and 2 minutes
   more, so the node's own report comes first; a node that hasn't taken the job in 3 minutes (one from before FLOW-37
   doesn't run them) fails it, naming the node to upgrade.
-- **Known limit: not sandboxed.** The script runs as the node's own OS user. Its environment is clean, but its
-  filesystem isn't: it can read and write whatever that user can, other workflows' state folders included. Only an
-  owner's revision runs, so only an owner's script does. Sandboxing it (bubblewrap on Linux, sandbox-exec on the Mac)
-  is FLOW-38.
+- **Known limit: a run step has the node's power on its machine.** Its environment is clean, but it runs as the
+  node's own OS user, so it can read and write whatever the node can: the node's own files, its token included, and
+  other workflows' state folders. So only owner-reviewed scripts belong in one (only an owner's revision runs). That's
+  no worse than an extension today, which runs as the same user. FLOW-38 sandboxes it (bubblewrap on Linux,
+  sandbox-exec on the Mac).
 
 ### Flow
 
