@@ -60,7 +60,7 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRe
     for r in rows:
         mid = refs_pb2.MemberRef(id=f"mem_{r['id']}")
         ids[r["handle"]] = mid
-        out.append(people_pb2.MemberSummary(id=mid, handle=r["handle"], name=r["name"] or r["handle"],
+        out.append(people_pb2.MemberSummary(id=mid.id, handle=r["handle"], name=r["name"] or r["handle"],
                                             kind=member_kind(r["kind"])))
     return ids, out
 
