@@ -26,7 +26,7 @@ use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::Stream;
 use crate::types::pointman::v1::{
-    MachineId, PostId, SecretReadParams, SecretReadResult, SecretResealParams, SecretResealResult, SecretSaveParams,
+    MachineRef, PostRef, SecretReadParams, SecretReadResult, SecretResealParams, SecretResealResult, SecretSaveParams,
     SecretSaveResult,
 };
 
@@ -42,7 +42,7 @@ fn number(id: &str) -> Option<i64> {
 
 /// A vault job's params, read through its kind's message, as pointman-vault takes them.
 fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
-    let machines = |m: Vec<MachineId>| -> Vec<String> { m.into_iter().map(|m| m.value).collect() };
+    let machines = |m: Vec<MachineRef>| -> Vec<String> { m.into_iter().map(|m| m.value).collect() };
     Ok(match kind {
         "secret_read" => {
             let p: SecretReadParams = jobparams::params(params)?;
@@ -77,7 +77,7 @@ fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
 fn vault_result(kind: &str, done: &Done) -> Value {
     match kind {
         "secret_read" => jobparams::value(&SecretReadResult {
-            message_id: done.message_id.map(|n| PostId { value: format!("post_{n}"), ..Default::default() }).into(),
+            message_id: done.message_id.map(|n| PostRef { id: format!("post_{n}"), ..Default::default() }).into(),
             ..Default::default()
         }),
         "secret_save" => {

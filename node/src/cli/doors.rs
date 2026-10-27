@@ -41,7 +41,7 @@ pub struct Door {
     pub http: String,
     pub path: Option<String>,
     /// The same call by a name (TYPES-20): its path without the reference's id, which goes in the query or the body
-    /// as its name (`…/tasks:get?task.name=MB-12`); none when the path's last part isn't a named kind's id.
+    /// as its name (`…/tasks:get?task=MB-12`); none when the path's last part isn't a named kind's id.
     pub twin: Option<String>,
     #[serde(rename = "where")]
     pub place: String,
@@ -643,7 +643,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                     path
                 });
                 // the same call by a name: when the path ends in a named kind's id (not the workspace's), the path
-                // without it, the name going in the query or the body (`…/tasks:get?task.name=MB-12`)
+                // without it, the name going in the query or the body (`…/tasks:get?task=MB-12`)
                 let by_name = path.as_deref().and_then(|p| {
                     let last = p.rsplit('/').next().unwrap_or("");
                     let var = last.strip_prefix('{')?.split_once(".id}")?.0;

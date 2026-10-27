@@ -409,12 +409,12 @@ mod tests {
     #[test]
     fn a_line_is_read_by_either_name_and_ignores_what_it_doesnt_know() {
         let r = read::<SocketAgentMoveRequest>(
-            r#"{"id":3,"op":"agent.move","handle":"a","session_id":"c","mcp_servers":null,"mcp_records":[{"n":1}],"extra":true}"#,
+            r#"{"id":3,"op":"agent.move","agent":{"name":"a"},"session_id":"c","mcp_servers":null,"mcp_records":[{"n":1}],"extra":true}"#,
         )
         .unwrap();
-        assert_eq!((r.handle.as_str(), r.session_id.as_deref(), r.mcp_servers.len()), ("a", Some("c"), 0));
+        assert_eq!((r.agent.name.as_str(), r.session_id.as_deref(), r.mcp_servers.len()), ("a", Some("c"), 0));
         assert_eq!(list_json(r.mcp_records.as_option().unwrap()), json!([{"n": 1}]));
-        let r = read::<SocketAgentMoveRequest>(r#"{"handle":"a","sessionId":"d"}"#).unwrap();
+        let r = read::<SocketAgentMoveRequest>(r#"{"agent":{"name":"a"},"sessionId":"d"}"#).unwrap();
         assert_eq!(r.session_id.as_deref(), Some("d"));
     }
 
@@ -493,6 +493,16 @@ mod tests {
 
     // ------------------------------------------------------------------------------------------------------------
     // The 21 ops and 2 lines as today's socket sends them, byte for byte (what the `json!` they replaced wrote).
+
+    /// An agent by handle, as the socket names one (TYPES-20).
+    fn agent(handle: &str) -> buffa::MessageField<crate::types::pointman::v1::MemberRef> {
+        crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into()
+    }
+
+    /// A machine by name.
+    fn machine(name: &str) -> buffa::MessageField<crate::types::pointman::v1::MachineRef> {
+        crate::types::pointman::v1::MachineRef { name: name.into(), ..Default::default() }.into()
+    }
 
     fn s(v: &str) -> String {
         v.to_string()
@@ -633,7 +643,7 @@ mod tests {
         let a = SocketSessionListAnswer {
             ok: true,
             sessions: vec![SocketSessionSummary {
-                handle: s("scene"),
+                agent: agent("scene"),
                 pane: s("p1"),
                 state: s("idle"),
                 since: Some(1761000000.5),
@@ -689,7 +699,7 @@ mod tests {
     fn agent_move_ops_answer_as_they_did() {
         let a = SocketAgentMoveInNodeAnswer {
             ok: true,
-            machine: s("studio"),
+            machine: machine("studio"),
             state: s("in_node"),
             pane: s("p1"),
             ..Default::default()
@@ -697,7 +707,7 @@ mod tests {
         assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"machine":"studio","state":"in_node","pane":"p1"}"#);
         let a = SocketAgentMoveCheckAnswer {
             ok: true,
-            machine: s("studio"),
+            machine: machine("studio"),
             session_id: s("d8a4de48-cc41-44ab-850e-08769572238c"),
             folder: s("/Users/x/scene"),
             state: s("suspended"),
@@ -715,10 +725,10 @@ mod tests {
         // status: a move, and none
         let a = SocketAgentMoveStatusAnswer {
             ok: true,
-            handle: s("scene"),
+            agent: agent("scene"),
             state: s("moving"),
             steps: vec![SocketMoveStep { at: 1761000000.25, text: s("found it"), ..Default::default() }],
-            machine: s("studio"),
+            machine: machine("studio"),
             ..Default::default()
         };
         assert_eq!(
@@ -727,9 +737,9 @@ mod tests {
         );
         let none = SocketAgentMoveStatusAnswer {
             ok: true,
-            handle: s("scene"),
+            agent: agent("scene"),
             state: s("none"),
-            machine: s("studio"),
+            machine: machine("studio"),
             ..Default::default()
         };
         assert_eq!(
@@ -748,7 +758,7 @@ mod tests {
             dry_run: true,
             sessions: vec![
                 SocketRestartPlan {
-                    handle: s("loupe"),
+                    agent: agent("loupe"),
                     pane: Some(s("p1")),
                     state: s("idle"),
                     will: s("restart"),
@@ -756,7 +766,7 @@ mod tests {
                     ..Default::default()
                 },
                 SocketRestartPlan {
-                    handle: s("gone"),
+                    agent: agent("gone"),
                     state: s("missing"),
                     will: s("none"),
                     why: Some(s("no session in this node")),
@@ -773,7 +783,7 @@ mod tests {
             ok: true,
             build: s("abc"),
             restarts: vec![SocketRestartState {
-                handle: s("loupe"),
+                agent: agent("loupe"),
                 state: s("waiting"),
                 waiting_on: Some(s("working")),
                 asked: 1761000000.5,
@@ -834,7 +844,7 @@ mod tests {
         };
         let _ = sent;
         let move_ask = SocketAgentMoveRequest {
-            handle: s("scene"),
+            agent: agent("scene"),
             session_id: Some(s("d8a4de48-cc41-44ab-850e-08769572238c")),
             mcp_servers: vec![s("linear")],
             fresh: Some(true),
@@ -845,13 +855,13 @@ mod tests {
             text(request(Some("agent.move"), None, &move_ask)),
             r#"{"op":"agent.move","handle":"scene","session_id":"d8a4de48-cc41-44ab-850e-08769572238c","mcp_servers":["linear"],"fresh":true,"folder":"/w"}"#
         );
-        let named = SocketHandleRequest { handle: s("scene"), ..Default::default() };
+        let named = SocketHandleRequest { agent: agent("scene"), ..Default::default() };
         assert_eq!(
             text(request(Some("agent.move.status"), None, &named)),
             r#"{"op":"agent.move.status","handle":"scene"}"#
         );
         let r = SocketAgentRestartRequest {
-            handles: vec![s("a")],
+            agents: vec![crate::types::pointman::v1::MemberRef { name: "a".into(), ..Default::default() }],
             dry_run: Some(false),
             outdated: Some(true),
             ..Default::default()
@@ -860,7 +870,7 @@ mod tests {
             text(request(Some("agent.restart"), None, &r)),
             r#"{"op":"agent.restart","handles":["a"],"dry_run":false,"outdated":true}"#
         );
-        let r = SocketAgentRestartCancelRequest { handles: vec![s("a")], ..Default::default() };
+        let r = SocketAgentRestartCancelRequest { agents: vec![crate::types::pointman::v1::MemberRef { name: "a".into(), ..Default::default() }], ..Default::default() };
         assert_eq!(
             text(request(Some("agent.restart.cancel"), None, &r)),
             r#"{"op":"agent.restart.cancel","handles":["a"]}"#

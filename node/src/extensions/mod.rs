@@ -79,7 +79,7 @@ use wire::{
     agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
     CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
     FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
-    FilesPutResponse, OwnFile, Reply, RunId, SecretGetResponse, SecretListResponse, SessionEndedRequest,
+    FilesPutResponse, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest,
     SessionPrepareRequest,
 };
 
@@ -704,7 +704,7 @@ impl Extensions {
     }
 
     /// A live session of `ext`'s: refused for one it didn't join.
-    fn own_live(&self, ext: &str, live: &RunId) -> Result<(Arc<dyn LiveCalls>, i64), String> {
+    fn own_live(&self, ext: &str, live: &RunRef) -> Result<(Arc<dyn LiveCalls>, i64), String> {
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
         let live = wire::run_number(live).ok_or("live: the session's id, from agents.join")?;
         match self.lives.lock().unwrap().get(&live) {
@@ -754,7 +754,7 @@ impl Extensions {
         };
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
         let agent = wire::handle_of(&join.agent).filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
-        let pane = Some(join.pane.value.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
+        let pane = Some(join.pane.id.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
         let thread = self.panes.call_thread(&pane, ext)?;
         let instructions = join.instructions.clone();
         if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
@@ -2043,7 +2043,7 @@ impl Extensions {
         let ws = self.workspace().await?;
         let mut blocks = vec![json!({"text": {"markdown": r.text}})];
         blocks.extend(r.blocks.iter().map(|b| serde_json::to_value(b).expect("encodes")));
-        let mut post = json!({"thread": {"value": r.thread.value}, "blocks": blocks, "asExtension": {"value": ext}});
+        let mut post = json!({"thread": {"id": r.thread.id}, "blocks": blocks, "asExtension": {"id": ext}});
         if !r.tasks.is_empty() {
             post["tasks"] = serde_json::to_value(&r.tasks).expect("encodes");
         }
@@ -2051,7 +2051,7 @@ impl Extensions {
             post["links"] = json!(r.links);
         }
         let (status, posted) = self.core("POST", &format!("/v1/workspaces/{ws}/posts"), Map::new(), Some(post)).await?;
-        let id = posted["post"]["id"]["value"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
+        let id = posted["post"]["id"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
         id.filter(|_| (200..300).contains(&status))
             .ok_or_else(|| format!("core didn't take the post: {}", said(status, &posted)))
     }
@@ -2062,7 +2062,7 @@ impl Extensions {
             return Ok(ws);
         }
         let (status, me) = self.core("GET", "/v1/me", Map::new(), None).await?;
-        let ws = me["me"]["workspaces"][0]["id"]["value"].as_str().filter(|_| status == 200).map(str::to_string);
+        let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|_| status == 200).map(str::to_string);
         let ws = ws.ok_or_else(|| format!("core didn't say the node's workspace (answered {status})"))?;
         *self.workspace.lock().unwrap() = Some(ws.clone());
         Ok(ws)
@@ -2114,12 +2114,12 @@ impl Extensions {
         let answers = futures_util::future::join_all(asks).await;
         for (host, (got, took)) in hosts.iter().zip(answers) {
             if took >= SLOW_PREPARE {
-                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.value.trim_start_matches("run_"));
+                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.id.trim_start_matches("run_"));
             }
             let got = match got {
                 Ok(v) => v,
                 Err(e) => {
-                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.value.trim_start_matches("run_"));
+                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.id.trim_start_matches("run_"));
                     continue;
                 }
             };
@@ -2142,7 +2142,7 @@ impl Extensions {
             let info = info.clone();
             tokio::spawn(async move {
                 if let Err(e) = host.call(&info, Duration::from_secs(30), Duration::from_secs(1)).await {
-                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.value.trim_start_matches("run_"));
+                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.id.trim_start_matches("run_"));
                 }
             });
         }
@@ -2244,13 +2244,13 @@ impl Extensions {
     /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
-        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
-        let person = Some(p.person.as_str()).filter(|h| !h.is_empty()).map(wire::member);
+        let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let person = Some(p.person.name.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
             label: p.label.as_deref().unwrap_or("").to_lowercase(),
             person: person.into(),
-            session: wire::SignInId { value: p.sign_in.value.clone(), ..Default::default() }.into(),
+            session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
@@ -2279,11 +2279,11 @@ impl Extensions {
     /// yes (GitHub's device flow), and the value is stored as `credential.code` stores it.
     async fn sign_in_wait(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialWaitParams = jobparams::params(params)?;
-        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
-        let sign_in = p.sign_in.value.clone();
+        let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let sign_in = p.sign_in.id.clone();
         let ask = CredentialsWaitRequest {
             form: form.id.clone(),
-            session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
+            session: wire::SignInRef { id: sign_in.clone(), ..Default::default() }.into(),
             ..Default::default()
         };
         let got = host.call(&ask, SIGN_IN_WAIT, Duration::from_secs(30)).await.map_err(|e| e.message)?;
@@ -2297,8 +2297,8 @@ impl Extensions {
     /// the node seals that to every machine core names. No message, result or log line has the value.
     async fn sign_in_code(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialCodeParams = jobparams::params(params)?;
-        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
-        let sign_in = p.sign_in.value.clone();
+        let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let sign_in = p.sign_in.id.clone();
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.opts.machine));
         let (status, got) = self.core("GET", &format!("/v1/node/sign-ins/{sign_in}/code"), q, None).await?;
@@ -2308,7 +2308,7 @@ impl Extensions {
         }
         let ask = CredentialsCodeRequest {
             form: form.id.clone(),
-            session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
+            session: wire::SignInRef { id: sign_in.clone(), ..Default::default() }.into(),
             code: code.to_string(),
             ..Default::default()
         };
@@ -2568,9 +2568,9 @@ impl NodeMethods for Extensions {
 fn published_as_reply(published: &Value) -> FilesPublishResponse {
     let number = |k: &str| published.get(k).and_then(Value::as_i64).filter(|n| *n > 0);
     FilesPublishResponse {
-        file: number("asset_id").map(|n| crate::types::pointman::v1::FileId { value: format!("file_{n}"), ..Default::default() }).into(),
+        file: number("asset_id").map(|n| crate::types::pointman::v1::FileRef { id: format!("file_{n}"), ..Default::default() }).into(),
         version: number("version_id")
-            .map(|n| crate::types::pointman::v1::FileVersionId { value: format!("ver_{n}"), ..Default::default() })
+            .map(|n| crate::types::pointman::v1::FileVersionRef { id: format!("ver_{n}"), ..Default::default() })
             .into(),
         post: number("message_id").map(wire::post_id).into(),
         ..Default::default()
@@ -2602,7 +2602,7 @@ fn own_file(f: &Value, path: Option<&str>) -> Option<OwnFile> {
         o.insert("updatedAt".into(), at.clone());
     }
     if let Some(by) = f.get("by").and_then(Value::as_str) {
-        o.insert("by".into(), json!({"value": by}));
+        o.insert("by".into(), json!({"name": by}));
     }
     if let Some(text) = f.get("text").filter(|v| v.is_string()) {
         o.insert("text".into(), text.clone());
@@ -3275,11 +3275,11 @@ for line in sys.stdin:
         let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
         assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
 
-        let got = x.prepare_session(wire::decode(json!({"run": {"value": "run_1"}, "handle": {"handle": "scene"}, "client": "claude"})).unwrap()).await;
+        let got = x.prepare_session(wire::decode(json!({"run": {"id": "run_1"}, "agent": {"name": "scene"}, "client": "claude"})).unwrap()).await;
         assert_eq!(got.env, vec![("DEMO_TOKEN".to_string(), "t-scene".to_string())]);
         assert_eq!(got.account.as_deref(), Some("work"));
         // a codex run: not one of its clients
-        let none = x.prepare_session(wire::decode(json!({"run": {"value": "run_2"}, "handle": {"handle": "scene"}, "client": "codex"})).unwrap()).await;
+        let none = x.prepare_session(wire::decode(json!({"run": {"id": "run_2"}, "agent": {"name": "scene"}, "client": "codex"})).unwrap()).await;
         assert!(none.env.is_empty() && none.account.is_none());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);

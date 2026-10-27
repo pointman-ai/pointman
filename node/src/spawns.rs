@@ -93,16 +93,16 @@ impl Spawns {
                     Ok(p) => p,
                     Err(e) => return read(e),
                 };
-                let profile = p.profile.as_deref().filter(|id| !id.is_empty());
+                let profile = p.profile.as_option().map(|r| r.id.as_str()).filter(|id| !id.is_empty());
                 let from = profile.map(|id| (id, p.profile_version.as_deref()));
-                self.spawn(cmd.id, &p.handle, p.r#type.as_deref(), &p.dir, from).await
+                self.spawn(cmd.id, &p.agent.name, p.r#type.as_deref(), &p.dir, from).await
             }
             "despawn" => match jobparams::params::<DespawnParams>(&cmd.params) {
-                Ok(p) => self.despawn(&p.handle).await,
+                Ok(p) => self.despawn(&p.agent.name).await,
                 Err(e) => read(e),
             },
             "rename_agent" => match jobparams::params::<RenameAgentParams>(&cmd.params) {
-                Ok(p) => off_runtime(|| self.rename(&p.old, &p.new)),
+                Ok(p) => off_runtime(|| self.rename(&p.agent.name, &p.new)),
                 Err(e) => read(e),
             },
             other => failed(format!("this node doesn't do {other} jobs")),

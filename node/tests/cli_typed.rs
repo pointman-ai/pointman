@@ -112,11 +112,11 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"me": {"handle": "typesrust", "workspaces": [{"id": {"value": "ws_1"}, "name": "Pointman"}]}}))
+    (200, json!({"me": {"handle": "typesrust", "workspaces": [{"id": "ws_1", "name": "Pointman"}]}}))
 }
 
 fn post(id: &str, words: &str) -> Value {
-    json!({"id": {"value": id}, "thread": {"value": "thr_5918"}, "author": {"value": "mem_7"},
+    json!({"id": id, "thread": {"id": "thr_5918"}, "author": {"id": "mem_7"},
            "createdAt": "2026-10-23T10:11:00Z", "blocks": [{"text": {"markdown": words}}]})
 }
 
@@ -150,9 +150,9 @@ fn a_post_goes_as_standard_json_and_its_answer_comes_back_so() {
     assert!(got.iter().all(|g| g.auth == format!("Bearer {AGENT}")), "the agent's token, not the machine's");
     assert_eq!(
         got[1].body,
-        json!({"workspace": {"value": "ws_1"}, "thread": {"value": "thr_5918"},
+        json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_5918"},
                "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
-               "replyTo": {"value": "post_19443"}, "task": {"ref": "TYPES-4"}})
+               "replyTo": {"id": "post_19443"}, "task": {"ref": "TYPES-4"}})
     );
 }
 

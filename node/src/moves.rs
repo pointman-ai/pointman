@@ -47,7 +47,7 @@ use crate::types::pointman::node::v1::{
     SocketAgentMoveCancelAnswer, SocketAgentMoveCheckAnswer, SocketAgentMoveInNodeAnswer, SocketAgentMoveRequest,
     SocketAgentMoveStatusAnswer, SocketHandleRequest, SocketMoveStep,
 };
-use crate::types::pointman::v1::{agent, AgentsMoveParams, AgentsMoveResult, Conversation, MachineId};
+use crate::types::pointman::v1::{agent, AgentsMoveParams, AgentsMoveResult, Conversation, MachineRef};
 use crate::wakes::{MoveSpec, Waker};
 
 /// The socket ops this module answers.
@@ -99,7 +99,7 @@ fn ask_of(p: &AgentsMoveParams) -> Ask {
         _ => "board".to_string(),
     });
     Ask {
-        handle: p.handle.clone(),
+        handle: p.agent.name.clone(),
         session_id: text(&p.session_id),
         model: text(&p.model),
         mcp,
@@ -135,7 +135,7 @@ impl Ask {
     fn from_socket(req: SocketAgentMoveRequest) -> Ask {
         let text = |t: Option<String>| t.filter(|t| !t.is_empty());
         Ask {
-            handle: req.handle,
+            handle: req.agent.name.clone(),
             session_id: req.session_id,
             model: req.model,
             mcp: req.mcp,
@@ -365,7 +365,7 @@ impl Move {
     fn view(&self, handle: &str) -> SocketAgentMoveStatusAnswer {
         SocketAgentMoveStatusAnswer {
             ok: true,
-            handle: handle.into(),
+            agent: crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into(),
             state: self.state.into(),
             new_pane: self.new_pane.clone(),
             why: self.error.clone(),
@@ -592,7 +592,7 @@ impl Moves {
         if let Some(pane) = self.in_node(&ask.handle).await {
             return Ok(Checked::InNode(SocketAgentMoveInNodeAnswer {
                 ok: true,
-                machine: self.machine.clone(),
+                machine: crate::types::pointman::v1::MachineRef { name: self.machine.clone(), ..Default::default() }.into(),
                 state: "in_node".into(),
                 pane,
                 ..Default::default()
@@ -607,7 +607,7 @@ impl Moves {
         };
         Ok(Checked::Plan(SocketAgentMoveCheckAnswer {
             ok: true,
-            machine: self.machine.clone(),
+            machine: crate::types::pointman::v1::MachineRef { name: self.machine.clone(), ..Default::default() }.into(),
             session_id: found.session_id,
             folder: plan.folder.to_string_lossy().into_owned(),
             state: state.into(),
@@ -742,8 +742,8 @@ impl Moves {
             Err(e) => return failed(format!("{JOB_KIND}'s params: {e}")),
         };
         let text = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
-        let machine = |m: Option<&MachineId>| m.map(|m| m.value.clone()).filter(|m| !m.is_empty());
-        let handle = p.handle.clone();
+        let machine = |m: Option<&MachineRef>| m.map(|m| m.value.clone()).filter(|m| !m.is_empty());
+        let handle = p.agent.name.clone();
         if !sessions::valid_handle(&handle) {
             return failed("handle: the agent's name on the board".into());
         }
@@ -816,8 +816,8 @@ impl Moves {
     }
 
     /// This machine, as a move's result names it.
-    fn machine_id(&self) -> MachineId {
-        MachineId { value: self.machine.clone(), ..Default::default() }
+    fn machine_id(&self) -> MachineRef {
+        MachineRef { name: self.machine.clone(), ..Default::default() }
     }
 
     fn result(&self, checked: &Value) -> AgentsMoveResult {

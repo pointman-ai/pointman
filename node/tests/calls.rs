@@ -54,9 +54,9 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         if meth == "engine.seat":
             who = ident(p["person"])
-            send({"jsonrpc": "2.0", "method": "pane.event", "params": {"pane": {"value": pane}, "event":
+            send({"jsonrpc": "2.0", "method": "pane.event", "params": {"pane": {"id": pane}, "event":
                   {"kind": "caption", "id": who + "-1", "handle": who, "text": "hello there", "final": True}}})
-            send({"jsonrpc": "2.0", "method": "pane.audio", "params": {"pane": {"value": pane}, "capturedMs": "1",
+            send({"jsonrpc": "2.0", "method": "pane.audio", "params": {"pane": {"id": pane}, "capturedMs": "1",
                   "opus": base64.b64encode(b"\xfc\x00\x00\x00\x07").decode()}})
     elif meth == "pane.mic":
         log("mic %s %s" % (ident(p.get("pane")), p.get("seq", 0)))
@@ -404,7 +404,7 @@ async fn a_hosted_call_from_start_to_empty() {
     assert_eq!(done["status"], "done", "{done}\n{}", node.log_text());
     assert!(heard(&dir, "engine.start call_7").await, "{}", engine_log(&dir));
     let live = to_core(&core, &node, "report", |b| b["members"].as_array().is_none_or(|m| m.is_empty())).await;
-    assert_eq!(live["workspace"]["value"], "ws_1", "{live}");
+    assert_eq!(live["workspace"]["id"], "ws_1", "{live}");
     assert!(dir.path("marks/call_7").exists(), "the heavy lock's marker");
 
     // a device's open: the node answers it, with the call's sound
@@ -422,10 +422,10 @@ async fn a_hosted_call_from_start_to_empty() {
     let kinds: Vec<&str> = heard_here.iter().map(|e| e["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["members", "floor", "caption"], "{heard_here:?}");
     assert_eq!(heard_here[0]["members"], json!([{"handle": "james", "role": "person"}]));
-    let report_in = to_core(&core, &node, "report", |b| b["members"][0]["member"]["value"] == "mem_2").await;
+    let report_in = to_core(&core, &node, "report", |b| b["members"][0]["member"]["id"] == "mem_2").await;
     assert_eq!(report_in["members"][0]["agent"], Value::Null, "a person: {report_in}");
     let caption = to_core(&core, &node, "caption", |_| true).await;
-    assert_eq!(caption["captions"][0]["speaker"]["value"], "mem_2", "{caption}");
+    assert_eq!(caption["captions"][0]["speaker"]["id"], "mem_2", "{caption}");
     assert_eq!(caption["captions"][0]["text"], "hello there", "{caption}");
 
     // the mic goes to the engine; mute and hand are the node's (core hears)
@@ -532,7 +532,7 @@ async fn the_real_engine_hosts_a_call() {
     let first = p.events_until(&app, 5.0, |e| e["kind"] == "floor").await;
     let kinds: Vec<&str> = first.iter().map(|e| e["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["members", "floor"], "{first:?}");
-    to_core(&core, &node, "report", |b| b["members"][0]["member"]["value"] == "mem_2").await;
+    to_core(&core, &node, "report", |b| b["members"][0]["member"]["id"] == "mem_2").await;
     for seq in 0..5u64 {
         p.send(app.mic(seq, 1_000 + seq * 20, &[0xfc, 0xff, 0xfe])).await;
     }

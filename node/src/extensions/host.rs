@@ -550,7 +550,7 @@ impl Host {
         let init = ext::InitializeRequest {
             protocol: ext::Protocol::PROTOCOL_TYPED.into(),
             node: self.launch.node.clone(),
-            machine: wire::MachineId { value: self.launch.machine.clone(), ..Default::default() }.into(),
+            machine: wire::MachineRef { name: self.launch.machine.clone(), ..Default::default() }.into(),
             settings: wire::to_struct(&self.launch.settings).into(),
             work_dir: self.work_dir.to_string_lossy().into_owned(),
             state_dir: self.state_dir.to_string_lossy().into_owned(),
@@ -793,7 +793,7 @@ impl Host {
     fn notification(&self, method: &str, note: Note) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
         match note {
             Note::PaneAudio(p) => {
-                let pane = p.pane.value.clone();
+                let pane = p.pane.id.clone();
                 let call = self.inner.lock().unwrap().calls.get(&pane).cloned();
                 if let Some(c) = call {
                     // a few hundred bytes sealed: done here, in the order the extension sent them
@@ -812,53 +812,53 @@ impl Host {
                 None
             }
             Note::PaneFlush(p) => {
-                let call = self.inner.lock().unwrap().calls.get(&p.pane.value).cloned();
+                let call = self.inner.lock().unwrap().calls.get(&p.pane.id).cloned();
                 match call {
                     Some(c) => {
                         c.flush();
                     }
                     None => debug!(
                         "extension {}: {method} for pane {:?}, which isn't a call pane open here",
-                        self.id, p.pane.value
+                        self.id, p.pane.id
                     ),
                 }
                 None
             }
             Note::PaneEvent(p) => {
-                let call = self.inner.lock().unwrap().calls.get(&p.pane.value).cloned();
+                let call = self.inner.lock().unwrap().calls.get(&p.pane.id).cloned();
                 match call {
                     Some(c) => match c.send_event(&p) {
                         Err(why) => c.refuse(&self.id, method, &why),
                         Ok(_) => {
                             if let Some(tap) = self.call_events.get() {
-                                tap(&p.pane.value, &p);
+                                tap(&p.pane.id, &p);
                             }
                         }
                     },
                     None => debug!(
                         "extension {}: {method} for pane {:?}, which isn't a call pane open here",
-                        self.id, p.pane.value
+                        self.id, p.pane.id
                     ),
                 }
                 None
             }
             Note::PaneFrame(p) => {
-                let video = self.inner.lock().unwrap().videos.get(&p.pane.value).cloned();
+                let video = self.inner.lock().unwrap().videos.get(&p.pane.id).cloned();
                 match video {
                     Some(v) => {
                         v.frames.put(p);
                     }
                     None => debug!(
                         "extension {}: {method} for pane {:?}, which isn't a video pane open here",
-                        self.id, p.pane.value
+                        self.id, p.pane.id
                     ),
                 }
                 None
             }
-            Note::PaneSet(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Set(p)),
-            Note::PaneEdit(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Edit(p)),
-            Note::PaneTitle(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Title(p)),
-            Note::PaneClosed(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Closed(p)),
+            Note::PaneSet(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Set(p)),
+            Note::PaneEdit(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Edit(p)),
+            Note::PaneTitle(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Title(p)),
+            Note::PaneClosed(p) => self.pane_note(method, &p.pane.id.clone(), PaneNote::Closed(p)),
             Note::Event(e) => {
                 self.event(e);
                 None
@@ -866,7 +866,7 @@ impl Host {
             Note::Checkpoint(c) => {
                 // kept even if no one's waiting: the command resumes from it
                 let state = c.state.as_option().map(wire::from_value).unwrap_or(Value::Null);
-                self.save_checkpoint(&c.id.value, state);
+                self.save_checkpoint(&c.command.id, state);
                 None
             }
             Note::Progress(p) => {
@@ -875,7 +875,7 @@ impl Host {
                     p.stage.clone(),
                     p.detail.as_option().map(wire::from_struct).unwrap_or_else(|| json!({})),
                 );
-                self.to_run(&p.id.value, msg);
+                self.to_run(&p.command.id, msg);
                 None
             }
             Note::Output(o) => {
@@ -885,12 +885,12 @@ impl Host {
                     role: o.role.as_known().unwrap_or(Role::ROLE_UNSPECIFIED),
                     meta: o.meta.as_option().map(wire::from_struct).unwrap_or_else(|| json!({})),
                 });
-                self.to_run(&o.id.value, msg);
+                self.to_run(&o.command.id, msg);
                 None
             }
             Note::Done(d) => {
                 let result = d.result.as_option().map(wire::from_value).unwrap_or(Value::Null);
-                self.to_run(&d.id.value, RunMsg::Done(result));
+                self.to_run(&d.command.id, RunMsg::Done(result));
                 None
             }
             Note::Failed(f) => {
@@ -900,7 +900,7 @@ impl Host {
                     cancelled: f.cancelled,
                     code: f.code.clone().filter(|c| is_code(c)),
                 });
-                self.to_run(&f.id.value, msg);
+                self.to_run(&f.command.id, msg);
                 None
             }
         }

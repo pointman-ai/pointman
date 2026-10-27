@@ -87,14 +87,14 @@ def heard(prefix, secs=10):
 
 def to_wire(params):
     o = dict(params)
-    if "live" in o: o["live"] = {"value": "run_%d" % o["live"]}
+    if "live" in o: o["live"] = {"id": "run_%d" % o["live"]}
     if "agent" in o: o["agent"] = {"handle": o["agent"]}
-    if "pane" in o: o["pane"] = {"value": o["pane"]}
+    if "pane" in o: o["pane"] = {"id": o["pane"]}
     if "effort" in o: o["effort"] = "EFFORT_" + o["effort"].upper()
     return o
 
 def old(meth, p):
-    o = {"live": int(p["live"]["value"][4:]), "seq": int(p.get("seq", 0))}
+    o = {"live": int(p["live"]["id"][4:]), "seq": int(p.get("seq", 0))}
     if meth == "agents.text": o["text"] = p.get("text", "")
     if meth == "agents.tool":
         o["name"] = p.get("name", "")
@@ -109,7 +109,7 @@ def old(meth, p):
 
 def from_wire(r):
     o = dict(r)
-    if "live" in o and isinstance(o["live"], dict): o["live"] = int(o["live"]["value"][4:])
+    if "live" in o and isinstance(o["live"], dict): o["live"] = int(o["live"]["id"][4:])
     if "voiceSpeed" in o: o["voice_speed"] = o.pop("voiceSpeed")
     return o
 
@@ -178,7 +178,7 @@ for line in sys.stdin:
         state_dir = p["stateDir"]
         ok({"protocol": "PROTOCOL_TYPED", "id": "voice", "version": "0.1.0"})
     elif meth == "pane.open":
-        pid = p["pane"]["value"]
+        pid = p["pane"]["id"]
         log("open %s" % pid)
         ok({"format": "PANE_FORMAT_CALL", "title": "Call in #board-eng", "call": {
             "down": {"codec": "CODEC_OPUS", "rate": 48000, "channels": 1}, "up": {"codec": "CODEC_OPUS", "rate": 16000, "channels": 1}}})
@@ -189,7 +189,7 @@ for line in sys.stdin:
         log("%s %s" % (meth, json.dumps(q, sort_keys=True)))
         got(meth, q)
     elif meth == "pane.close":
-        log("close %s %s" % (p["pane"]["value"], p["reason"]))
+        log("close %s %s" % (p["pane"]["id"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break

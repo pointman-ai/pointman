@@ -50,7 +50,7 @@ struct Restart {
 impl Restart {
     fn view(&self, handle: &str) -> SocketRestartState {
         SocketRestartState {
-            handle: handle.into(),
+            agent: crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into(),
             state: self.state.into(),
             waiting_on: self.waiting_on.clone(),
             pane: self.pane.clone(),
@@ -88,11 +88,11 @@ impl Restarts {
         let ask = match op {
             "agent.restart.cancel" => {
                 let c = socketwire::read::<SocketAgentRestartCancelRequest>(line).map_err(bad)?;
-                SocketAgentRestartRequest { handles: c.handles, ..Default::default() }
+                SocketAgentRestartRequest { agents: c.agents, ..Default::default() }
             }
             _ => socketwire::read::<SocketAgentRestartRequest>(line).map_err(bad)?,
         };
-        let handles: Vec<String> = ask.handles.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect();
+        let handles: Vec<String> = ask.agents.iter().map(|h| h.name.trim_start_matches('@').to_lowercase()).collect();
         if let Some(h) = handles.iter().find(|h| !sessions::valid_handle(h)) {
             return Err(format!("{h:?}: an agent's name on the board, lowercase letters, digits, '-' and '_'"));
         }
@@ -182,7 +182,7 @@ impl Restarts {
                 ("restart", None)
             };
             out.push(SocketRestartPlan {
-                handle: v.handle.clone(),
+                agent: crate::types::pointman::v1::MemberRef { name: v.handle.clone(), ..Default::default() }.into(),
                 pane: Some(v.pane.clone()),
                 state: v.state.as_str().into(),
                 will: will.into(),
@@ -196,7 +196,7 @@ impl Restarts {
         }
         for h in handles.iter().filter(|h| !views.iter().any(|v| &v.handle == *h)) {
             out.push(SocketRestartPlan {
-                handle: h.clone(),
+                agent: crate::types::pointman::v1::MemberRef { name: h.clone(), ..Default::default() }.into(),
                 state: "missing".into(),
                 will: "none".into(),
                 why: Some("no session in this node".into()),

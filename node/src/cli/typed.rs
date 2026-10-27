@@ -552,9 +552,9 @@ fn json_of(text: &str) -> Result<Value> {
 }
 
 /// The route's path under [`BASE`], each `{variable}` the request's value there (an id as its text), and the query
-/// of what isn't in the path, when the request goes in the query (GET, DELETE): an id as its text, a reference's half
-/// by its place (`task.name`, `side_of.id`), the page's `after` and `limit` by their names. A named kind given by its
-/// name alone, where the path wants its id, goes to the door's twin instead (`…/tasks:get?task.name=MB-12`; TYPES-20),
+/// of what isn't in the path, when the request goes in the query (GET, DELETE): an id as its text, a reference by its
+/// field's name (`task=MB-12`, `side_of=post_7`), the page's `after` and `limit` by their names. A named kind given by its
+/// name alone, where the path wants its id, goes to the door's twin instead (`…/tasks:get?task=MB-12`; TYPES-20),
 /// or, where it has none (`…/projects/{project.id}/file`), puts its name in the id's place.
 pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(String, String)> {
     let Some(pattern) = d.path.as_deref() else { bail!("{} has no route", d.method) };
@@ -588,8 +588,8 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
     }
     let mut pairs: Vec<(String, String)> = vec![];
     if let (Some(var), "query") = (by_name, d.place.as_str()) {
-        let name = format!("{var}.name");
-        pairs.push((name.clone(), at(&name).with_context(|| format!("{}: no {var} for its route", d.cli))?));
+        let name = at(&format!("{var}.name")).with_context(|| format!("{}: no {var} for its route", d.cli))?;
+        pairs.push((var.to_string(), name));
     }
     if d.place == "query" {
         for (f, given) in args.iter().filter(|(f, g)| d.rest.contains(&f.name) && !g.is_empty()) {
@@ -603,7 +603,8 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
                 v => plain(v).map(|t| vec![t]),
             };
             let values = values.with_context(|| format!("--{}: {given:?} doesn't go in a query", kebab(&f.name)))?;
-            let key = if f.half.is_some() { f.at.join(".") } else { f.name.clone() };
+            // a reference by its field's name, either half: core reads which by its shape (`task=MB-12`, `task=task_412`)
+            let key = if f.half.is_some() { f.at[..f.at.len() - 1].join(".") } else { f.name.clone() };
             pairs.extend(values.into_iter().map(|t| (key.clone(), t)));
         }
     }
@@ -696,7 +697,7 @@ mod tests {
     fn an_answer_with_an_enum_value_this_build_lacks_still_reads() {
         // a later core's member kind (TYPES-22): the field reads as unset, its neighbours as they came
         let d = door("pointman members get");
-        let out = json!({"member": {"id": {"value": "mem_9"}, "handle": "spacesheep", "kind": "KIND_FROM_LATER",
+        let out = json!({"member": {"id": "mem_9", "handle": "spacesheep", "kind": "KIND_FROM_LATER",
                                     "role": "ROLE_AGENT"}});
         let got = answer(d, &out).unwrap();
         assert_eq!(got["member"]["handle"], "spacesheep");
@@ -705,8 +706,8 @@ mod tests {
         // the case that found it: a job list whose linked members include a robot, read by a 0.2.0 CLI
         let d = door("pointman jobs list");
         let out = json!({"jobs": [], "linked": {"members": [
-            {"id": {"value": "mem_1"}, "kind": "KIND_PERSON", "handle": "james"},
-            {"id": {"value": "mem_2"}, "kind": "KIND_FROM_LATER", "handle": "mac"}]}});
+            {"id": "mem_1", "kind": "KIND_PERSON", "handle": "james"},
+            {"id": "mem_2", "kind": "KIND_FROM_LATER", "handle": "mac"}]}});
         let got = answer(d, &out).unwrap();
         let members = got["linked"]["members"].as_array().unwrap();
         assert_eq!(members.len(), 2, "{got}");
@@ -729,17 +730,21 @@ mod tests {
         let req = request(d, Some("ws_1"), &a).unwrap();
         assert_eq!(
             req,
-            json!({"workspace": {"value": "ws_1"}, "thread": {"value": "thr_5918"},
+            json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_5918"},
                    "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
-                   "replyTo": {"value": "post_19443"}, "task": {"ref": "TYPES-4"}})
+                   "replyTo": {"id": "post_19443"}, "task": {"name": "TYPES-4"}})
         );
         assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts".into(), String::new()));
-        // a task by its id, or its number
+        // a task by its id (`--task-id`), or its number; both halves when both are given (TYPES-20)
         for t in ["task_412", "412"] {
-            let req = request(d, Some("ws_1"), &args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &[t])]))
-                .unwrap();
-            assert_eq!(req["task"], json!({"id": {"value": "task_412"}}));
+            let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task_id", &[t])]);
+            assert_eq!(request(d, Some("ws_1"), &a).unwrap()["task"], json!({"id": "task_412"}));
         }
+        let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &["MB-12"]), ("task_id", &["task_412"])]);
+        assert_eq!(request(d, Some("ws_1"), &a).unwrap()["task"], json!({"id": "task_412", "name": "MB-12"}));
+        // a list's names and ids, one reference each; a leading @ off a name
+        let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("needs", &["@scene"]), ("needs_ids", &["7"])]);
+        assert_eq!(request(d, Some("ws_1"), &a).unwrap()["needs"], json!([{"name": "scene"}, {"id": "mem_7"}]));
     }
 
     #[test]
@@ -774,7 +779,7 @@ mod tests {
         let req = request(d, Some("ws_1"), &a).unwrap();
         assert_eq!(
             req,
-            json!({"workspace": {"value": "ws_1"}, "thread": {"value": "thr_868"},
+            json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"},
                                "page": {"after": "c2", "limit": 20}})
         );
         assert_eq!(
@@ -790,25 +795,35 @@ mod tests {
         }
         let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
         assert_eq!(e.to_string(), "--limit: a whole number, not \"many\"");
-        // a ref in the path: as it was given, its key, name or ref, or its id
-        for (cli, field, given, path) in [
-            ("pointman project-files get", "project", "MB", "/v1/workspaces/ws_1/projects/MB/file"),
-            ("pointman project-files get", "project", "project_5", "/v1/workspaces/ws_1/projects/project_5/file"),
-            ("pointman workflows get", "workflow", "canary", "/v1/workspaces/ws_1/workflows/canary"),
-            ("pointman tasks get", "task", "MB-12", "/v1/workspaces/ws_1/tasks/MB-12"),
+        // a reference in the path (TYPES-20): its id there; by its name, the door's twin with the name in the query
+        // (or the body), or, with no twin, the name in the id's place
+        for (cli, field, given, path, query) in [
+            ("pointman project-files get", "project", "MB", "/v1/workspaces/ws_1/projects/MB/file", ""),
+            ("pointman project-files get", "project_id", "project_5", "/v1/workspaces/ws_1/projects/project_5/file", ""),
+            ("pointman workflows get", "workflow", "canary", "/v1/workspaces/ws_1/workflows:get", "?workflow=canary"),
+            ("pointman tasks get", "task", "MB-12", "/v1/workspaces/ws_1/tasks:get", "?task=MB-12"),
+            ("pointman tasks get", "task_id", "412", "/v1/workspaces/ws_1/tasks/task_412", ""),
         ] {
             let d = door(cli);
             let a = args(d, &[(field, &[given])]);
             let req = request(d, Some("ws_1"), &a).unwrap();
-            assert_eq!(route(d, &req, &a).unwrap(), (path.into(), String::new()), "{cli} {given}");
+            assert_eq!(route(d, &req, &a).unwrap(), (path.into(), query.into()), "{cli} {given}");
         }
+        // a write by a name: the twin, the name in the body
+        let d = door("pointman tasks move");
+        let a = args(d, &[("task", &["MB-12"]), ("to", &["GTM"])]);
+        let req = request(d, Some("ws_1"), &a).unwrap();
+        assert_eq!(req["task"], json!({"name": "MB-12"}));
+        assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/tasks:move".into(), String::new()));
     }
 
     #[test]
     fn each_route_is_a_call_the_cli_knows() {
         for d in services().iter().flat_map(|s| &s.methods) {
-            let path = format!("{BASE}{}", d.path.as_deref().unwrap()).replace("{workspace}", "{ws}");
-            assert!(routed(&d.http, &path), "{} {path}", d.http);
+            for p in [&d.path, &d.twin].into_iter().flatten() {
+                let path = format!("{BASE}{p}").replace("{workspace.id}", "{ws}");
+                assert!(routed(&d.http, &path), "{} {path}", d.http);
+            }
         }
         assert!(routed("GET", "/v1/workspaces/ws_1/posts/post_19443"));
         assert!(!routed("PUT", "/v1/workspaces/ws_1/posts/post_19443"));
@@ -891,11 +906,11 @@ mod tests {
     #[test]
     fn the_answer_is_read_as_its_message() {
         let d = door("pointman posts get");
-        let out = json!({"post": {"id": {"value": "post_1"}, "createdAt": "2026-10-23T10:11:00Z", "later": 1},
+        let out = json!({"post": {"id": "post_1", "createdAt": "2026-10-23T10:11:00Z", "later": 1},
                          "linked": {}});
         assert_eq!(
             answer(d, &out).unwrap(),
-            json!({"post": {"id": {"value": "post_1"}, "createdAt": "2026-10-23T10:11:00Z"}, "linked": {}})
+            json!({"post": {"id": "post_1", "createdAt": "2026-10-23T10:11:00Z"}, "linked": {}})
         );
         assert!(answer(d, &json!({"post": {"id": 7}})).is_err());
         assert_eq!(answer(door("pointman posts delete"), &Value::Null).unwrap(), json!({}));

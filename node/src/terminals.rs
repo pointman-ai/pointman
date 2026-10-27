@@ -97,7 +97,7 @@ use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
 use crate::termkeep::{self, FromKeeper};
 use crate::types::pointman::v1::{
-    terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalId,
+    terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalRef,
     TerminalOpenParams, TerminalOpenResult,
 };
 use crate::wakes::{self, Allow};
@@ -361,7 +361,7 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
 
 /// A `terminal.open`'s message, checked field by field.
 pub fn open_of(p: &TerminalOpenParams) -> Result<Open, String> {
-    let terminal = p.terminal.as_option().map(|t| t.value.clone()).unwrap_or_default();
+    let terminal = p.terminal.as_option().map(|t| t.id.clone()).unwrap_or_default();
     if !valid_terminal_id(&terminal) {
         return Err("terminal: an id like term_…".into());
     }
@@ -388,7 +388,7 @@ pub fn open_of(p: &TerminalOpenParams) -> Result<Open, String> {
     match kind {
         Kind::Session => {
             // the agent's one session (James, thread 1018 [5655])
-            let h = p.handle.as_deref().unwrap_or_default();
+            let h = p.agent.name.as_str();
             if !sessions::valid_handle(h) {
                 return Err(format!("{h:?} isn't a handle this node runs"));
             }
@@ -2283,7 +2283,7 @@ impl Terminals {
         }
         let p: TerminalDriveParams =
             jobparams::params(&cmd.params).map_err(|e| format!("terminal.drive's params: {e}"))?;
-        let id = p.terminal.as_option().map(|t| t.value.as_str());
+        let id = p.terminal.as_option().map(|t| t.id.as_str());
         let id = id.filter(|i| valid_terminal_id(i)).ok_or("terminal: an id like term_…")?;
         let term = self.open.lock().unwrap().get(id).cloned().ok_or_else(|| format!("{id} isn't open here"))?;
         if term.kind != Kind::Shell {
@@ -2292,7 +2292,7 @@ impl Terminals {
         if term.is_away() {
             return Err(format!("{id} is waiting for its node to be back on the stream"));
         }
-        let handle = p.handle.as_str();
+        let handle = p.driver.name.as_str();
         let op = match p.op.as_known() {
             Some(terminal_drive_params::Op::OP_SEND) => "send",
             Some(terminal_drive_params::Op::OP_READ) => "read",
@@ -2413,9 +2413,9 @@ impl Terminals {
                 // the terminal it names, as the params have it, even those that don't read whole
                 let named = match p {
                     Ok(p) => p.terminal.into_option(),
-                    Err(_) => jobparams::params::<TerminalId>(&cmd.params["terminal"]).ok(),
+                    Err(_) => jobparams::params::<TerminalRef>(&cmd.params["terminal"]).ok(),
                 };
-                if let Some(id) = named.map(|t| t.value).filter(|i| valid_terminal_id(i)) {
+                if let Some(id) = named.map(|t| t.id).filter(|i| valid_terminal_id(i)) {
                     if !self.open.lock().unwrap().contains_key(&id) {
                         self.ctl(&id, "closed", json!({"reason": why}));
                     }
@@ -2879,7 +2879,7 @@ impl Terminals {
         }
         tokio::spawn(self.clone().run_shell(term.clone(), from, to, input));
         let opened = TerminalOpenResult {
-            terminal: TerminalId { value: open.terminal, ..Default::default() }.into(),
+            terminal: TerminalRef { id: open.terminal, ..Default::default() }.into(),
             kind: terminal::Kind::KIND_SHELL.into(),
             folder: Some(target),
             cols: Some(open.cols.into()),
@@ -3059,7 +3059,7 @@ impl Terminals {
         self.opened(&term, cols, rows).await;
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), from, to, input));
         let opened = TerminalOpenResult {
-            terminal: TerminalId { value: open.terminal, ..Default::default() }.into(),
+            terminal: TerminalRef { id: open.terminal, ..Default::default() }.into(),
             kind: terminal::Kind::KIND_SESSION.into(),
             handle: Some(handle),
             pane: Some(pane),

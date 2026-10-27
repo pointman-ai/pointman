@@ -977,7 +977,7 @@ impl TraceCore for Files {
     fn append<'a>(&'a self, ws: &'a str, run: i64, events: Vec<pb::RunEvent>) -> Fut<'a, Result<i64, Failed>> {
         Box::pin(async move {
             let req = wire::to_json(&pb::AppendRunEventsRequest {
-                workspace: pb::WorkspaceId { value: ws.to_string(), ..Default::default() }.into(),
+                workspace: pb::WorkspaceRef { id: ws.to_string(), ..Default::default() }.into(),
                 run: wire::run_id(run).into(),
                 events,
                 ..Default::default()
@@ -1001,7 +1001,7 @@ impl TraceCore for Files {
                 .await
                 .map_err(|e| Failed::Again(format!("uploading run {run}'s log: {e:#}")))?;
             let req = wire::to_json(&pb::AttachRunLogRequest {
-                workspace: pb::WorkspaceId { value: ws.to_string(), ..Default::default() }.into(),
+                workspace: pb::WorkspaceRef { id: ws.to_string(), ..Default::default() }.into(),
                 run: wire::run_id(run).into(),
                 sha256: sha,
                 ..Default::default()

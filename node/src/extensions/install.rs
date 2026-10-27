@@ -28,9 +28,9 @@ pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
 /// range to keep it to.
 fn manage_params(kind: &str, params: &Value) -> Result<(String, Option<String>), String> {
     if kind == "extension.remove" {
-        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.id, None))
+        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.extension.id.clone(), None))
     } else {
-        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.id, p.want))
+        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.extension.id.clone(), p.want))
     }
 }
 

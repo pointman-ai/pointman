@@ -51,9 +51,9 @@ fn bytes(body: Vec<u8>, version: &str, filename: &str) -> Resp {
     Resp { status: 200, headers, body }
 }
 
-/// What core answers since the switch (TYPES-12), in protobuf's standard JSON: an id as `{"value": …}`.
+/// What core answers since the switch (TYPES-12), in protobuf's standard JSON: an id as `{"id": …}`.
 fn id(v: &str) -> Value {
-    json!({"value": v})
+    json!({"id": v})
 }
 
 fn ws() -> Value {
@@ -425,7 +425,7 @@ fn add_list_and_upgrade_from_cores_package() {
 
     // not in core's catalogue: this machine's node asks core to bring it in, with its own token and no node here
     // to ask your device (James, thread 649 [12177]); core can't, and says so, and nothing is fetched
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!({})));
     let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "studio"]);
     assert_eq!((code, err.as_str()), (1, "server: no POST /v1/workspaces/ws_1/extensions\n"));
@@ -453,7 +453,7 @@ fn add_list_and_upgrade_from_cores_package() {
 fn a_community_publishers_extension_is_added_with_unverified() {
     let core = Core::start();
     let m = Machine::new("unverified", &core, true);
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/packages", packages(&[("notes", "", "0.1.0")]));
     let refused = json!({"error": {"code": "unverified_publisher", "message": "someone/pointman-notes is from someone, \
         an unverified publisher", "publisher": "someone", "repo": "someone/pointman-notes", "tier": "community"}});
@@ -528,7 +528,7 @@ fn add_keeps_to_versions_as_uv_does() {
     let core = Core::start();
     let m = Machine::new("versions", &core, false);
     core.set("GET /v1/packages", answer(200, json!({})));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!({})));
     core.set(
         "POST /v1/workspaces/ws_1/extensions",
@@ -602,7 +602,7 @@ fn a_held_profile_upgrade_is_approved_by_the_upgrade() {
     )
     .unwrap();
     std::fs::write(root.join("AGENT.md"), "# Loupe\n").unwrap();
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/packages", packages(&[("loupe", "", "0.3.0")]));
     let versions = json!([{"version": "0.4.0", "state": "STATE_PENDING",
                            "added": {"dependencies": ["penpot"], "rules": ["Bash(npm:*)"]}},
@@ -660,7 +660,7 @@ fn add_goes_where_the_extension_runs() {
     // its node approves GitHub's sign-in as the person: the only card here
     let m = Machine::new("where", &core, true);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     let on = |m: &str| json!([{"node": id("node_1"), "machine": id(m)}]);
     core.set(
         "GET /v1/workspaces/ws_1/extensions",
@@ -841,7 +841,7 @@ fn add_says_what_its_dependencies_need() {
     let core = Core::start();
     let m = Machine::new("deps", &core, false);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!({})));
     core.set("GET /v1/workspaces/ws_1/nodes", nodes(&[("studio", true), ("mac", true)]));
     core.set("GET /v1/workspaces/ws_1/jobs", answer(200, json!({})));
@@ -944,7 +944,7 @@ fn add_brings_a_client_into_the_catalogue_first() {
     let core = Core::start();
     let m = Machine::new("client", &core, false);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/nodes", nodes(&[("studio", true), ("mac", true)]));
     core.set(
         "POST /v1/workspaces/ws_1/extensions",
@@ -981,7 +981,7 @@ fn add_brings_a_client_into_the_catalogue_first() {
 fn lists_the_workspace_and_other_nodes() {
     let core = Core::start();
     let m = Machine::new("lists", &core, true);
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set(
         "GET /v1/workspaces/ws_1/extensions",
         answer(

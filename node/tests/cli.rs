@@ -445,7 +445,7 @@ fn old_names_and_cores_commands_never_reach_python() {
 #[test]
 fn projects_check_asks_core_for_a_dry_run() {
     let core = Core::start(vec![
-        (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})),
+        (200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})),
         (200, json!({"file": {"key": "MB", "revision": 4}})),
         (
             422,
@@ -486,7 +486,7 @@ fn projects_check_asks_core_for_a_dry_run() {
     let got = core.got();
     let checks: Vec<(&str, &str, &Value)> =
         got.iter().filter(|g| g.method == "PATCH").map(|g| (g.path.as_str(), g.auth.as_str(), &g.body)).collect();
-    let ws = json!({"value": "ws_1"});
+    let ws = json!({"id": "ws_1"});
     assert_eq!(
         checks,
         [
@@ -515,7 +515,7 @@ fn projects_check_asks_core_for_a_dry_run() {
 /// goes, the file wins, and it's written back with its new refs and revision.
 #[test]
 fn projects_export_and_apply_send_the_revision_back() {
-    let me = (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}}));
+    let me = (200, json!({"me": {"workspaces": [{"id": "ws_1"}]}}));
     let body = "[project]\nkey = \"MB\"\nname = \"Message Board\"\n";
     let applied = format!("{body}\n[[task]]\nref = \"MB-9\"\ntitle = \"Spec\"\n");
     let core = Core::start(vec![
@@ -574,7 +574,7 @@ fn projects_export_and_apply_send_the_revision_back() {
     let got = core.got();
     let calls: Vec<(&str, &str, &Value)> =
         got.iter().filter(|g| g.path != "/v1/me").map(|g| (g.method.as_str(), g.path.as_str(), &g.body)).collect();
-    let ws = json!({"value": "ws_1"});
+    let ws = json!({"id": "ws_1"});
     assert_eq!(
         calls,
         [

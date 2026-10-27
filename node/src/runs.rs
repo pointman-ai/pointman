@@ -266,7 +266,7 @@ fn ended_with(
     }
 }
 
-fn tool_note(live: &wire::RunId, seq: i64, name: String, state: agents_tool_request::State) -> AgentsToolRequest {
+fn tool_note(live: &wire::RunRef, seq: i64, name: String, state: agents_tool_request::State) -> AgentsToolRequest {
     AgentsToolRequest { live: live.clone().into(), seq, name, state: state.into(), ..Default::default() }
 }
 

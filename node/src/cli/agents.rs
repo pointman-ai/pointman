@@ -217,6 +217,11 @@ fn who(handle: &str) -> String {
     format!("@{:<14}", if handle.is_empty() { "?" } else { handle })
 }
 
+/// Agents by handle, as the socket takes them (TYPES-20: a MemberRef's name).
+fn refs(handles: &[String]) -> Vec<crate::types::pointman::v1::MemberRef> {
+    handles.iter().map(|h| crate::types::pointman::v1::MemberRef { name: h.clone(), ..Default::default() }).collect()
+}
+
 /// How long ago, as a person says it.
 fn ago(at: f64, now: f64) -> String {
     match (now - at).max(0.0) as u64 {
@@ -238,7 +243,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
             ask_op(node, "agent.restart.status", &crate::types::pointman::node::v1::SocketEmptyRequest::default())
                 .map_err(older)?;
         let list: Vec<_> =
-            s.restarts.iter().filter(|r| handles.is_empty() || handles.contains(&r.handle)).collect();
+            s.restarts.iter().filter(|r| handles.is_empty() || handles.contains(&r.agent.name)).collect();
         if list.is_empty() {
             writeln!(out, "This node hasn't restarted any agent's session since it started.")?;
             return Ok(());
@@ -257,7 +262,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
                 "cancelled" => format!("cancelled {when}"),
                 state => format!("{state} {when}: {}", r.why.as_deref().unwrap_or_default()),
             };
-            writeln!(out, "  {}{said}", who(&r.handle))?;
+            writeln!(out, "  {}{said}", who(&r.agent.name))?;
         }
         return Ok(());
     }
@@ -265,7 +270,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
         let s: SocketAgentRestartCancelAnswer = ask_op(
             node,
             "agent.restart.cancel",
-            &SocketAgentRestartCancelRequest { handles: handles.clone(), ..Default::default() },
+            &SocketAgentRestartCancelRequest { agents: refs(&handles), ..Default::default() },
         )
         .map_err(older)?;
         let gone: Vec<String> = s.cancelled.iter().map(|h| format!("@{h}")).collect();
@@ -278,12 +283,12 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
     }
     // the names are sent even when there are none: that is every session
     let ask = SocketAgentRestartRequest {
-        handles: handles.clone(),
+        agents: refs(&handles),
         dry_run: Some(a.dry_run),
         outdated: Some(a.outdated),
         ..Default::default()
     };
-    let line = socketwire::request_keeping(Some("agent.restart"), None, &ask, &["handles"]).to_value();
+    let line = socketwire::request_keeping(Some("agent.restart"), None, &ask, &["agents"]).to_value();
     let s: SocketAgentRestartAnswer = node
         .ask(&line)
         .and_then(|got| socketwire::read(&got.to_string()).map_err(|e| anyhow!("the node's answer: {e}")))

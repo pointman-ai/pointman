@@ -302,7 +302,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                                                      or ref_of(held.type_name)):
                             path = path.replace("{" + var + "}", "{" + f"{var}.id" + "}")
                 # the same call by a name: when the path ends in a named kind's id (not the workspace's), the path
-                # without it, the name going in the query or the body (`…/tasks:get?task.name=MB-12`)
+                # without it, the name going in the query or the body (`…/tasks:get?task=MB-12`)
                 last = re.match(r"\{(\w+)\.id\}", (path or "").rsplit("/", 1)[-1])
                 by_name = last.group(1) if last and last.group(1) != "workspace" and last.group(1) in fields and \
                     (ref_of(fields[last.group(1)].type_name) or (None, False))[1] else None
