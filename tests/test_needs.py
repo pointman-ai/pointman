@@ -4,7 +4,7 @@ agent raises and clears its own, a person reads what waits on them and sees a do
 import itertools
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
@@ -17,6 +17,15 @@ def sql(env, statement: str, args=()) -> None:
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute(statement, args)
+    finally:
+        conn.close()
+
+
+def studio(env) -> int:
+    """The machine's number, which a terminal's row keeps (TYPES-19)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return names.machine_number(conn, "studio")
     finally:
         conn.close()
 
@@ -127,10 +136,10 @@ def test_a_later_nodes_record_keeps_what_core_knows(env):  # noqa: F811
 def test_a_terminals_records_are_for_whoever_opened_it(env):  # noqa: F811
     bind(env)
     ana = make_token(env["data"], "ana", "member", "human")
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
-                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at, closed_at)
-                SELECT 8, 1, id, 'studio', 'shell', 0, 1 FROM members WHERE handle = 'ana'""")
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at)
+                SELECT 7, 1, id, ?, 'shell', 0 FROM members WHERE handle = 'james'""", (studio(env),))
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at, closed_at)
+                SELECT 8, 1, id, ?, 'shell', 0, 1 FROM members WHERE handle = 'ana'""", (studio(env),))
     # the node says Ana; the terminal is James's. term_8 is closed and term_9 core never opened: gone already
     said = [{**BUILD, "id": f"studio/terminals/{t}/build", "for": ["ana"]} for t in ("term_7", "term_8", "term_9")]
     assert report(env, *said).status_code == 200
@@ -176,8 +185,8 @@ def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
 
 def test_a_terminal_core_closed_hides_its_records_at_once(env):  # noqa: F811
     bind(env)
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
-                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at)
+                SELECT 7, 1, id, ?, 'shell', 0 FROM members WHERE handle = 'james'""", (studio(env),))
     rec = {**BUILD, "id": "studio/terminals/term_7/root"}
     assert report(env, rec).json()["refused"] == [] and ids(env) == [rec["id"]]
     # core closes it; the node hasn't said anything since (it's away, or slow)
@@ -320,8 +329,8 @@ def test_a_late_set_is_ignored_and_an_offline_nodes_records_hidden(env):  # noqa
 
 def test_a_full_size_program_id_fits_under_a_terminal(env):  # noqa: F811
     bind(env)
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
-                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at)
+                SELECT 7, 1, id, ?, 'shell', 0 FROM members WHERE handle = 'james'""", (studio(env),))
     program = "/".join(["a" * 15] * 8)                                       # OSC 7501's most: 8 levels, 127 bytes
     full = {**BUILD, "id": f"studio/terminals/term_7/id/{program}"}
     r = report(env, full)

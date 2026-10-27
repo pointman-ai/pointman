@@ -457,13 +457,17 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
     # by the token it connected with (stream.Node.token_name), which is the node's row here
     on_stream = {n.token_name: n.out() for n in streams.nodes.values()} if streams is not None else {}
     resident: dict[str, list[ResidentSessionOut]] = {}
-    for r in c.execute("SELECT machine, handle, state, state_since FROM resident_sessions ORDER BY handle"):
+    for r in c.execute("""SELECT mc.name AS machine, m.handle, r.state, r.state_since FROM resident_sessions r
+                          JOIN machines mc ON mc.id = r.machine_id JOIN members m ON m.id = r.member_id
+                          ORDER BY m.handle"""):
         resident.setdefault(r["machine"], []).append(ResidentSessionOut(
             handle=r["handle"], state=r["state"], state_since=iso(r["state_since"])))
     usage: dict[str, list[SessionUsageOut]] = {}
-    for r in c.execute("""SELECT machine, handle, name, session_id, ram_mb, procs, top, scratch_mb, scratch_partial,
-                                 seen_at FROM machine_sessions WHERE seen_at > ? AND ram_mb IS NOT NULL
-                          ORDER BY ram_mb DESC""", (now - USAGE_SEEN,)):
+    for r in c.execute("""SELECT mc.name AS machine, m.handle, s.name, s.session_id, s.ram_mb, s.procs, s.top,
+                                 s.scratch_mb, s.scratch_partial, s.seen_at FROM machine_sessions s
+                          JOIN machines mc ON mc.id = s.machine_id LEFT JOIN members m ON m.id = s.member_id
+                          WHERE s.seen_at > ? AND s.ram_mb IS NOT NULL
+                          ORDER BY s.ram_mb DESC""", (now - USAGE_SEEN,)):
         usage.setdefault(r["machine"], []).append(SessionUsageOut(
             who=r["handle"] or r["name"] or r["session_id"][:8], agent=bool(r["handle"]), ram_mb=r["ram_mb"],
             procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],

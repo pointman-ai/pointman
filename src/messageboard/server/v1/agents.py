@@ -219,13 +219,16 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
                                    since=m["created_at"], active_at=m["session_seen"], thread=None)
     if opened:        # when each started, as its machine reported it
         sids = {agents[i]["session_id"]: i for i in opened}
-        for sid, machine, started in c.execute(f"""SELECT session_id, machine, started_at FROM machine_sessions
-                                                   WHERE session_id IN ({marks(sids)})""", list(sids)):
+        for sid, machine, started in c.execute(f"""SELECT s.session_id, mc.name, s.started_at FROM machine_sessions s
+                                                   JOIN machines mc ON mc.id = s.machine_id
+                                                   WHERE s.session_id IN ({marks(sids)})""", list(sids)):
             if started and machine == opened[sids[sid]]["machine"]:
                 opened[sids[sid]]["since"] = started
     by_handle = {m["handle"]: i for i, m in agents.items() if i not in busy}
     if by_handle:
-        panes = [s for s in c.execute(f"SELECT * FROM resident_sessions WHERE handle IN ({marks(by_handle)})",
+        panes = [s for s in c.execute(f"""SELECT r.*, mc.name AS machine, m.handle FROM resident_sessions r
+                                          JOIN machines mc ON mc.id = r.machine_id JOIN members m ON m.id = r.member_id
+                                          WHERE m.handle IN ({marks(by_handle)})""",
                                       list(by_handle)) if s["state"] in RESIDENT_STATE]
         # an agent's one session is in no thread of its own (James, thread 1018 [5655]): where it is, is
         # where it was last seen, else the thread of its latest run
@@ -559,8 +562,9 @@ def session_out(c: sqlite3.Connection, row: sqlite3.Row) -> AgentSessionOut:
     run = c.execute("""SELECT session_id FROM agent_runs WHERE member_id = ? AND session_id IS NOT NULL
                        ORDER BY id DESC LIMIT 1""", (row["id"],)).fetchone()
     sid = m["session_id"] or waking.session_of(c, row["handle"]) or (run["session_id"] if run else None)
-    seen = c.execute("""SELECT machine, cwd, status FROM machine_sessions WHERE session_id = ?
-                        ORDER BY seen_at DESC LIMIT 1""", (sid,)).fetchone() if sid else None
+    seen = c.execute("""SELECT mc.name AS machine, s.cwd, s.status FROM machine_sessions s
+                        JOIN machines mc ON mc.id = s.machine_id WHERE s.session_id = ?
+                        ORDER BY s.seen_at DESC LIMIT 1""", (sid,)).fetchone() if sid else None
     resident = c.execute(f"""SELECT 1 FROM resident_sessions WHERE session_id = ?
                              AND state IN ({','.join('?' * len(waking.OPEN))})""",
                          (sid, *waking.OPEN)).fetchone() if sid else None

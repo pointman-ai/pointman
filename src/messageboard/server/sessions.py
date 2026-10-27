@@ -97,10 +97,8 @@ def rename_machine(conn, old: str, new: str) -> int:
             return 0
         n = conn.execute("UPDATE members SET description = REPLACE(description, ?, ?) WHERE machine_id = ?",
                          (f" on {old}", f" on {new}", number)).rowcount
-        conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (old,))   # its agent reports them again
         # what its node reports, it reports again under the new name
         conn.execute("DELETE FROM node_health WHERE machine_id = ?", (number,))
-        conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (old,))
         there = names.machine_number(conn, new, make=False)
         if there is not None and there != number:
             _merge_machine(conn, number, there)
@@ -183,26 +181,28 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
         ids = list(live)
         # a session gone from the registry takes its channel with it (attach's lease ends now, not up to 80 s
         # on): a session's own member, or the agent whose one session it was (#board-eng [7940])
-        gone = [r[0] for r in conn.execute("SELECT session_id FROM machine_sessions WHERE machine = ?", (machine,))
+        mc = names.machine_number(conn, machine)
+        gone = [r[0] for r in conn.execute("SELECT session_id FROM machine_sessions WHERE machine_id = ?", (mc,))
                 if r[0] not in live]
         if gone:
-            end_leases(conn, "(session_id = ANY(?) OR handle IN (SELECT handle FROM agent_sessions "
+            end_leases(conn, "(session_id = ANY(?) OR id IN (SELECT member_id FROM agent_sessions "
                              "WHERE session_id = ANY(?)))", (gone, gone))
-        conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (machine,))
+        conn.execute("DELETE FROM machine_sessions WHERE machine_id = ?", (mc,))
         for s in sessions:
-            u = usage(s)
+            handle, *u = usage(s)
             conn.execute("""INSERT INTO machine_sessions
-                            (machine, session_id, name, cwd, pid, status, kind, version, started_at, seen_at,
-                             handle, ram_mb, procs, top, scratch_mb, scratch_partial)
+                            (machine_id, session_id, name, cwd, pid, status, kind, version, started_at, seen_at,
+                             member_id, ram_mb, procs, top, scratch_mb, scratch_partial)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? = 1)
-                            ON CONFLICT (machine, session_id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd,
-                                pid = excluded.pid, status = excluded.status, kind = excluded.kind,
+                            ON CONFLICT (machine_id, session_id) DO UPDATE SET name = excluded.name,
+                                cwd = excluded.cwd, pid = excluded.pid, status = excluded.status, kind = excluded.kind,
                                 version = excluded.version, started_at = excluded.started_at,
-                                seen_at = excluded.seen_at, handle = excluded.handle, ram_mb = excluded.ram_mb,
+                                seen_at = excluded.seen_at, member_id = excluded.member_id, ram_mb = excluded.ram_mb,
                                 procs = excluded.procs, top = excluded.top, scratch_mb = excluded.scratch_mb,
                                 scratch_partial = excluded.scratch_partial""",
-                         (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
-                          s.get("kind"), s.get("version"), s.get("started_at"), t, *u))
+                         (mc, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
+                          s.get("kind"), s.get("version"), s.get("started_at"), t, names.member_number(conn, handle),
+                          *u))
         # only the members this report touches: its live sessions, and those not closed yet. Every session a
         # machine ever had is a member (4,653 on mac-m4 by 9 Oct), and writing each of them on every report
         # held the writer lock for seconds (optimisation sprint, thread 6216)
@@ -255,7 +255,7 @@ def resident_member(conn, session_id: str, token_member: int) -> int | None:
     """A session a node reports as an agent's resident session speaks as that agent, when its token is the
     agent's own or its parent's (a session's member on a shared token, as spark-triage is). A session
     `pointman agents move` resumed has no run, so this is how core knows it's the agent's (MB-418)."""
-    row = conn.execute("""SELECT m.id, m.parent_id FROM resident_sessions r JOIN members m ON m.handle = r.handle
+    row = conn.execute("""SELECT m.id, m.parent_id FROM resident_sessions r JOIN members m ON m.id = r.member_id
                           WHERE r.session_id = ? AND m.despawned_at IS NULL ORDER BY r.updated_at DESC LIMIT 1""",
                        (session_id,)).fetchone()
     return row["id"] if row and token_member in (row["id"], row["parent_id"]) else None
@@ -274,8 +274,8 @@ def member_for(conn, session_id: str, parent_id: int, machine: str | None) -> in
         return row["id"] if row["parent_id"] == parent_id else None
     if node_only():
         return None
-    s = conn.execute("SELECT * FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
-                     (session_id,)).fetchone()
+    s = conn.execute("""SELECT s.*, mc.name AS machine FROM machine_sessions s JOIN machines mc ON mc.id = s.machine_id
+                        WHERE s.session_id = ? ORDER BY s.seen_at DESC LIMIT 1""", (session_id,)).fetchone()
     return create(conn, session_id, parent_id, s["name"] if s else None, s["cwd"] if s else None,
                   (s["machine"] if s else None) or machine, (s["status"] if s else None) or "open")
 
@@ -345,8 +345,8 @@ def looked_up(conn, tool_use_id: str) -> tuple[bool, str | None, str | None]:
 def agents_own(conn, session_id: str, member_id: int) -> bool:
     """The session is this agent's one session (James, thread 1018 [5655]): the one core keeps for it
     (agent_sessions), or one core started a run of it in."""
-    return conn.execute("""SELECT 1 FROM agent_sessions s JOIN members m ON m.handle = s.handle
-                           WHERE m.id = ? AND s.session_id = ?""", (member_id, session_id)).fetchone() is not None \
+    return conn.execute("SELECT 1 FROM agent_sessions WHERE member_id = ? AND session_id = ?",
+                        (member_id, session_id)).fetchone() is not None \
         or run_member(conn, session_id) == member_id
 
 
@@ -367,8 +367,8 @@ def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
     if row is None and node_only():
         return None
     if row is None:
-        s = conn.execute("SELECT machine FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
-                         (session_id,)).fetchone()
+        s = conn.execute("""SELECT mc.name AS machine FROM machine_sessions s JOIN machines mc ON mc.id = s.machine_id
+                            WHERE s.session_id = ? ORDER BY s.seen_at DESC LIMIT 1""", (session_id,)).fetchone()
         mid = create(conn, session_id, parent_id, name, cwd, s["machine"] if s else None, "open")
     elif row["parent_id"] != parent_id:
         return None

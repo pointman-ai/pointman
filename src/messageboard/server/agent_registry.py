@@ -335,8 +335,9 @@ def unregistered(conn, workspace_id: int) -> list[dict]:
             continue
         machine, folder = None, None
         if r["session_id"]:
-            s = conn.execute("""SELECT machine, cwd FROM machine_sessions WHERE session_id = ? AND handle IS NULL
-                                ORDER BY seen_at DESC LIMIT 1""", (r["session_id"],)).fetchone()
+            s = conn.execute("""SELECT mc.name AS machine, s.cwd FROM machine_sessions s
+                                JOIN machines mc ON mc.id = s.machine_id WHERE s.session_id = ? AND s.member_id IS NULL
+                                ORDER BY s.seen_at DESC LIMIT 1""", (r["session_id"],)).fetchone()
             machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
         else:
             # an agent with a token of its own: the newest session that spoke as it (one of its sessions' members)

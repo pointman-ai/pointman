@@ -231,7 +231,9 @@ def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(wo
     # a report from before the node got there doesn't undo it, and the answer waits
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
         {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
-    assert conn.execute("SELECT state FROM resident_sessions WHERE handle = 'scene'").fetchone()[0] == "restarting"
+    assert conn.execute("""SELECT state FROM resident_sessions
+                           WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""").fetchone()[0] \
+        == "restarting"
     node.quiet(1.5)
     # gone: the answer wakes it in a new session, with the rule
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})

@@ -733,8 +733,6 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
                 conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
         from ..typed import blockrows   # (it imports this module) a post's words are in its text blocks too
         blockrows.renamed(conn, mention, new, like)
-        conn.execute("UPDATE notes SET author = ? WHERE author = ?", (new, old))
-        conn.execute("UPDATE agent_sessions SET handle = ? WHERE handle = ?", (new, old))   # its one session
         if woken_on:
             t = db.now()
             conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
@@ -1293,9 +1291,9 @@ def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str,
             raise BoardError(f"{name}: a fraction of the picture, from 0 to 1")
     version_id = version_id or a["latest_version_id"]
     t = db.now()
-    nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author, created_at, updated_at)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (asset_id, version_id, body, timecode, x, y, author_handle, t, t)).fetchone()[0]
+    nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author_id, created_at,
+                                             updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (asset_id, version_id, body, timecode, x, y, author_id, t, t)).fetchone()[0]
     mentioned = [h for h in mentioned_handles(body) if member_by_handle(conn, h)]
     if mentioned:
         number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()

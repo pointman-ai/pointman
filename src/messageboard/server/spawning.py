@@ -120,7 +120,8 @@ def machines(conn) -> list[str]:
     laptop gone 13 days was still offered, and the Air, online with no sessions, wasn't)."""
     online = needs.online_machines(conn)
     heard: dict[str, float] = {}
-    for m, t in [*conn.execute("SELECT machine, MAX(seen_at) FROM machine_sessions GROUP BY machine"),
+    for m, t in [*conn.execute("""SELECT mc.name, MAX(s.seen_at) FROM machine_sessions s
+                                  JOIN machines mc ON mc.id = s.machine_id GROUP BY mc.name"""),
                  *conn.execute("""SELECT mc.name, MAX(a.last_seen) FROM node_machines n
                                   JOIN machines mc ON mc.id = n.machine_id
                                   JOIN tokens t ON t.id = n.token_id JOIN agents a ON a.name = t.name
@@ -169,7 +170,8 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     for machine, cwd, t, session in conn.execute(
             f"""SELECT {names.machine_named('machine_id')}, cwd, COALESCE(session_seen, last_seen, created_at),
                session_id FROM members WHERE cwd IS NOT NULL AND machine_id IS NOT NULL
-               UNION ALL SELECT machine, cwd, seen_at, session_id FROM machine_sessions WHERE cwd IS NOT NULL"""):
+               UNION ALL SELECT mc.name, s.cwd, s.seen_at, s.session_id FROM machine_sessions s
+               JOIN machines mc ON mc.id = s.machine_id WHERE s.cwd IS NOT NULL"""):
         if session is not None:
             if session in sessions:
                 continue

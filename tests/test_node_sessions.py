@@ -239,7 +239,8 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     a = r.json()["agent"]
     assert (a["handle"], a["machine"], a["folder"], a["client"], a["resident"]) == \
         ("spark-triage", {"value": "studio"}, "/Users/j/spark", "CLIENT_CLAUDE", True)
-    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'spark-triage'").fetchone()[0] == "S-spark"
+    assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
+                           WHERE m.handle = 'spark-triage'""").fetchone()[0] == "S-spark"
     detail = conn.execute("SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"
                           ).fetchone()[0]
     assert "S-spark" in detail
@@ -247,7 +248,8 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     # an agent with a token of its own is no session's member: its session is kept
     r = register(c, james, "scene", **{**body, "folder": "/Users/j/scene"}, sessionId="S-scene")
     assert r.status_code == 200, r.text
-    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'scene'").fetchone()[0] == "S-scene"
+    assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
+                           WHERE m.handle = 'scene'""").fetchone()[0] == "S-scene"
     # with none, as before
     assert register(c, james, "spark-triage", **body).status_code == 200
 
@@ -378,7 +380,8 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
         if registered_with_session:
             body["sessionId"] = "S-move"
         assert register(c, james, "movetest", **body).status_code == 200
-        kept = lambda: [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")]  # noqa: E731
+        kept = lambda: [tuple(r) for r in conn.execute("""SELECT m.handle, s.session_id FROM agent_sessions s
+                                                          JOIN members m ON m.id = s.member_id""")]  # noqa: E731
         assert kept() == ([("movetest", "S-move")] if registered_with_session else [])
         general = channel_id(c, james, "general")
         with opened(c, mac) as ws:
@@ -549,7 +552,8 @@ def test_an_agents_session_says_which_conversation_it_is_and_where(core):
         post = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"@scene {n}"}).json()
         open_run(core["data"], "scene", post["id"], sid)
     assert session("scene")["session_id"] == "R-new"
-    conn.execute("INSERT INTO agent_sessions (handle, session_id, created_at) VALUES ('scene', 'S-kept', 0)")
+    conn.execute("""INSERT INTO agent_sessions (member_id, session_id, created_at)
+                    SELECT id, 'S-kept', 0 FROM members WHERE handle = 'scene'""")
     # where it runs, as its machine reports that session; open as its node's resident session too
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
         {"session_id": "S-kept", "name": "scene", "cwd": "/Users/j/scene", "status": "closed"}]})

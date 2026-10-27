@@ -29,8 +29,8 @@ def test_everything_named_by_the_machine_moves(env):  # noqa: F811
                      "VALUES (?, 'k', 'mac', ?, 'k')", (old, t))
         conn.execute("INSERT INTO node_health (workspace_id, machine_id, parts, reported_at) VALUES (1, ?, '[]', ?)",
                      (old, t))
-        conn.execute("INSERT INTO resident_sessions (machine, handle, state, updated_at) "
-                     "VALUES (?, 'scene', 'idle', ?)", (OLD, t))
+        conn.execute("INSERT INTO resident_sessions (machine_id, member_id, state, updated_at) "
+                     "VALUES (?, ?, 'idle', ?)", (names.machine_number(conn, OLD), scene, t))
         # a node that reported under the new name before the rename: its key isn't approved, so it gives way
         conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at) VALUES (?, 'k', 'mac', ?)",
                      (names.machine_number(conn, NEW), t))
@@ -48,7 +48,10 @@ def test_everything_named_by_the_machine_moves(env):  # noqa: F811
         assert one("SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id") == NEW
         assert conn.execute("""SELECT mc.name, k.approved_key FROM machine_keys k
                                JOIN machines mc ON mc.id = k.machine_id""").fetchall() == [(NEW, "k")]
-        assert one("SELECT COUNT(*) FROM node_health") == 0 and one("SELECT COUNT(*) FROM resident_sessions") == 0
+        assert one("SELECT COUNT(*) FROM node_health") == 0      # its node reports it again
+        # an agent's resident session stays the machine's, under its number, and reads the new name
+        assert conn.execute("""SELECT mc.name, r.member_id FROM resident_sessions r
+                               JOIN machines mc ON mc.id = r.machine_id""").fetchall() == [(NEW, scene)]
         # a name that's taken by a machine with an approved key isn't
         sessions.create(conn, "S2", scene, "scene-2", "/Users/j/scene", "nixos", "idle")
         with pytest.raises(admin.AdminError, match="already a machine called mac-m4"):

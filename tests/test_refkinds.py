@@ -40,8 +40,9 @@ def plant(env) -> dict:
                 "pane": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO panes (workspace_id, member_id, machine_id, extension, pane, target, key, title,
                                                   opened_at) VALUES (1, ?, (SELECT id FROM mc), 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
                             (james, now)),
-                "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine, kind, handle, opened_at)
-                                   VALUES (1, ?, 'mac-m4', 'session', 'scene', ?)""", (james, now)),
+                "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine_id, kind, agent_id,
+                                                          opened_at) VALUES (1, ?, ?, 'session', ?, ?)""",
+                                (james, names.machine_number(conn, "mac-m4"), scene, now)),
                 "milestone": one("""INSERT INTO milestones (workspace_id, project_id, slug, title, target, created_at)
                                     VALUES (1, ?, 'beta', 'Beta', '2026-11-01', ?)""", (proj, now)),
                 "sprint": one("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)

@@ -138,14 +138,16 @@ def sweep(conn) -> list[int]:
 
 def _say(conn, me: int, channel_id: int, root: int, handle: str, why: str, text: str, now: float) -> int | None:
     """🔇 `text` from @board in the thread, unless it was told `why` of the agent in the last AGAIN. The post."""
-    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND handle = ? AND reason = ?",
-                        (root, handle, why)).fetchone()
+    who = names.member_number(conn, handle)
+    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND member_id = ? AND reason = ?",
+                        (root, who, why)).fetchone()
     if told is not None and now - told["at"] < AGAIN:
         return None
     made = board.post(conn, channel_id, me, f"🔇 {text}", thread_id=root)
-    conn.execute("""INSERT INTO unheard (thread_id, handle, reason, at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
-                 (root, handle, why, now))
+    if who is not None:
+        conn.execute("""INSERT INTO unheard (thread_id, member_id, reason, at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT (thread_id, member_id, reason) DO UPDATE SET at = excluded.at""",
+                     (root, who, why, now))
     return made
 
 
@@ -226,5 +228,4 @@ def unanswered(conn, run, posts: list[int]) -> list[int]:
 def worked(conn, member_id: int) -> None:
     """A run of the agent's worked: it isn't out of usage, and a limit it hits after this is told again."""
     if conn.execute("DELETE FROM agent_limits WHERE member_id = ?", (member_id,)).rowcount:
-        conn.execute("""DELETE FROM unheard WHERE reason = 'usage_limit'
-                        AND handle = (SELECT handle FROM members WHERE id = ?)""", (member_id,))
+        conn.execute("DELETE FROM unheard WHERE reason = 'usage_limit' AND member_id = ?", (member_id,))
