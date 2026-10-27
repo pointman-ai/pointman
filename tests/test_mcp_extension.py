@@ -80,8 +80,8 @@ def ext(tmp_path, upstream):
 
 
 def call(ext, method: str, timeout: float = 30, **params) -> dict:
-    """One of the protocol's requests, its person by handle; its answer as a dict by the .proto's names, every
-    field there."""
+    """One of the protocol's requests, its person by name (a MemberRef: TYPES-20); its answer as a dict by the
+    .proto's names, every field there."""
     if "person" in params:
         params["person"] = {"name": params["person"]}
     got = ext.call(method, params, timeout=timeout)

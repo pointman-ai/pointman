@@ -1,6 +1,8 @@
 """The OpenAPI of the calls from the .proto files (TYPES-4, docs/dev/types.md): each implemented call's path and method
 from its doors, and each message as the JSON schema of its protobuf standard JSON, so the apps' Swift client is
-generated from the same files (TYPES-11). Served at /v1/openapi.json since the switch (TYPES-12)."""
+generated from the same files (TYPES-11). Served at /v1/openapi.json since the switch (TYPES-12). A call whose path
+ends in a named kind's id has its twin by name beside it (TYPES-20): `…/tasks:get`, the reference in the query
+(`task=MB-12`) or the body."""
 
 from __future__ import annotations
 
@@ -103,10 +105,14 @@ def spec(impls, version: str) -> dict:
             return {"type": "array", "items": s}
         return s
 
-    def query_schema(input_full: str, name: str) -> dict:
-        """A query parameter's schema: its field's type (`limit` an integer, `unread` a boolean), an id or a ref as its
-        text, and a field of `page` by its own name (typesapps, 5918 [20006])."""
-        msg = messages[input_full][0]
+    def query_schema(input_full: str, d: dict) -> dict:
+        """A query parameter's schema: its field's type (`limit` an integer, `unread` a boolean), a reference as its
+        text (its id or its name: `task=MB-12`), and a field of `page` by its own name (typesapps, 5918 [20006])."""
+        msg, name = messages[input_full][0], d["at"][0] if "ref" in d else d["name"]
+        if "ref" in d:   # (a list's every one: the key again)
+            field = next(f for f in msg.field if f.name == name)
+            return {"type": "array", "items": {"type": "string"}} if field.label == F.LABEL_REPEATED else \
+                {"type": "string"}
         field = next((f for f in msg.field if f.name == name), None)
         if field is None:   # after, limit: a field of the request's page
             field = next((g for f in msg.field if f.type == F.TYPE_MESSAGE and f.type_name in messages
@@ -147,18 +153,27 @@ def spec(impls, version: str) -> dict:
                   "responses": {"201" if door["method"].startswith("Create") else "200": {
                       "description": door["response"],
                       "content": {"application/json": {"schema": ref(desc.output_type)}}}}}
-            in_path = re.findall(r"\{([\w.]+)\}", door["path"])   # (a field's field, AIP-134's {block.id}, by its path)
-            params = [{"name": v, "in": "path", "required": True, "schema": {"type": "string"}} for v in in_path]
-            if door["where"] == "body":
-                op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(desc.input_type)}}}
-            else:
-                params += [{"name": f["name"], "in": "query", "required": f["required"],
-                            "schema": query_schema(desc.input_type, f["name"]), "description": f["doc"]}
-                           for f in door["fields"]
-                           if f["name"] not in in_path and f["name"] not in {v.split(".")[0] for v in in_path}]
-            if params:
-                op["parameters"] = params
-            paths.setdefault(door["path"], {})[door["http"].lower()] = op
+            for path, by_name in ((door["path"], False), (door["twin"], True)):
+                if path is None:
+                    continue
+                one = dict(op, operationId=op["operationId"] + ("ByName" if by_name else ""))
+                in_path = re.findall(r"\{([\w.]+)\}", path)   # (a field's field, AIP-134's {block.id}, by its path)
+                held = {v.split(".")[0] for v in in_path}
+                params = [{"name": v, "in": "path", "required": True, "schema": {"type": "string"}} for v in in_path]
+                if door["where"] == "body":
+                    one["requestBody"] = {"required": True,
+                                          "content": {"application/json": {"schema": ref(desc.input_type)}}}
+                else:   # a reference once, under its field's name (either half, by its shape), any other by its name
+                    named = {}
+                    for f in door["fields"]:
+                        key = f["at"][0] if "ref" in f else f["name"]
+                        if key not in held and key not in named:
+                            named[key] = {"name": key, "in": "query", "required": f["required"] and "ref" not in f,
+                                          "schema": query_schema(desc.input_type, f), "description": f["doc"]}
+                    params += named.values()
+                if params:
+                    one["parameters"] = params
+                paths.setdefault(path, {})[door["http"].lower()] = one
     # the stream's frames (stream.proto) aren't calls, but the apps decode them with the same generated types and the
     # same JSON rules: Frame and all it holds go in the components too (TYPES-12)
     ref(".pointman.v1.Frame")
