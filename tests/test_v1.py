@@ -2113,7 +2113,7 @@ def test_projects_items_moves_and_rank(env):
     assert [x["slug"] for x in ok(c.get(f"{base}/milestones", headers=james))["milestones"]] == ["v1"]
     it = ok(c.patch(f"{base}/tasks/MB-2", json={"changes": {"sprint": {"id": s["id"]}, "milestone": {"id": m["id"]}}},
                     headers=james))["task"]
-    assert (it["sprint"], it["milestone"]) == (s["id"], m["id"])
+    assert (it["sprint"], it["milestone"]) == ({"id": s["id"]}, {"id": m["id"]})
     assert [i["ref"] for i in ok(c.get(f"{base}/tasks", params={"milestone": m["id"]}, headers=james))[
         "tasks"]] == ["MB-2"]
 
