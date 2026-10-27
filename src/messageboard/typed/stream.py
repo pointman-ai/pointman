@@ -276,6 +276,8 @@ def _welcome(d: dict) -> Frame:
     for k in ("pane_resume", "term_resume"):
         if d.get(k) is not None:
             getattr(w, k).CopyFrom(_seconds(d[k], k))
+    if d.get("machine") is not None:    # {id, name}, as core fills it
+        w.machine.id, w.machine.name = _str(d["machine"]["id"], "machine"), _str(d["machine"]["name"], "machine")
     return Frame(node_welcome=w)
 
 
@@ -684,6 +686,8 @@ def _node_welcome(w: S.NodeWelcomeFrame) -> dict:
     for k in ("pane_resume", "term_resume"):
         if w.HasField(k):
             out[k] = _seconds_out(getattr(w, k))
+    if w.HasField("machine"):
+        out["machine"] = {"id": w.machine.id, "name": w.machine.name}
     return out
 
 
