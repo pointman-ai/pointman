@@ -5,6 +5,7 @@ they link. Each test makes the real change and reads its event back."""
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_permissions import ask as ask_permission
 from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
+from tests.test_v1 import machine
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -295,7 +296,7 @@ def test_question_and_permission_cards(core):  # noqa: F811
     [p] = of(later, "permissionUpdated")
     assert p["thread"]["id"] == core["thread"] and p["permissionUpdated"]["post"]["author"]["id"].startswith("mem_")
     got = p["permissionUpdated"]["permission"]
-    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == {"name": "studio"}
+    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == machine(env)
     assert got["state"] == "STATE_DECLINED" and got["decidedBy"]["id"].startswith("mem_")
     assert "james" in {m["handle"] for m in later["linked"]["members"]}
     # a card in a channel: everyone there hears it

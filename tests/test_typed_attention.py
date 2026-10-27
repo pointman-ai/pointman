@@ -6,7 +6,7 @@ them, and refuses what /v1 refuses, plus what the .proto's rules and callers do.
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_needs import BUILD, bind, report
 from tests.test_server import make_token
-from tests.test_v1 import general_id, new_post, new_thread
+from tests.test_v1 import general_id, machine, new_post, new_thread
 
 V1 = "/v1/workspaces/ws_1"
 NEXT = "/v1/workspaces/ws_1"
@@ -143,7 +143,7 @@ def test_needs_you_records_are_a_persons(env):  # noqa: F811
     assert r == {"id": "studio/checks/build", "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION",
                  "app": "terraform", "title": "terraform apply", "msg": "Apply 3 to add?",
                  "action": {"label": "Open the terminal", "open": "pointman://terminal/term_1"},
-                 "version": str(version), "alert": True, "updatedAt": r["updatedAt"], "node": {"name": "studio"}}
+                 "version": str(version), "alert": True, "updatedAt": r["updatedAt"], "node": machine(env)}
     # its id is a path, so it goes in the body: acknowledged at its version, a blocked one stays; dismissed, it goes
     rid = {"id": BUILD["id"]}
     assert ok(c.post(f"{NEXT}/needRecords:acknowledge", json={"record": rid, "version": version},
@@ -183,7 +183,7 @@ def test_a_records_button_agent_and_thread(env):  # noqa: F811
     scene = next(m for m in got["linked"]["members"] if m["handle"] == "scene")
     assert records[run["id"]]["agent"] == scene["id"] and scene["kind"] == "KIND_AGENT"
     assert records[run["id"]]["action"] == {"label": "Answer", "command": {
-        "command": "resolve.marker_done", "machine": {"name": "studio"}, "params": {"marker": 3, "note": "ok"}}}
+        "command": "resolve.marker_done", "machine": machine(env), "params": {"marker": 3, "note": "ok"}}}
     assert (records[opens["id"]]["thread"], records[opens["id"]]["post"]) == ({"id": thr}, {"id": first})
     assert records[opens["id"]]["state"] == "STATE_ERROR" and "kind" not in records[opens["id"]]
 

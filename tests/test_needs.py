@@ -8,6 +8,7 @@ from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
+from tests.test_v1 import machine
 
 R = "/v1/workspaces/ws_1/needRecords"
 E = "/v1/workspaces/ws_1/events"
@@ -374,7 +375,7 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     finally:
         conn.close()
     assert (got["agent"], got["node"], got["thread"], got["post"]) == \
-        ({"id": f"mem_{scene}"}, {"name": "studio"}, {"id": "thr_40"}, {"id": "post_1170"})
+        ({"id": f"mem_{scene}", "name": "scene"}, machine(env), {"id": "thr_40"}, {"id": "post_1170"})
     none = {"agent": None, "node": None, "thread": None, "post": None}
     assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
     mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})

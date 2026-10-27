@@ -5,7 +5,7 @@ activity beside inbox and Needs you rows, and the summary of a session's parent 
 from messageboard.server import db, decisions
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_ext_commands import claim_and_finish, installed, tally  # noqa: F401  (tally is a fixture)
-from tests.test_v1 import png, upload
+from tests.test_v1 import machine, png, upload
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -74,7 +74,7 @@ def test_an_extensions_answer_is_a_block(tally):  # noqa: F811
         return block["extensionAnswer"]
     running = answer()
     assert (running["extension"], running["command"], running["machine"], running["state"]) == (
-        {"id": "tally"}, "tally.bump", {"name": "studio"}, "STATE_RUNNING")
+        {"id": "tally"}, "tally.bump", machine(env), "STATE_RUNNING")
     assert running["askedBy"] == {"id": james_id, "name": "james"} and running["job"]["id"].startswith("job_")
     claim_and_finish(tally, "tally.bump", status="done", result={"text": "Counted 3."})
     assert answer()["state"] == "STATE_DONE"
@@ -149,5 +149,5 @@ def test_the_members_list_links_a_sessions_parent(env):  # noqa: F811
     assert "members" not in everyone.get("linked", {})   # the parent is listed whole: no summary of it too
     alone = ok(c.get(f"{NEXT}/members", headers=james, params={"after": listed.index("zz-scene-1"), "limit": 1}))
     [m] = alone["members"]
-    assert m["session"]["parent"] == {"id": f"mem_{scene_id}", "name": "scene"} and m["machine"] == {"name": "studio"}
+    assert m["session"]["parent"] == {"id": f"mem_{scene_id}", "name": "scene"} and m["machine"] == machine(env)
     assert [s["handle"] for s in alone["linked"]["members"]] == ["scene"]
