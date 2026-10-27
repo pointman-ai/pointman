@@ -135,6 +135,7 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
         out = {r["name"]: dict(r) for r in conn.execute(
             f"""SELECT id AS number, name, workspace_id, created_by, revoked_at FROM vault_items
                 WHERE workspace_id = ? AND name IN ({marks(keys)})""", (ws, *keys))}   # a name is a workspace's own
+        _known("secret", ws, out.values())
         for r in conn.execute(f"""SELECT DISTINCT ON (i.name) i.name AS item, s.version, s.status, s.expires_at
                                   FROM secrets s JOIN vault_items i ON i.id = s.item_id
                                   WHERE i.workspace_id = ? AND i.name IN ({marks(keys)})
@@ -143,8 +144,9 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
             out[r["item"]]["current"] = dict(r)
         return out
     if kind == "machine":     # one statement: its workspace as node_binding.workspace_of_machine says, its key, and
-        # when its node was last heard (needs.online_machines' two signs), however many
-        return {r["name"]: dict(r) for r in conn.execute(f"""
+        # when its node was last heard (needs.online_machines' two signs), however many; every named machine's number
+        # is kept for the answer's other lookups of its name (TYPES-20), the ones with a key or a node returned
+        got = [dict(r) for r in conn.execute(f"""
             SELECT m.id AS number, m.name, COALESCE(
                 (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
                  JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = m.id
@@ -156,16 +158,25 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
                 (SELECT MAX(a.last_seen) FROM node_machines n JOIN tokens t ON t.id = n.token_id
                  JOIN agents a ON a.name = t.name WHERE n.machine_id = m.id) AS last_seen,
                 (SELECT MAX(s.updated_at) FROM needs_sources s WHERE s.prefix = m.name) AS reported_at
+                , k.machine_id IS NOT NULL OR EXISTS (SELECT 1 FROM node_machines n WHERE n.machine_id = m.id) AS listed
             FROM machines m LEFT JOIN machine_keys k ON k.machine_id = m.id
             WHERE m.name IN ({marks(keys)})
-                AND (k.machine_id IS NOT NULL OR EXISTS (SELECT 1 FROM node_machines n WHERE n.machine_id = m.id))
-            """, keys)}
+            """, keys)]
+        _known("machine", None, got)
+        return {r["name"]: r for r in got if r["listed"]}
     if kind == "extension":
         from .extension_releases import catalogue
         found = catalogue(conn, workspace_id=ws)
         return {k: {"id": k, "workspace_id": ws, "name": found[k].manifest.extension.name if k in found else k}
                 for k in keys if k in found or k in services()}
     return {}
+
+
+def _known(kind: str, ws: int | None, rows) -> None:
+    """Each row's number by its name, for names.py's lookups later in the same answer (answer.numbers)."""
+    from . import answer
+    if (known := answer.numbers(kind, ws)) is not None:
+        known.update({r["name"]: r["number"] for r in rows})
 
 
 def sees(conn, kind: str, row: dict, ws: int, reader: int | None, visible) -> bool:
