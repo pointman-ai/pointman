@@ -11,7 +11,7 @@ from tests.test_server import make_token
 from tests.test_terminals import device, eventually
 from tests.test_themes import MINE, builtins  # noqa: F401  (builtins is a fixture)
 from tests.test_typed_events import NEXT, cursor, linked_ids, new_thread, of, ok, since
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref
 
 ON_EXIT = "app.panes.terminal.on_exit"
 
@@ -133,7 +133,7 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
 
 
 def test_what_needs_you_is_yours_alone(env):  # noqa: F811
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene = env["client"], env["james"], env["scene"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)
@@ -162,7 +162,7 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     got = of(since(c, james, after), "needsYouChanged")
     [record] = got[-1]["needsYouChanged"]["records"]
     assert record["id"] == "studio/checks/build" and record["state"] == "STATE_BLOCKED"
-    assert record["kind"] == "KIND_PERMISSION" and record["alert"] is True and record["node"] == machine(env)
+    assert record["kind"] == "KIND_PERMISSION" and record["alert"] is True and record["node"] == machine_ref(env)
     assert record["thread"] == {"id": thr["id"]} and record["post"] == {"id": root}
     assert record["action"] == {"label": "Open it", "open": f"pointman://thread/{n}?post={n}"}
     assert record["title"] == "terraform apply" and record["updatedAt"].endswith("Z") and int(record["version"]) >= 1
