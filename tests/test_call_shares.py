@@ -114,7 +114,7 @@ def test_only_a_person_in_the_live_call_shares(core):  # noqa: F811
     share(core, cid, "camera", who="cairn", status=403)               # agents don't share in v1
     share(core, cid, "camera", who="mac", status=403)                 # nor a node
     share(core, cid, "camera", title="   ", status=422)
-    share(core, cid, "camera", pane={"value": f"pane_{pane(core)}"}, status=422)    # a pane only with KIND_PANE
+    share(core, cid, "camera", pane={"id": f"pane_{pane(core)}"}, status=422)    # a pane only with KIND_PANE
     share(core, cid, "pane", "Studio camera", status=422)              # and KIND_PANE names one
     sid = share(core, cid, "camera")["share"]["id"]["value"]
     ok(c.post(f"{WS}/calls/{cid}:join", headers=core["rose"]))
@@ -128,16 +128,16 @@ def test_only_a_person_in_the_live_call_shares(core):  # noqa: F811
 def test_a_video_pane_of_yours_once_and_four_a_call(core):  # noqa: F811
     cid = in_call(core, "james", "rose")
     mine = pane(core)
-    shown = share(core, cid, "pane", "Studio camera", pane={"value": f"pane_{mine}"})["share"]
+    shown = share(core, cid, "pane", "Studio camera", pane={"id": f"pane_{mine}"})["share"]
     assert shown["kind"] == "KIND_PANE" and shown["pane"]["value"] == f"pane_{mine}"
-    assert share(core, cid, "pane", "Studio camera", pane={"value": f"pane_{mine}"}, status=409)["error"]["share"]["id"] \
+    assert share(core, cid, "pane", "Studio camera", pane={"id": f"pane_{mine}"}, status=409)["error"]["share"]["id"] \
         == shown["id"]                                                  # each pane once
-    share(core, cid, "pane", "Rose's", pane={"value": f"pane_{pane(core, 'rose')}"}, status=404)   # someone else's
-    share(core, cid, "pane", "Shut", pane={"value": f"pane_{pane(core, closed=time.time())}"}, status=409)
-    share(core, cid, "pane", "A shell", pane={"value": f"pane_{pane(core, fmt=None)}"}, status=422)  # not video
+    share(core, cid, "pane", "Rose's", pane={"id": f"pane_{pane(core, 'rose')}"}, status=404)   # someone else's
+    share(core, cid, "pane", "Shut", pane={"id": f"pane_{pane(core, closed=time.time())}"}, status=409)
+    share(core, cid, "pane", "A shell", pane={"id": f"pane_{pane(core, fmt=None)}"}, status=422)  # not video
     for n in range(3):
-        share(core, cid, "pane", f"Camera {n}", who="rose", pane={"value": f"pane_{pane(core, 'rose')}"})
-    full = share(core, cid, "pane", "A fifth", pane={"value": f"pane_{pane(core)}"}, status=409)["error"]
+        share(core, cid, "pane", f"Camera {n}", who="rose", pane={"id": f"pane_{pane(core, 'rose')}"})
+    full = share(core, cid, "pane", "A fifth", pane={"id": f"pane_{pane(core)}"}, status=409)["error"]
     assert len(full["shares"]) == 4 and full["message"].startswith("a call shows at most 4 panes")
     # its pane closing ends it, and the node drops it
     close(core, mine)
@@ -145,7 +145,7 @@ def test_a_video_pane_of_yours_once_and_four_a_call(core):  # noqa: F811
     assert sql(core, "SELECT end_reason FROM call_shares WHERE id = ?",
                (int(shown["id"]["value"][6:]),))[0]["end_reason"] == "pane_closed"
     assert [j["params"]["share"] for j in jobs(core, "call.unshare")] == [shown["id"]["value"]]
-    share(core, cid, "pane", "A fifth", pane={"value": f"pane_{pane(core)}"})   # room again
+    share(core, cid, "pane", "A fifth", pane={"id": f"pane_{pane(core)}"})   # room again
 
 
 def test_shares_end_when_their_person_goes_and_when_the_node_says(core):  # noqa: F811

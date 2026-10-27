@@ -120,13 +120,15 @@ def context_dict(c, ctx: panes_pb2.PaneContext) -> dict:
     out = {}
     for name in ("thread", "post", "file"):
         if ctx.HasField(name):
-            out[name] = getattr(ctx, name).value
+            out[name] = getattr(ctx, name).id
     if ctx.HasField("agent"):
         h = handle_of(c, ctx.agent)
         if h is None:
             raise ApiError(404, "not_found", "no such member")
         out["agent"] = "@" + h
-    for name in ("item", "path", "line", "end"):
+    if ctx.HasField("item"):        # its ref (MB-12), key or slug, as people write it
+        out["item"] = ctx.item.name or ctx.item.id
+    for name in ("path", "line", "end"):
         if ctx.HasField(name):
             out[name] = getattr(ctx, name)
     return out

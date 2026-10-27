@@ -79,8 +79,8 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
                           activity) VALUES (?, ?, ?, ?, 'running', ?, 'Reading the thread') RETURNING id""",
                        (scene, general, thread, thread, time.time())).fetchone()[0]
     (row,) = at_work(c, james)
-    assert (row["handle"], row["how"], row["state"], row["run"]) == ("scene", "HOW_RUN", "STATE_WORKING", {"value": f"run_{run}"})
-    assert (row["thread"], row["title"], row["activity"]) == ({"value": f"thr_{thread}"}, "Work", "Reading the thread")
+    assert (row["handle"], row["how"], row["state"], row["run"]) == ("scene", "HOW_RUN", "STATE_WORKING", {"id": f"run_{run}"})
+    assert (row["thread"], row["title"], row["activity"]) == ({"id": f"thr_{thread}"}, "Work", "Reading the thread")
     assert (row["ref"], row["item"]["how"]) == ("MB-2", "HOW_MENTIONED")
     (said,) = events_after(c, james, cursor)
     assert said["work"] == [bare(row)] and said["agent"] == row["agent"]
@@ -102,7 +102,7 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
     rows = at_work(c, james)
     (t,) = [r for r in rows if r["how"] == "HOW_SESSION"]
     assert (t["state"], t["machine"], t["thread"], t["activity"]) == (
-        "STATE_WORKING", {"value": "studio"}, {"value": f"thr_{thread}"}, "Editing agents.py")
+        "STATE_WORKING", {"value": "studio"}, {"id": f"thr_{thread}"}, "Editing agents.py")
     assert t["since"].startswith("2023-11-14") and "item" not in t                # its thread has no item
     assert any(e.get("work") and e["work"][0]["how"] == "HOW_SESSION" for e in events_after(c, james, cursor))
     # it moves an item: that's its item now
@@ -115,7 +115,7 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
     waking.report(conn, "studio", [{"handle": "scene", "state": "blocked", "session_id": "pane-1"}])
     rows = at_work(c, james)
     assert [(r["handle"], r["state"]) for r in rows] == [(t["handle"], "STATE_WORKING"), ("scene", "STATE_WAITING")]
-    assert rows[1]["thread"] == {"value": f"thr_{thread}"}           # its one session is in no thread: its latest run's
+    assert rows[1]["thread"] == {"id": f"thr_{thread}"}           # its one session is in no thread: its latest run's
     # the session goes idle, then closes
     sessions.report(conn, "studio", [{"session_id": "sess-term", "status": "idle"}])
     assert [r["state"] for r in at_work(c, james)] == ["STATE_WAITING", "STATE_IDLE"]
@@ -178,7 +178,7 @@ def test_each_row_says_what_it_did_just_before(env):  # noqa: F811
                     VALUES (?, ?, ?, 'done', ?, ?)""", (scene, general, thread, time.time() - 7200, time.time() - 5400))
     hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
     got = ok(c.get(f"{BASE}/runs", params={"since": hour_ago}, headers=james))["runs"]
-    assert [r["id"] for r in got] == [{"value": f"run_{run}"}]
+    assert [r["id"] for r in got] == [{"id": f"run_{run}"}]
     assert len(ok(c.get(f"{BASE}/runs", headers=james))["runs"]) == 2
     assert c.get(f"{BASE}/runs", params={"since": "yesterday"}, headers=james).status_code == 400
     conn.close()

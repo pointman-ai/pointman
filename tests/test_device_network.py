@@ -382,7 +382,7 @@ def test_a_device_changing_is_an_event_for_its_person(core):
     assert leave(c, james, phone, mac).status_code == 200
     pin(c, studio)                                                 # unpinned
     got = seen("j", james)
-    assert len(got) == 6 and all("thread" not in e and e["workspace"] == {"value": "ws_1"} for e in got)
+    assert len(got) == 6 and all("thread" not in e and e["workspace"] == {"id": "ws_1"} for e in got)
     assert seen("e", editor) == []                                 # his devices are his alone
 
 

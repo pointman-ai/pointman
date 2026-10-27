@@ -128,9 +128,9 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     r = c.get(f"{NEXT}/runs", headers=james, params={"active": "true"})
     assert r.status_code == 200, r.text
     (got,) = r.json()["runs"]
-    assert got["id"] == {"value": f"run_{run}"} and got["agent"] == {"value": f"mem_{agent}"}
+    assert got["id"] == {"id": f"run_{run}"} and got["agent"] == {"id": f"mem_{agent}"}
     assert (got["state"], got["channel"], got["thread"], got["trigger"]) == (
-        "STATE_RUNNING", {"value": f"ch_{general}"}, {"value": f"thr_{thread}"}, {"value": f"post_{thread}"})
+        "STATE_RUNNING", {"id": f"ch_{general}"}, {"id": f"thr_{thread}"}, {"id": f"post_{thread}"})
     task = got["item"]["item"]["task"]["value"]
     assert got["item"]["how"] == "HOW_MENTIONED" and task.startswith("task_")
     linked = r.json()["linked"]
@@ -160,9 +160,9 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     assert r.status_code == 200, r.text
     (row,) = r.json()["atWork"]
     assert (row["agent"], row["how"], row["state"], row["run"]) == (
-        {"value": f"mem_{agent}"}, "HOW_RUN", "STATE_WORKING", {"value": f"run_{run}"})
+        {"id": f"mem_{agent}"}, "HOW_RUN", "STATE_WORKING", {"id": f"run_{run}"})
     assert row["activity"] == "Running the suite" and row["recent"][0]["text"] == "Editing agents.py"
-    assert {"id": {"value": f"thr_{thread}"}, "title": "Work", "channel": {"value": f"ch_{general}"}} in \
+    assert {"id": {"id": f"thr_{thread}"}, "title": "Work", "channel": {"id": f"ch_{general}"}} in \
         r.json()["linked"]["threads"]
     assert c.get(f"{NEXT}/at-work/scene", headers=james).json()["atWork"] == row
     assert c.get(f"{NEXT}/at-work/mem_{agent}", headers=james).json()["atWork"] == row

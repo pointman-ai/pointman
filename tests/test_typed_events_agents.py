@@ -34,7 +34,7 @@ def test_a_runs_start_its_activity_and_its_stop(env):  # noqa: F811
     assert len(runs) == 2 and all(e["thread"] == thr["id"] and e["channel"]["value"] == general(c, james) for e in runs)
     run = runs[-1]["runUpdated"]["run"]
     ids = members(page)
-    assert run["id"] == {"value": f"run_{rid}"} and run["agent"] == {"value": ids["scene"]}
+    assert run["id"] == {"id": f"run_{rid}"} and run["agent"] == {"value": ids["scene"]}
     assert (run["state"], run["thread"], run["trigger"]) == (
         "STATE_RUNNING", thr["id"], {"value": tid.replace("thr", "post")})
     assert (run["activity"], run["steps"]) == ("Rendering frame 12", 4) and run["startedAt"].endswith("Z")
@@ -120,7 +120,7 @@ def test_who_is_at_work(env):  # noqa: F811
     assert said["agent"] == {"value": ids["scene"]}
     [row] = said["work"]
     assert (row["agent"], row["how"], row["state"], row["run"]) == (
-        {"value": ids["scene"]}, "HOW_RUN", "STATE_WORKING", {"value": f"run_{rid}"})
+        {"value": ids["scene"]}, "HOW_RUN", "STATE_WORKING", {"id": f"run_{rid}"})
     assert (row["channel"]["value"], row["thread"]) == (general(c, james), thr["id"]) and row["since"].endswith("Z")
     assert row["item"]["how"] == "HOW_MENTIONED"
     task = row["item"]["item"]["task"]["value"]

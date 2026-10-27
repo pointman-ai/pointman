@@ -7,7 +7,7 @@ from tests.test_terminals import next_of
 
 NEXT = "/v1/workspaces/ws_1"
 BODY = {"extension": "github", "open": "view", "target": PR,
-        "context": {"thread": {"value": "thr_4815"}, "item": "MB-339", "agent": {"handle": "scene"}}}
+        "context": {"thread": {"id": "thr_4815"}, "item": "MB-339", "agent": {"handle": "scene"}}}
 
 
 def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa: F811
@@ -64,7 +64,7 @@ def test_what_a_typed_pane_open_refuses(core):  # noqa: F811
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (over, r.text)
     # an extension's pane names which of its panes; only a call's has none (VOICE-16): /v1's own check
     assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "open": ""}).status_code == 422
-    assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "call": {"value": "call_1"}}).status_code == 422   # both
+    assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "call": {"id": "call_1"}}).status_code == 422   # both
     r = c.post(f"{NEXT}/panes", headers=james, json={**BODY, "context": {"line": 3}})      # /v1's own check
     assert r.status_code == 400 and "path" in r.text
     assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "sealedKey": "x"}).status_code == 422   # not a call pane

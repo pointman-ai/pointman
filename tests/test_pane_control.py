@@ -32,7 +32,7 @@ def controls(c, headers, after: str) -> list[dict]:
 
 
 def member(core, handle: str) -> dict:
-    return {"value": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}"}
+    return {"id": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}"}
 
 
 def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core):

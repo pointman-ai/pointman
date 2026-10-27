@@ -20,7 +20,7 @@ NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "
         "kinds": ["pane.open"], "extensions": [GITHUB]}
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 PR = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
-BODY = {"extension": "github", "open": "view", "target": PR, "context": {"thread": {"value": "thr_4815"}, "item": "MB-339"}}
+BODY = {"extension": "github", "open": "view", "target": PR, "context": {"thread": {"id": "thr_4815"}, "item": "MB-339"}}
 
 
 def state(value: str) -> dict:
@@ -334,7 +334,7 @@ def test_numbers_the_apps_cant_take_are_dropped(core):
 
     def image(**size) -> dict:
         """An image block, blocks.proto's: Files of one."""
-        return {"name": "shot", "files": {"files": [{"file": {"value": "file_5"}, **size}]}}
+        return {"name": "shot", "files": {"files": [{"file": {"id": "file_5"}, **size}]}}
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         pid = opened(core, node, app)
         for bad in ({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image(width=5e9)]},
@@ -348,7 +348,7 @@ def test_numbers_the_apps_cant_take_are_dropped(core):
         node.send_text(stream_wire.text_with({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image()]},
                                              "pane.set.blocks", [image(width=True)]))
         node.send_text('{"pane": {"id": {"value": "%s"}, "seq": "1", "set": {"blocks": [{"name": "shot", "files": '
-                       '{"files": [{"file": {"value": "file_5"}, "width": NaN}]}}]}}}' % pid)
+                       '{"files": [{"file": {"id": "file_5"}, "width": NaN}]}}]}}}' % pid)
         assert next_of(node, "error")["error"] == \
             "pane frame dropped: pane.set.blocks[0].files.files[0].width: NaN isn't a finite number"
         node.send_json({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image(width=640)]})

@@ -49,7 +49,7 @@ def test_no_other_stream_and_no_long_poll_gets_them(core):
         held(ws, threads=[f"thr_{core['b']}"])                     # another thread's trace
         append(core, words(core))
         ok(core["c"].post(f"{WS}/posts", headers=core["james"], json={
-            "thread": {"value": f"thr_{core['a']}"}, "blocks": [{"text": {"markdown": "after the run's events"}}]}), 201)
+            "thread": {"id": f"thr_{core['a']}"}, "blocks": [{"text": {"markdown": "after the run's events"}}]}), 201)
         seen = []
         while (m := next_of(ws, "event"))["type"] != "post.created":
             seen.append(m["type"])

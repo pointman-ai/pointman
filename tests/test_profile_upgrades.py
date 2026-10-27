@@ -327,7 +327,7 @@ def spawned(w, handle: str, profile: str = "loupe") -> None:
 
 def agent_command(w, who, text: str):
     """A post in the thread over /v1 (CreatePost), where `/agent` is a command: its answer is core's post."""
-    return w.c.post(f"{W}/posts", json={"thread": {"value": f"thr_{w.tid}"}, "blocks": [{"text": {"markdown": text}}]},
+    return w.c.post(f"{W}/posts", json={"thread": {"id": f"thr_{w.tid}"}, "blocks": [{"text": {"markdown": text}}]},
                     headers=who)
 
 

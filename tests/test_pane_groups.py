@@ -125,7 +125,7 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
     c, james = core["c"], core["james"]
     with stream(c, core["studio"], STUDIO) as studio, stream(c, core["air"], AIR) as air, \
             stream(c, james, APP) as app:
-        r = c.post(URL, headers=james, json={**LIVE, "context": {"thread": {"value": "thr_17979"}}})
+        r = c.post(URL, headers=james, json={**LIVE, "context": {"thread": {"id": "thr_17979"}}})
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         group = out.pop("group")

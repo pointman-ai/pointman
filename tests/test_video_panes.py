@@ -87,7 +87,7 @@ def video_open(core, **over) -> tuple[dict, dict]:
     """A video pane's open as the app makes it (CreatePane's request), and the payload it signed."""
     key, _ = sealed_key("studio", "video")
     body = {"extension": "cam", "open": "live", "machine": {"value": "studio"}, "target": {"device": "0"},
-            "context": {"thread": {"value": "thr_11576"}}, "sealedKey": key, "openId": "open_" + os.urandom(8).hex()}
+            "context": {"thread": {"id": "thr_11576"}}, "sealedKey": key, "openId": "open_" + os.urandom(8).hex()}
     body.update(over)
     asked = {"op": "pane.open", "ws": "ws_1", "machine": body["machine"]["value"], "extension": body["extension"],
              "open": body["open"], "target": body["target"], "open_id": body["openId"],
