@@ -206,7 +206,9 @@ def _row(r) -> dict:
     return d
 
 
-ROW = "SELECT a.*, mc.name AS machine FROM approvals a JOIN machines mc ON mc.id = a.machine_id"
+# its machine's name; an upgrade card's is its label, the machines that have the profile (upgrades.ask), as signed
+ROW = """SELECT a.*, COALESCE(mc.name, a.machines) AS machine FROM approvals a
+         LEFT JOIN machines mc ON mc.id = a.machine_id"""
 
 
 def get(conn, approval_id: int, *, lock: bool = False) -> dict | None:
@@ -342,10 +344,12 @@ def ask_core(conn, *, kind: str, workspace_id: int, person_id: int, machine: str
         raise Refused(f"a {kind} card has a command, a summary and 1 to {MAX_ROUTES} calls")
     routes = check_routes([{"method": c["method"], "path": c["path"]} for c in plan])
     t = db.now()
-    aid = conn.execute(f"""INSERT INTO approvals (workspace_id, person_id, machine_id, asked_by, command, summary,
-                                                  routes, lim, state, created_at, expires_at, kind, {kind}, plan)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
-                       (workspace_id, person_id, names.machine_number(conn, machine), asked_by, command, summary,
+    one = kind != "upgrade"            # (an upgrade card's machine is a label: "mac-m4, nixos", or "" for none)
+    aid = conn.execute(f"""INSERT INTO approvals (workspace_id, person_id, machine_id, machines, asked_by, command,
+                                                  summary, routes, lim, state, created_at, expires_at, kind, {kind}, plan)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
+                       (workspace_id, person_id, names.machine_number(conn, machine) if one else None,
+                        None if one else machine, asked_by, command, summary,
                         db.dumps(routes), len(plan), t, t + SETUP_SECONDS, kind, db.dumps(payload),
                         db.dumps(plan))).fetchone()[0]
     return get(conn, aid)

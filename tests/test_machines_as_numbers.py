@@ -1,11 +1,11 @@
 """Machines kept as their numbers (TYPES-19; James, thread 21109 [21167]: "on the internals we should be storing IDs
 as the names can ofcourse change"). A board from before has a machine's name in each table: pg.SCHEMA moves it to
 the machine's number as core starts, every row kept with its key (machine_keys) and its CHECK (iroh_endpoints), and
-a second start moves nothing."""
+a second start moves nothing. Core's upgrade cards name no one machine: their label stays as it was signed."""
 
 import pytest
 
-from messageboard.server import db, pg, vault
+from messageboard.server import approvals, db, pg, vault
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 A, B, C = "a" * 64, "b" * 64, "c" * 64
@@ -81,5 +81,33 @@ def test_a_board_from_before_moves_to_machines_numbers_once(env):  # noqa: F811
         assert conn.execute("SELECT id, name FROM machines ORDER BY id").fetchall() == made
         assert conn.execute("SELECT mb_to_machines('machine_keys', 'machine', 'machine_id')").fetchone()[0] is None
         assert len(constraint(conn, "iroh_endpoints", "c")) == 1
+    finally:
+        conn.close()
+
+
+def test_cards_keep_their_machine_and_signed_hash_through_the_move(env):  # noqa: F811
+    """A node's card names its machine; core's upgrade card names the machines that have the profile, or none
+    (upgrades.ask), and its device signs that text (approvals.card_sha256): it stays the card's, and no machine is
+    made of it."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("ALTER TABLE approvals DROP COLUMN machines, DROP COLUMN machine_id, ADD COLUMN machine text NOT NULL")
+        cards = {}
+        for kind, machine in (("command", "mac-m4"), ("upgrade", "mac-m4, nixos"), ("upgrade", "")):
+            aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary,
+                                                         routes, lim, state, created_at, expires_at, kind, upgrade, plan)
+                                  VALUES (1, 1, ?, 'mac', 'pm', 'a card', '[]', 1, 'pending', 0, 600, ?, ?, '[]')
+                                  RETURNING id""",
+                               (machine, kind, '{"profile": "lens"}' if kind == "upgrade" else None)).fetchone()[0]
+            row = approvals._row(conn.execute("SELECT * FROM approvals WHERE id = ?", (aid,)).fetchone())
+            cards[aid] = (machine, approvals.card_sha256(row))
+        pg.create_schema(conn)
+        for aid, (machine, sha) in cards.items():
+            a = approvals.get(conn, aid)
+            assert (a["machine"], approvals.card_sha256(a)) == (machine, sha)
+        assert [r[0] for r in conn.execute("SELECT name FROM machines WHERE name IN ('', 'mac-m4, nixos')")] == []
+        assert conn.execute("SELECT machines FROM approvals WHERE kind = 'command'").fetchone()[0] is None
+        pg.create_schema(conn)                                        # a second start moves nothing
+        assert {aid: approvals.get(conn, aid)["machine"] for aid in cards} == {a: m for a, (m, _) in cards.items()}
     finally:
         conn.close()
