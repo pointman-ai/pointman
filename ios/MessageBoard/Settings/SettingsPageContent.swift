@@ -371,9 +371,10 @@ final class TraceKeepState {
         if TraceKeep.shortens(from: days, to: new) { asking = new } else { await send(new, api: api, model: model) }
     }
 
-    /// The shorter time confirmed.
-    func confirm(api: API?, model: AppModel) async {
-        guard let new = asking else { return }
+    /// The shorter time confirmed: the one the alert showed, passed in, since closing the alert clears `asking`
+    /// before the confirm's task runs (loupe, thread 23172 [23769]).
+    func confirm(_ new: Int, api: API?, model: AppModel) async {
+        guard new == asking || asking == nil, canChange else { return }
         asking = nil
         await send(new, api: api, model: model)
     }
@@ -433,8 +434,8 @@ struct TraceKeepSection: View {
             }
         }
         .alert(keep.asking.map(TraceKeep.ask) ?? "", isPresented: Binding(get: { keep.asking != nil }, set: { if !$0 { keep.asking = nil } }),
-               presenting: keep.asking) { _ in
-            Button(TraceKeep.askYes, role: .destructive) { Task { await keep.confirm(api: model.api, model: model) } }
+               presenting: keep.asking) { days in
+            Button(TraceKeep.askYes, role: .destructive) { Task { await keep.confirm(days, api: model.api, model: model) } }
                 .keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) { keep.asking = nil }
         } message: { _ in

@@ -202,15 +202,14 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertEqual(sent.withLock { $0 }, [])
         XCTAssertEqual(keep.days, 90)
         await keep.pick(30, api: api, model: model)
-        await keep.confirm(api: api, model: model)
-        XCTAssertEqual(sent.withLock { $0 }, [#"{"changes":{"traceDays":30}}"#], "confirmed: sent")
+        keep.asking = nil                                               // the alert closing, before its task runs
+        await keep.confirm(30, api: api, model: model)
+        XCTAssertEqual(sent.withLock { $0 }, [#"{"changes":{"traceDays":30}}"#], "confirmed: sent, though closing cleared asking")
         XCTAssertEqual(keep.days, 30)
         XCTAssertNil(keep.asking)
         await keep.pick(0, api: api, model: model)
         XCTAssertNil(keep.asking, "longer: no question")
         XCTAssertEqual(sent.withLock { $0 }.last, #"{"changes":{"traceDays":0}}"#)
-        await keep.confirm(api: api, model: model)
-        XCTAssertEqual(sent.withLock { $0 }.count, 2, "nothing waiting: confirm sends nothing")
     }
 
     /// Privacy & Security › Traces kept for, as an owner (the picker) and a member (read-only, saying who changes it),
