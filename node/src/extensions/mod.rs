@@ -290,6 +290,10 @@ pub struct Extensions {
     panes: Arc<panes::Panes>,
     /// one offer at a time, each from one look at the extensions' states (offer)
     offering: Mutex<()>,
+    /// What the last offer said of the extensions and their kinds, whoever sent it: the 2 s look offers again when
+    /// what it sees isn't that (MB-666: a restart's own offer, sent while the new process was starting, left the look's
+    /// copy at what it saw before, so the extension running again changed nothing it compared).
+    last_offered: Mutex<(Vec<Extension>, Vec<String>)>,
     /// what the node takes besides its extensions' kinds: `--kinds` at the start, then each `update`'s
     base_kinds: Mutex<Vec<String>>,
     /// core's URL and the node's token, for packages (install.rs)
@@ -542,6 +546,7 @@ impl Extensions {
             events: Mutex::new(None),
             panes,
             offering: Mutex::new(()),
+            last_offered: Mutex::default(),
             base_kinds,
             core: Mutex::new(None),
             workspace: Mutex::new(None),
@@ -1096,19 +1101,14 @@ impl Extensions {
         });
         let me = self.clone();
         tokio::spawn(async move {
-            // a state change (running, failed) changes what the node takes: say so
-            let mut last: (Vec<Extension>, Vec<String>) = (vec![], vec![]);
+            // a state change (running, failed) changes what the node takes: say so, against what was last offered
             loop {
                 tokio::select! {
                     _ = rx.recv() => {}
                     _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                 }
                 // and so does a status a command waits on (Resolve opening or closing)
-                let now = (me.offered(), Self::kinds_of(&me.running()));
-                if now != last {
-                    me.offer();
-                    last = now;
-                }
+                me.offer_if_changed();
             }
         });
     }
@@ -1399,6 +1399,17 @@ impl Extensions {
         out.into_iter().collect()
     }
 
+    /// The 2 s look's offer: again when the extensions' states or kinds aren't what the last offer said, whoever sent
+    /// it (MB-666). Whether it offered.
+    fn offer_if_changed(&self) -> bool {
+        let now = (self.offered(), Self::kinds_of(&self.running()));
+        if now == *self.last_offered.lock().unwrap() {
+            return false;
+        }
+        self.offer();
+        true
+    }
+
     /// Tells core what the node takes now: its own kinds and its extensions'. The kinds and the states come
     /// from one look at the extensions, and offers go one at a time, in order: an extension turning
     /// `running` between two looks (the node has four threads) made an update say it was running before
@@ -1416,7 +1427,9 @@ impl Extensions {
             kinds.extend(install::KINDS.iter().map(|k| k.to_string()));
         }
         self.managing.store(manages, Ordering::Relaxed);
-        kinds.extend(Self::kinds_of(&running));
+        let theirs = Self::kinds_of(&running);
+        *self.last_offered.lock().unwrap() = (extensions.clone(), theirs.clone());
+        kinds.extend(theirs);
         if self.calls.get().is_some() {
             // the calls it hosts (VOICE-16): their jobs, and their panes' opens
             kinds.extend(crate::calls::KINDS.iter().map(|k| k.to_string()));
@@ -2916,6 +2929,41 @@ for line in sys.stdin:
         assert!(!restart.is_finished());
         drop(moving);
         assert_eq!(restart.await.unwrap(), ["started demo 0.2.0 again"]);
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MB-666: a settings change's restart offers while the new process is still starting, so that offer has none of
+    /// its kinds. The 2 s look compares what it sees with what was last offered, not with what it saw itself before,
+    /// so once the extension runs again the node's last offer says so.
+    #[tokio::test]
+    async fn a_restarted_extension_is_offered_again_once_it_runs() {
+        let Some(py) = python3() else { return };
+        let dir = std::env::temp_dir().join(format!("mbn-reoffer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let x = demo_node(&dir, py);
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        assert!(x.host("demo").unwrap().started(Duration::from_secs(10)).await);
+        x.offer();
+        assert!(!x.offer_if_changed(), "nothing new to offer");
+        let before = x.last_offered.lock().unwrap().clone();
+        assert_eq!(x.restart("demo").await, ["started demo 0.1.0 again"]);
+        // what the restart's own offer says when it goes while the new process starts (MB-666's log: no demo kinds,
+        // demo not running), whichever way this run's timing fell
+        let mut starting = before.clone();
+        starting.0.iter_mut().filter(|e| e.id == "demo").for_each(|e| e.state = "starting".into());
+        let theirs = Extensions::kinds_of(&[x.host("demo").unwrap()]);
+        starting.1.retain(|k| !theirs.contains(k));
+        *x.last_offered.lock().unwrap() = starting;
+        let new = x.host("demo").unwrap();
+        assert!(new.started(Duration::from_secs(10)).await, "{:?}", new.error());
+        assert!(x.offer_if_changed(), "the look after it offers again: what it sees isn't what was last offered");
+        let (said, kinds) = x.last_offered.lock().unwrap().clone();
+        assert_eq!((said, kinds), (x.offered(), Extensions::kinds_of(&x.running())));
+        let demo = x.offered().into_iter().find(|e| e.id == "demo").expect("demo offered");
+        assert_eq!(demo.state, "running", "{demo:?}");
+        assert!(!x.offer_if_changed(), "and only once");
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

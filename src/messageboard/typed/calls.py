@@ -448,6 +448,7 @@ def tick(c, off_since, ctx=None) -> int:
                 with core_db.transaction(c):     # an agent asked in mid-run joins now that run has ended (VOICE-39)
                     if c.execute("DELETE FROM call_waits WHERE call_id = ? AND member_id = ? RETURNING member_id",
                                  (row["id"], w["member_id"])).fetchone() is not None:
+                        touch(c, row["id"])     # no longer waiting: the apps' Call.waiting says so at once
                         queue(c, row, "call.invite", jobs_pb2.CallInviteParams(
                             call=ids_pb2.CallId(value=call_id(row["id"])), agents=[handle_of(c, w["member_id"])]),
                             row["started_by"], handle_of(c, row["started_by"]))
@@ -572,13 +573,16 @@ def call_of_pane(c, pane: str | None) -> int | None:
 
 def wait_for_run(c, call: int | None, member_id: int) -> None:
     """An agent asked into a live call has a run going: it waits, and core's tick invites it once that run ends
-    (VOICE-39). Its own transaction, since the join that found the run is refused."""
+    (VOICE-39). Its own transaction, since the join that found the run is refused. A new wait is a call.updated, so
+    the apps show it busy at once (Call.waiting; callbusy, 22556 [23539])."""
     if call is None:
         return
     with core_db.transaction(c):
-        c.execute("""INSERT INTO call_waits (call_id, member_id, since)
-                     SELECT id, ?, ? FROM calls WHERE id = ? AND state = 'live'
-                     ON CONFLICT (call_id, member_id) DO NOTHING""", (member_id, core_db.now(), call))
+        if c.execute("""INSERT INTO call_waits (call_id, member_id, since)
+                        SELECT id, ?, ? FROM calls WHERE id = ? AND state = 'live'
+                        ON CONFLICT (call_id, member_id) DO NOTHING RETURNING call_id""",
+                     (member_id, core_db.now(), call)).fetchone() is not None:
+            touch(c, call)
 
 
 def running(c, member_id: int) -> bool:

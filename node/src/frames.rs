@@ -346,6 +346,13 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
             ..Default::default()
         }
         .into(),
+        // the traces an app shows (MB-669): core follows their runs' events to it
+        "traces_held" => pb::TracesHeldFrame {
+            runs: texts(d, "runs")?.into_iter().map(|i| id!(RunId, i)).collect(),
+            threads: texts(d, "threads")?.into_iter().map(|i| id!(ThreadId, i)).collect(),
+            ..Default::default()
+        }
+        .into(),
         "call_relay" => call_relay(v)?.into(),
         _ => return None,
     };
@@ -1035,6 +1042,11 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::PaneCtl(x) => pane_ctl_out(x)?,
         K::PanesHeld(p) => {
             json!({"t": "panes_held", "ids": p.ids.iter().map(|i| i.value.as_str()).collect::<Vec<_>>()})
+        }
+        K::TracesHeld(h) => {
+            let runs: Vec<&str> = h.runs.iter().map(|i| i.value.as_str()).collect();
+            let threads: Vec<&str> = h.threads.iter().map(|i| i.value.as_str()).collect();
+            json!({"t": "traces_held", "runs": runs, "threads": threads})
         }
         K::CallRelay(r) => call_relay_out(r)?,
         K::Event(_) => return None,

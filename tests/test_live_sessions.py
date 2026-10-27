@@ -207,16 +207,23 @@ def test_an_agent_asked_in_mid_run_joins_once_that_run_ends(world):
                                    VALUES (1, ?, ?, 'studio', '', 'call', ?, 'call', 'call', 'Call', ?)
                                    RETURNING id""",
                                 (mid, mid, f'{{"call": "call_{cid}"}}', time.time())).fetchone()[0]
+        updated = lambda: conn.execute("SELECT count(*) FROM events WHERE kind = 'call.updated' AND subject = ?",
+                                       (cid,)).fetchone()[0]
+        before = updated()
         refused(live(http, mac, "scene", f"pane_{pane}", msg["id"]), 409, "conflict", "it joins the call once that ends")
         waits = lambda: conn.execute("SELECT member_id FROM call_waits WHERE call_id = ?", (cid,)).fetchall()
         invites = lambda: conn.execute("""SELECT params FROM requests WHERE kind = 'call.invite' AND params LIKE ?""",
                                        (f'%call_{cid}"%',)).fetchall()
         assert [w[0] for w in waits()] == [sid]
+        assert updated() == before + 1, "the apps hear it's waiting at once (callbusy, 22556 [23539])"
+        refused(live(http, mac, "scene", f"pane_{pane}", msg["id"]), 409, "conflict", "it joins the call once that ends")
+        assert updated() == before + 1, "asked again while it waits: nothing new to say"
         calls.tick(conn, lambda m: None)
-        assert invites() == [] and len(waits()) == 1, "not while its run goes"
+        assert invites() == [] and len(waits()) == 1 and updated() == before + 1, "not while its run goes"
         node.finish(rid)
         calls.tick(conn, lambda m: None)
         assert len(invites()) == 1 and "scene" in invites()[0][0] and waits() == []
+        assert updated() == before + 2, "and that it no longer waits"
         calls.tick(conn, lambda m: None)
         assert len(invites()) == 1, "once"
     finally:
