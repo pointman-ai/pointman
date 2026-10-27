@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from messageboard.server import admin, db, sessions
+from messageboard.server import admin, db, names, sessions
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 OLD, NEW = "M4 Max MacBook Pro", "mac-m4"
@@ -19,9 +19,9 @@ def test_everything_named_by_the_machine_moves(env):  # noqa: F811
         scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
         t = time.time()
         sessions.create(conn, "S1", scene, "scene-1", "/Users/j/scene", OLD, "idle")
-        conn.execute("UPDATE members SET spawned_machine = ? WHERE id = ?", (OLD, scene))
-        conn.execute("INSERT INTO agent_settings (member_id, workspace_id, machine, source, updated_at) "
-                     "VALUES (?, 1, ?, 'core', ?)", (scene, OLD, t))
+        conn.execute("UPDATE members SET spawned_machine_id = ? WHERE id = ?", (names.machine_number(conn, OLD), scene))
+        conn.execute("INSERT INTO agent_settings (member_id, workspace_id, machine_id, source, updated_at) "
+                     "VALUES (?, 1, ?, 'core', ?)", (scene, names.machine_number(conn, OLD), t))
         token = conn.execute("SELECT id FROM tokens ORDER BY id LIMIT 1").fetchone()[0]
         conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?)", (token, OLD, t))
         conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
@@ -41,9 +41,9 @@ def test_everything_named_by_the_machine_moves(env):  # noqa: F811
         def one(sql):
             return conn.execute(sql).fetchone()[0]
 
-        assert one("SELECT machine FROM members WHERE session_id = 'S1'") == NEW
-        assert one(f"SELECT spawned_machine FROM members WHERE id = {scene}") == NEW
-        assert one(f"SELECT machine FROM agent_settings WHERE member_id = {scene}") == NEW
+        assert one(f"SELECT {names.machine_named('machine_id')} FROM members WHERE session_id = 'S1'") == NEW
+        assert one(f"SELECT {names.machine_named('spawned_machine_id')} FROM members WHERE id = {scene}") == NEW
+        assert one(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = {scene}") == NEW
         assert one("SELECT machine FROM node_machines") == NEW
         assert conn.execute("SELECT machine, approved_key FROM machine_keys").fetchall() == [(NEW, "k")]
         assert one("SELECT COUNT(*) FROM node_health") == 0 and one("SELECT COUNT(*) FROM resident_sessions") == 0

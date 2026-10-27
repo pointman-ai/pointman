@@ -490,8 +490,10 @@ def test_bs_node_cant_take_as_jobs(walls, a_job):
      "names first, with no check the machine is its workspace's; app.py:1901 claims by machine",
      "a machine belongs to one workspace: bind it to the first node token of that workspace and refuse others")
 def test_bs_node_cant_take_as_machines_wakes(walls, a_machine):
-    sql(walls, """INSERT INTO requests (kind, params, created_by, machine, status, created_at, updated_at, workspace_id)
-                  VALUES ('agent.wake', ?, 'core', 'alpha-mac', 'queued', 0, 0, 1)""",
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, """INSERT INTO requests (kind, params, created_by, machine_id, status, created_at, updated_at, workspace_id)
+                  VALUES ('agent.wake', ?, 'core', (SELECT id FROM machines WHERE name = 'alpha-mac'), 'queued', 0, 0, 1)""",
         (db.dumps({"handle": "axel", "prompt": "zebracorp: buy on Friday"}),))
     got = walls["c"].post("/api/requests/claim", headers=walls["bnode"],
                           json={"kinds": ["agent.wake"], "machine": "alpha-mac"})
@@ -679,7 +681,7 @@ def test_bs_mentions_dont_name_as_members(walls):
 def test_b_cant_spawn_on_as_machine(walls, a_machine):
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/spawn intruder claude alpha-mac")
-    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine = 'alpha-mac'")
+    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")
 
 
 @gap("writes", "/despawn in B's own thread takes A's agent away: its tokens revoked, its machine told to drop it",
@@ -687,7 +689,9 @@ def test_b_cant_spawn_on_as_machine(walls, a_machine):
      "only the agent's own workspace's people (or its spawner)")
 def test_b_cant_despawn_as_agent(walls, a_machine):
     ada = sql(walls, "SELECT id FROM members WHERE handle = 'ada'")[0]["id"]
-    sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine = 'alpha-mac' WHERE handle = 'axel'", (ada,))
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac') WHERE handle = 'axel'", (ada,))
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/despawn axel")
     assert sql(walls, "SELECT despawned_at FROM members WHERE handle = 'axel'")[0]["despawned_at"] is None
@@ -762,8 +766,10 @@ def test_bs_node_on_the_stream_gets_none_of_as_wakes(walls, a_machine):
 
     from tests.fake_waker import FakeNode
 
-    sql(walls, """INSERT INTO requests (kind, params, created_by, machine, status, created_at, updated_at, workspace_id)
-                  VALUES ('agent.wake', ?, 'core', 'alpha-mac', 'queued', 0, 0, 1)""",
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, """INSERT INTO requests (kind, params, created_by, machine_id, status, created_at, updated_at, workspace_id)
+                  VALUES ('agent.wake', ?, 'core', (SELECT id FROM machines WHERE name = 'alpha-mac'), 'queued', 0, 0, 1)""",
         (db.dumps({"handle": "axel", "prompt": "zebracorp: buy on Friday"}),))
     try:
         node = FakeNode(walls["c"], walls["bnode"], walls["data"], machine="alpha-mac", kinds=["agent.wake"])
@@ -1195,7 +1201,9 @@ def a_trace(walls, a_thread):
         sql(walls, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
             (machine, time.time(), token))
     rid = open_run(walls["data"], "axel", a_thread["n"])
-    sql(walls, "UPDATE agent_runs SET machine = 'alpha-mac' WHERE id = ?", (rid,))
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, "UPDATE agent_runs SET machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac') WHERE id = ?", (rid,))
     made(walls["c"].post(f"/v1/workspaces/ws_1/runs/run_{rid}/events:append", headers=walls["anode"], json={
         "events": [{"seq": 0, "kind": "KIND_TOOL_CALL", "tool": "Read", "call": "tu_1", "text": "{}"},
                    {"seq": 1, "kind": "KIND_TOOL_RESULT", "call": "tu_1", "text": "zebracorp signs on Friday"}]}))

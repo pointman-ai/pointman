@@ -144,7 +144,7 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
             node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": blocks(machine)})
             assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": blocks(machine)}
         kept(core, "air", "studio")                                       # never over each other
-        assert [(r["machine"], r["key"]) for r in rows(core, "SELECT machine, key FROM panes ORDER BY id")] == \
+        assert [(r["machine"], r["key"]) for r in rows(core, "SELECT (SELECT name FROM machines WHERE id = panes.machine_id) AS machine, key FROM panes ORDER BY id")] == \
             [(m, panes.key_of("trace", "live", {}, m)) for m in ("air", "studio")]   # as a restart restores them
 
         # each is an ordinary pane: an input goes to its own node, and closing a member leaves the first

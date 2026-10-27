@@ -29,7 +29,7 @@ from starlette.requests import Request
 
 from pointman.v1 import options_pb2
 
-from ..server import audit, board, sessions
+from ..server import audit, board, names, sessions
 from ..server.v1 import common as v1_common, conversations as v1_conv
 from ..server.v1.models import NewDM
 from . import text
@@ -212,7 +212,8 @@ def after(conn, p, context: Context, name: str, req, out) -> None:
         board.in_thread(conn, p.member_id, mid, doing)
     if name in MADE and mid and not board.member(conn, p.member_id)["machine"]:
         if machine := sessions.clean_machine((context.headers or {}).get("x-mb-machine")):
-            conn.execute("UPDATE messages SET machine = ? WHERE id = ? AND machine IS NULL", (machine, mid))
+            conn.execute("UPDATE messages SET machine_id = ? WHERE id = ? AND machine_id IS NULL",
+                         (names.machine_number(conn, machine), mid))
 
 
 def touched(req, out) -> int | None:

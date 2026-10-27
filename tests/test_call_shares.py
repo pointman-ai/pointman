@@ -42,9 +42,9 @@ def in_call(core, *handles) -> str:  # noqa: F811
 
 def pane(core, handle="james", fmt="video", target="{}", key=None, closed=None) -> int:  # noqa: F811
     """A pane of theirs as core records it (panes.open_pane's row): a video pane by default."""
-    [r] = sql(core, """INSERT INTO panes (workspace_id, member_id, machine, extension, pane, target, key, opened_at,
+    [r] = sql(core, """WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO panes (workspace_id, member_id, machine_id, extension, pane, target, key, opened_at,
                                           format, closed_at)
-                       SELECT 1, id, 'studio', 'cams', 'camera', ?, ?, ?, ?, ? FROM members WHERE handle = ?
+                       SELECT 1, id, (SELECT id FROM mc), 'cams', 'camera', ?, ?, ?, ?, ? FROM members WHERE handle = ?
                        RETURNING id""", (target, key or f"cams/camera/{time.time()}", time.time(), fmt, closed, handle))
     return r["id"]
 

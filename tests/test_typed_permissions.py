@@ -24,7 +24,7 @@ def ask_of(post) -> dict:
 
 def ask(core, who=None, **over):
     """scene (an agent on studio) asks for a rule in the thread."""
-    sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking",
             "thread": {"value": core["thread"]}, **over}
     body = {k: v for k, v in body.items() if v is not None}   # (list=None: the agent's own session's rule)

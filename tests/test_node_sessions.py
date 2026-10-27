@@ -12,7 +12,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import agent_moves, board, db, mcp_tools, sessions
+from messageboard.server import agent_moves, board, db, mcp_tools, names, sessions
 from messageboard.server.admin import hash_token
 from messageboard.server.app import create_app
 from tests.fake_waker import open_run
@@ -655,9 +655,9 @@ def test_a_node_registers_only_the_agent_its_move_job_names(core):
 
     def job(by: int, status: str = "running", handle: str = "spark-triage", dry_run: bool = False) -> int:
         t = time.time()
-        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine,
+        return conn.execute(f"""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine_id,
                                workspace_id, created_at, updated_at)
-                               VALUES ('agents.move', ?, ?, 'x', 'mac', ?, 'studio', 1, ?, ?) RETURNING id""",
+                               VALUES ('agents.move', ?, ?, 'x', 'mac', ?, {names.machine_number(conn, 'studio')}, 1, ?, ?) RETURNING id""",
                             (db.dumps({"handle": handle, "session_id": "S-spark", "folder": "/Users/j/spark",
                                        "dry_run": dry_run}), status, by, t, t)).fetchone()[0]
 
@@ -689,7 +689,7 @@ def approved_key(conn, machine="nixos", key=NIXOS_KEY):
 
 def jobs(conn) -> list[dict]:
     return [{**dict(r), "params": db.loads(r["params"], {}), "result": db.loads(r["result"])}
-            for r in conn.execute("SELECT * FROM requests WHERE kind = 'agents.move' ORDER BY id")]
+            for r in conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'agents.move' ORDER BY id")]
 
 
 # where studio's node offers a sealed conversation: its iroh endpoint (node/src/moveoffer.rs)
@@ -857,7 +857,7 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
         ("spark-triage", "S-spark", "/Users/j/spark", j2, False)
     assert "to" not in p and "conversation" not in p                   # a move within studio
     finish(c, nixos, j2, "failed")                                      # told again: no second job 3
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (j2,)).fetchone()
+    job = conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE id = ?", (j2,)).fetchone()
     agent_moves._back(conn, job, db.loads(job["params"], {}))           # nor when it's asked for again
     assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
 

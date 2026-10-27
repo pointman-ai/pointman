@@ -6,7 +6,7 @@ from __future__ import annotations
 from jsonschema import Draft202012Validator
 from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
 
-from ..server import ext_commands, splits
+from ..server import ext_commands, names, splits
 from ..server.v1 import jobs as v1_jobs
 from ..server.v1.common import ApiError
 from ..server.v1.conversations import once, thread_row
@@ -123,7 +123,7 @@ def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
                                    machines=where, workspace_id=x.w.id)
         except splits.SplitError as e:
             raise ApiError(422, "invalid_request", f"split: {e}") from None
-        return v1_jobs.job_out(x.c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()).model_dump()
+        return v1_jobs.job_out(x.c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()).model_dump()
     return once(x.c, x.p, req.request_id if req.HasField("request_id") else None, make)
 
 

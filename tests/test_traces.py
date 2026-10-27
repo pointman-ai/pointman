@@ -75,8 +75,10 @@ def run(core, rid=RUN, thread=None, machine="studio", status="done", started_ms=
     """@scene's run `rid`, woken in `thread` (the first) on `machine`, as the waker makes it."""
     started = (started_ms or EXPECTED["run"]["started_ms"]) / 1000
     ended = (ended_ms or EXPECTED["run"]["ended_ms"]) / 1000 if status != "running" else None
-    sql(core, """INSERT INTO agent_runs (id, member_id, channel_id, thread_id, status, started_at, finished_at, machine)
-                 SELECT ?, m.id, t.channel_id, t.id, ?, ?, ?, ? FROM members m, messages t
+    if machine:         # the machine, as core makes it the first time it hears of it
+        sql(core, "INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO NOTHING", (machine,))
+    sql(core, """INSERT INTO agent_runs (id, member_id, channel_id, thread_id, status, started_at, finished_at, machine_id)
+                 SELECT ?, m.id, t.channel_id, t.id, ?, ?, ?, (SELECT id FROM machines WHERE name = ?) FROM members m, messages t
                  WHERE m.handle = 'scene' AND t.id = ?""", (rid, status, started, ended, machine, thread or core["a"]))
     return f"run_{rid}"
 
@@ -185,12 +187,12 @@ def test_a_finished_runs_events_make_no_live_event(core):
 def test_a_run_from_before_machines_were_kept_is_its_wake_jobs(core):
     """A run woken before agent_runs.machine (the backfill's): its agent.wake job's machine, kept once found."""
     rid = run(core, machine=None)
-    sql(core, """INSERT INTO requests (kind, params, member_id, machine, created_at, updated_at)
-                 SELECT 'agent.wake', ?, id, 'studio', 0, 0 FROM members WHERE handle = 'scene'""",
+    sql(core, """WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO requests (kind, params, member_id, machine_id, created_at, updated_at)
+                 SELECT 'agent.wake', ?, id, (SELECT id FROM mc), 0, 0 FROM members WHERE handle = 'scene'""",
         (json.dumps({"run_id": RUN, "handle": "scene"}),))
     append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "hi"}], rid, who="nixos", status=403)
     assert append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "hi"}], rid) == {}        # last: 0
-    assert sql(core, "SELECT machine FROM agent_runs WHERE id = ?", (RUN,)) == [{"machine": "studio"}]
+    assert sql(core, "SELECT (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (RUN,)) == [{"machine": "studio"}]
 
 
 def test_the_waker_keeps_the_machine_it_woke_a_run_on(core):
@@ -203,7 +205,7 @@ def test_the_waker_keeps_the_machine_it_woke_a_run_on(core):
         rid = waking.create_run(conn, scene, trigger, "sess-1", None, "studio")
     finally:
         conn.close()
-    assert sql(core, "SELECT machine FROM agent_runs WHERE id = ?", (rid,)) == [{"machine": "studio"}]
+    assert sql(core, "SELECT (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (rid,)) == [{"machine": "studio"}]
 
 
 # ---------------------------------------------------------------- reading, and whose words

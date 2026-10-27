@@ -94,13 +94,16 @@ def machine_of(c, row) -> str | None:
     job's (kept on the row once found), else its agent's machine now."""
     if row["machine"]:
         return row["machine"]
-    got = c.execute("""SELECT machine FROM requests WHERE kind IN ('agent.wake', 'agent.prompt') AND member_id = ?
-                       AND machine IS NOT NULL AND params::jsonb ->> 'run_id' = ? ORDER BY id LIMIT 1""",
+    got = c.execute("""SELECT r.machine_id, mc.name AS machine FROM requests r JOIN machines mc ON mc.id = r.machine_id
+                       WHERE r.kind IN ('agent.wake', 'agent.prompt') AND r.member_id = ?
+                       AND r.params::jsonb ->> 'run_id' = ? ORDER BY r.id LIMIT 1""",
                     (row["member_id"], str(row["id"]))).fetchone()
     if got is not None:
-        c.execute("UPDATE agent_runs SET machine = ? WHERE id = ? AND machine IS NULL", (got[0], row["id"]))
-        return got[0]
-    now = c.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (row["member_id"],)).fetchone()
+        c.execute("UPDATE agent_runs SET machine_id = ? WHERE id = ? AND machine_id IS NULL",
+                  (got["machine_id"], row["id"]))
+        return got["machine"]
+    now = c.execute("SELECT mc.name FROM agent_settings s JOIN machines mc ON mc.id = s.machine_id WHERE s.member_id = ?",
+                    (row["member_id"],)).fetchone()
     return now[0] if now else None
 
 

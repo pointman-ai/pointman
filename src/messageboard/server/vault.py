@@ -93,7 +93,8 @@ def machines(conn, secret) -> list[str]:
     if secret["machine"] == APP:
         return sorted(r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_key IS NOT NULL"))
     ids = access(conn, secret["item"]) if secret["item"] else recipients(secret)
-    rows = conn.execute(f"SELECT machine FROM members WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
+    rows = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM members WHERE id IN ({','.join('?' * len(ids))})",
+                        ids) if ids else []
     # and where the workspace's MCP servers that name it are: their nodes resolve it (mcp_servers.py), and an
     # extension's item (rota.work) where that extension runs (ext_vault.py)
     from . import ext_vault

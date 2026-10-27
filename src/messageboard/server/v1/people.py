@@ -10,8 +10,8 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import (audit, avatars, board, db as core_db, devices, ext_scope, grants, machines, node_binding, pairing,
-                sessions, vault)
+from .. import (audit, avatars, board, db as core_db, devices, ext_scope, grants, machines, names, node_binding,
+                pairing, sessions, vault)
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -348,8 +348,9 @@ def get_workspace(w: Workspace = Depends(workspace)):
     return WorkspaceOut(id=encode("workspace", w.id), slug=w.slug, name=w.name, role=w.role)
 
 
-MEMBER_SELECT = """SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
-                          m.session_id, m.session_status, m.cwd, m.machine, pm.handle AS parent_handle
+MEMBER_SELECT = f"""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
+                          m.session_id, m.session_status, m.cwd, {names.machine_named('m.machine_id')},
+                          pm.handle AS parent_handle
                    FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                    LEFT JOIN members pm ON pm.id = m.parent_id
                    WHERE m.despawned_at IS NULL"""

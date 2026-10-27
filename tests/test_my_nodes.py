@@ -125,7 +125,7 @@ def test_a_name_any_machine_has_is_refused(core):
     # another person's machine (any case); studio, where the fixture's node runs scene; a member's handle; a
     # token's name; a machine whose node pinned devices, or that agents ran on
     write(core, "INSERT INTO machine_devices (machine, devices, updated_at) VALUES ('render-1', '[]', 0)")
-    write(core, "UPDATE members SET spawned_machine = 'old-mini' WHERE handle = 'scene'")
+    write(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('old-mini', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET spawned_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     for name in ("editor-pc", "EDITOR-PC", "studio", "scene", "mac", "render-1", "old-mini"):
         r = add(c, james, name)
         assert code(r) == (409, "machine_exists"), (name, r.text)

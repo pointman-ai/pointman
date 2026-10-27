@@ -440,7 +440,7 @@ def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
     assert r.status_code == 400 and "which machine? It's on air, studio" in r.json()["error"]["message"]
     r = post("/tally bump 3 studio")
     assert r.status_code == 201 and ran(r.json()["post"])["machine"] == {"value": "studio"}
-    jobs = rows_of(tally, "SELECT kind, machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
+    jobs = rows_of(tally, "SELECT kind, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
     assert jobs == [("tally.usage", "air"), ("tally.usage", "studio"), ("tally.bump", "studio")]
 
 

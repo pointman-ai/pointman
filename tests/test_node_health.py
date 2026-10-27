@@ -2,7 +2,7 @@
 needs doing, and a fix is a job for the node."""
 
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
 
@@ -84,7 +84,7 @@ def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
     # the node takes them as jobs, with what to fix and for whom
     conn = db.connect(env["data"] / "board.db")
     try:
-        rows = conn.execute("SELECT kind, machine, params FROM requests WHERE kind = 'health.fix' ORDER BY id").fetchall()
+        rows = conn.execute(f"SELECT kind, {names.machine_named('machine_id')}, params FROM requests WHERE kind = 'health.fix' ORDER BY id").fetchall()
     finally:
         conn.close()
     params = [db.loads(r["params"]) for r in rows]

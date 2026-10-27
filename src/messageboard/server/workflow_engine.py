@@ -34,7 +34,7 @@ import json
 import logging
 import re
 
-from . import db
+from . import db, names
 from . import workflow_graph as graph
 from . import workflows as wf
 from .workflow_runs import RETRY_SECONDS, TRIES, Limit, StepError, _end, _failed, perform
@@ -775,7 +775,7 @@ def _called(conn, run, row, flow, event, wait, *, gave: dict | None = None, why:
 def _took(conn, run, row, flow, event, wait) -> None:
     """Inside the caller's transaction: parked call `wait`'s job ended, or its time ran out first: it goes on with its
     answer, or failed, saying why."""
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (wait["job"],)).fetchone()
+    job = conn.execute(f"{names.JOBS} WHERE id = ?", (wait["job"],)).fetchone()
     if job is not None and job["status"] == "done":
         _called(conn, run, row, flow, event, wait, gave=answer_of(db.loads(job["result"], None)))
     elif job is not None and job["status"] not in ("queued", "running"):
@@ -791,7 +791,7 @@ def _claimed(conn, run, row, flow, event, wait) -> None:
     from . import ext_commands
     from .workflow_runs import RESTARTING
 
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (wait["job"],)).fetchone()
+    job = conn.execute(f"{names.JOBS} WHERE id = ?", (wait["job"],)).fetchone()
     if job is not None and job["status"] == "running":
         conn.execute("UPDATE workflow_waits SET claim_by = NULL WHERE id = ?", (wait["id"],))
         _next_due(conn, run["id"])

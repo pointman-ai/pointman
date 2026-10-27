@@ -170,7 +170,7 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
             "pane": pid, "extension": "cam", "open": "live", "target": {"device": "0"},
             "context": {"thread": "thr_11576"}, "viewer": {"person": "james"},
             "sealed_key": body["sealedKey"], "open_id": body["openId"], "signed": signed}     # unchanged
-        [row] = rows(core, "SELECT * FROM panes")
+        [row] = rows(core, "SELECT *, (SELECT name FROM machines WHERE id = panes.machine_id) AS machine FROM panes")
         assert row["format"] == "video" and body["sealedKey"] not in json.dumps(row, default=str)
         [audited] = rows(core, "SELECT detail FROM audit WHERE action = 'pane.opened'")
         assert json.loads(audited["detail"]) == {"machine": "studio", "extension": "cam", "pane": "live",

@@ -174,6 +174,31 @@ def machine_number(c, name: str, make: bool = True) -> int | None:
                      (name, time.time())).fetchone()[0]
 
 
+def machine_named(col: str, as_: str | None = None) -> str:
+    """SQL for a read that gives a machine by its name, as it did before: the name of the machine numbered in `col`
+    (`r.machine_id`), under `as_` (by default the column's old name: `machine`, `wake_machine`)."""
+    return f"(SELECT name FROM machines WHERE id = {col}) AS {as_ or col.rpartition('.')[2].removesuffix('_id')}"
+
+
+def member_machines(m: str = "members") -> str:
+    """SQL to read after a member's `*` (`m` its table or alias): its machine, spawned_machine and wake_machine by
+    name, as its row gave them before."""
+    return ", ".join(machine_named(f"{m}.{c}_id") for c in ("machine", "spawned_machine", "wake_machine"))
+
+
+# a job (requests), call or pane with its machine by name, as `SELECT * FROM requests` gave it before:
+# f"{names.JOBS} WHERE id = ?"
+JOBS = f"SELECT *, {machine_named('requests.machine_id')} FROM requests"
+CALLS = f"SELECT *, {machine_named('calls.machine_id')} FROM calls"
+PANES = f"SELECT *, {machine_named('panes.machine_id')} FROM panes"
+
+
+def machine_is(col: str, lower: bool = False) -> str:
+    """SQL: the machine numbered in `col` is the one named by a ? (any case with lower=True: give the name lowered)."""
+    return f"{col} IN (SELECT id FROM machines WHERE lower(name) = ?)" if lower else \
+        f"{col} = (SELECT id FROM machines WHERE name = ?)"
+
+
 def member_number(c, handle: str | None) -> int | None:
     """The number of the member with this handle (with or without @), for a store; None for a handle nobody has."""
     if not handle:

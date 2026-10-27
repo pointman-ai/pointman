@@ -26,19 +26,19 @@ def plant(env) -> dict:
             def one(sql, args):
                 return conn.execute(sql + " RETURNING id", args).fetchone()[0]
             got = {
-                "call": one("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by, started_at,
-                                                  updated_at) VALUES (1, ?, ?, 'mac-m4', 'live', ?, ?, ?)""",
+                "call": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by, started_at,
+                                                  updated_at) VALUES (1, ?, ?, (SELECT id FROM mc), 'live', ?, ?, ?)""",
                             (thread, general, james, now, now)),
                 "run": one("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, started_at, activity)
                               VALUES (?, ?, ?, 'running', ?, 'reading')""", (scene, general, thread, now)),
-                "job": one("""INSERT INTO requests (kind, status, progress, machine, created_at, updated_at, workspace_id)
-                              VALUES ('blender.render', 'running', 0.5, 'mac-m4', ?, ?, 1)""", (now, now)),
+                "job": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO requests (kind, status, progress, machine_id, created_at, updated_at, workspace_id)
+                              VALUES ('blender.render', 'running', 0.5, (SELECT id FROM mc), ?, ?, 1)""", (now, now)),
                 "approval": one("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary,
                                                           routes, lim, state, created_at, expires_at)
                                    VALUES (1, ?, 'mac-m4', 'scene', 'pm', 'read your inbox', '[]', 1, 'pending', ?, ?)""",
                                 (james, now, now + 600)),
-                "pane": one("""INSERT INTO panes (workspace_id, member_id, machine, extension, pane, target, key, title,
-                                                  opened_at) VALUES (1, ?, 'mac-m4', 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
+                "pane": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO panes (workspace_id, member_id, machine_id, extension, pane, target, key, title,
+                                                  opened_at) VALUES (1, ?, (SELECT id FROM mc), 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
                             (james, now)),
                 "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine, kind, handle, opened_at)
                                    VALUES (1, ?, 'mac-m4', 'session', 'scene', ?)""", (james, now)),
