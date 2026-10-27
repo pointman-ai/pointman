@@ -62,10 +62,16 @@ DEVICE_STATES = {"waiting": people_pb2.Device.STATE_WAITING, "root": people_pb2.
                  "joined": people_pb2.Device.STATE_JOINED}
 
 
-def device_pb(d, names: dict[str, str]) -> people_pb2.Device:
-    """Today's DeviceOut as a Device: its name today is its label, and its short name in pane addresses (`names`,
-    short_names') its name. A machine's own key has none: it shows no panes."""
-    out = people_pb2.Device(id=d.id, label=d.name, name=names.get(d.id, ""), kind=DEVICE_KINDS.get(d.kind, 0),
+def short_names(x: Call) -> dict[str, str]:
+    """The caller's devices' short names in pane addresses (iphone, a second alike iphone-2), by their ids: a machine's
+    own key has none."""
+    from ..server import pane_agents
+    return {f"dev_{d['id']}": d["slug"] for d in pane_agents.devices_of(x.c, x.p.member_id)}
+
+
+def device_pb(d, short: dict[str, str]) -> people_pb2.Device:
+    """Today's DeviceOut as a Device: /v1's name is its label, and its short name (`short_names`) its name."""
+    out = people_pb2.Device(id=d.id, label=d.name, name=short.get(d.id, ""), kind=DEVICE_KINDS.get(d.kind, 0),
                             fingerprint=d.fingerprint, state=DEVICE_STATES.get(d.state, 0), created_at=stamp(d.created_at),
                             key=d.key, current=d.current, shares=d.shares,
                             roots_on=[refs_pb2.MachineRef(name=m) for m in d.roots_on])
@@ -220,12 +226,6 @@ def DeleteApp(req: you_service_pb2.DeleteAppRequest, x: Call) -> you_service_pb2
 # ---------------------------------------------------------------- devices
 
 
-def short_names(x: Call) -> dict[str, str]:
-    """{dev_3: ipad-2}: your devices' short names, as pane addresses and a DeviceRef's name have them."""
-    from ..server import pane_agents
-    return {f"dev_{d['id']}": d["slug"] for d in pane_agents.devices_of(x.c, x.p.member_id)}
-
-
 def one_device(x: Call, device: str) -> people_pb2.Device:
     """One of your devices as ListDevices has it."""
     d = next((d for d in v1_terminals.list_devices(x.p, x.c) if d.id == device), None)
@@ -236,8 +236,8 @@ def one_device(x: Call, device: str) -> people_pb2.Device:
 
 def ListDevices(req: you_service_pb2.ListDevicesRequest, x: Call) -> you_service_pb2.ListDevicesResponse:
     items, page = paged(v1_terminals.list_devices(x.p, x.c), req.page)
-    names = short_names(x)
-    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d, names) for d in items], page=page)
+    short = short_names(x)
+    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d, short) for d in items], page=page)
 
 
 def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_service_pb2.CreateDeviceResponse:
