@@ -865,8 +865,8 @@ pub(crate) mod tests {
         assert!(!ours.as_array().unwrap().is_empty(), "NodeToolService has a tool for agents: look");
     }
 
-    /// A method on the caller's own machine (`from_machine`, TYPES-14) says so on both sides, and has no command. No
-    /// method has the option on this base yet, so a fixture marks one: PostService.CreatePost.
+    /// A method on the caller's own machine (`from_machine`, TYPES-14) says so on both sides, and has no command. The
+    /// secrets a machine seals, saves or reads have it, and a fixture marks one more: PostService.CreatePost.
     #[test]
     fn a_method_on_the_callers_machine_says_so_and_has_no_command() {
         use buffa::{ExtensionSet, Message};
@@ -885,9 +885,11 @@ pub(crate) mod tests {
         let pool = Arc::new(DescriptorPool::decode(&bytes).unwrap());
         let ours = doors(&pool);
         let marked: Vec<&Door> = ours.iter().flat_map(|s| &s.methods).filter(|d| d.from_machine).collect();
-        assert_eq!(marked.iter().map(|d| d.method.as_str()).collect::<Vec<_>>(), ["CreatePost"]);
-        assert!(!crate::cli::typed::commanded(marked[0]), "an MCP tool only");
-        assert!(crate::cli::typed::services().iter().flat_map(|s| &s.methods).all(|d| !d.from_machine), "none yet");
+        let secrets = ["ShareSecret", "StoreSecret", "SaveSecret", "UseSecret"];
+        assert_eq!(marked.iter().map(|d| d.method.as_str()).collect::<Vec<_>>(), [&["CreatePost"][..], &secrets].concat());
+        assert!(marked.iter().all(|d| !crate::cli::typed::commanded(d)), "MCP tools only");
+        let real = crate::cli::typed::services().iter().flat_map(|s| &s.methods).filter(|d| d.from_machine);
+        assert_eq!(real.map(|d| d.method.as_str()).collect::<Vec<_>>(), secrets);
         // core's derivation over the same fixture says the same
         let file = std::env::temp_dir().join(format!("pointman-doors-from-machine-{}.pb", std::process::id()));
         std::fs::write(&file, &bytes).unwrap();
@@ -900,7 +902,7 @@ pub(crate) mod tests {
             .flat_map(|s| s["methods"].as_array().unwrap().clone())
             .filter(|m| m["from_machine"] == true)
             .collect();
-        assert_eq!(theirs, [serde_json::to_value(marked[0]).unwrap()]);
+        assert_eq!(theirs, marked.iter().map(|d| serde_json::to_value(d).unwrap()).collect::<Vec<_>>());
     }
 
     #[test]

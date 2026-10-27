@@ -122,8 +122,8 @@ def test_the_nodes_own_tools_are_doors_of_their_own():
 
 def test_a_method_on_the_callers_machine_says_so():
     """A method marked `from_machine` (options.proto, TYPES-14) works on the caller's own machine, which core takes from
-    its session: its door says so, for the CLI and slash commands to leave it out. None has it on this base yet, so a
-    fixture marks one (node/src/cli/doors.rs's test does the same)."""
+    its session: its door says so, for the CLI and slash commands to leave it out. The secrets a machine seals, saves
+    or reads have it, and a fixture marks one more (node/src/cli/doors.rs's test does the same)."""
     from google.protobuf import descriptor_pb2
 
     from messageboard.typed.doors import descriptors, doors
@@ -134,9 +134,11 @@ def test_a_method_on_the_callers_machine_says_so():
     method = next(m for f in fds.file for s in f.service if s.name == "PostService" for m in s.method
                   if m.name == "CreatePost")
     method.options.Extensions[options_pb2.from_machine] = True
+    secrets = [("SecretService", m) for m in ("ShareSecret", "StoreSecret", "SaveSecret", "UseSecret")]
     marked = [(s["service"], m["method"]) for s in doors(fds)["services"] for m in s["methods"] if m["from_machine"]]
-    assert marked == [("PostService", "CreatePost")]
-    assert not [m for s in doors(descriptors())["services"] for m in s["methods"] if m["from_machine"]]
+    assert marked == [("PostService", "CreatePost"), *secrets]
+    assert [(s["service"], m["method"]) for s in doors(descriptors())["services"] for m in s["methods"]
+            if m["from_machine"]] == secrets
 
 
 def test_core_writes_whole_numbers_as_integers():
