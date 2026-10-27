@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 #if os(macOS)
 @testable import Message_Board
@@ -249,4 +250,82 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertFalse(pane.reopens)
         XCTAssertNotNil(pane.content, "what it showed stays, under the words")
     }
+
+    /// A pane refused before it showed anything says why in its middle, with Close, instead of "Opening…" (MB-686: a
+    /// kept Screen pane asking for `view`, which Screen had renamed `live`, said "Opening screen…" for days on the
+    /// iPad, its panel without a bar). One that showed something keeps it, with why under it.
+    func testARefusedOpenSaysWhyInsteadOfOpening() {
+        let pane = open(Sent())
+        XCTAssertNil(PaneView.failure(pane), "still opening")
+        pane.refuse("\"view\" isn't one of screen's panes.")
+        XCTAssertEqual(PaneView.failure(pane), "\"view\" isn't one of screen's panes.")
+
+        let gone = open(Sent())
+        gone.receive(PaneFrames.ctl("pane_12", "closed", ["reason": "node_gone"]))
+        XCTAssertEqual(PaneView.failure(gone), "The machine's node went offline.", "closed before it opened")
+
+        let page = open(Sent())
+        page.receive(PaneFrames.opened("pane_12", "page"))
+        page.receive(PaneFrames.ctl("pane_12", "closed", ["reason": "node_gone"]))
+        XCTAssertEqual(PaneView.failure(page), "The machine's node went offline.", "a page with no file yet showed nothing")
+
+        let shown = open(Sent())
+        shown.receive(PaneFrames.opened("pane_12", "blocks"))
+        shown.receive(PaneFrames.set("pane_12", seq: 0, blocks: [PaneFrames.text("t", "one")]))
+        shown.close()
+        XCTAssertNil(PaneView.failure(shown), "what it showed stays, with why under it")
+    }
+
+    /// The refused pane as a panel draws it, with Close, by day and by night, as PNGs in PANEFAIL_RENDER_DIR
+    /// (TEST_RUNNER_PANEFAIL_RENDER_DIR on the iPad), `panefail-*`. Skipped without it.
+    func testRenders() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PANEFAIL_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("PANEFAIL_RENDER_DIR not set")
+        }
+        let pane = PaneSession(PaneOpened(id: "pane_12", extension: "screen", open: "view", machine: "nixos", state: "opening"), link: Sent())
+        pane.refuse("\"view\" isn't one of screen's panes.")
+        let view = PaneView(pane: pane).environment(\.paneLeave, {}).environment(AppModel())
+        for dark in [false, true] {
+            try await render(dir, "panefail-refused-\(dark ? "night" : "day")", view, size: CGSize(width: 760, height: 300), dark: dark)
+        }
+    }
+
+    #if os(iOS)
+    private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.windowLevel = .alert + 1
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.rootViewController = UIHostingController(rootView: view.frame(width: size.width, height: size.height)
+            .background(Color(uiColor: .systemBackground)).ignoresSafeArea())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(700))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let url = dir.appendingPathComponent("ipad-\(name).png")
+        try XCTUnwrap(image.pngData()).write(to: url)
+        print("render:", url.path)
+    }
+    #else
+    private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(700))
+        host.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let url = dir.appendingPathComponent("mac-\(name).png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        print("render:", url.path)
+    }
+    #endif
 }
