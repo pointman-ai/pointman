@@ -114,13 +114,7 @@ class Names:
         """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key. One a level's type
         names is that level's: a task's needs naming an epic, or a project's own item as an epic, isn't there (404),
         as a level's call on another level's item isn't (found). An item that isn't there at all is /v1's to say."""
-        if ref.DESCRIPTOR.name.endswith("Id"):
-            key = f"item_{number(ref.value)}"
-        else:
-            got = getattr(ref, ref.WhichOneof(ref.DESCRIPTOR.oneofs[0].name))
-            if not isinstance(got, str):
-                return self.item(got)               # an id: its own type names its level (an ItemRef's task, epic…)
-            key = got
+        key = ref.name or f"item_{number(ref.id)}"
         level = LEVEL_OF.get(ref.DESCRIPTOR.name)
         if level is not None:
             try:
@@ -131,10 +125,10 @@ class Names:
         return key
 
     def handle(self, ref) -> str:
-        """A MemberRef or MemberId as a handle."""
-        if ref.DESCRIPTOR.name == "MemberRef" and ref.WhichOneof("kind") == "handle":
-            return ref.handle.lstrip("@").lower()
-        mid = number(ref.id if ref.DESCRIPTOR.name == "MemberRef" else ref.value)
+        """A MemberRef as a handle."""
+        if ref.name:
+            return ref.name.lower()
+        mid = number(ref.id)
         row = self.c.execute("""SELECT m.handle FROM members m JOIN workspace_members wm ON wm.member_id = m.id
                                 WHERE m.id = ? AND wm.workspace_id = ?""", (mid, self.workspace_id)).fetchone()
         if row is None:
@@ -143,16 +137,16 @@ class Names:
 
     def sprint(self, sid: refs_pb2.SprintRef) -> str:
         row = self.c.execute("SELECT name FROM sprints WHERE id = ? AND workspace_id = ?",
-                             (number(sid.value), self.workspace_id)).fetchone()
+                             (number(sid.id), self.workspace_id)).fetchone()
         if row is None:
-            raise ApiError(400, "invalid_request", f"no sprint {sid.value}")
+            raise ApiError(400, "invalid_request", f"no sprint {sid.id}")
         return row[0]
 
     def milestone(self, mid: refs_pb2.MilestoneRef) -> str:
         row = self.c.execute("SELECT slug FROM milestones WHERE id = ? AND workspace_id = ?",
-                             (number(mid.value), self.workspace_id)).fetchone()
+                             (number(mid.id), self.workspace_id)).fetchone()
         if row is None:
-            raise ApiError(400, "invalid_request", f"no milestone {mid.value}")
+            raise ApiError(400, "invalid_request", f"no milestone {mid.id}")
         return row[0]
 
 
@@ -902,8 +896,8 @@ def applied(resp_cls, file, out: dict, saved: bool):
 
 def project_key(x: Call, ref: pr.ProjectRef) -> str:
     """A project's key: as given, or its id's project's."""
-    if ref.WhichOneof("kind") == "key":
-        return ref.key
+    if ref.name:
+        return ref.name
     return found(x, "project", f"item_{number(ref.id)}").ref
 
 

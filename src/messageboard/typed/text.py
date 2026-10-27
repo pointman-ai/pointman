@@ -156,7 +156,7 @@ def item(msg, names: dict, depth: int, skip: tuple = ()) -> list[str]:
 def block(b, names: dict, depth: int) -> list[str]:
     """A post's block: its id and words (a text block), or its family as compact JSON."""
     pad = INDENT * depth
-    head = f"[{b.id}]" if b.HasField("id") else ""
+    head = f"[{b.id}]" if b.id else ""
     family = b.WhichOneof("family")
     if family == "text":
         words = ("#" * max(1, b.text.heading.level) + " " if b.text.HasField("heading") else "") + b.text.markdown

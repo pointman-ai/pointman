@@ -441,8 +441,8 @@ def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str
                  device)
 
 
-def update_pane(conn, agent, person: int, workspace_id: int, address: str, state: dict,
-                device: dict | None = None) -> tuple[int, dict]:
+def set_pane(conn, agent, person: int, workspace_id: int, address: str, state: dict,
+             device: dict | None = None) -> tuple[int, dict]:
     """Merges `state` into a pane's (a field set to None goes) on one device, as the person's app does when
     they change where it's at (docs/dev/panes.md, "Pane state"): (new version, the pane's state now)."""
     if not isinstance(state, dict) or not state:
@@ -468,7 +468,7 @@ def update_pane(conn, agent, person: int, workspace_id: int, address: str, state
 
 
 def pane_at(conn, person: int, workspace_id: int, address: str, device: dict | None = None) -> dict:
-    """The pane at an address in the person's layout on `device` (read_layout's, without the device)."""
+    """The pane at an address in the person's layout on `device` (read_pane_layout's, without the device)."""
     _, layout = current(conn, person, workspace_id, device)
     wi, ti, path = resolve(layout, address)
     if path is None:

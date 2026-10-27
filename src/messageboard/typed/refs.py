@@ -4,7 +4,8 @@ request's Refs resolved on the way in, each answer's filled on the way out (rout
 
 - In, `resolve`: a Ref gives its id, its name, or both. Each one that gives only its name gets its id (a past name, a
   moved task's old ref, finds it too); a name nothing has is refused (404), and so is a pair that names two things
-  (422: task_412 is MB-12, not MB-13). An implementation then reads `.id` alone.
+  (422: task_412 is MB-12, not MB-13). Each that gives only its id gets its name, when there is one (an id nothing has
+  is the call's own 404). An implementation then reads `.id`, and `.name` where /v1 wants a handle or a ref.
 - Out, `fill`: every Ref of a kind with a name gets both halves, one query per kind an answer names, so a reader never
   makes a second call to show a name.
 
@@ -222,15 +223,16 @@ def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
                 raise ApiError(422, "invalid_request", f"{where}: {said}",
                                more={"violations": [{"field": where, "message": said}]})
             ref.id = want
+    fill(req, x, skip)
 
 
-def fill(out, x):
+def fill(out, x, skip: tuple[str, ...] = ()):
     """An answer with every named Ref's both halves (one query per kind it names); what isn't there is left as it is."""
     if out is None or not hasattr(out, "DESCRIPTOR") or not _holds(out.DESCRIPTOR):
         return out
     want_names: dict[str, set[int]] = defaultdict(set)
     want_ids: dict[str, set[str]] = defaultdict(set)
-    found = refs_in(out)
+    found = [(w, k, r) for w, k, r in refs_in(out) if w not in skip]
     for _, kind, ref in found:
         if ref.id and not ref.name and (n := number(ref.id)) is not None:
             want_names[kind].add(n)

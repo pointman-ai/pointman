@@ -77,10 +77,9 @@ def checked(model, **fields):
 
 def handle_of(c: sqlite3.Connection, ref) -> str | None:
     """A MemberRef as /v1's handle: its handle, or its id's; None when unset or no one has that id."""
-    kind = ref.WhichOneof("kind")
-    if kind == "handle":
-        return ref.handle.lstrip("@").lower()
-    if kind == "id":
+    if ref.name:
+        return ref.name.lower()
+    if ref.id:
         row = c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
         return row["handle"] if row else None
     return None

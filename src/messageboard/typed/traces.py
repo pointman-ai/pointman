@@ -375,7 +375,7 @@ def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
             if s["agent"] in ids:
                 span.agent.id = encode("member", ids[s["agent"]])
             else:
-                span.agent.handle = s["agent"]
+                span.agent.name = s["agent"]
     return out
 
 
