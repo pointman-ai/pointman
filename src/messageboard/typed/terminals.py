@@ -42,7 +42,7 @@ def terminal_pb(t, ids) -> terminals_pb2.Terminal:
             setattr(out, name, getattr(t, name))
     if t.device is not None:
         out.device.CopyFrom(Terminal.Device(name=t.device.name, current=t.device.current,
-                                            **({"id": refs_pb2.DeviceRef(id=t.device.id)} if t.device.id else {})))
+                                            **({"id": t.device.id} if t.device.id else {})))
     return out
 
 

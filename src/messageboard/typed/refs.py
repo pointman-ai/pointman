@@ -198,10 +198,16 @@ def refs_in(msg, path: str = "") -> list[tuple[str, str, object]]:
 # ---------------------------------------------------------------- in and out
 
 
+# A request's Ref that may name what isn't there yet, by name alone: the ask for a vault item, its first version, a
+# machine you add (its call makes it, and refuses a name one has: 409).
+MAY_BE_NEW = {("pointman.v1.AskSecretRequest", "secret"), ("pointman.v1.CreateSecretVersionRequest", "secret"),
+              ("pointman.v1.CreateMyMachineRequest", "my_machine.machine")}
+
+
 def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
     """A request's Refs, each with its id: a name looked up (404 when nothing has it), a pair checked (422 when it names
-    two things). A device named by name by an agent is left for its call; `workspace`, the call's own, was resolved
-    before it (workspace_key)."""
+    two things). A device named by name by an agent is left for its call, and so is a name MAY_BE_NEW (its id empty);
+    `workspace`, the call's own, was resolved before it (workspace_key)."""
     by_kind: dict[str, list] = defaultdict(list)
     for where, kind, ref in refs_in(req):
         if ref.name and where not in skip:
@@ -211,7 +217,7 @@ def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
         for where, ref in refs:
             got = found.get(ref.name)
             if got is None:
-                if kind == "device" and not ref.id:
+                if not ref.id and (kind == "device" or (req.DESCRIPTOR.full_name, where) in MAY_BE_NEW):
                     continue
                 raise ApiError(404, "not_found", f"{where}: no {kind.replace('_', ' ')} {ref.name}")
             n, pfx = got

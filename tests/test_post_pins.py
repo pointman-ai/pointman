@@ -16,14 +16,14 @@ TZ = {"tz": "Europe/London"}
 def thread(c, headers, title, text, channel=None) -> dict:
     """CreateThread's thread, its id as a string (thr_N)."""
     t = start(c, headers, title, text, channel=channel)
-    return {**t, "id": t["id"]["value"]}
+    return {**t, "id": t["id"]}
 
 
 def post(c, headers, thr, text) -> dict:
     """CreatePost's post, its id as a string (post_N)."""
-    p = ok(c.post(f"{BASE}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+    p = ok(c.post(f"{BASE}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
                   headers=headers), 201)["post"]
-    return {**p, "id": p["id"]["value"]}
+    return {**p, "id": p["id"]}
 
 
 def pin(c, headers, post_id, **body):
@@ -43,7 +43,7 @@ def pins(c, headers, **params) -> dict:
 
 
 def pinned_posts(c, headers, **params) -> list[str]:
-    return [p["post"]["value"] for p in pins(c, headers, **params).get("postPins", [])]
+    return [p["post"]["id"] for p in pins(c, headers, **params).get("postPins", [])]
 
 
 def root_post(t) -> str:
@@ -54,11 +54,12 @@ def thread_posts(c, headers, thr) -> dict:
     """ListPosts' activity beside each post, by post id."""
     r = c.get(f"{BASE}/posts", params={"thread": thr}, headers=headers)
     assert r.status_code == 200, r.text
-    return {a["post"]["value"]: a for a in r.json()["activity"]}
+    return {a["post"]["id"]: a for a in r.json()["activity"]}
 
 
 def summary(body, kind, rid) -> dict | None:
-    """The summary Linked has of `rid` (an id message), if any."""
+    """The summary Linked has of `rid` (a Ref, or its id), if any."""
+    rid = rid["id"] if isinstance(rid, dict) else rid
     return next((x for x in body.get("linked", {}).get(kind, []) if x["id"] == rid), None)
 
 
@@ -71,8 +72,8 @@ def test_pin_repin_unpin(env):  # noqa: F811
 
     got = ok(pin(c, james, root_post(t)))
     mine = got["pin"]
-    assert mine["post"] == {"value": root_post(t)} and not mine.get("missing")
-    assert summary(got, "posts", mine["post"])["thread"] == {"value": t["id"]}
+    assert mine["post"] == {"id": root_post(t)} and not mine.get("missing")
+    assert summary(got, "posts", mine["post"])["thread"] == {"id": t["id"]}
     assert summary(got, "threads", mine["thread"])["title"] == "Relight"
     assert summary(got, "channels", mine["channel"])["name"] == "general"
     assert summary(got, "members", mine["author"])["handle"] == "james" and not mine.get("side")
@@ -113,8 +114,8 @@ def test_only_a_post_you_can_see_and_hidden_once_you_cant(env):  # noqa: F811
     """No pin, and no excerpt, for a post you can't see (a DM you're not in, another workspace's); one you pinned
     is left out once you lose access, kept, and back when you see it again."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
-    dm = ok(c.post(f"{BASE}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]
-    secret = thread(c, james, "Just us", "The launch date is the 30th", channel=dm["id"]["value"])
+    dm = ok(c.post(f"{BASE}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]
+    secret = thread(c, james, "Just us", "The launch date is the 30th", channel=dm["id"])
     r = pin(c, editor, root_post(secret))
     assert r.status_code == 404 and "30th" not in r.text
     assert pinned_posts(c, editor) == []
@@ -126,7 +127,7 @@ def test_only_a_post_you_can_see_and_hidden_once_you_cant(env):  # noqa: F811
     assert summary(got, "channels", seen[0]["channel"])["kind"] == "KIND_DM"
     conn = db.connect(env["data"] / "board.db")
     scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-    dm_id = int(dm["id"]["value"].removeprefix("ch_"))
+    dm_id = int(dm["id"].removeprefix("ch_"))
     conn.execute("DELETE FROM channel_members WHERE channel_id = ? AND member_id = ?", (dm_id, scene_id))
     out = c.get(f"{BASE}/pins", headers=scene)
     assert out.json().get("postPins", []) == [] and "30th" not in out.text
@@ -152,10 +153,10 @@ def test_newest_pin_first_a_page_at_a_time(env):  # noqa: F811
     newest = [ids[3], ids[1], ids[4], ids[0], ids[2]]
     assert pinned_posts(c, james) == newest
     first = pins(c, james, limit=2)
-    assert [p["post"]["value"] for p in first["postPins"]] == newest[:2] and first["page"]["next"]
+    assert [p["post"]["id"] for p in first["postPins"]] == newest[:2] and first["page"]["next"]
     second = pins(c, james, limit=2, after=first["page"]["next"])
     third = pins(c, james, limit=2, after=second["page"]["next"])
-    assert [p["post"]["value"] for p in second["postPins"] + third["postPins"]] == newest[2:]
+    assert [p["post"]["id"] for p in second["postPins"] + third["postPins"]] == newest[2:]
     assert "next" not in third.get("page", {})
     assert c.get(f"{BASE}/pins", headers=james, params={"after": "evt_3"}).status_code == 404
 
@@ -188,7 +189,7 @@ def test_events_to_the_pinner_alone(env):  # noqa: F811
         return [(k, e[k], e["thread"]) for e in events(c, who, after) for k in ("pinAdded", "pinRemoved") if k in e]
 
     got = pin_events(james, start)
-    assert [(k, e["post"]["value"], thr["value"]) for k, e, thr in got] == [
+    assert [(k, e["post"]["id"], thr["id"]) for k, e, thr in got] == [
         ("pinAdded", root_post(t), t["id"]), ("pinAdded", root_post(t), t["id"]),
         ("pinRemoved", root_post(t), t["id"])]
     # each pinAdded carries the pin as it is when read: unpinned since, so none
@@ -216,7 +217,7 @@ def test_a_deleted_post_stays_pinned_as_missing(env):  # noqa: F811
     assert pinned_posts(c, james) == []
 
     # a deleted channel's pins read the same way: missing, never its text
-    look = ok(c.post(f"{BASE}/channels", json={"name": "lookdev"}, headers=james), 201)["channel"]["id"]["value"]
+    look = ok(c.post(f"{BASE}/channels", json={"name": "lookdev"}, headers=james), 201)["channel"]["id"]
     shot = thread(c, james, "Shot 12", "too blue", channel=look)
     pin(c, james, root_post(shot))
     assert ok(c.delete(f"{BASE}/channels/{look}", headers=james)) == {}

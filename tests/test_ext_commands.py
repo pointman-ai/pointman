@@ -206,7 +206,7 @@ def test_the_menu_lists_it_where_its_installed(tally):
     assert entry() is None                       # on no machine yet
     installed(tally)
     e = entry()
-    assert e["extension"] == "tally" and e["summary"] == "Tally: Counts things."
+    assert e["extension"] == {"id": "tally"} and e["summary"] == "Tally: Counts things."
     assert e["verbs"] == [{"name": "usage", "summary": "How much each counter has used"},
                           {"name": "bump", "summary": "Bump"}]
     assert [a["name"] for a in e["args"]] == ["verb", "by"]          # one machine: no machine argument
@@ -327,7 +327,7 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
 
     def ask(pane):
         p = ok(say(tally, thr, "/tally usage"), 201)["post"]
-        assert ran(p)["askedOn"] == {"id": f"dev_{device}"}
+        assert ran(p)["askedOn"] == {"id": f"dev_{device}", "name": "iphone"}
         claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": pane})
         return got(tally, p["id"])["post"]
 

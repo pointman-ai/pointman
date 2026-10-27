@@ -26,9 +26,11 @@ def struct(d) -> struct_pb2.Struct:
 
 def pane_pb(q, ids) -> panes_pb2.Pane:
     """/v1's PaneOut as a Pane, its snapshot's blocks as Blocks."""
-    out = Pane(extension=q.extension, open=q.open, state=value(Pane.State, q.state, "STATE_"),
+    out = Pane(open=q.open, state=value(Pane.State, q.state, "STATE_"),
                format=value(panes_pb2.PaneFormat, q.format, "PANE_FORMAT_"),
                group=[pane_pb(g, ids) for g in q.group or []])
+    if q.extension:          # (a call's pane has none)
+        out.extension.id = q.extension
     if q.id:
         out.id = q.id
     if q.machine:
@@ -120,13 +122,15 @@ def context_dict(c, ctx: panes_pb2.PaneContext) -> dict:
     out = {}
     for name in ("thread", "post", "file"):
         if ctx.HasField(name):
-            out[name] = getattr(ctx, name).value
+            out[name] = getattr(ctx, name).id
     if ctx.HasField("agent"):
         h = handle_of(c, ctx.agent)
         if h is None:
             raise ApiError(404, "not_found", "no such member")
         out["agent"] = "@" + h
-    for name in ("item", "path", "line", "end"):
+    if ctx.HasField("item"):        # its ref (MB-12), key or slug, as people write it
+        out["item"] = ctx.item.name or ctx.item.id
+    for name in ("path", "line", "end"):
         if ctx.HasField(name):
             out[name] = getattr(ctx, name)
     return out
@@ -139,7 +143,7 @@ def CreatePane(req: panes_service_pb2.CreatePaneRequest, x: Call) -> panes_servi
         (pane,), linked = panes_pb(x.c, [open_pane(req, x)])
         return link(x, panes_service_pb2.CreatePaneResponse(pane=pane, linked=linked))
     one = lambda name: getattr(req, name) if req.HasField(name) else None   # noqa: E731
-    body = checked(NewPane, extension=req.extension, open=req.open, target=plain(req.target),
+    body = checked(NewPane, extension=req.extension.id, open=req.open, target=plain(req.target),
                    machine=req.machine.name if req.HasField("machine") else None,
                    context=context_dict(x.c, req.context) if req.HasField("context") else None,
                    sealed_key=one("sealed_key"), open_id=one("open_id"),

@@ -210,9 +210,9 @@ class Events:
     def member_created(self, o, body, subject):
         from .workspaces import members
 
-        body.id = o.member.id if o.member is not None else encode("member", subject)
+        body.member.id = o.member.id if o.member is not None else encode("member", subject)
         if o.member is not None:
-            body.member.CopyFrom(members(self.x, [o.member])[0])
+            body.now.CopyFrom(members(self.x, [o.member])[0])
 
     member_updated = member_created
 
@@ -243,9 +243,9 @@ class Events:
     def node_updated(self, o, body, subject):
         from .nodes import node_pb
 
-        body.id = o.node.id if o.node is not None else encode("node", subject)
+        body.node.id = o.node.id if o.node is not None else encode("node", subject)
         if o.node is not None:
-            body.node.CopyFrom(node_pb(self.c, o.node))
+            body.now.CopyFrom(node_pb(self.c, o.node))
 
     def extension_updated(self, o, body, subject):
         if o.extension is None:

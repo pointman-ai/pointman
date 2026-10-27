@@ -252,12 +252,12 @@ def test_a_forced_invite_stops_a_busy_agents_run_tells_it_and_brings_it_in(world
             conn.execute("INSERT INTO call_members (call_id, member_id, agent, joined_at, muted, hand) "
                          "VALUES (?, ?, false, ?, false, false)", (cid, mid, time.time()))
         url = f"/v1/workspaces/ws_1/calls/call_{cid}:invite"
-        r = http.post(url, json={"agents": [{"handle": "scene"}]}, headers=james)
+        r = http.post(url, json={"agents": [{"name": "scene"}]}, headers=james)
         assert r.status_code == 200, r.text                 # asked in, busy: it waits for its run
-        r = http.post(url, json={"agents": [{"handle": "scene"}], "force": True}, headers=james)
+        r = http.post(url, json={"agents": [{"name": "scene"}], "force": True}, headers=james)
         assert r.status_code == 200, r.text
         waiting = r.json()["call"]["waiting"]
-        assert [w["agent"]["value"] for w in waiting] == [f"mem_{sid}"] and waiting[0]["run"]["value"] == f"run_{rid}"
+        assert [w["agent"]["id"] for w in waiting] == [f"mem_{sid}"] and waiting[0]["run"]["id"] == f"run_{rid}"
         assert conn.execute("SELECT status FROM agent_runs WHERE id = ?", (rid,)).fetchone()[0] == "cancelling"
         assert node.take("agent.stop")["params"]["handle"] == "scene"
         told = conn.execute("""SELECT body FROM messages WHERE (thread_id = ? OR id = ?) AND body LIKE '@scene %'

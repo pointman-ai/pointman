@@ -1,8 +1,10 @@
 """MCP tools from the .proto files (TYPES-4, TYPES-7; docs/dev/types.md): every call core implements that agents may
 make (its `callers`) becomes a tool named and described by its doors (doors.py), one input for each of the door's
-inputs, put where its `at` says in the request. A tool takes an id as its text (post_19443) or its number, a ref as its
-id or the name people use (MB-12, @scene), a kind as the word people type (in_review), a date as YYYY-MM-DD, a post's
-blocks as words (each a text block) or blocks in protobuf's JSON, and any other message as its JSON. The request is
+inputs, put where its `at` says in the request. A reference is two inputs that say which half they are (TYPES-20,
+doors.py): `task`, its name as people write it (MB-12, a leading @ or # off), and `task_id`, its id as its text
+(task_412) or its number; a kind with no name is its id alone (`thread`). A channel's name is found in the caller's
+workspace, and `@james` is your DM with them. A kind is the word people type (in_review), a date YYYY-MM-DD, a post's
+blocks words (each a text block) or blocks in protobuf's JSON, and any other message its JSON. The request is
 checked as the route checks it (protovalidate, the method's callers), and the implementation is the route's.
 
 Tools see the caller's own workspace; the request's `workspace` is filled from it. They're /mcp's tools from the
@@ -39,8 +41,8 @@ from .routes import Call, from_text, kind_of, message, violations
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
 WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z",
-         "channel id": "channel id, or its #name, or @handle for your DM with them"}
-CHANNEL = "pointman.v1.ChannelId"   # taken by its name too (board.resolve_channel), as a task by its ref
+         "channel name": "channel name, or @handle for your DM with them"}
+CHANNEL = "pointman.v1.ChannelRef"   # its name found in the caller's workspace (channel_named), or @handle: a DM
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
@@ -87,13 +89,19 @@ def leaf(req_cls, at: list[str]):
     return f
 
 
-def is_id(m) -> bool:
-    return [f.name for f in m.fields] == ["value"]
+def ref_field(req_cls, d: dict):
+    """The reference a door's input is one half of (doors.ref_docs: `at` ends in its `id` or `name`), else None."""
+    return leaf(req_cls, d["at"][:-1]) if "ref" in d else None
 
 
-def ref_members(m) -> list:
-    """A ref's members (TaskRef: an id or a ref), not the oneof proto3 makes for each `optional` field."""
-    return [f for o in m.oneofs if not (len(o.fields) == 1 and o.name == "_" + o.fields[0].name) for f in o.fields]
+def half(m, which: str, given) -> str:
+    """A reference's half as given: a name without a leading @ or #; an id's number with its kind's prefix (412 in
+    `task_id`: task_412)."""
+    text = str(given).strip()
+    if which == "name":
+        return text[1:] if text[:1] in ("@", "#") else text
+    prefix = m.GetOptions().Extensions[options_pb2.id_prefix]
+    return f"{prefix}_{text}" if text.isdigit() and prefix else text
 
 
 def words(enum) -> list[str]:
@@ -111,8 +119,12 @@ def removes(d: dict, f) -> bool:
     return is_map(f) and d["name"] == f"{f.name}_remove"
 
 
-def annotation(d: dict, f):
-    """A door input's type as a tool input, from its field."""
+def annotation(d: dict, f, ref=None):
+    """A door input's type as a tool input, from its field (a reference's half: its id as text or its number, its
+    name as text; a list's as a list)."""
+    if ref is not None:
+        one = str | int if d["ref"] == "id" else str
+        return list[one] if ref.is_repeated else one
     if removes(d, f):
         return list[str]
     if is_map(f):
@@ -129,8 +141,6 @@ def one_annotation(f):
         return {f.CPPTYPE_BOOL: bool, f.CPPTYPE_DOUBLE: float, f.CPPTYPE_FLOAT: float}.get(
             f.cpp_type, int if f.cpp_type in (f.CPPTYPE_INT32, f.CPPTYPE_INT64, f.CPPTYPE_UINT32, f.CPPTYPE_UINT64)
             else str)
-    if is_id(m) or (ref_members(m) and m.name.endswith("Ref")):
-        return str | int   # its text, or the id's number
     if m.full_name in ("google.protobuf.Timestamp", "google.protobuf.Duration", "google.type.Date"):
         return str
     if m.full_name == "pointman.v1.Block":
@@ -166,17 +176,11 @@ def value_one(f, given):
     if m is not None:
         if m.full_name == "pointman.v1.Block":
             return {"text": {"markdown": text}}
-        if text.isdigit():   # an id's number: its type's prefix makes its text (412: task_412)
-            held = m if is_id(m) else next((g.message_type for g in ref_members(m) if g.message_type), None)
-            prefix = held.GetOptions().Extensions[options_pb2.id_prefix] if held is not None else ""
-            if prefix:
-                return {"value": f"{prefix}_{text}"} if held is m else \
-                    {next(g for g in ref_members(m) if g.message_type is held).json_name: {"value": f"{prefix}_{text}"}}
         if m.full_name == "google.protobuf.Duration":
             return duration(f.name, text)
         if m.full_name == "google.protobuf.Timestamp":
             return text
-        if not (is_id(m) or ref_members(m) or m.full_name == "google.type.Date"):
+        if not (m.name.endswith("Ref") or m.full_name == "google.type.Date"):   # (ObjectRef: by its id's prefix)
             try:
                 return json.loads(text)   # a message given as its JSON, in words
             except ValueError:
@@ -221,9 +225,7 @@ def touched(req, out) -> int | None:
         for f in fields:
             fd = msg.DESCRIPTOR.fields_by_name.get(f)
             if fd is not None and fd.message_type is not None and msg.HasField(f):   # (a message: a post, its id)
-                held = getattr(msg, f)
-                text = held.id if "id" in held.DESCRIPTOR.fields_by_name else getattr(held, "value", "")
-                number = text.rsplit("_", 1)[-1]
+                number = getattr(msg, f).id.rsplit("_", 1)[-1]   # (a Ref's id, or a post's or thread's own)
                 if number.isdigit():
                     return int(number)
     return None
@@ -258,18 +260,27 @@ def http_request(context: Context, core) -> Request:
 
 
 def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
-    inputs = [(d, leaf(req_cls, d["at"])) for d in door["fields"]]
+    inputs = [(d, leaf(req_cls, d["at"]), ref_field(req_cls, d)) for d in door["fields"]]
     has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
     allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
 
     def request(given: dict):
         body: dict = {}
-        for d, f in inputs:
+        for d, f, ref in inputs:
             if given.get(d["name"]) is None:
                 continue
             at = body
-            for i in range(1, len(d["at"])):   # into the messages above it (a task's `work`)
+            for i in range(1, len(d["at"]) - (ref is not None)):   # into the messages above it (a task's `work`)
                 at = at.setdefault(leaf(req_cls, d["at"][:i]).json_name, {})
+            if ref is not None:   # a reference's half: its name or its id (a list's each one of the list)
+                got = given[d["name"]]
+                halves = [{d["ref"]: half(ref.message_type, d["ref"], g)}
+                          for g in (got if isinstance(got, list) else [got])]
+                if ref.is_repeated:
+                    at.setdefault(ref.json_name, []).extend(halves)
+                else:
+                    at.setdefault(ref.json_name, {}).update(halves[0])
+                continue
             got = {k: None for k in given[d["name"]]} if removes(d, f) else value(f, given[d["name"]])
             if isinstance(at.get(f.json_name), dict) and isinstance(got, dict):   # a map's entries and its removals
                 at[f.json_name].update(got)
@@ -282,7 +293,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
 
     def channel_named(conn, w, p, ref: str) -> str:
         """#scene (or a name it had before a rename), or @james for your DM with them (opened if it isn't yet), in
-        the caller's workspace, as /v1 takes a channel's id."""
+        the caller's workspace: its id."""
         if ref.startswith("@"):
             return v1_conv.open_dm(NewDM(with_=[ref]), w=w, p=p, c=conn, x=core).id
         name = ref.lstrip("#").strip().lower()
@@ -305,10 +316,15 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 # (a call outside one, `me/…`, has none)
                 ws = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id)) if has_workspace else None
                 w = v1_common.workspace(ws, p=p, c=conn) if has_workspace else None
-                for d, f in inputs:   # a channel by its name: #scene, or @james for your DM with them
-                    if f.message_type is not None and f.message_type.full_name == CHANNEL and \
-                            isinstance(given.get(d["name"]), str) and given[d["name"]].startswith(("#", "@")):
-                        given[d["name"]] = channel_named(conn, w, p, given[d["name"]])
+                for d, f, ref in inputs:   # a channel by its name: #scene, or @james for your DM with them
+                    if ref is not None and d["ref"] == "name" and not ref.is_repeated and \
+                            ref.message_type.full_name == CHANNEL and isinstance(given.get(d["name"]), str):
+                        ident = next(i["name"] for i, _, r in inputs
+                                     if r is not None and r.full_name == ref.full_name and i["ref"] == "id")
+                        found = channel_named(conn, w, p, given.pop(d["name"]))
+                        if given.get(ident) is not None and half(ref.message_type, "id", given[ident]) != found:
+                            raise ToolError(f"{d['name']}: it's {found}, not {given[ident]}")
+                        given[ident] = found
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None
             except board.BoardError as e:
@@ -340,8 +356,8 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
             return text.view(out)
 
     params = [inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context)]
-    for d, f in inputs:
-        t = annotation(d, f)
+    for d, f, ref in inputs:
+        t = annotation(d, f, ref)
         params.append(inspect.Parameter(
             d["name"], inspect.Parameter.KEYWORD_ONLY,
             annotation=Annotated[t if d["required"] else t | None, Field(description=described(d))],
