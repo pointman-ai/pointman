@@ -112,10 +112,10 @@ def member_id(c, handle: str | None) -> refs_pb2.MemberRef | None:
     return refs_pb2.MemberRef(id=got) if got else None
 
 
-def handle_of(c, ref: people_pb2.MemberRef, what: str = "agent") -> str:
+def handle_of(c, ref: refs_pb2.MemberRef, what: str = "agent") -> str:
     """A MemberRef as the handle /v1's routes take."""
-    if ref.WhichOneof("kind") == "handle":
-        return ref.handle.lstrip("@").lower()
+    if ref.name:
+        return ref.name.lower()
     row = c.execute("SELECT handle FROM members WHERE id = ?", (decode("member", ref.id),)).fetchone()
     if row is None:
         raise not_found(what)

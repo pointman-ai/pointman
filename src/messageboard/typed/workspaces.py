@@ -140,10 +140,10 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     return out
 
 
-def handle_of(x: Call, ref: people_pb2.MemberRef) -> str:
+def handle_of(x: Call, ref: refs_pb2.MemberRef) -> str:
     """A MemberRef's handle: as given, or its id's."""
-    if ref.WhichOneof("kind") == "handle":
-        return ref.handle.lstrip("@").lower()
+    if ref.name:
+        return ref.name.lower()
     row = x.c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
     if row is None:
         raise not_found("member")
@@ -222,7 +222,7 @@ def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
     for a in got.items:
         e = out.audit_events.add(at=stamp(a.at), by_kind=TOKENS.get(a.by_kind, 0), action=a.action, target=a.target)
         if a.by and a.by in ids:
-            e.by.value = ids[a.by]
+            e.by.id = ids[a.by]
         if a.app:
             e.app.id = a.app
         if a.detail:

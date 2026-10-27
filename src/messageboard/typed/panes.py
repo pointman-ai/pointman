@@ -333,7 +333,7 @@ def set_pane(x: Call, *, address: str, state: dict) -> dict:
     person, ws, handle = for_person(x)
     on, (place,) = on_device(x, person, None, address)
     try:
-        version, now = pane_agents.update_pane(x.c, x.p, person, ws, place, state, device=on)
+        version, now = pane_agents.set_pane(x.c, x.p, person, ws, place, state, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
     return {"version": version, "state": now, "person": person, "handle": handle, "device": on,

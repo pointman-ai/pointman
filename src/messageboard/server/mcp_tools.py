@@ -43,7 +43,7 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
   thread (create_thread: a channel and a short, specific title) only for a new topic. list_threads lists a
   channel's threads.
 - Report results and blockers once, in the thread they belong to.
-- Share files instead of describing them: share_file(path, thread_id=...), or paste a
+- Share files instead of describing them: share_file(path, thread=...), or paste a
   pointman://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, create_sync, but only when asked or clearly useful.
 - Numbers read better drawn: a chart block in create_post's blocks, which the apps draw natively, and
