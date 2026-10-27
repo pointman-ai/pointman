@@ -97,7 +97,8 @@ def test_signed_in_from_the_app_stored_by_the_node(env):  # noqa: F811
     assert [handles[m["id"]] for m in item["secret"]["access"]] == ["james"]
     got = c.get(f"{BASE}/auditEvents", params={"limit": 200}, headers=james).json()
     handles = {m["id"]: m["handle"] for m in got["linked"]["members"]}
-    entry = next(a for a in got["auditEvents"] if a["action"] == "secret.store" and a["target"] == "rota.work")
+    entry = next(a for a in got["auditEvents"] if a["action"] == "secret.store"
+                 and a["target"].get("secret", {}).get("name") == "rota.work")        # its ObjectRef
     assert handles[entry["by"]["id"]] == "james"
     assert entry["detail"]["via"] == "node studio" and entry["detail"]["sign_in"] == sid
 
