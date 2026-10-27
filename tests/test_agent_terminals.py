@@ -156,6 +156,8 @@ def test_a_driver_is_signed_with_the_open_and_only_a_shell_has_one(core):
 def test_a_shell_nobody_opened_yet_or_a_pane_that_isnt_one_says_so(core, monkeypatch):
     from messageboard.typed import terminals
     monkeypatch.setattr(terminals, "OPEN_WAIT", 0.3)
+    with stream(core["c"], core["mac"], DRIVER_NODE):                        # studio's node has been here: core knows it
+        pass
     text, err = call(core["c"], core["scene"], "open_pane", shell={}, machine="studio")      # a prompt in ~
     assert not err, text
     text, err = call(core["c"], core["scene"], "read_terminal", address="w1:t1:p1")
@@ -175,6 +177,8 @@ def test_a_shell_nobody_opened_yet_or_a_pane_that_isnt_one_says_so(core, monkeyp
 def test_an_agent_opens_a_shell_that_starts_a_program(core):
     """EXT-16: open_pane(shell={..., "command"}) puts it on the pane, for the app to open and sign; one line only,
     and only on a shell, in the layout too."""
+    with stream(core["c"], core["mac"], DRIVER_NODE):                        # studio's node has been here: core knows it
+        pass
     text, err = call(core["c"], core["scene"], "open_pane", shell={"folder": "~/x", "command": "nvim ."}, machine="studio")
     assert not err and line(text, "address") == "w1:t1:p1", text
     assert layout_pane(core)["terminal"] == {"kind": "shell", "machine": "studio", "folder": "~/x", "command": "nvim .",

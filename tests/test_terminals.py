@@ -342,6 +342,8 @@ def frames_relayed(core, caplog):
     with pytest.raises(InvalidTag):
         sealing.unseal_terminal_key(key, machine, "studio", "session")                # nor as another kind
     body = shell(key, folder="~/Documents")
+    with stream(c, core["mac"], NODE):                              # studio's node has been here: core knows studio
+        pass
     r = c.post(TERMS, headers=james, json=body)
     assert r.status_code == 409                                     # no node on the stream with terminals on
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app, \
@@ -579,6 +581,8 @@ def test_machines_give_the_approved_key_to_seal_to(core):
     c, james = core["c"], core["james"]
     _, machine = sealed_key()
     public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
+    with stream(c, core["mac"], NODE):                              # studio's node says hello, then sends its key
+        pass
     put = c.put("/api/agent/machine-key", headers=core["mac"], json={"machine": "studio", "public_key": public})
     assert put.status_code == 200, put.text
     [m] = c.get(f"{W}/machines", headers=james).json()["machines"]
@@ -703,6 +707,8 @@ def test_machines_belong_to_their_nodes_workspace(core):
     c = core["c"]
     _, machine = sealed_key()
     public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
+    with stream(c, core["mac"], NODE):                              # studio's node says hello, then sends its key
+        pass
     c.put("/api/agent/machine-key", headers=core["mac"], json={"machine": "studio", "public_key": public})
     acme = make_token(core["data"], "acme", "member", "human")
     cx = db.connect(core["data"] / "board.db")
@@ -1149,7 +1155,7 @@ def test_your_open_terminals_are_listed_and_close_from_any_device(core):
         assert [t["id"] for t in c.get(TERMS, headers=james).json()["terminals"]] == [a["id"]]
     assert rows(core, "SELECT close_reason FROM terminals WHERE id = ?", (int(b["id"][5:]),)) == [
         {"close_reason": "closed from another device"}]
-    assert "/v1/workspaces/{workspace}/terminals/{terminal}" in c.get("/v1/openapi.json").json()["paths"]
+    assert "/v1/workspaces/{workspace.id}/terminals/{terminal.id}" in c.get("/v1/openapi.json").json()["paths"]
 
 
 def test_the_same_pane_opened_again_from_its_app_closes_the_old_one(core):
