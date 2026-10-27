@@ -19,6 +19,7 @@ import SwiftUI
     guard var cached = model.threadCache[101] else { check("statuspill: the smoke's thread 101", false); return }
     cached.status = three
     model.threadCache[101] = cached
+    model.threadStatus[101] = nil
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
     nav.show(thread: 101)
@@ -26,6 +27,10 @@ import SwiftUI
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.2)
+    // a thread view already up (a panel kept from an earlier run) never reads the cache again, so the three come as core's
+    // live status does too (the gate's statuspill failed twice in a row on 9e3b7fb2 with them only cached)
+    model.threadStatus[101] = three
+    await settle(0.6)
 
     let pills = StatusPills.shared
     let set = ThreadStatusSet(status: three, runs: [])
