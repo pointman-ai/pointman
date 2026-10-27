@@ -60,7 +60,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     [made_init] = about(created, "itemCreated", "initiative", init["id"])
     assert made_init["initiative"]["work"]["title"] == "Typed"
     [made_project] = about(created, "itemCreated", "project", mb["id"])
-    assert made_project["project"]["key"] == "MB" and made_project["project"]["initiative"] == init["id"]
+    assert made_project["project"]["key"] == "MB" and made_project["project"]["initiative"] == {"id": init["id"], "name": "typed"}
     [made_epic] = about(created, "itemCreated", "epic", epic["id"])
     assert made_epic["epic"]["ref"] == "MB-1" and made_epic["epic"]["project"] == mb["id"]
     [made] = about(created, "itemCreated", "task", tid)
