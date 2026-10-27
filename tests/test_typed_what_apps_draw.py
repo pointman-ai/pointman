@@ -129,7 +129,7 @@ def test_inbox_and_needs_you_rows_carry_their_activity(env):  # noqa: F811
     ok(c.post(f"{NEXT}/posts/{asked}/reactions", headers=scene, json={"emoji": "👍"}), 201)
     for path, key in (("inbox", "items"), ("needsYou", "items")):
         got = ok(c.get(f"{NEXT}/{path}", headers=james))
-        assert [a["post"] for a in got["activity"]] == [i["post"]["id"] for i in got[key]], path
+        assert [a["post"]["id"] for a in got["activity"]] == [i["post"]["id"] for i in got[key]], path
         mine = next(a for a in got["activity"] if a["post"]["id"] == asked)
         assert [r["emoji"] for r in mine["reactions"]] == ["👍"], path
 

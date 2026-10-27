@@ -44,7 +44,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     start = cursor(c, james)
     init = ok(c.post(f"{NEXT}/initiatives", headers=james, json={"initiative": {"work": {"title": "Typed"}}}),
               201)["initiative"]
-    mb = project(c, james, "MB", initiative=init["id"])
+    mb = project(c, james, "MB", initiative={"id": init["id"]})
     epic = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"name": "MB"},
                                                             "epic": {"work": {"title": "Events"}}}), 201)["epic"]
     task = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"name": "MB"}, "task": {

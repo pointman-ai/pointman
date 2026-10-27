@@ -52,7 +52,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert said == [("@scene", "member"), (ref, "task"), (post_at, "post"),
                     (f"[the plan](pointman://item/{ref})", "task"),
                     ("https://github.com/pointman-ai/pointman/pull/42", "url")], said
-    assert all(r["block"] == p["blocks"][0]["id"] and r["state"] == "STATE_OPEN" for r in refs)
+    assert all(r["block"] == {"id": p["blocks"][0]["id"]} and r["state"] == "STATE_OPEN" for r in refs)
     # spans count UTF-16, so the emoji at the start (two units) moves them all by one more than its one code point
     assert (refs[0]["start"], refs[0]["end"]) == (3, 9)
     assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
@@ -150,7 +150,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
         return ok(c.get(f"{W}/tasks/{x['ref']}", headers=james))["task"]["work"].get("postCount", 0)
 
     got = post()
-    assert got["tasks"] == [x["id"] for x in (d, b, a)], got["tasks"]
+    assert got["tasks"] == [{"id": x["id"], "name": x["ref"]} for x in (d, b, a)], got["tasks"]
     assert got["item"] == {"task": {"id": d["id"], "name": d["ref"]}}                     # the one it carries
     assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
     # an edit: what it names now, and only that

@@ -34,7 +34,7 @@ def start(c, h, title="Loft", text="Too blue?", channel=None) -> dict:
 
 
 def post_json(thr, text: str, reply_to=None, side_of=None, side=False, also_in_thread=False) -> dict:
-    """CreatePost's body: ids as strings or {"value": …}."""
+    """CreatePost's body: ids as strings or {"id": …}."""
     return {"thread": {"id": plain(thr)}, "blocks": [{"text": {"markdown": text}}],
             **({"replyTo": {"id": plain(reply_to)}} if reply_to else {}),
             **({"sideOf": {"id": plain(side_of)}} if side_of else {}),
@@ -190,7 +190,7 @@ def test_following_side_threads(env):
         return f.get("unread", 0), f.get("done", False)
 
     mine = follows(scene)
-    assert [(f["post"], f["reason"], *unread_done(f)) for f in mine] == [(q["id"], "REASON_STARTED", 1, False)]
+    assert [(f["post"]["id"], f["reason"], *unread_done(f)) for f in mine] == [(q["id"], "REASON_STARTED", 1, False)]
     assert mine[0]["latest"] == {"id": a["id"]} and mine[0]["thread"] == {"id": t["id"]}
     assert [(f["reason"], unread_done(f)[0]) for f in follows(james)] == [("REASON_REPLIED", 0)]
     assert [(f["reason"], unread_done(f)[0]) for f in follows(editor)] == [("REASON_MENTIONED", 1)]

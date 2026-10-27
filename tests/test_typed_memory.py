@@ -9,7 +9,7 @@ NEXT = "/v1/workspaces/ws_1"
 
 
 def a_post(c, who) -> tuple[str, str]:
-    text, err = call(c, who, "create_thread", channel=general(c, who), title="Memory", blocks=["Qdrant on core"])
+    text, err = call(c, who, "create_thread", channel_id=general(c, who), title="Memory", blocks=["Qdrant on core"])
     assert not err, text
     thread = line(text, "id")
     return thread.replace("thr_", "post_"), thread       # (its first post)
