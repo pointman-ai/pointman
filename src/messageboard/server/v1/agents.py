@@ -313,9 +313,9 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
             continue
         answer.members([m], w.id)
         last = m.get("last_post")
-        if last and last["thread_deleted"] is not None:
+        if last and m.get("last_thread_deleted") is not None:
             answer.messages([{"id": last["thread_id"], "thread_id": None, "channel_id": last["channel_id"],
-                              "deleted": last["thread_deleted"], "title": last["title"]}])
+                              "deleted": m["last_thread_deleted"], "title": last["title"]}])
         out.append(AvailableOut(
             member=AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"]),
             status=m["status"], registered=m["registered"] if m["kind"] == "agent" else None,

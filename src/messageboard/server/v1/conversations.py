@@ -407,15 +407,15 @@ def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite
     what's unread for you and its newest post."""
     rows = [r for r in board.channels_for(c, p.member_id) if r["workspace_id"] == w.id]
     answer.channels(rows)
-    last_ids = [r["last_message_id"] for r in rows if r["last_message_id"]]
-    latest = [r["latest_thread_id"] for r in rows if r["latest_thread_id"]]
+    last_ids = {r["last_message_id"] for r in rows if r["last_message_id"]}
+    latest = {r["latest_thread_id"] for r in rows if r["latest_thread_id"]}
     # (with what a typed answer's Linked takes of each: answer.py)
-    wanted = last_ids + latest
+    wanted = sorted(last_ids | latest)
     read = c.execute(f"SELECT id, thread_id, channel_id, author_id, deleted, title, body, created_at FROM messages "
                      f"WHERE id IN ({marks(wanted)})", wanted).fetchall() if wanted else []
     answer.messages(read)
-    lasts = {r["id"]: r for r in read if r["id"] in set(last_ids)}
-    titles = {r["id"]: r["title"] for r in read if r["id"] in set(latest)}
+    lasts = {r["id"]: r for r in read if r["id"] in last_ids}
+    titles = {r["id"]: r["title"] for r in read if r["id"] in latest}
     dms = [r["id"] for r in rows if r["kind"] == "dm"]
     others: dict[int, list[int]] = {}
     if dms:
