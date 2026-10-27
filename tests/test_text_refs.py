@@ -15,7 +15,7 @@ def project(c, who) -> dict:
 
 
 def task(c, who, title, **work) -> dict:
-    return ok(c.post(f"{W}/tasks", headers=who, json={"project": {"key": "MB"},
+    return ok(c.post(f"{W}/tasks", headers=who, json={"project": {"name": "MB"},
                                                       "task": {"work": {"title": title, **work}}}), 201)["task"]
 
 
@@ -40,7 +40,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     voice = task(c, james, "Voice picker")
     ref = voice["ref"]
     t = start(c, scene, "Refs", "start")
-    n = t["id"]["value"][4:]
+    n = t["id"][4:]
     post_at = f"pointman://thread/{n}?post={n}"
     text = (f"🎙 @scene {ref} needs {post_at}, see [the plan](pointman://item/{ref}) and "
             f"https://github.com/pointman-ai/pointman/pull/42. Not `MB-99` or {ref[:-1]}999 or @nobody, "
@@ -58,7 +58,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
     assert refs[1]["object"] == {"task": voice["id"]}
     assert [(x["ref"], x["title"]) for x in got["linked"]["tasks"]] == [(ref, "Voice picker")]   # its pill's words
-    assert refs[2]["object"] == {"post": {"value": f"post_{n}"}}
+    assert refs[2]["object"] == {"post": {"id": f"post_{n}"}}
     assert refs[4]["object"] == {"url": "https://github.com/pointman-ai/pointman/pull/42"}
     assert refs[4]["label"] == "pointman-ai/pointman#42"                 # its pill's words, where Linked has none
     # an edit finds them again
@@ -85,7 +85,7 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
     t = start(c, scene, "Old", f"see {a['ref']}")
     conn = db.connect(env["data"] / "board.db")
     try:
-        pid = int(t["id"]["value"][4:])
+        pid = int(t["id"][4:])
         conn.execute("DELETE FROM text_refs WHERE owner = 'post' AND owner_id = ?", (pid,))
         conn.execute("DELETE FROM text_refs_done WHERE owner = 'post' AND owner_id = ?", (pid,))
         assert text_refs.backfill(conn) >= 1
@@ -101,16 +101,16 @@ def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  #
     """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM's post, thread or a deleted channel
     gives someone outside it only what was written: no object, no summary."""
     c, james, editor = env["client"], env["james"], env["editor"]
-    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
     secret = start(c, james, "Salary talk", "between us", channel=dm)
-    gone = ok(c.post(f"{W}/channels", json={"name": "old-room"}, headers=james), 201)["channel"]["id"]["value"]
+    gone = ok(c.post(f"{W}/channels", json={"name": "old-room"}, headers=james), 201)["channel"]["id"]
     assert ok(c.delete(f"{W}/channels/{gone}", headers=james)) == {}
-    tid = secret["id"]["value"][4:]
+    tid = secret["id"][4:]
     text = f"as I said in pointman://thread/{tid}?post={tid} and pointman://thread/{tid}, ask in #old-room"
     t = start(c, james, "Pay", text)
 
     def read_as(who) -> tuple[list[dict], dict]:
-        body = ok(c.get(f"{W}/posts", params={"thread": t["id"]["value"]}, headers=who))
+        body = ok(c.get(f"{W}/posts", params={"thread": t["id"]}, headers=who))
         return body["activity"][0]["refs"], body
 
     outside, body = read_as(editor)
@@ -137,14 +137,14 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     t = start(c, scene, "Work", "start")
     words = f"{b['ref']} needs {a['ref']} first, then {b['ref']} again"
     p = ok(c.post(f"{W}/posts", headers=scene, json={"thread": t["id"], "blocks": [{"text": {"markdown": words}}],
-                                                     "task": {"ref": d["ref"]}}), 201)["post"]
+                                                     "task": {"name": d["ref"]}}), 201)["post"]
 
     def post() -> dict:
         return read(c, james, p)["post"]
 
     def listed(x) -> list[str]:
         about = ok(c.get(f"{W}/posts", params={"task": x["ref"], "elsewhere": "true"}, headers=james))
-        return [y["id"]["value"] for y in about.get("posts", [])]
+        return [y["id"] for y in about.get("posts", [])]
 
     def count(x) -> int:
         return ok(c.get(f"{W}/tasks/{x['ref']}", headers=james))["task"]["work"].get("postCount", 0)
@@ -152,13 +152,13 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     got = post()
     assert got["tasks"] == [x["id"] for x in (d, b, a)], got["tasks"]
     assert got["item"] == {"task": d["id"]}                     # the one it carries
-    assert all(listed(x) == [p["id"]["value"]] and count(x) == 1 for x in (a, b, d))
+    assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
     # an edit: what it names now, and only that
     edit(c, scene, p, f"only {a['ref']} and {d['ref']} now")
     assert post()["tasks"] == [x["id"] for x in (d, a)]
     assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
     # a DM's post names it, but the task's card is the workspace's: not listed, not counted
-    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
     start(c, james, "Aside", f"about {b['ref']}", channel=dm)
     assert (listed(b), count(b)) == ([], 0)
 
@@ -183,8 +183,8 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     from tests.test_typed_workflows import CI, FLOWS, save
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    hello = ok(save(c, james, "say", SAY))["workflow"]["id"]["value"]
-    ci = ok(save(c, james, "ci", CI))["workflow"]["id"]["value"]
+    hello = ok(save(c, james, "say", SAY))["workflow"]["id"]
+    ci = ok(save(c, james, "ci", CI))["workflow"]["id"]
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
@@ -204,14 +204,14 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
         (hello, "workflow", "STATE_OPEN"), (f"flowrun_{done}", "workflowRun", "STATE_DONE"),
         (ci, "workflow", "STATE_OPEN"), (run_at, "workflowRun", "STATE_OPEN"),
         (f"[the CI flow](pointman://workflow/{ci})", "workflow", "STATE_OPEN")], refs
-    assert refs[0]["object"] == {"workflow": {"value": hello}} and refs[4]["object"] == refs[2]["object"]
-    assert refs[3]["object"] == {"workflowRun": {"value": f"flowrun_{waiting}"}}
+    assert refs[0]["object"] == {"workflow": {"id": hello}} and refs[4]["object"] == refs[2]["object"]
+    assert refs[3]["object"] == {"workflowRun": {"id": f"flowrun_{waiting}"}}
     assert not any("label" in r for r in refs)          # their words are in Linked
     flows, runs = got["linked"]["workflows"], got["linked"]["workflowRuns"]
-    assert [(f["id"]["value"], f["name"], f["title"], f.get("on"), f.get("draft"), f.get("lastRun")) for f in flows] == [
+    assert [(f["id"], f["name"], f["title"], f.get("on"), f.get("draft"), f.get("lastRun")) for f in flows] == [
         (hello, "say", "Say hello", True, None, "STATE_DONE"), (ci, "ci", "CI", True, None, "STATE_WAITING")]
     assert all(f["lastRunAt"].endswith("Z") for f in flows)
-    assert [(x["id"]["value"], x["workflow"]["value"], x["title"], x["state"]) for x in runs] == [
+    assert [(x["id"], x["workflow"]["id"], x["title"], x["state"]) for x in runs] == [
         (f"flowrun_{done}", hello, "Say hello", "STATE_DONE"), (f"flowrun_{waiting}", ci, "CI", "STATE_WAITING")]
     assert all(x["at"].endswith("Z") for x in runs)
 
@@ -234,4 +234,4 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     assert [(r["written"], r["state"]) for r in got["activity"]["refs"] if r["state"] != "STATE_OPEN"] == [
         (hello, "STATE_MISSING"), (f"flowrun_{done}", "STATE_MISSING")]
     assert [f["name"] for f in got["linked"]["workflows"]] == ["ci"]
-    assert [x["id"]["value"] for x in got["linked"]["workflowRuns"]] == [f"flowrun_{waiting}"]
+    assert [x["id"] for x in got["linked"]["workflowRuns"]] == [f"flowrun_{waiting}"]

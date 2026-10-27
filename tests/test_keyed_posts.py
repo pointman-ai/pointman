@@ -16,14 +16,14 @@ def answers(conn) -> list[tuple]:
 
 def test_a_retry_gets_the_same_answer_and_a_deleted_post_takes_its_answer_with_it(env):
     c, james = env["client"], env["james"]
-    tid = new_thread(c, james, "Launch", "first")["id"]["value"]
+    tid = new_thread(c, james, "Launch", "first")["id"]
     first = new_post(c, james, tid, "the jabberwonk launch is friday", requestId="k-reply")
     again = new_post(c, james, tid, "the jabberwonk launch is friday", requestId="k-reply")
     thread = new_thread(c, james, "Keyed", "the snickerblat plan", requestId="k-thread")
     conn = db.connect(env["data"] / "board.db")
     try:
-        pid = int(first["id"]["value"].removeprefix("post_"))
-        root = int(thread["id"]["value"].removeprefix("thr_"))
+        pid = int(first["id"].removeprefix("post_"))
+        root = int(thread["id"].removeprefix("thr_"))
         assert again["id"] == first["id"]                                   # the retry made nothing new
         assert conn.execute("SELECT COUNT(*) FROM messages WHERE body LIKE '%jabberwonk%'").fetchone()[0] == 1
         assert answers(conn) == [("k-reply", pid), ("k-thread", root)]
@@ -38,7 +38,7 @@ def test_a_retry_gets_the_same_answer_and_a_deleted_post_takes_its_answer_with_i
 
 def test_answers_go_after_their_day_and_a_retry_within_it_still_gets_its_answer(env):
     c, james = env["client"], env["james"]
-    tid = new_thread(c, james, "Launch", "first")["id"]["value"]
+    tid = new_thread(c, james, "Launch", "first")["id"]
     old = new_post(c, james, tid, "an old one", requestId="k-old")
     fresh = new_post(c, james, tid, "a fresh one", requestId="k-fresh")
     conn = db.connect(env["data"] / "board.db")

@@ -28,7 +28,7 @@ def take(c, who, status=200, **body):
 
 
 def taken(got) -> list[str]:
-    return [i["post"]["id"]["value"] for i in got.get("items", [])]
+    return [i["post"]["id"] for i in got.get("items", [])]
 
 
 def test_taking_the_inbox(env):  # noqa: F811
@@ -42,7 +42,7 @@ def test_taking_the_inbox(env):  # noqa: F811
     item = got["items"][0]
     assert (item["why"], item["unread"], item["alert"]) == ("WHY_MENTION", True, True)
     assert item["post"]["blocks"][0]["text"]["markdown"] == "Release 50 is live @scene"
-    assert [(t["id"]["value"], t["title"]) for t in got["linked"]["threads"]] == [(thr, "Types")]
+    assert [(t["id"], t["title"]) for t in got["linked"]["threads"]] == [(thr, "Types")]
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
     # each take only what's new: what was taken is seen, as ListInbox counts it
     got = take(c, scene)
@@ -53,9 +53,9 @@ def test_taking_the_inbox(env):  # noqa: F811
     post(c, scene, thr, "On it")
     plain = post(c, james, thr, "Thanks")
     got = take(c, scene)
-    assert [(i["post"]["id"]["value"], i["why"]) for i in got["items"]] == [(plain, "WHY_THREAD")]
+    assert [(i["post"]["id"], i["why"]) for i in got["items"]] == [(plain, "WHY_THREAD")]
     assert "alert" not in got["items"][0]
-    assert plain not in [i["post"]["id"]["value"] for i in ok(c.get(f"{NEXT}/inbox", headers=scene)).get("items", [])]
+    assert plain not in [i["post"]["id"] for i in ok(c.get(f"{NEXT}/inbox", headers=scene)).get("items", [])]
     # a person takes theirs too: a person's has no wake rules
     done = post(c, scene, thr, "Done @james")
     assert taken(take(c, james)) == [done]
@@ -98,24 +98,24 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
         "label": "Open the thread"}))
     r = raised["needRecord"]
     assert (r["id"], r["state"], r["kind"], r["app"], r["title"]) == (
-        {"value": "agents/scene/deploy/creds"}, "STATE_BLOCKED", "KIND_AUTH", "pointman", "AWS keys for the deploy")
+        {"id": "agents/scene/deploy/creds"}, "STATE_BLOCKED", "KIND_AUTH", "pointman", "AWS keys for the deploy")
     assert r["action"] == {"label": "Open the thread", "open": "pointman://thread/1"} and r["alert"]
     # for the workspace's owners when it doesn't say, and the agent it's about by id, its pill beside it
-    assert raised["people"] == [{"value": member(env, "james")}] and r["agent"] == {"value": member(env, "scene")}
+    assert raised["people"] == [{"id": member(env, "james")}] and r["agent"] == {"id": member(env, "scene")}
     assert {m["handle"] for m in raised["linked"]["members"]} == {"james", "scene"}
     # what raise_need_record keeps: the person sees it
     assert records(c, james) == [r]
     # raised again: replaced whole, for whom it names, by id or handle
     again = ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={
-        "id": "deploy/creds", "title": "Deployed", "state": "STATE_DONE", "people": [{"id": {"value": member(env, "james")}}]}))
+        "id": "deploy/creds", "title": "Deployed", "state": "STATE_DONE", "people": [{"id": member(env, "james")}]}))
     assert again["needRecord"]["state"] == "STATE_DONE" and "action" not in again["needRecord"]
     assert int(again["needRecord"]["version"]) > int(r["version"])
     assert [x["state"] for x in records(c, james)] == ["STATE_DONE"]
 
     # what raise_need_record refuses, by needs' own checks
     for more, status, why in (({"state": "STATE_DONE", "kind": "KIND_AUTH"}, 400, "kind"),
-                              ({"people": [{"handle": "nobody"}]}, 400, "@nobody"),
-                              ({"people": [{"id": {"value": "mem_999999"}}]}, 422, "mem_999999"),
+                              ({"people": [{"name": "nobody"}]}, 400, "@nobody"),
+                              ({"people": [{"id": "mem_999999"}]}, 422, "mem_999999"),
                               ({"link": "file:///etc/passwd"}, 400, "https://"),
                               ({"label": "Go"}, 422, "label goes with link"),
                               ({"id": "a//b"}, 400, "segments"),
@@ -127,16 +127,16 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
 
     # another agent's ids are its own: clearing "deploy" is its own deploy, so nothing there
     assert ok(c.post(f"{NEXT}/needRecords:clear", headers=editor, json={"id": "deploy"})) == {
-        "record": {"value": "agents/editor/deploy"}}
+        "record": {"id": "agents/editor/deploy"}}
     assert len(records(c, james)) == 1
     # a clear takes everything under the id; an empty one, all of yours
     assert ok(c.post(f"{NEXT}/needRecords:clear", headers=scene, json={"id": "deploy"})) == {
-        "record": {"value": "agents/scene/deploy"}, "cleared": True}
+        "record": {"id": "agents/scene/deploy"}, "cleared": True}
     assert records(c, james) == []
     ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={"id": "a", "title": "A"}))
     ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={"id": "b/c", "title": "B"}))
     assert ok(c.post(f"{NEXT}/needRecords:clear", headers=scene, json={})) == {
-        "record": {"value": "agents/scene"}, "cleared": True}
+        "record": {"id": "agents/scene"}, "cleared": True}
     assert records(c, james) == []
 
     # only an agent: a person asks in a post, and a node reports its whole set
@@ -174,6 +174,6 @@ def test_the_tools(env):  # noqa: F811
     text, err = call(c, scene, "raise_need_record", id="deploy", title="Keys for the deploy", kind="auth",
                      people=["james"])
     assert not err and line(text, "id") == "agents/scene/deploy" and line(text, "kind") == "auth", text
-    assert [r["id"]["value"] for r in records(c, james)] == ["agents/scene/deploy"]
+    assert [r["id"] for r in records(c, james)] == ["agents/scene/deploy"]
     text, err = call(c, scene, "clear_need_record", id="deploy")
     assert not err and line(text, "cleared") == "true" and records(c, james) == [], text

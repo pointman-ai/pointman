@@ -38,11 +38,11 @@ def report(env, *records, who="mac", rev=None, incarnation=1):
 
 def seen(env, rid, version, who="james"):
     """AcknowledgeNeedRecord: its id is a path, so it goes in the body."""
-    return env["client"].post(f"{R}:acknowledge", headers=env[who], json={"record": {"value": rid}, "version": version})
+    return env["client"].post(f"{R}:acknowledge", headers=env[who], json={"record": {"id": rid}, "version": version})
 
 
 def dismiss(env, rid, version, who="james"):
-    return env["client"].post(f"{R}:dismiss", headers=env[who], json={"record": {"value": rid}, "version": version})
+    return env["client"].post(f"{R}:dismiss", headers=env[who], json={"record": {"id": rid}, "version": version})
 
 
 def mine(env, who="james") -> list[dict]:
@@ -53,17 +53,17 @@ def mine(env, who="james") -> list[dict]:
 
 
 def ids(env, who="james") -> list[str]:
-    return [r["id"]["value"] for r in mine(env, who)]
+    return [r["id"] for r in mine(env, who)]
 
 
 def cursor(env) -> str:
     """ListEvents' cursor, as `after` takes it."""
-    return env["client"].get(E, headers=env["james"]).json()["next"]["value"]
+    return env["client"].get(E, headers=env["james"]).json()["next"]["id"]
 
 
 def changed(env, after) -> list[list[str]]:
     events = env["client"].get(E, params={"after": after, "limit": 500}, headers=env["james"]).json().get("events", [])
-    return [[r["id"]["value"] for r in e["needsYouChanged"].get("records", [])]
+    return [[r["id"] for r in e["needsYouChanged"].get("records", [])]
             for e in events if "needsYouChanged" in e]
 
 
@@ -79,7 +79,7 @@ def test_a_node_reports_its_whole_set(env):  # noqa: F811
     assert report(env, BUILD, SHELL).status_code == 200
     got = mine(env)
     # blocked shows; working is kept but isn't waiting on anyone
-    assert [r["id"]["value"] for r in got] == [BUILD["id"]]
+    assert [r["id"] for r in got] == [BUILD["id"]]
     assert got[0]["kind"] == "KIND_PERMISSION" and got[0]["title"] == "terraform apply"
     assert got[0]["action"] == BUILD["action"]
     assert changed(env, start) == [[BUILD["id"]]]
@@ -117,7 +117,7 @@ def test_a_later_nodes_record_keeps_what_core_knows(env):  # noqa: F811
     r = report(env, later, {**SHELL, "state": "paused"})
     assert r.status_code == 200 and [x["id"] for x in r.json()["refused"]] == [SHELL["id"]], r.text
     got = mine(env)
-    assert [(x["id"]["value"], x["state"], x["title"], x["action"]) for x in got] == \
+    assert [(x["id"], x["state"], x["title"], x["action"]) for x in got] == \
         [(BUILD["id"], "STATE_BLOCKED", "terraform apply", BUILD["action"])]
     assert "kind" not in got[0] and "colour" not in got[0], got[0]
 
@@ -335,7 +335,7 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
                      link="pointman://thread/1", label="Open the thread")
     assert not err and line(text, "id") == "agents/scene/deploy/creds" and "@james" in line(text, "people"), text
     got = mine(env)
-    assert [(r["id"]["value"], r["state"], r["kind"], r["app"]) for r in got] == \
+    assert [(r["id"], r["state"], r["kind"], r["app"]) for r in got] == \
         [("agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman")]
     assert got[0]["action"] == {"label": "Open the thread", "open": "pointman://thread/1"}
 
@@ -374,7 +374,7 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     finally:
         conn.close()
     assert (got["agent"], got["node"], got["thread"], got["post"]) == \
-        ({"value": f"mem_{scene}"}, {"value": "studio"}, {"value": "thr_40"}, {"value": "post_1170"})
+        ({"id": f"mem_{scene}"}, {"name": "studio"}, {"id": "thr_40"}, {"id": "post_1170"})
     none = {"agent": None, "node": None, "thread": None, "post": None}
     assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
     mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})

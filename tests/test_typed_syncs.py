@@ -13,15 +13,15 @@ NEXT = "/v1/workspaces/ws_1"
 def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     general = channel_id(c, james, "general")
-    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders/loft", "channel": {"value": f"ch_{general}"},
+    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders/loft", "channel": {"id": f"ch_{general}"},
                                                       "title": "Loft renders", "includeExisting": True})
     assert r.status_code == 201, r.text
     sync = r.json()["sync"]
-    assert sync["id"]["value"].startswith("sync_") and sync["path"] == "renders/loft" and sync["includeExisting"]
-    assert sync["channel"] == {"value": f"ch_{general}"} and sync["thread"]["value"].startswith("thr_")
-    assert sync["createdBy"]["value"].startswith("mem_") and sync["createdAt"].endswith("Z")
+    assert sync["id"].startswith("sync_") and sync["path"] == "renders/loft" and sync["includeExisting"]
+    assert sync["channel"] == {"id": f"ch_{general}"} and sync["thread"]["id"].startswith("thr_")
+    assert sync["createdBy"]["id"].startswith("mem_") and sync["createdAt"].endswith("Z")
     assert r.json()["linked"]["threads"] == [{"id": sync["thread"], "title": "Loft renders",
-                                              "channel": {"value": f"ch_{general}"}}]
+                                              "channel": {"id": f"ch_{general}"}}]
     # into a thread there is already
     again = c.post(f"{NEXT}/syncs", headers=scene, json={"path": "renders/b.mov", "thread": sync["thread"]})
     assert again.status_code == 201 and again.json()["sync"]["thread"] == sync["thread"], again.text
@@ -29,7 +29,7 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     listed = c.get(f"{NEXT}/syncs", headers=james).json()
     assert [s["id"] for s in listed["syncs"]] == [again.json()["sync"]["id"], sync["id"]]   # the newest first
     first = c.get(f"{NEXT}/syncs", headers=james, params={"limit": 1}).json()
-    assert first["syncs"] == [again.json()["sync"]] and first["page"]["next"] == again.json()["sync"]["id"]["value"]
+    assert first["syncs"] == [again.json()["sync"]] and first["page"]["next"] == again.json()["sync"]["id"]
     rest = c.get(f"{NEXT}/syncs", headers=james, params={"after": first["page"]["next"]}).json()
     assert rest["syncs"] == [sync] and "page" not in rest
 
@@ -42,9 +42,9 @@ def test_what_the_sync_routes_refuse(env):  # noqa: F811
     c, james = env["client"], env["james"]
     r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders"})
     assert r.status_code == 400 and "say where" in r.text               # /v1's: a thread or a channel
-    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "", "channel": {"value": "ch_1"}})
+    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "", "channel": {"id": "ch_1"}})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "path"
-    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "x", "channel": {"value": "general"}})
+    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "x", "channel": {"id": "general"}})
     assert r.status_code == 422 and "channel" in r.text
     assert c.post(f"{NEXT}/syncs", headers=env["mac"], json={"path": "x"}).status_code == 403   # a node
     assert c.delete(f"{NEXT}/syncs/sync_99999", headers=james).status_code == 404

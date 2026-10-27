@@ -18,26 +18,26 @@ def ok(r, status=200) -> dict:
 
 
 def plain(x) -> str:
-    """An id as a string, from the typed calls' {"value": "post_12"} or the string itself."""
-    return x["value"] if isinstance(x, dict) else x
+    """An id as a string, from the typed calls' {"id": "post_12"} or the string itself."""
+    return x["id"] if isinstance(x, dict) else x
 
 
 def general(c, h) -> str:
-    return next(ch["id"]["value"] for ch in ok(c.get(f"{W}/channels", headers=h))["channels"]
+    return next(ch["id"] for ch in ok(c.get(f"{W}/channels", headers=h))["channels"]
                 if ch.get("name") == "general")
 
 
 def start(c, h, title="Loft", text="Too blue?", channel=None) -> dict:
     """A thread (CreateThread's), started with `text` in `channel` (general unless given)."""
-    return ok(c.post(f"{W}/threads", headers=h, json={"channel": {"value": channel or general(c, h)}, "title": title,
+    return ok(c.post(f"{W}/threads", headers=h, json={"channel": {"id": channel or general(c, h)}, "title": title,
                                                       "blocks": [{"text": {"markdown": text}}]}), 201)["thread"]
 
 
 def post_json(thr, text: str, reply_to=None, side_of=None, side=False, also_in_thread=False) -> dict:
     """CreatePost's body: ids as strings or {"value": …}."""
-    return {"thread": {"value": plain(thr)}, "blocks": [{"text": {"markdown": text}}],
-            **({"replyTo": {"value": plain(reply_to)}} if reply_to else {}),
-            **({"sideOf": {"value": plain(side_of)}} if side_of else {}),
+    return {"thread": {"id": plain(thr)}, "blocks": [{"text": {"markdown": text}}],
+            **({"replyTo": {"id": plain(reply_to)}} if reply_to else {}),
+            **({"sideOf": {"id": plain(side_of)}} if side_of else {}),
             **({"side": True} if side else {}), **({"alsoInThread": True} if also_in_thread else {})}
 
 
@@ -70,7 +70,7 @@ def member_id(data, handle: str) -> int:
 
 
 def inbox(c, h) -> list[tuple[str, str]]:
-    return [(i["why"], i["post"]["id"]["value"]) for i in ok(c.get(f"{W}/inbox", headers=h)).get("items", [])][::-1]
+    return [(i["why"], i["post"]["id"]) for i in ok(c.get(f"{W}/inbox", headers=h)).get("items", [])][::-1]
 
 
 def posts(c, h, thr, **params) -> dict:
@@ -79,17 +79,17 @@ def posts(c, h, thr, **params) -> dict:
 
 
 def ids(body) -> list[str]:
-    return [p["id"]["value"] for p in body.get("posts", [])]
+    return [p["id"] for p in body.get("posts", [])]
 
 
 def sides(body) -> dict[str, dict | None]:
     """Each post's side thread line, by post id, from the activity beside the posts."""
-    return {a["post"]["value"]: a.get("side") for a in body.get("activity", [])}
+    return {a["post"]["id"]: a.get("side") for a in body.get("activity", [])}
 
 
 def handles(body, members) -> list[str]:
-    by_id = {m["id"]["value"]: m["handle"] for m in body.get("linked", {}).get("members", [])}
-    return [by_id[m["value"]] for m in members]
+    by_id = {m["id"]: m["handle"] for m in body.get("linked", {}).get("members", [])}
+    return [by_id[m["id"]] for m in members]
 
 
 def test_where_a_post_can_go(env):
@@ -126,7 +126,7 @@ def test_where_a_post_can_go(env):
     also = say(c, scene, t["id"], "also here", side_of=q["id"], also_in_thread=True)
     assert also["sideOf"] == q["id"] and also["alsoInThread"]
     # the thread's first post has a side thread too
-    assert say(c, scene, t["id"], "on the title", reply_to=first(t), side=True)["sideOf"]["value"] == first(t)
+    assert say(c, scene, t["id"], "on the title", reply_to=first(t), side=True)["sideOf"]["id"] == first(t)
 
 
 def test_main_stream_side_threads_and_counts(env):
@@ -140,18 +140,18 @@ def test_main_stream_side_threads_and_counts(env):
     also = say(c, scene, t["id"], "3200K, posted here too", side_of=q["id"], also_in_thread=True)
     after = say(c, scene, t["id"], "next thing")
 
-    tid, qid = t["id"]["value"], q["id"]["value"]
+    tid, qid = t["id"], q["id"]
     main = posts(c, james, tid)
-    assert ids(main) == [first(t), qid, also["id"]["value"], after["id"]["value"]]
+    assert ids(main) == [first(t), qid, also["id"], after["id"]]
     side = sides(main)[qid]
     assert side["count"] == 3 and side["last"] == also["id"] and handles(main, side["people"]) == ["scene", "james"]
     assert side["unread"] == 2                         # james follows it (he replied): scene's two since his
-    assert sides(main)[first(t)] is None and sides(main)[also["id"]["value"]] is None
+    assert sides(main)[first(t)] is None and sides(main)[also["id"]] is None
     inside = posts(c, james, tid, sideOf=qid)
-    assert ids(inside) == [qid, a["id"]["value"], b["id"]["value"], also["id"]["value"]]
+    assert ids(inside) == [qid, a["id"], b["id"], also["id"]]
     newest = posts(c, james, tid, sideOf=qid, order="ORDER_NEWEST", limit=2)
-    assert ids(newest) == [also["id"]["value"], b["id"]["value"]] and newest["page"]["next"] == b["id"]["value"]
-    r = c.get(f"{W}/posts", params={"thread": tid, "sideOf": a["id"]["value"]}, headers=james)
+    assert ids(newest) == [also["id"], b["id"]] and newest["page"]["next"] == b["id"]
+    r = c.get(f"{W}/posts", params={"thread": tid, "sideOf": a["id"]}, headers=james)
     assert r.status_code == 422                        # a side post has no side thread of its own
     got = ok(c.get(f"{W}/threads/{tid}", params={"includePosts": "true"}, headers=james))
     assert ids(got) == ids(main)
@@ -231,17 +231,17 @@ def test_the_inbox_shows_whats_for_you(env):
     q = say(c, james, t["id"], "warmer?")
     say(c, scene, t["id"], "yes", reply_to=q["id"], side=True)                  # a reply to his: `reply`
     side = say(c, scene, t["id"], "and more", side_of=plain(q["id"]))                  # in his side thread: `side`
-    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@james"}]}, headers=scene))["channel"]
-    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"]["value"])
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "james"}]}, headers=scene))["channel"]
+    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"])
     text, err = call(c, scene, "create_post", thread=plain(t["id"]), blocks=["please approve the deploy"],
                      needs=["james"])
     assert not err, text
     needed = line(text, "id")
     got = inbox(c, james)
-    assert got == [("WHY_REPLY", reply["id"]["value"]), ("WHY_MENTION", mention["id"]["value"]),
-                   ("WHY_REPLY", got[2][1]), ("WHY_SIDE", side["id"]["value"]), ("WHY_DM", first(dm_thread)),
+    assert got == [("WHY_REPLY", reply["id"]), ("WHY_MENTION", mention["id"]),
+                   ("WHY_REPLY", got[2][1]), ("WHY_SIDE", side["id"]), ("WHY_DM", first(dm_thread)),
                    ("WHY_NEEDS", needed)]
-    assert plain_post["id"]["value"] not in {p for _, p in got}
+    assert plain_post["id"] not in {p for _, p in got}
     page = ok(c.get(f"{W}/inbox", headers=james))
     assert page["unread"] == 6 and all(i["unread"] for i in page["items"])
 

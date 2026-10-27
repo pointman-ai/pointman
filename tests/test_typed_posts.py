@@ -12,11 +12,11 @@ def thread(c, who) -> str:
     r = c.post(f"{NEXT}/threads", json={"channel": chans["general"]["id"], "title": "Types",
                                         "blocks": [{"text": {"markdown": "Step 1"}}]}, headers=who)
     assert r.status_code == 201, r.text
-    return r.json()["thread"]["id"]["value"]
+    return r.json()["thread"]["id"]
 
 
 def create(c, who, thr, *words, **more):
-    return c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr},
+    return c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr},
                                                        "blocks": [{"text": {"markdown": w}} for w in words], **more})
 
 
@@ -26,11 +26,11 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     r = create(c, scene, thr, "Release 50 is live.", "Both nodes too.")
     assert r.status_code == 201, r.text
     post = r.json()["post"]
-    assert post["id"]["value"].startswith("post_") and post["thread"] == {"value": thr}
-    assert post["author"]["value"].startswith("mem_") and post["createdAt"].endswith("Z")
+    assert post["id"].startswith("post_") and post["thread"] == {"id": thr}
+    assert post["author"]["id"].startswith("mem_") and post["createdAt"].endswith("Z")
     # each block as it was sent, with core's own id (TYPES-13: kept as rows)
     assert [b["text"] for b in post["blocks"]] == [{"markdown": "Release 50 is live."}, {"markdown": "Both nodes too."}]
-    assert len({b["id"]["value"] for b in post["blocks"]}) == 2
+    assert len({b["id"] for b in post["blocks"]}) == 2
     # the same post through /api: one post, the blocks' words as its text
     assert c.get(f"/api/messages/{post['id']['value'].split('_')[1]}", headers=james).json()["body"] == \
         "Release 50 is live.\n\nBoth nodes too."
@@ -54,11 +54,11 @@ def test_what_the_typed_routes_refuse(env):  # noqa: F811
     thr = thread(c, james)
     r = create(c, james, thr)   # no blocks: a post is at least one
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "blocks", r.text
-    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": "868"}, "blocks": [{"text": {"markdown": "x"}}]})
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": "868"}, "blocks": [{"text": {"markdown": "x"}}]})
     assert r.status_code == 422 and "thread" in r.text
     r = create(c, james, thr, "x", text="the old field")   # unknown fields are refused
     assert r.status_code == 400 and "text" in r.text
-    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": [{"empty": {}}]})
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": thr}, "blocks": [{"empty": {}}]})
     assert r.status_code == 422 and "needs words too" in r.text
     assert c.post(f"{NEXT}/posts", headers=james, content=b"not json",
                   ).status_code == 400

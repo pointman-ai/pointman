@@ -18,7 +18,7 @@ def choice(*options, pick=None) -> dict:
 
 
 def create(c, who, thr, *blocks, status=201, **more):
-    r = c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr}, "blocks": list(blocks), **more})
+    r = c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr}, "blocks": list(blocks), **more})
     assert r.status_code == status, r.text
     return r.json()["post"] if status == 201 else r
 
@@ -39,22 +39,22 @@ def number(member_id: str) -> int:
 
 
 def posts(c, who, thr) -> list[str]:
-    return [p["id"]["value"] for p in ok(c.get(f"{NEXT}/posts", headers=who, params={"thread": thr}))["posts"]]
+    return [p["id"] for p in ok(c.get(f"{NEXT}/posts", headers=who, params={"thread": thr}))["posts"]]
 
 
 def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = new_thread(c, james, "Decide", "Which model?")["id"]["value"]
+    thr = new_thread(c, james, "Decide", "Which model?")["id"]
     post = create(c, scene, thr, words("@james Which model?"), choice("SDXL", " FLUX ", pick=2))
-    pid = post["id"]["value"]
+    pid = post["id"]
     said, ask = post["blocks"]
-    assert ask["id"]["value"].startswith("block_") and ask["id"] != said["id"]
-    assert ask["ask"] == {"state": "STATE_OPEN", "asker": {"value": member(env, "scene")},
-                          "decides": [{"value": member(env, "james")}], "choice": {"options": ["SDXL", "FLUX"], "pick": 2}}
+    assert ask["id"].startswith("block_") and ask["id"] != said["id"]
+    assert ask["ask"] == {"state": "STATE_OPEN", "asker": {"id": member(env, "scene")},
+                          "decides": [{"id": member(env, "james")}], "choice": {"options": ["SDXL", "FLUX"], "pick": 2}}
     # the decision as core keeps it, for whom the post @mentions, in Needs you
     assert meta(env, pid)[0]["decision"] == {"options": ["SDXL", "FLUX"], "pick": 2, "for": [number(member(env, "james"))],
                                              "asker": "scene", "status": "open"}
-    assert ("KIND_DECISION", pid) in [(i["kind"], i["post"]["id"]["value"])
+    assert ("KIND_DECISION", pid) in [(i["kind"], i["post"]["id"])
                                       for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
     assert ok(c.get(f"{NEXT}/posts/{pid}", headers=james))["post"]["blocks"][1]["ask"]["choice"]["options"] == [
         "SDXL", "FLUX"]
@@ -75,20 +75,20 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
     ok(c.post(f"{NEXT}/decisions/{pid}:answer", headers=james, json={"choice": 2}))
     answered = ok(c.get(f"{NEXT}/posts/{pid}", headers=james))["post"]["blocks"][0]["ask"]
     assert answered["state"] == "STATE_ANSWERED" and answered["answer"]["choice"] == 2
-    assert answered["answer"]["by"] == {"value": member(env, "james")}
+    assert answered["answer"]["by"] == {"id": member(env, "james")}
 
     # a thread's first post asks one too
     made = ok(c.post(f"{NEXT}/threads", headers=scene, json={
-        "channel": {"value": general(c, james)}, "title": "Tonight?",
+        "channel": {"id": general(c, james)}, "title": "Tonight?",
         "blocks": [words("@james Ship it tonight?"), choice("Yes", "No", pick=1)]}), 201)["thread"]
-    first = "post_" + made["id"]["value"].split("_")[1]
+    first = "post_" + made["id"].split("_")[1]
     assert meta(env, first)[0]["decision"]["options"] == ["Yes", "No"]
     assert ok(c.get(f"{NEXT}/posts/{first}", headers=james))["post"]["blocks"][1]["ask"]["state"] == "STATE_OPEN"
 
 
 def test_what_a_decision_refuses(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = new_thread(c, james, "Decide", "Which model?")["id"]["value"]
+    thr = new_thread(c, james, "Decide", "Which model?")["id"]
     before = posts(c, james, thr)
     say = words("@james Which?")
     for blocks, why in (
@@ -108,45 +108,45 @@ def test_what_a_decision_refuses(env):  # noqa: F811
 
 def test_needs_expect_and_waiting_on(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = new_thread(c, james, "Login", "Can you deploy?")["id"]["value"]
-    post = create(c, scene, thr, words("Run `pointman login` on the Mac, please."), needs=[{"handle": "james"}],
-                  expect="2700s", waiting_on=[{"handle": "@editor"}])
-    pid = post["id"]["value"]
+    thr = new_thread(c, james, "Login", "Can you deploy?")["id"]
+    post = create(c, scene, thr, words("Run `pointman login` on the Mac, please."), needs=[{"name": "james"}],
+                  expect="2700s", waiting_on=[{"name": "editor"}])
+    pid = post["id"]
     # kept as core keeps them: people and whom it waits on by number, the promise in words and as a time
     mine, mine_at = meta(env, pid)
     assert {k: mine[k] for k in ("needs", "expect", "waiting_on")} == {
         "needs": [number(member(env, "james"))], "expect": "45m", "waiting_on": [number(member(env, "editor"))]}
     assert mine["expect_by"] - mine_at == 2700
     # in James's Needs you as a request; the thread's status says whom it waits on
-    assert ("KIND_REQUEST", pid) in [(i["kind"], i["post"]["id"]["value"])
+    assert ("KIND_REQUEST", pid) in [(i["kind"], i["post"]["id"])
                                      for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
     [line] = ok(c.get(f"{NEXT}/threads/{thr}", headers=james))["status"]
     assert (line["member"], line["state"], line["waitingOn"]) == (
-        {"value": member(env, "scene")}, "STATE_WAITING", [{"value": member(env, "editor")}])
+        {"id": member(env, "scene")}, "STATE_WAITING", [{"id": member(env, "editor")}])
     # people by id too, and an hour and a half in the words core keeps
-    by_id = create(c, scene, thr, words("And sign the build."), needs=[{"id": {"value": member(env, "james")}}],
-                   expect="5400s", waiting_on=[{"id": {"value": member(env, "editor")}}])
-    assert meta(env, by_id["id"]["value"])[0]["expect"] == "1h30m"
+    by_id = create(c, scene, thr, words("And sign the build."), needs=[{"id": member(env, "james")}],
+                   expect="5400s", waiting_on=[{"id": member(env, "editor")}])
+    assert meta(env, by_id["id"])[0]["expect"] == "1h30m"
     # a thread's first post takes them too
     made = ok(c.post(f"{NEXT}/threads", headers=scene, json={
-        "channel": {"value": general(c, james)}, "title": "Keys", "blocks": [words("I need the AWS keys.")],
-        "needs": [{"handle": "james"}], "expect": "3600s"}), 201)["thread"]
-    first = meta(env, "post_" + made["id"]["value"].split("_")[1])[0]
+        "channel": {"id": general(c, james)}, "title": "Keys", "blocks": [words("I need the AWS keys.")],
+        "needs": [{"name": "james"}], "expect": "3600s"}), 201)["thread"]
+    first = meta(env, "post_" + made["id"].split("_")[1])[0]
     assert first["needs"] == mine["needs"] and first["expect"] == "1h"
 
 
 def test_what_needs_and_promises_refuse(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = new_thread(c, james, "Login", "Can you deploy?")["id"]["value"]
+    thr = new_thread(c, james, "Login", "Can you deploy?")["id"]
     before = posts(c, james, thr)
     say = words("Waiting on you.")
-    for more, why in (({"needs": [{"handle": "editor"}]}, "needs is people"),
-                      ({"needs": [{"handle": "nobody"}]}, "@nobody isn't one here"),
-                      ({"needs": [{"id": {"value": "mem_999999"}}]}, "mem_999999 isn't anyone here"),
+    for more, why in (({"needs": [{"name": "editor"}]}, "needs is people"),
+                      ({"needs": [{"name": "nobody"}]}, "@nobody isn't one here"),
+                      ({"needs": [{"id": "mem_999999"}]}, "mem_999999 isn't anyone here"),
                       ({"expect": "30s"}, "expect"),
                       ({"expect": "86401s"}, "expect"),
-                      ({"waiting_on": [{"handle": "scene"}]}, "waiting_on is others"),
-                      ({"waiting_on": [{"handle": "nobody"}]}, "@nobody isn't one")):
+                      ({"waiting_on": [{"name": "scene"}]}, "waiting_on is others"),
+                      ({"waiting_on": [{"name": "nobody"}]}, "@nobody isn't one")):
         r = create(c, scene, thr, say, status=422, **more)
         assert why in r.text, (more, r.text)
     assert posts(c, james, thr) == before
@@ -158,7 +158,7 @@ def test_the_tools(env):  # noqa: F811
     from tests.test_typed_mcp import call, line
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = new_thread(c, james, "Decide", "Which model?")["id"]["value"]
+    thr = new_thread(c, james, "Decide", "Which model?")["id"]
     text, err = call(c, scene, "create_post", thread=thr, blocks=["@james Which model?", choice("SDXL", "FLUX", pick=2)],
                      needs=["james"], expect="2700s", waiting_on=["editor"])
     assert not err, text

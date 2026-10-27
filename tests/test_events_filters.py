@@ -19,7 +19,7 @@ def thread(env) -> tuple[str, str]:
     t = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "Loft",
                                                     "blocks": [{"text": {"markdown": "Too blue?"}}]},
                headers=james).json()["thread"]
-    return t["id"]["value"], c.get(E, headers=james).json()["next"]["value"]
+    return t["id"], c.get(E, headers=james).json()["next"]["id"]
 
 
 def kinds(page: dict) -> list[str]:
@@ -58,11 +58,11 @@ def test_kinds_an_app_never_wants_are_left_out_and_the_cursor_moves_past_them(en
     # only skipped ones since: nothing, with the cursor past them, even from a long poll
     happened(env, "work.updated", scene_id(env))
     began = time.monotonic()
-    page = c.get(E, params={"after": every["next"]["value"], "skip": "work_updated", "wait": "1s"},
+    page = c.get(E, params={"after": every["next"]["id"], "skip": "work_updated", "wait": "1s"},
                  headers=james).json()
-    assert kinds(page) == [] and int(page["next"]["value"][4:]) > int(every["next"]["value"][4:])
+    assert kinds(page) == [] and int(page["next"]["id"][4:]) > int(every["next"]["id"][4:])
     assert time.monotonic() - began >= 0.9
-    assert kinds(c.get(E, params={"after": page["next"]["value"]}, headers=james).json()) == []
+    assert kinds(c.get(E, params={"after": page["next"]["id"]}, headers=james).json()) == []
     too_many = [f"k{i}_x" for i in range(40)]
     assert c.get(E, params={"after": after, "skip": too_many}, headers=james).status_code == 422
 
@@ -84,10 +84,10 @@ def test_kinds_that_can_wait_gather_and_a_post_answers_at_once(env):  # noqa: F8
     # one of them, then a post: the post answers at once, with what had gathered
     happened(env, "thread.present", int(tid[4:]))
     timer = threading.Timer(0.5, lambda: c.post("/v1/workspaces/ws_1/posts", headers=scene, json={
-        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "warmer"}}]}))
+        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "warmer"}}]}))
     timer.start()
     began = time.monotonic()
-    page = c.get(E, params={"after": page["next"]["value"], "wait": "25s", "batch_wait": "20s", **batch},
+    page = c.get(E, params={"after": page["next"]["id"], "wait": "25s", "batch_wait": "20s", **batch},
                  headers=james).json()
     took = time.monotonic() - began
     timer.join()
@@ -96,6 +96,6 @@ def test_kinds_that_can_wait_gather_and_a_post_answers_at_once(env):  # noqa: F8
     # without `wait`, nothing waits; without `batch`, nothing gathers
     happened(env, "thread.present", int(tid[4:]))
     began = time.monotonic()
-    assert len(kinds(c.get(E, params={"after": page["next"]["value"], **batch}, headers=james).json())) == 1
-    assert len(kinds(c.get(E, params={"after": page["next"]["value"], "wait": "20s"}, headers=james).json())) == 1
+    assert len(kinds(c.get(E, params={"after": page["next"]["id"], **batch}, headers=james).json())) == 1
+    assert len(kinds(c.get(E, params={"after": page["next"]["id"], "wait": "20s"}, headers=james).json())) == 1
     assert time.monotonic() - began < 10

@@ -51,8 +51,8 @@ def found(hit):
 
 def task_refs(got):
     """The refs of the tasks a post search (SearchPosts) found, from the summaries it links."""
-    refs = {t["id"]["value"]: t["ref"] for t in got.get("linked", {}).get("tasks", [])}
-    return [refs[i["task"]["value"]] for i in got.get("items", [])]
+    refs = {t["id"]: t["ref"] for t in got.get("linked", {}).get("tasks", [])}
+    return [refs[i["task"]["id"]] for i in got.get("items", [])]
 
 
 def test_rank_is_the_shared_helper():
@@ -241,7 +241,7 @@ def test_ranked_on_v1_and_api(env):
     assert t.status_code == 201, t.text
     assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    assert c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
+    assert c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
                   headers=james).status_code == 201
     r = c.post(f"{base}/threads:search", json={"query": "herdr"}, headers=james)
     assert r.status_code == 200, r.text
@@ -332,11 +332,11 @@ def test_the_apps_search_has_the_tasks_a_ref_names(env):
     general = c.get(f"{base}/channels", headers=james).json()["channels"][0]["id"]
     assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    made = c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
+    made = c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
                   headers=james)
     assert made.status_code == 201, made.text
     ref = made.json()["task"]["ref"]
-    other = c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr docs"}}},
+    other = c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr docs"}}},
                    headers=james)
     assert other.status_code == 201, other.text
     c.post(f"{base}/threads", json={"channel": general, "title": "Talk",

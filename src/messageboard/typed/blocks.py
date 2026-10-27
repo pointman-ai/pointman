@@ -73,7 +73,7 @@ def custom(d: dict) -> blocks_pb2.Block:
     rest = struct_pb2.Struct()
     rest.update({k: v for k, v in d.items() if k not in ("type", "id")})
     out.custom.type = str(d.get("type") or "")
-    out.custom.id.Pack(rest)
+    out.custom.value.Pack(rest)
     return out
 
 
@@ -429,8 +429,8 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     out: dict = {}
     if family == "custom":
         rest = struct_pb2.Struct()
-        if not b.custom.id.Unpack(rest):
-            raise NoHome(f"a {b.custom.id.TypeName()} kept for {b.custom.type}")
+        if not b.custom.value.Unpack(rest):
+            raise NoHome(f"a {b.custom.value.TypeName()} kept for {b.custom.type}")
         return {"type": b.custom.type, **({"id": b.name} if b.HasField("name") else {}), **plain(rest)}
 
     def put(kind: str, **fields):

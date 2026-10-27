@@ -18,14 +18,14 @@ def ok(r, status=200) -> dict:
 def thread(c, who, title="Gaps") -> str:
     general = channel_id(c, who, "general")
     return ok(c.post(f"{NEXT}/threads", headers=who, json={
-        "channel": {"value": f"ch_{general}"}, "title": title, "blocks": [{"text": {"markdown": "Root"}}]}),
-        201)["thread"]["id"]["value"]
+        "channel": {"id": f"ch_{general}"}, "title": title, "blocks": [{"text": {"markdown": "Root"}}]}),
+        201)["thread"]["id"]
 
 
 def post(c, who, tid, words, *blocks) -> str:
     """A post of `words` (and any more blocks) in thread `tid`: its id."""
     return ok(c.post(f"{NEXT}/posts", headers=who, json={
-        "thread": {"value": tid}, "blocks": [{"text": {"markdown": words}}, *blocks]}), 201)["post"]["id"]["value"]
+        "thread": {"id": tid}, "blocks": [{"text": {"markdown": words}}, *blocks]}), 201)["post"]["id"]
 
 
 def test_a_files_summary_has_what_its_inline_view_loads(env):  # noqa: F811
@@ -40,9 +40,9 @@ def test_a_files_summary_has_what_its_inline_view_loads(env):  # noqa: F811
     tid = thread(c, james)
     pinned = post(c, james, tid, "The first light", {"files": {"files": [{"file": f["id"], "version": f["latest"]["id"]}]}})
     got = ok(c.get(f"{NEXT}/posts/{pinned}", headers=james))
-    by_version = {s["version"]["value"]: s for s in got["linked"]["files"]}
-    assert set(by_version) == {f["latest"]["id"]["value"], newer["latest"]["id"]["value"]}
-    old, new = by_version[f["latest"]["id"]["value"]], by_version[newer["latest"]["id"]["value"]]
+    by_version = {s["version"]["id"]: s for s in got["linked"]["files"]}
+    assert set(by_version) == {f["latest"]["id"], newer["latest"]["id"]}
+    old, new = by_version[f["latest"]["id"]], by_version[newer["latest"]["id"]]
     assert (old["number"], new["number"]) == (1, 2) and old["id"] == new["id"] == f["id"]
     assert [r["sha256"] for r in old["renditions"]] == [first["sha256"]]
     assert old["main"]["sha256"] == first["sha256"] and old["main"]["url"] and old["main"]["width"] == 64
@@ -50,12 +50,12 @@ def test_a_files_summary_has_what_its_inline_view_loads(env):  # noqa: F811
     # a post's file with no version pinned: the latest alone
     plain = post(c, james, tid, "Now", {"files": {"files": [{"file": f["id"]}]}})
     got = ok(c.get(f"{NEXT}/posts/{plain}", headers=james))
-    assert [s["version"]["value"] for s in got["linked"]["files"]] == [newer["latest"]["id"]["value"]]
+    assert [s["version"]["id"] for s in got["linked"]["files"]] == [newer["latest"]["id"]]
     assert got["linked"]["files"][0]["renditions"][0]["url"] == newer["latest"]["renditions"][0]["url"]
     # the thread's media: each post's file at the version it shows, a summary of each
     media = ok(c.get(f"{NEXT}/threads/{tid}/files", headers=james))
-    assert {t["version"]["value"] for t in media["threadFiles"]} == set(by_version)
-    assert {s["version"]["value"] for s in media["linked"]["files"]} == set(by_version)
+    assert {t["version"]["id"] for t in media["threadFiles"]} == set(by_version)
+    assert {s["version"]["id"] for s in media["linked"]["files"]} == set(by_version)
     # a file's posts, with what they link beside them
     posted = ok(c.get(f"{NEXT}/files/{f['id']['value']}/posts", headers=james))
     assert len(posted["filePosts"]) == 2 and [m["handle"] for m in posted["linked"]["members"]] == ["james"]
@@ -66,7 +66,7 @@ def test_an_extensions_answer_is_a_block(tally):  # noqa: F811
     installed(tally)
     tid = thread(c, tally["james"], "Counts")
     p = post(c, james, tid, "/tally bump 3")
-    james_id = ok(c.get("/v1/me", headers=james))["me"]["id"]["value"]
+    james_id = ok(c.get("/v1/me", headers=james))["me"]["id"]
 
     def answer() -> dict:
         got = ok(c.get(f"{NEXT}/posts/{p}", headers=james))["post"]
@@ -74,8 +74,8 @@ def test_an_extensions_answer_is_a_block(tally):  # noqa: F811
         return block["extensionAnswer"]
     running = answer()
     assert (running["extension"], running["command"], running["machine"], running["state"]) == (
-        {"value": "tally"}, "tally.bump", {"value": "studio"}, "STATE_RUNNING")
-    assert running["askedBy"] == {"value": james_id} and running["job"]["value"].startswith("job_")
+        {"id": "tally"}, "tally.bump", {"name": "studio"}, "STATE_RUNNING")
+    assert running["askedBy"] == {"id": james_id} and running["job"]["id"].startswith("job_")
     claim_and_finish(tally, "tally.bump", status="done", result={"text": "Counted 3."})
     assert answer()["state"] == "STATE_DONE"
     p2 = post(c, james, tid, "/tally bump 4")
@@ -84,8 +84,8 @@ def test_an_extensions_answer_is_a_block(tally):  # noqa: F811
     failed = next(b["extensionAnswer"] for b in got["blocks"] if "extensionAnswer" in b)
     assert failed["state"] == "STATE_FAILED" and "locked" in failed["error"]
     # only core makes one
-    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": tid}, "blocks": [
-        {"text": {"markdown": "fake"}}, {"extensionAnswer": {"extension": {"value": "tally"}, "state": "STATE_DONE"}}]})
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": tid}, "blocks": [
+        {"text": {"markdown": "fake"}}, {"extensionAnswer": {"extension": {"id": "tally"}, "state": "STATE_DONE"}}]})
     assert r.status_code == 422 and "core's" in r.text
 
 
@@ -93,23 +93,23 @@ def test_a_posts_own_task_and_a_threads_folder(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     ok(c.post(f"{NEXT}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
               headers=james), 201)
-    own = ok(c.post(f"{NEXT}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Type it"}}},
+    own = ok(c.post(f"{NEXT}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Type it"}}},
                     headers=james), 201)["task"]
-    named = ok(c.post(f"{NEXT}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Draw it"}}},
+    named = ok(c.post(f"{NEXT}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Draw it"}}},
                       headers=james), 201)["task"]
     tid = thread(c, james)
     carried = ok(c.post(f"{NEXT}/posts", headers=scene, json={
-        "thread": {"value": tid}, "task": {"ref": own["ref"]},
+        "thread": {"id": tid}, "task": {"name": own["ref"]},
         "blocks": [{"text": {"markdown": f"Done, and {named['ref']} next"}}]}), 201)["post"]
     as_task = {"task": own["id"]}
     assert carried["item"] == as_task and carried["tasks"][0] == as_task["task"] and len(carried["tasks"]) == 2
     only_named = ok(c.post(f"{NEXT}/posts", headers=scene, json={
-        "thread": {"value": tid}, "blocks": [{"text": {"markdown": f"See {named['ref']}"}}]}), 201)["post"]
+        "thread": {"id": tid}, "blocks": [{"text": {"markdown": f"See {named['ref']}"}}]}), 201)["post"]
     assert "item" not in only_named and only_named["tasks"] == [named["id"]]
 
     # a folder that posts into a thread: its row's folder line
     general = channel_id(c, james, "general")
-    sync = ok(c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders/loft", "channel": {"value": f"ch_{general}"},
+    sync = ok(c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders/loft", "channel": {"id": f"ch_{general}"},
                                                            "title": "Loft renders"}), 201)["sync"]
     got = ok(c.get(f"{NEXT}/threads/{sync['thread']['value']}", headers=james))["thread"]
     assert got["sync"] == {"id": sync["id"], "path": "renders/loft"}   # (not paused: left out)
@@ -129,7 +129,7 @@ def test_inbox_and_needs_you_rows_carry_their_activity(env):  # noqa: F811
     for path, key in (("inbox", "items"), ("needsYou", "items")):
         got = ok(c.get(f"{NEXT}/{path}", headers=james))
         assert [a["post"] for a in got["activity"]] == [i["post"]["id"] for i in got[key]], path
-        mine = next(a for a in got["activity"] if a["post"]["value"] == asked)
+        mine = next(a for a in got["activity"] if a["post"]["id"] == asked)
         assert [r["emoji"] for r in mine["reactions"]] == ["👍"], path
 
 
@@ -149,5 +149,5 @@ def test_the_members_list_links_a_sessions_parent(env):  # noqa: F811
     assert "members" not in everyone.get("linked", {})   # the parent is listed whole: no summary of it too
     alone = ok(c.get(f"{NEXT}/members", headers=james, params={"after": listed.index("zz-scene-1"), "limit": 1}))
     [m] = alone["members"]
-    assert m["session"]["parent"] == {"value": f"mem_{scene_id}"} and m["machine"] == {"value": "studio"}
+    assert m["session"]["parent"] == {"id": f"mem_{scene_id}"} and m["machine"] == {"name": "studio"}
     assert [s["handle"] for s in alone["linked"]["members"]] == ["scene"]

@@ -11,14 +11,14 @@ NEXT = "/v1/workspaces/ws_1"
 
 
 def general(c, who) -> str:
-    return next(ch["id"]["value"] for ch in c.get(f"{NEXT}/channels", headers=who).json()["channels"]
+    return next(ch["id"] for ch in c.get(f"{NEXT}/channels", headers=who).json()["channels"]
                 if ch.get("name") == "general")
 
 
 def thread_with(c, who, title, file_id, *words) -> None:
     """A new thread in #general whose first post is `words` and the file."""
-    r = c.post(f"{NEXT}/threads", headers=who, json={"channel": {"value": general(c, who)}, "title": title, "blocks": [
-        *({"text": {"markdown": w}} for w in words), {"files": {"files": [{"file": {"value": file_id}}]}}]})
+    r = c.post(f"{NEXT}/threads", headers=who, json={"channel": {"id": general(c, who)}, "title": title, "blocks": [
+        *({"text": {"markdown": w}} for w in words), {"files": {"files": [{"file": {"id": file_id}}]}}]})
     assert r.status_code == 201, r.text
 
 
@@ -29,7 +29,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     r = c.post(f"{NEXT}/uploads", headers=james, json={"sha256": sha, "size": str(len(data)), "mime": "image/png"})
     assert r.status_code == 201, r.text
     up = r.json()["upload"]
-    assert up["via"] == "VIA_CORE" and up["id"]["value"].startswith("upl_") and not up.get("done")
+    assert up["via"] == "VIA_CORE" and up["id"].startswith("upl_") and not up.get("done")
     assert c.post(f"{NEXT}/uploads/{up['id']['value']}:complete", headers=james).status_code == 409   # bytes first
     upload(c, james, data)                                  # the bytes, through /v1's own byte path
     again = c.post(f"{NEXT}/uploads", headers=james, json={"sha256": sha, "size": str(len(data))}).json()["upload"]
@@ -40,10 +40,10 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     r = c.post(f"{NEXT}/files", headers=james, json=body)
     assert r.status_code == 201, r.text
     f = r.json()["file"]
-    assert f["id"]["value"].startswith("file_") and f["name"] == "loft.png" and f["project"] == "board"
+    assert f["id"].startswith("file_") and f["name"] == "loft.png" and f["project"] == "board"
     assert "image" in f and f["versionCount"] == 1 and f["path"].startswith("board/uploads/james/")
     latest = f["latest"]
-    assert latest["number"] == 1 and latest["caption"] == "first light" and latest["id"]["value"].startswith("ver_")
+    assert latest["number"] == 1 and latest["caption"] == "first light" and latest["id"].startswith("ver_")
     me = r.json()["linked"]["members"][0]
     assert me["handle"] == "james" and latest["by"] == me["id"]
     rend = latest["renditions"][0]
@@ -53,7 +53,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
 
     # not posted yet: only its uploader sees it
     assert c.get(f"{NEXT}/files/{f['id']['value']}", headers=scene).status_code == 404
-    thread_with(c, james, "Loft", f["id"]["value"], "v1")
+    thread_with(c, james, "Loft", f["id"], "v1")
     got = c.get(f"{NEXT}/files/{f['id']['value']}", headers=editor)
     assert got.status_code == 200, got.text
     [read] = got.json()["file"]["versions"]   # (an image's size is measured after it's made, so it's here now)
@@ -90,7 +90,7 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     up = upload(c, james, png())
     f = c.post(f"{NEXT}/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"],
                "name": "shot.png"}]}, headers=james).json()["file"]
-    thread_with(c, james, "Shot", f["id"]["value"])
+    thread_with(c, james, "Shot", f["id"])
     r = c.post(f"{NEXT}/notes", headers=scene, json={"file": f["id"], "text": "too dark here", "x": 0.4, "y": 0.6})
     assert r.status_code == 201, r.text
     n = r.json()["note"]
@@ -99,12 +99,12 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     later = c.post(f"{NEXT}/notes", headers=james, json={"file": f["id"], "text": "at 2s",
                                                          "timecode": "2s"}).json()["note"]
     assert later["timecode"] == "2s"
-    listed = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]["value"]})
+    listed = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]})
     assert listed.status_code == 200, listed.text
     assert [x["text"] for x in listed.json()["notes"]] == ["at 2s", "too dark here"]
-    first = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]["value"], "limit": 1}).json()
-    assert [x["id"] for x in first["notes"]] == [later["id"]] and first["page"]["next"] == later["id"]["value"]
-    rest = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]["value"], "after": first["page"]["next"]}).json()
+    first = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"], "limit": 1}).json()
+    assert [x["id"] for x in first["notes"]] == [later["id"]] and first["page"]["next"] == later["id"]
+    rest = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"], "after": first["page"]["next"]}).json()
     assert [x["id"] for x in rest["notes"]] == [n["id"]]
     # anyone resolves; only the writer changes the words; the writer or an owner deletes
     r = c.patch(f"{NEXT}/notes/{n['id']['value']}", headers=james, json={"resolved": True})
@@ -113,7 +113,7 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     assert c.delete(f"{NEXT}/notes/{later['id']['value']}", headers=scene).status_code == 403
     r = c.delete(f"{NEXT}/notes/{n['id']['value']}", headers=james)
     assert r.status_code == 200 and r.json() == {}
-    assert [x["text"] for x in c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]["value"]}).json()["notes"]] \
+    assert [x["text"] for x in c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]}).json()["notes"]] \
         == ["at 2s"]
 
 
@@ -127,9 +127,9 @@ def test_what_the_typed_files_routes_refuse(env):  # noqa: F811
                               (f"{NEXT}/files", {"name": "x", "renditions": [{**good, "role": "Big Role"}]}, "renditions"),
                               (f"{NEXT}/files", {"name": "x", "renditions": [{**good, "width": 0}]}, "renditions"),
                               (f"{NEXT}/files", {"name": "x", "kind": "FILE_KIND_UNSPECIFIED", "renditions": [good]}, "kind"),
-                              (f"{NEXT}/notes", {"file": {"value": "file_1"}, "text": ""}, "text"),
-                              (f"{NEXT}/notes", {"file": {"value": "file_1"}, "text": "x", "x": 1.5}, "x"),
-                              (f"{NEXT}/notes", {"file": {"value": "file_1"}, "text": "x", "timecode": "-1s"}, "timecode")):
+                              (f"{NEXT}/notes", {"file": {"id": "file_1"}, "text": ""}, "text"),
+                              (f"{NEXT}/notes", {"file": {"id": "file_1"}, "text": "x", "x": 1.5}, "x"),
+                              (f"{NEXT}/notes", {"file": {"id": "file_1"}, "text": "x", "timecode": "-1s"}, "timecode")):
         r = c.post(path, headers=james, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (body, r.text)
     r = c.post(f"{NEXT}/files", headers=james, json={"name": "x", "renditions": [good]})   # bytes it hasn't sent

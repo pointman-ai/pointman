@@ -99,17 +99,17 @@ def test_a_post_carries_every_display_block(env):
     assert [b["id"] for b in shown(env, f"post_{r.json()['id']}")] == ["h", "row"]
     # a post without them is its words alone
     plain = say(c, scene, t["id"], "no blocks")
-    assert shown(env, plain["id"]["value"]) == []
+    assert shown(env, plain["id"]) == []
 
 
 def test_events_carry_them(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    begin = c.get(f"{W}/events", headers=james).json()["next"]["value"]
+    begin = c.get(f"{W}/events", headers=james).json()["next"]["id"]
     p = post(c, env, t["id"], blocks=REPORT).json()
     events = c.get(f"{W}/events", params={"after": begin}, headers=james).json()["events"]
     created = next(e["postCreated"]["post"] for e in events
-                   if "postCreated" in e and e["postCreated"]["post"]["id"]["value"] == f"post_{p['id']}")
+                   if "postCreated" in e and e["postCreated"]["post"]["id"] == f"post_{p['id']}")
     assert [b.get("name") for b in created["blocks"]] == [None, "h", "row", "checks", "c"]   # words, then blocks
     assert created["blocks"][1]["text"]["heading"]["level"] == 2
 
