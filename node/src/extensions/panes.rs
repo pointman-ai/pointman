@@ -337,7 +337,11 @@ fn control_request(pane: &str, until: Option<i64>, by: &str, device: &str) -> wi
         pane: wire::pane_id(pane).into(),
         until: until.map(|seconds| Timestamp { seconds, nanos: 0, ..Default::default() }).into(),
         by: Some(by).filter(|b| !b.is_empty()).map(wire::member).into(),
-        device: Some(device.to_string()).filter(|d| !d.is_empty()),
+        // the device by its short name (TYPES-20: a DeviceRef's name, as pane addresses have it)
+        device: Some(device)
+            .filter(|d| !d.is_empty())
+            .map(|d| crate::types::pointman::v1::DeviceRef { name: d.to_string(), ..Default::default() })
+            .into(),
         ..Default::default()
     }
 }
