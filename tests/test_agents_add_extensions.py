@@ -9,6 +9,7 @@ from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import catalogue, gh, other_workspace  # noqa: F401  (gh is a fixture)
 from tests.test_node_adds_extensions import audited, node_token, stream_on  # noqa: F401
 from tests.test_server import make_token
+from tests.test_typed_jobs import machine
 from tests.test_typed_mcp import line
 
 WS = "/v1/workspaces/ws_1"
@@ -34,6 +35,7 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     scene = board["scene"]
     node_token(data, "studio")
+    machine(gh["env"], "studio")                    # as core has heard of it (TYPES-19), so a request can name it
     cursor = c.get(f"{WS}/events", headers=james).json()["next"]["id"]
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=james).status_code == 201
 
