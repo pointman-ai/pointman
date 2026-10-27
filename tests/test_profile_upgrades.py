@@ -129,7 +129,7 @@ def test_a_release_with_a_new_rule_waits_and_installs_keep_the_old_version(world
     mine, kims = upgrade_cards(w), upgrade_cards(w, w.kim)
     assert len(mine) == len(kims) == 1
     a = mine[0]
-    assert a["upgrade"] == {"profile": "loupe", "fromVersion": "0.3.0", "toVersion": "0.4.0",
+    assert a["upgrade"] == {"profile": {"id": "loupe"}, "fromVersion": "0.3.0", "toVersion": "0.4.0",
                             "added": {"rules": ["Bash(npm:*)"]}}
     assert a["plan"] == [plan_approves("0.4.0")]
     assert (a["command"], a["machine"], a["askedBy"]) == ("approve loupe 0.4.0", "linbox, studio",

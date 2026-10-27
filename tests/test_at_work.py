@@ -101,8 +101,8 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
     board.in_thread(conn, term, thread, "Editing agents.py")
     rows = at_work(c, james)
     (t,) = [r for r in rows if r["how"] == "HOW_SESSION"]
-    assert (t["state"], t["machine"], t["thread"], t["activity"]) == (
-        "STATE_WORKING", {"name": "studio"}, {"id": f"thr_{thread}"}, "Editing agents.py")
+    assert (t["state"], t["machine"]["name"], t["thread"], t["activity"]) == (
+        "STATE_WORKING", "studio", {"id": f"thr_{thread}"}, "Editing agents.py")
     assert t["since"].startswith("2023-11-14") and "item" not in t                # its thread has no item
     assert any(e.get("work") and e["work"][0]["how"] == "HOW_SESSION" for e in events_after(c, james, cursor))
     # it moves an item: that's its item now

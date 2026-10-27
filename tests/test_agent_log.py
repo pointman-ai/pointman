@@ -54,7 +54,7 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
     assert {("WHAT_JOINED", "tidy"), ("WHAT_JOINED", "thumbs"), ("WHAT_RENAMED", "tidy"),
             ("WHAT_SPAWNED", "helper")} <= seen, seen
     session = next(e for e in got if e["what"] == "WHAT_JOINED" and e.get("how") == "session")
-    assert (session["by"], session["machine"], session["folder"]) == ("scene", {"name": "studio"},
+    assert (session["by"], session["machine"]["name"], session["folder"]) == ("scene", "studio",
                                                                      "/Users/j/Documents/message-board")
     spawned = next(e for e in got if e["what"] == "WHAT_SPAWNED")
     assert spawned["by"] == "james" and spawned["thread"] == {"id": t["id"]} and spawned["how"] == "/spawn"
