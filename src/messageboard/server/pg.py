@@ -539,12 +539,14 @@ BEGIN
     IF required THEN
         EXECUTE format('DELETE FROM %I WHERE %I IS NULL', tbl, newcol);
     END IF;
-    IF key_cols IS NOT NULL THEN       -- two rows under one key now: the one under today's name stays
-        EXECUTE format('DELETE FROM %1$I a USING %1$I b WHERE %2$s AND a.ctid <> b.ctid '
-                       'AND (a.%3$I IS NOT DISTINCT FROM (SELECT %5$I FROM %6$I WHERE id = a.%4$I), a.ctid) '
-                       '  < (b.%3$I IS NOT DISTINCT FROM (SELECT %5$I FROM %6$I WHERE id = b.%4$I), b.ctid)', tbl,
-                       (SELECT string_agg(format('a.%1$I IS NOT DISTINCT FROM b.%1$I', c), ' AND ')
-                        FROM unnest(key_cols) c), col, newcol, current, target);
+    -- two rows under one key now: the one under today's name stays, else the newest. One pass over the table,
+    -- numbered within each key (a self-join on the key is a nested loop: minutes for usage's 45,000 rows)
+    IF key_cols IS NOT NULL THEN
+        EXECUTE format('DELETE FROM %1$I WHERE ctid = ANY(ARRAY(SELECT x.ctid FROM (SELECT t.ctid, row_number() OVER '
+                       '(PARTITION BY %2$s ORDER BY t.%3$I IS NOT DISTINCT FROM (SELECT %5$I FROM %6$I WHERE id = t.%4$I) '
+                       'DESC, t.ctid DESC) AS n FROM %1$I t) x WHERE x.n > 1))', tbl,
+                       (SELECT string_agg(format('t.%I', c), ', ') FROM unnest(key_cols) c), col, newcol, current,
+                       target);
         GET DIAGNOSTICS twice = ROW_COUNT;
     END IF;
     EXECUTE format('ALTER TABLE %I ENABLE TRIGGER USER', tbl);
