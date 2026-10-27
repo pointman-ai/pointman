@@ -284,7 +284,7 @@ extension BoardV1.Extension {
                   url: server?.url, command: server?.command, args: server?.args, headers: server?.headers?.additionalProperties,
                   env: server?.env?.additionalProperties, oauth: server?.oauth, signedIn: server?.signedIn?.compactMap { MachineNames.shared.key($0) },
                   profile: e.profile.map { Profile(description: $0.description, clients: ($0.clients ?? []).compactMap(\.id),
-                                                   client: $0.client?.value, model: $0.model) },
+                                                   client: $0.client?.id, model: $0.model) },
                   github: e.github.map { GitHub(accounts: ($0.installations ?? []).compactMap(\.account),
                                                 follows: ($0.follows ?? []).compactMap(\.repo)) },
                   links: e.links?.compactMap { l in
@@ -353,7 +353,7 @@ extension BoardV1 {
 extension McpServer {
     /// core's McpServer, as CreateMcpServer and UpdateMcpServer answer it; nil without its name.
     init?(_ s: Components.Schemas.McpServer, linked: Linked) {
-        guard let name = s.name?.value else { return nil }
+        guard let name = s.name?.id else { return nil }
         let headers = s.headers?.additionalProperties ?? [:]
         let stdio = BoardV1.word(s.transport, "TRANSPORT_") == "stdio" || (s.transport == nil && s.command != nil)
         self.init(name: name, transport: stdio ? .stdio : .http, url: s.url, command: s.command, args: s.args ?? [], headers: headers,

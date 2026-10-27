@@ -1986,7 +1986,7 @@ final class AppModel {
             switch url.host {
             case "project":
                 return .project(one, filter: ProjectFilter(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []))
-            case "machine": return .machine(one)
+            case "machine": return .machine(MachineNames.shared.key(stored: one))   // its id; a hostname in an older post too (TYPES-20)
             case "run": return .run(one)
             case "extension": return .ext(one)
             case "pane": return .pane(one)

@@ -85,7 +85,8 @@ enum PanelLayoutBridge {
     /// What a layout's terminal pane opens: an agent's session, or a shell (with the agent let type in it
     /// and the pane's ref, when it has them). nil for anything else.
     static func terminalTarget(_ spec: PaneLayout.Spec?) -> TerminalTarget? {
-        guard case .object(let t)? = spec?.raw["terminal"], let machine = t["machine"]?.string else { return nil }
+        guard case .object(let t)? = spec?.raw["terminal"], let kept = t["machine"]?.string else { return nil }
+        let machine = MachineNames.shared.key(stored: kept)      // a hostname kept from before reads as its id (TYPES-20)
         if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
         return .shell(on: machine, in: t["folder"]?.string, driver: t["driver"]?.string, paneRef: spec?.raw["ref"]?.string,
                       command: t["command"]?.string)

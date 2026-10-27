@@ -538,7 +538,7 @@ final class VideoFeed {
     /// newest is; else how the path's going.
     var line: String {
         guard let path else {
-            return noPath ? ["No direct path to \(machine)", IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ") : "connecting…"
+            return noPath ? ["No direct path to \(MachineNames.shared.name(machine))", IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ") : "connecting…"
         }
         var parts = [path == .relayed ? "via relay" : "direct", "\(rate.fps) fps"]
         if let age = rate.age { parts.append(Self.age(age)) }
@@ -650,7 +650,7 @@ extension AppModel {
             throw TerminalProblem("This device has no key of its own to sign with, so it can't open \(what).")
         }
         guard let machineKey = try await sealingKey(machine, v1: v1, ws: ws) else {
-            throw TerminalProblem("Not opened: \(machine)'s key wasn't confirmed on this device.")
+            throw TerminalProblem("Not opened: \(MachineNames.shared.name(machine))'s key wasn't confirmed on this device.")
         }
         let cipher = TermCipher()
         let sealed = try cipher.sealed(to: machineKey, machine: machine, kind: kind.rawValue)

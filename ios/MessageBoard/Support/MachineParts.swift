@@ -121,7 +121,7 @@ struct PartNeed: Identifiable, Hashable {
     let part: BoardV1.Part
     let actions: [String]
 
-    var id: String { "\(machine)/\(part.id)" }
+    var id: String { "\(MachineNames.shared.name(machine))/\(part.id)" }
     var action: String { ["auth", "update", "restart"].first(where: actions.contains) ?? actions.first ?? "" }
 
     /// something a person fills in (an extension's [[credentials]], MB-154): Add opens its form
@@ -420,7 +420,7 @@ struct UpkeepRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 PartName(part: need.part, machine: need.machine, title: need.title, font: .body.weight(.semibold))
                 Text(progress.map { AttributedString($0.words) }
-                     ?? RefLinks.linked("\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))",
+                     ?? RefLinks.linked("\(MachineNames.shared.name(need.machine)) · \(UpkeepModel.line(need.part, action: need.action))",
                                           [(need.machine, Ref.machine(need.machine))]))
                     .font(.subheadline)
                     .foregroundStyle(progress?.failed == true ? Tone.needsYou : Color.secondary)
@@ -450,7 +450,7 @@ struct UpkeepRow: View {
             if let f = ExtensionForms.form(part: need.part.id, machine: need.machine, in: model.extensionForms) {
                 form = SecretDraft(form: f)
             } else {
-                model.notice = "\(need.machine) hasn't said what \(need.title) needs yet: try again in a minute"
+                model.notice = "\(MachineNames.shared.name(need.machine)) hasn't said what \(need.title) needs yet: try again in a minute"
             }
             return
         }
@@ -474,7 +474,7 @@ struct MachinePartsList: View {
     var body: some View {
         let parts = model.upkeep.parts(on: machine)
         if parts.isEmpty {
-            Text(model.upkeep.loadedOnce ? "\(machine) hasn't reported what it runs yet." : "Loading…")
+            Text(model.upkeep.loadedOnce ? "\(MachineNames.shared.name(machine)) hasn't reported what it runs yet." : "Loading…")
                 .foregroundStyle(.secondary)
         }
         ForEach(["node", "client", "extension", "behavior", "profile", "mcp"], id: \.self) { kind in
@@ -502,7 +502,7 @@ struct MachineAccountsPane: View {
     @State private var slot = UUID()
 
     var body: some View {
-        ExtensionPane(slot: slot, request: .accounts(source: "rota/accounts@\(machine)"), isGone: { true })
+        ExtensionPane(slot: slot, request: .accounts(source: "rota/accounts@\(MachineNames.shared.name(machine))"), isGone: { true })
             .frame(height: 380)
             .listRowInsets(EdgeInsets())
     }

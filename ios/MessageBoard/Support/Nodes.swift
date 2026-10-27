@@ -181,7 +181,7 @@ struct MachineNodesRow: View {
             } else {
                 HStack(spacing: Space.m) {
                     MachineDot(online: machine.online)
-                    Text(machine.machine).fontWeight(.semibold)
+                    Text(MachineNames.shared.name(machine.machine)).fontWeight(.semibold)
                 }
             }
             if machine.nodes.count > 1 || machine.nodes.contains(where: \.onStream) {

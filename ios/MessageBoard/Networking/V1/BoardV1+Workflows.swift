@@ -314,9 +314,9 @@ struct WorkflowRun: Equatable, Identifiable {
         if let w = r.waiting {
             var o: [String: JSONValue] = [:]
             if let step = w.step { o["step"] = .string(step) }
-            if let ask = w.ask?.value { o["ask"] = .string(ask) }
-            if let reply = w.reply?.value { o["reply"] = .string(reply) }
-            if let from = w.from?.value { o["from"] = .string(from) }
+            if let ask = w.ask?.id { o["ask"] = .string(ask) }
+            if let reply = w.reply?.id { o["reply"] = .string(reply) }
+            if let from = w.from?.id { o["from"] = .string(from) }
             if let until = BoardV1.seconds(w.until) { o["until"] = .number(until) }
             waiting = .object(o)
         }

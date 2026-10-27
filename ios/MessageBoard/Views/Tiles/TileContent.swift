@@ -114,7 +114,7 @@ enum TileTitles {
             guard case .object(let t)? = content.pane?.raw["terminal"] else { return content.kind.title }
             if let h = t["handle"]?.string { return "@\(h)'s session" }
             let program = t["command"]?.string ?? "Shell"           // what it starts (EXT-16), as the open signs it
-            return t["machine"]?.string.map { "\(program) on \($0)" } ?? content.kind.title
+            return t["machine"]?.string.map { "\(program) on \(MachineNames.shared.name(MachineNames.shared.key(stored: $0)))" } ?? content.kind.title
         case .project:
             if content.roadmap == true { return content.label }
             return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
@@ -167,7 +167,7 @@ extension TileTitles {
         case .pane, .terminal:
             if case .object(let t)? = content.pane?.raw["terminal"] {
                 if let h = t["handle"]?.string { out.append(.member(h)) }
-                machine(t["machine"]?.string)
+                machine(t["machine"]?.string.map(MachineNames.shared.key(stored:)))
             }
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { out.append(.member(by)) }
             machine(model.paneHub?.panes.values.first { $0.request == content.pane?.request() }?.machine)

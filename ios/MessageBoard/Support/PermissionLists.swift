@@ -55,7 +55,7 @@ struct MachinePermissionsList: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("permissions-\(name)")
                 }
-                Text("From \(file) on \(machine). Agents ask for more with a card in their thread.")
+                Text("From \(file) on \(MachineNames.shared.name(machine)). Agents ask for more with a card in their thread.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let problem {
                 Text(problem).font(.callout).foregroundStyle(.secondary)
@@ -76,13 +76,13 @@ struct MachinePermissionsList: View {
             file = got.file
             problem = nil
         } catch let e as BoardV1.Failure where e.status == 409 || e.status == 404 {
-            problem = "\(machine)'s node doesn't share its permission rules yet."
+            problem = "\(MachineNames.shared.name(machine))'s node doesn't share its permission rules yet."
         } catch let e as BoardV1.Failure where e.status == 504 {
-            problem = "\(machine) didn't answer in time: try again in a moment."
+            problem = "\(MachineNames.shared.name(machine)) didn't answer in time: try again in a moment."
         } catch is CancellationError {
             return
         } catch {
-            problem = "Couldn't read \(machine)'s rules: \(LoadFailure(error).message)"
+            problem = "Couldn't read \(MachineNames.shared.name(machine))'s rules: \(LoadFailure(error).message)"
         }
     }
 }

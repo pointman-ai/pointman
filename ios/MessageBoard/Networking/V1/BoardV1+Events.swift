@@ -205,7 +205,7 @@ extension BoardV1 {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
-            return Events(items: (page.events ?? []).compactMap { BoardEvent($0, linked: linked) }, next: page.next?.value,
+            return Events(items: (page.events ?? []).compactMap { BoardEvent($0, linked: linked) }, next: page.next?.id,
                           gap: page.gap ?? false)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

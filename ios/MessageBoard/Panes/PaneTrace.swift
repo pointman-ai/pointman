@@ -535,8 +535,8 @@ extension PaneTrace {
         for p in parts {
             let shift = p.trace.started.flatMap { s in base.map { s.timeIntervalSince($0) * 1000 } } ?? 0
             for var s in p.trace.spans {
-                s.id = "\(p.machine)/\(s.id)"
-                s.parent = s.parent.map { "\(p.machine)/\($0)" }
+                s.id = "\(MachineNames.shared.name(p.machine))/\(s.id)"
+                s.parent = s.parent.map { "\(MachineNames.shared.name(p.machine))/\($0)" }
                 s.start += shift
                 s.end = s.end.map { $0 + shift }
                 s.machine = s.machine ?? p.trace.machine ?? p.machine
@@ -567,7 +567,7 @@ extension PaneTrace {
         var order: [String] = []
         var byKey: [String: [Part]] = [:]
         for p in parts {
-            let key = p.trace.thread.map { "thread:\($0)" } ?? "\(p.machine)/\(p.block)"
+            let key = p.trace.thread.map { "thread:\($0)" } ?? "\(MachineNames.shared.name(p.machine))/\(p.block)"
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(p)
         }

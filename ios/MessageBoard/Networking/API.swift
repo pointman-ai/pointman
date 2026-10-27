@@ -94,7 +94,7 @@ struct API {
                               uniquingKeysWith: { a, _ in a })
         }
         return Launch(
-            cursor: got.cursor?.value ?? "",
+            cursor: got.cursor?.id ?? "",
             me: me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? "member", member: V1Models.member($0)) },
             members: got.members.map { ($0.members ?? []).map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { c in

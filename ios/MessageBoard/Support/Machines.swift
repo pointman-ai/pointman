@@ -31,7 +31,7 @@ struct MachinesSection: View {
             Button("It shows \(m.fingerprint): Approve") { Task { await approve(m) } }
             Button("Cancel", role: .cancel) {}
         } message: { m in
-            Text("Only if \(m.machine) shows \(m.fingerprint). Then secrets for its agents are sealed to its key.")
+            Text("Only if \(MachineNames.shared.name(m.machine)) shows \(m.fingerprint). Then secrets for its agents are sealed to its key.")
         }
     }
 
@@ -74,7 +74,7 @@ struct MachinesSection: View {
 
     /// a machine's row's stop on the Mac's page (its chip's is after it)
     private func stop(_ m: MachineKey) -> String {
-        m.id == machines.first?.id ? SettingsItem.machineKeys.id : "security.machine.\(m.machine)"
+        m.id == machines.first?.id ? SettingsItem.machineKeys.id : "security.machine.\(MachineNames.shared.name(m.machine))"
     }
 
     private func load() async {
@@ -97,7 +97,7 @@ struct MachinesSection: View {
                 if MachineTrust.same(fp, m.fingerprint) {
                     MachineTrust.trust(fp, for: m.machine)
                 } else {
-                    problem = "Approved, but the key the board holds for \(m.machine) is \(fp), not \(m.fingerprint): this device won't seal terminals to it."
+                    problem = "Approved, but the key the board holds for \(MachineNames.shared.name(m.machine)) is \(fp), not \(m.fingerprint): this device won't seal terminals to it."
                 }
             }
         } catch {

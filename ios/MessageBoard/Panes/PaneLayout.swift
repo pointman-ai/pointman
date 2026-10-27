@@ -212,11 +212,11 @@ struct PaneLayout: Codable, Hashable {
         /// What to ask core for, for an extension's pane or a call's.
         func request(context: PaneContext = PaneContext()) -> PaneRequest? {
             if kind == "call", let call = raw["call"]?.string {
-                return .call(call, machine: raw["machine"]?.string, context: context)
+                return .call(call, machine: raw["machine"]?.string.map(MachineNames.shared.key(stored:)), context: context)
             }
             guard let ext = raw["extension"]?.string, let open = raw["open"]?.string else { return nil }
             return PaneRequest(ext: ext, open: open, target: raw["target"] ?? .object([:]),
-                               machine: raw["machine"]?.string, context: context)
+                               machine: raw["machine"]?.string.map(MachineNames.shared.key(stored:)), context: context)   // its id (TYPES-20)
         }
     }
 }

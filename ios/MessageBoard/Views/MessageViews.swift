@@ -449,7 +449,7 @@ struct MessageRow: View {
         if let machine = message.machine {                  // the machine it came from, and whether it's online (MB-660)
             let look = model.look(machine: machine)
             Button { openURL(Ref.machine(machine)) } label: {
-                Label("Posted from \(machine)" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
+                Label("Posted from \(MachineNames.shared.name(machine))" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
             }
         }
     }

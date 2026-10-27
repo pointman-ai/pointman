@@ -114,8 +114,8 @@ struct PaneVideoView: View {
 
     /// what shows over the picture: how the path's going while there's none, nothing while frames come
     private var status: String? {
-        if feed.noPath { return ["No direct path to \(feed.machine)", IrohPaths.home.problem, "trying again"].compactMap { $0 }.joined(separator: " · ") }
-        if feed.path == nil { return feed.image == nil ? "Connecting to \(feed.machine)…" : "Reconnecting…" }
+        if feed.noPath { return ["No direct path to \(MachineNames.shared.name(feed.machine))", IrohPaths.home.problem, "trying again"].compactMap { $0 }.joined(separator: " · ") }
+        if feed.path == nil { return feed.image == nil ? "Connecting to \(MachineNames.shared.name(feed.machine))…" : "Reconnecting…" }
         if feed.image == nil { return "Waiting for the first frame…" }
         return nil
     }

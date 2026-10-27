@@ -67,7 +67,7 @@ enum MachineHealth {
         // and Today counted it offline while this list said every machine was online
         for m in Nodes.machines(status: status, nodes: status?.nodes) where m.agent == nil && !m.online {
             let seen = m.nodes.compactMap(\.lastSeen).max()
-            out.append(MachineProblem(kind: .offline, id: "offline-\(m.machine)", title: "\(m.machine) is offline",
+            out.append(MachineProblem(kind: .offline, id: "offline-\(MachineNames.shared.name(m.machine))", title: "\(MachineNames.shared.name(m.machine)) is offline",
                                       detail: "\(seen.map { "Last seen \(Fmt.ago($0))." } ?? "It hasn't checked in yet.") Its agents won't wake until it's back.",
                                       machine: m.machine))
         }

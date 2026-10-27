@@ -98,7 +98,7 @@ struct PermissionCard: View {
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                 .accessibilityIdentifier("permission-rule")
-            Text(RefLinks.linked("\(p.listName) · \(p.file) on \(p.machine)", [(p.machine, Ref.machine(p.machine))]))   // MB-660
+            Text(RefLinks.linked("\(p.listName) · \(p.file) on \(MachineNames.shared.name(p.machine))", [(p.machine, Ref.machine(p.machine))]))   // MB-660
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let why = p.why, !why.isEmpty {
@@ -136,19 +136,19 @@ struct PermissionCard: View {
     private func header(canDecide: Bool) -> some View {
         Group {
             if p.isAdded {
-                Label { people("\(who) approved it: added on \(p.machine)") } icon: { Image(systemName: "checkmark.circle.fill") }
+                Label { people("\(who) approved it: added on \(MachineNames.shared.name(p.machine))") } icon: { Image(systemName: "checkmark.circle.fill") }
                     .foregroundStyle(Tone.done)
             } else if p.isAdding, !machineOnline {   // kept by core till its node is back (1018 [13734])
-                Label { people("\(who) approved it: it's added when \(p.machine) is back") } icon: { Image(systemName: "clock") }
+                Label { people("\(who) approved it: it's added when \(MachineNames.shared.name(p.machine)) is back") } icon: { Image(systemName: "clock") }
                     .foregroundStyle(Tone.warm)
             } else if p.isAdding {
                 HStack(spacing: 6) {
                     MarkLoader().controlSize(.small)
-                    people("\(who) approved it: adding on \(p.machine)…")
+                    people("\(who) approved it: adding on \(MachineNames.shared.name(p.machine))…")
                 }
                 .foregroundStyle(Tone.warm)
             } else if p.isFailed {
-                Label { people("\(who) approved it, but \(p.machine) couldn't add it") } icon: { Image(systemName: "exclamationmark.triangle") }
+                Label { people("\(who) approved it, but \(MachineNames.shared.name(p.machine)) couldn't add it") } icon: { Image(systemName: "exclamationmark.triangle") }
                     .foregroundStyle(.secondary)
             } else if p.isDeclined {
                 Label { people("\(who) said not now") } icon: { Image(systemName: "xmark.circle") }.foregroundStyle(.secondary)
@@ -263,9 +263,9 @@ struct PermissionCard: View {
     static func afterRefusal(_ p: PermissionRequest, approving: Bool, v1: BoardV1, ws: String?,
                              me: String?) async -> (PermissionRequest?, String?) {
         guard let ws, let now = try? await v1.permission(p.id, in: ws) else {
-            return (nil, "\(p.machine) isn't taking permission rules right now.")
+            return (nil, "\(MachineNames.shared.name(p.machine)) isn't taking permission rules right now.")
         }
-        if now.isOpen { return (now, "\(p.machine) isn't taking permission rules right now.") }
+        if now.isOpen { return (now, "\(MachineNames.shared.name(p.machine)) isn't taking permission rules right now.") }
         let asTapped = approving ? !now.isDeclined : now.isDeclined
         return (now, asTapped && (now.decidedBy == nil || now.decidedBy == me) ? nil : "It was already decided before your tap.")
     }

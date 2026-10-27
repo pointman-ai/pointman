@@ -209,7 +209,7 @@ struct NeedsRecordRow: View {
                     if let model {               // the machine with its state, opening it (MB-660)
                         RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
                     } else {
-                        RefLink(Ref.machine(machine)) { Text(machine) }
+                        RefLink(Ref.machine(machine)) { Text(MachineNames.shared.name(machine)) }
                     }
                 }
                 if let app = record.app {

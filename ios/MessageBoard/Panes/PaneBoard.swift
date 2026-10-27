@@ -583,7 +583,7 @@ private struct PaneKanban: View {
                 if let machine = asleep {                       // the machine it names opens (MB-660)
                     RefLink(Ref.machine(machine)) { pill }
                         #if os(macOS)
-                        .help("Open \(machine)")
+                        .help("Open \(MachineNames.shared.name(machine))")
                         #endif
                         .padding(.vertical, Space.xs)
                         .transition(.opacity)

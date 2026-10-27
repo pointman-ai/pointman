@@ -632,7 +632,7 @@ struct MachinesListView: View {
                         .buttonStyle(.plain).clickable().help("Open Settings › Privacy & Security")
                     } else if let machine = p.machine {  // offline, a full disk, files that didn't publish: the machine (MB-660)
                         RefLink(Ref.machine(machine)) { MachineProblemRow(problem: p).contentShape(Rectangle()) }
-                            .help("Go to \(machine)")
+                            .help("Go to \(MachineNames.shared.name(machine))")
                     } else {
                         MachineProblemRow(problem: p)
                     }
@@ -660,7 +660,7 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                    .id("machine-\(m.machine)")
+                    .id("machine-\(MachineNames.shared.name(m.machine))")
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }

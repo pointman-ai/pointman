@@ -584,7 +584,7 @@ struct SignInSection: View {
         Section {
             switch now?.state {
             case "starting":
-                Label { Text("Asking \(form.machine) for a sign-in link…") } icon: { MarkLoader().controlSize(.small) }
+                Label { Text("Asking \(MachineNames.shared.name(form.machine)) for a sign-in link…") } icon: { MarkLoader().controlSize(.small) }
             case "code":
                 if let url = now?.url.flatMap(URL.init(string:)) {
                     Button { openPage(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
@@ -611,7 +611,7 @@ struct SignInSection: View {
                 if let shown = now?.code { SignInCode(code: shown) }
                 Label { Text("Waiting for \(site)'s page…") } icon: { MarkLoader().controlSize(.small) }
             case "storing", "done":
-                Label { Text("\(form.machine) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
+                Label { Text("\(MachineNames.shared.name(form.machine)) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
             default:                                    // not started, or failed
                 Button { Task { await start() } } label: {
                     Label(now == nil ? "Sign in" : "Start again", systemImage: "person.badge.key")
@@ -632,7 +632,7 @@ struct SignInSection: View {
                     Text(now?.prompt ?? "Enter this code on the page that opened. The form finishes by itself once you're signed in there.")
                 } else if now == nil || now?.state == "failed" {
                     // the extension and its machine open their pages (MB-660)
-                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(form.machine, Ref.machine(form.machine))
+                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(MachineNames.shared.name(form.machine), Ref.machine(form.machine))
                          + AttributedString(" opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included."))
                         .linksClose(beforeLink)
                 }

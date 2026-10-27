@@ -72,8 +72,8 @@ struct TerminalTarget: Hashable, Identifiable {
     /// "@shipwright's session on mac-m4", "Shell on nixos · ~/Documents", "nvim . on nixos · ~/Documents"
     var title: String {
         switch kind {
-        case .session: return "@\(handle ?? "agent")'s session on \(machine)"
-        case .shell: return "\(command ?? "Shell") on \(machine)" + (folder.map { " · \($0)" } ?? "")
+        case .session: return "@\(handle ?? "agent")'s session on \(MachineNames.shared.name(machine))"
+        case .shell: return "\(command ?? "Shell") on \(MachineNames.shared.name(machine))" + (folder.map { " · \($0)" } ?? "")
         }
     }
 
@@ -1492,8 +1492,8 @@ struct TerminalLiveBanner: View {
     static func line(_ session: TerminalSession, now: Date, why: Bool = true) -> String {
         switch session.phase {
         case .connecting: return "Connecting…"
-        case .away: return "\(session.target.machine) is away · waiting for it"
-        case .opening: return "Opening on \(session.target.machine)…"
+        case .away: return "\(MachineNames.shared.name(session.target.machine)) is away · waiting for it"
+        case .opening: return "Opening on \(MachineNames.shared.name(session.target.machine))…"
         case .live:
             let secs = Int(now.timeIntervalSince(session.openedAt ?? now))
             let clock = secs >= 3600 ? String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
@@ -1515,7 +1515,7 @@ struct TerminalAwayLine: View {
     var body: some View {
         HStack(spacing: Space.s) {
             MarkLoader(scheme: .dark).controlSize(.small)
-            Text(RefLinks.linked("\(machine) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
+            Text(RefLinks.linked("\(MachineNames.shared.name(machine)) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
                 .font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -1773,8 +1773,8 @@ struct OpenTerminalRow: View {
                         .accessibilityIdentifier("open-terminal-\(machine.machine)")
                 }
                 Text(machine.takesTerminals
-                     ? "A shell on \(machine.machine), sealed between this device and it."
-                     : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream.")
+                     ? "A shell on \(MachineNames.shared.name(machine.machine)), sealed between this device and it."
+                     : "\(MachineNames.shared.name(machine.machine))'s node doesn't take terminals yet: it needs the Rust node on the stream.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(.vertical, Space.xs)

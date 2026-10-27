@@ -706,9 +706,9 @@ enum PostRefs {
             let archived = first(l?.projects, { $0.id?.id }, o.project?.id ?? "")?.archived == true
             return made(Ref.project(key), .project, key, archived ? "archived" : state)
         }
-        if let name = MachineNames.shared.key(o.machine) {
-            let m = first(l?.machines, { $0.name?.value }, name)
-            return made(Ref.machine(name), .machine, name, m?.online.map { $0 ? "online" : "offline" })
+        if let id = MachineNames.shared.key(o.machine) {        // kept by its id, shown by its name (TYPES-20)
+            let m = first(l?.machines, { $0.id }, id)
+            return made(Ref.machine(id), .machine, MachineNames.shared.name(id), m?.online.map { $0 ? "online" : "offline" })
         }
         if let id = o.run?.id {
             let run = first(l?.runs, { $0.id?.id }, id)
@@ -744,9 +744,9 @@ enum PostRefs {
             let t = first(l?.terminals, { $0.id?.id }, id)
             return made(Ref.terminal(id), .terminal, r.label ?? written, t?.live.map { $0 ? "live" : "ended" })
         }
-        if let name = o.secret?.value {                    // a name only, never a value
-            let sec = first(l?.secrets, { $0.name?.value }, name)
-            return made(Ref.secret(name), .secret, name, States.secret(sec))
+        if let s = o.secret, let key = s.id ?? s.name {      // a name only, never a value; kept by its id (TYPES-20)
+            let sec = first(l?.secrets, { $0.id }, key) ?? first(l?.secrets, { $0.name }, key)
+            return made(Ref.secret(key), .secret, s.name ?? sec?.name ?? key, States.secret(sec))
         }
         return nil
     }
