@@ -220,7 +220,8 @@ async fn look_answers_each_caption_then_its_picture() {
 
     // at most every 2 s: an error. (A share with no picture yet makes the first look quick: a picture's takes over
     // 2 s in a debug build on a busy Mac, which would let the second through.)
-    let quick = call(&ctx, "sess-2", "look", &json!({"share": "share_2"})).await.unwrap();
+    // (a share's number is its id, as core's tools take one: 2 is share_2)
+    let quick = call(&ctx, "sess-2", "look", &json!({"share": 2})).await.unwrap();
     assert_eq!(texts(&quick), ["caption: [loupe's camera, \"FaceTime\" (share_2): no picture yet]"]);
     let again = call(&ctx, "sess-2", "look", &json!({"share": "share_1"})).await.unwrap();
     assert_eq!(again, json!({"content": [{"type": "text", "text": call_sight::TOO_SOON}], "isError": true}));
@@ -248,8 +249,11 @@ async fn nothing_shared_is_words_and_the_rest_are_errors() {
     assert_eq!(nothing, json!({"content": [{"type": "text", "text": "nothing is shared"}], "isError": false}));
     // read strictly, before anything is looked at
     for (arguments, why) in [
-        (json!({"share": "share_x"}), "share: must match ^share_[1-9][0-9]*$"),
-        (json!({"share": 3}), "share: text, not 3"),
+        (json!({"share": "share_x"}), "share.id: must match ^share_[1-9][0-9]*$"),
+        (json!({"share": 0}), "share.id: must match ^share_[1-9][0-9]*$, not \"share_0\""),
+        (json!({"share": true}), "share: text or a whole number, not true"),
+        (json!({"share": 2.5}), "share: text or a whole number, not 2.5"),
+        (json!({"share": {"id": "share_1"}}), "share: text or a whole number, not {"),
         (json!({"regoin": {"x": 0}}), "regoin: look takes no such input (it takes share, region)"),
         (json!({"region": {"x": 0, "y": 0, "w": 1}}), "region.h: missing"),
         (json!({"region": {"x": 1.5, "y": 0, "w": 1, "h": 1}}), "region.x: at most 1, not 1.5"),
@@ -263,8 +267,9 @@ async fn nothing_shared_is_words_and_the_rest_are_errors() {
         let text = got["content"][0]["text"].as_str().unwrap();
         assert!(text.starts_with(why), "{arguments}: {text}");
     }
-    // a share that isn't there: an error (sess-1 hasn't looked yet: the strict reads above never reached it)
-    let none = call(&ctx, "sess-1", "look", &json!({"share": "share_9"})).await.unwrap();
+    // a share that isn't there: an error (sess-1 hasn't looked yet: the strict reads above never reached it); its id
+    // trimmed, as core's tools trim it
+    let none = call(&ctx, "sess-1", "look", &json!({"share": " share_9 "})).await.unwrap();
     assert_eq!(none, json!({"content": [{"type": "text", "text": call_sight::NO_SUCH}], "isError": true}));
 }
 

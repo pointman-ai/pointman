@@ -10,6 +10,7 @@ package pointman.node.v1;
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service NodeToolService {
   // See what's shared in your voice call right now: the newest picture of each screen, camera or video shared, or
@@ -22,10 +23,8 @@ service NodeToolService {
 }
 
 message LookRequest {
-  // TODO(types-14): a stand-in for refsmain's CallShareRef, which takes its place before this ships.
-
   // One share, by the id in its caption (share_3). Unset: every share.
-  optional string share = 1 [(buf.validate.field).string.pattern = "^share_[1-9][0-9]*$"];
+  optional pointman.v1.CallShareRef share = 1;
   // A part of the picture, as fractions of it from its top left, {x, y, w, h}: x 0.5, y 0, w 0.5, h 0.5 is its
   // top-right quarter. Unset: the whole picture.
   optional LookRegion region = 2;

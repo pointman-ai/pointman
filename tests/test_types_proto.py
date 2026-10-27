@@ -114,8 +114,8 @@ def test_the_nodes_own_tools_are_doors_of_their_own():
     assert set(look) == {"mcp", "doc", "fields", "callers"} and look["callers"] == ["agents"]
     assert look["doc"].startswith("See what's shared in your voice call right now")
     assert [(f["name"], f["type"], f["required"]) for f in look["fields"]] == [
-        ("share", "text", False), ("region", "LookRegion", False)]
-    assert look["fields"][0]["limits"] == ["matches ^share_[1-9][0-9]*$"]
+        ("share", "call share id", False), ("region", "LookRegion", False)]
+    assert look["fields"][0]["limits"] == ["matches ^share_[1-9][0-9]*$"] and look["fields"][0]["at"] == ["share", "id"]
     calls = {m["mcp"] for s in out["services"] for m in s["methods"] if m["mcp"]}
     assert len(calls) > 150 and not set(node) & calls
 

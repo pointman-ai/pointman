@@ -25,17 +25,16 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!pointman/node/v1/node_tools.proto\x12\x10pointman.node.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19pointman/v1/options.proto\"\x85\x01\n\x0bLookRequest\x12.\n\x05share\x18\x01 \x01(\tB\x1a\xbaH\x17r\x15\x32\x13^share_[1-9][0-9]*$H\x00\x88\x01\x01\x12\x31\n\x06region\x18\x02 \x01(\x0b\x32\x1c.pointman.node.v1.LookRegionH\x01\x88\x01\x01\x42\x08\n\x06_shareB\t\n\x07_region\"\xac\x01\n\nLookRegion\x12&\n\x01x\x18\x01 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01y\x18\x02 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01w\x18\x03 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01h\x18\x04 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\"D\n\x0cLookResponse\x12\x34\n\x05shown\x18\x01 \x03(\x0b\x32\x1b.pointman.node.v1.LookShownB\x08\xbaH\x05\x92\x01\x02\x10\x04\"]\n\tLookShown\x12\x1b\n\x07\x63\x61ption\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12*\n\x04jpeg\x18\x02 \x01(\x0c\x42\x17\xbaH\x06z\x04\x18\x80\x80 \x8a\xf4\x18\nimage/jpegH\x00\x88\x01\x01\x42\x07\n\x05_jpeg2_\n\x0fNodeToolService\x12L\n\x04Look\x12\x1d.pointman.node.v1.LookRequest\x1a\x1e.pointman.node.v1.LookResponse\"\x05\x92\xf4\x18\x01\x02\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!pointman/node/v1/node_tools.proto\x12\x10pointman.node.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"\x84\x01\n\x0bLookRequest\x12-\n\x05share\x18\x01 \x01(\x0b\x32\x19.pointman.v1.CallShareRefH\x00\x88\x01\x01\x12\x31\n\x06region\x18\x02 \x01(\x0b\x32\x1c.pointman.node.v1.LookRegionH\x01\x88\x01\x01\x42\x08\n\x06_shareB\t\n\x07_region\"\xac\x01\n\nLookRegion\x12&\n\x01x\x18\x01 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01y\x18\x02 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01w\x18\x03 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01h\x18\x04 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\"D\n\x0cLookResponse\x12\x34\n\x05shown\x18\x01 \x03(\x0b\x32\x1b.pointman.node.v1.LookShownB\x08\xbaH\x05\x92\x01\x02\x10\x04\"]\n\tLookShown\x12\x1b\n\x07\x63\x61ption\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12*\n\x04jpeg\x18\x02 \x01(\x0c\x42\x17\xbaH\x06z\x04\x18\x80\x80 \x8a\xf4\x18\nimage/jpegH\x00\x88\x01\x01\x42\x07\n\x05_jpeg2_\n\x0fNodeToolService\x12L\n\x04Look\x12\x1d.pointman.node.v1.LookRequest\x1a\x1e.pointman.node.v1.LookResponse\"\x05\x92\xf4\x18\x01\x02\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.node.v1.node_tools_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_LOOKREQUEST'].fields_by_name['share']._loaded_options = None
-  _globals['_LOOKREQUEST'].fields_by_name['share']._serialized_options = b'\272H\027r\0252\023^share_[1-9][0-9]*$'
   _globals['_LOOKREGION'].fields_by_name['x']._loaded_options = None
   _globals['_LOOKREGION'].fields_by_name['x']._serialized_options = b'\342A\001\002\272H\024\022\022\031\000\000\000\000\000\000\360?)\000\000\000\000\000\000\000\000'
   _globals['_LOOKREGION'].fields_by_name['y']._loaded_options = None
@@ -52,14 +51,14 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LOOKSHOWN'].fields_by_name['jpeg']._serialized_options = b'\272H\006z\004\030\200\200 \212\364\030\nimage/jpeg'
   _globals['_NODETOOLSERVICE'].methods_by_name['Look']._loaded_options = None
   _globals['_NODETOOLSERVICE'].methods_by_name['Look']._serialized_options = b'\222\364\030\001\002'
-  _globals['_LOOKREQUEST']._serialized_start=145
-  _globals['_LOOKREQUEST']._serialized_end=278
-  _globals['_LOOKREGION']._serialized_start=281
-  _globals['_LOOKREGION']._serialized_end=453
-  _globals['_LOOKRESPONSE']._serialized_start=455
-  _globals['_LOOKRESPONSE']._serialized_end=523
-  _globals['_LOOKSHOWN']._serialized_start=525
-  _globals['_LOOKSHOWN']._serialized_end=618
-  _globals['_NODETOOLSERVICE']._serialized_start=620
-  _globals['_NODETOOLSERVICE']._serialized_end=715
+  _globals['_LOOKREQUEST']._serialized_start=169
+  _globals['_LOOKREQUEST']._serialized_end=301
+  _globals['_LOOKREGION']._serialized_start=304
+  _globals['_LOOKREGION']._serialized_end=476
+  _globals['_LOOKRESPONSE']._serialized_start=478
+  _globals['_LOOKRESPONSE']._serialized_end=546
+  _globals['_LOOKSHOWN']._serialized_start=548
+  _globals['_LOOKSHOWN']._serialized_end=641
+  _globals['_NODETOOLSERVICE']._serialized_start=643
+  _globals['_NODETOOLSERVICE']._serialized_end=738
 # @@protoc_insertion_point(module_scope)

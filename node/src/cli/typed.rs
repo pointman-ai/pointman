@@ -520,7 +520,7 @@ fn message(_pool: &DescriptorPool, msg: &MessageDescriptor, text: &str, flag: &s
 
 /// A reference's id prefix (`post` makes post_19443): our option `id_prefix` on its Ref, read by reflection; none for
 /// a kind whose id isn't a prefix and a number (an extension's), or any other message.
-fn id_prefix(msg: &MessageDescriptor) -> Option<String> {
+pub(crate) fn id_prefix(msg: &MessageDescriptor) -> Option<String> {
     use buffa::ExtensionSet;
     let first_id = msg.fields().first().is_some_and(|f| f.name() == "id");
     let prefix = msg.options().and_then(|o| o.extension(&types::pointman::v1::__buffa::ext::ID_PREFIX));
@@ -528,7 +528,7 @@ fn id_prefix(msg: &MessageDescriptor) -> Option<String> {
 }
 
 /// An id as it's typed: its text (post_19443), or its number with the type's prefix.
-fn id(prefix: &str, text: &str) -> String {
+pub(crate) fn id(prefix: &str, text: &str) -> String {
     if !prefix.is_empty() && !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
         format!("{prefix}_{text}")
     } else {

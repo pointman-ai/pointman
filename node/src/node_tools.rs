@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 
 use crate::call_sight::{self, Region};
 use crate::cli::doors::{self, Field, NodeTool};
+use crate::cli::typed;
 use crate::extensions::BoxFuture;
 use crate::socket::Ctx;
 use crate::types;
@@ -144,7 +145,8 @@ fn look<'a>(ctx: &'a Ctx, session: &'a str, req: Value) -> BoxFuture<'a, Result<
             Some(r) => Some(Region::new(r.x, r.y, r.w, r.h).map_err(Said::Error)?),
             None => None,
         };
-        let shown = sight.look_for(session, req.share, region).await.map_err(|why| {
+        let share = req.share.as_option().map(|s| s.id.clone());
+        let shown = sight.look_for(session, share, region).await.map_err(|why| {
             // nothing shared is an answer, not a failure (the agent looks again later)
             if why == call_sight::NOTHING {
                 Said::Words(why)
@@ -162,22 +164,33 @@ fn look<'a>(ctx: &'a Ctx, session: &'a str, req: Value) -> BoxFuture<'a, Result<
 
 /// typed/mcp.py's input schema of a tool, as core lists its own (pydantic's, for each input's annotation): each input
 /// in the request's order, with its comment and what its type and limits add (`described`), unset ones null by
-/// default. Only the kinds NodeToolService's requests take are ported: text, numbers, true or false, and a message
-/// as its JSON object, one or a list of them.
+/// default. Only the kinds NodeToolService's requests take are ported: text, numbers, true or false, a message as
+/// its JSON object, one or a list of them, and one reference's half.
 pub fn input_schema(tool: &NodeTool) -> Value {
     let pool = types::pool();
     let req = pool.message_by_name(&tool.input).expect("a node tool's request is in the descriptors");
     let mut properties = Map::new();
     let mut required = vec![];
     for d in &tool.fields {
-        let f = leaf(pool, req, &d.at).expect("a door's input is a field of its request");
-        let one = annotation(pool, f).unwrap_or_else(|why| panic!("{}.{}: {why}", tool.mcp, d.name));
+        let one = match d.half.as_deref() {
+            Some(half) => half_annotation(pool, req, d, half),
+            None => annotation(pool, leaf(pool, req, &d.at).expect("a door's input is a field of its request")),
+        };
+        let one = one.unwrap_or_else(|why| panic!("{}.{}: {why}", tool.mcp, d.name));
         let mut p = if d.required {
             required.push(Value::String(d.name.clone()));
             one
         } else {
+            // (pydantic makes a union with None one anyOf: `str | int | None`)
+            let mut any = match one {
+                Value::Object(mut o) if o.len() == 1 && o.get("anyOf").is_some_and(Value::is_array) => {
+                    o.remove("anyOf").and_then(|a| a.as_array().cloned()).unwrap_or_default()
+                }
+                one => vec![one],
+            };
+            any.push(json!({"type": "null"}));
             let mut p = Map::new();
-            p.insert("anyOf".into(), json!([one, {"type": "null"}]));
+            p.insert("anyOf".into(), Value::Array(any));
             p.insert("default".into(), Value::Null);
             Value::Object(p)
         };
@@ -229,6 +242,16 @@ fn annotation(pool: &DescriptorPool, f: &FieldDescriptor) -> Result<Value, Strin
         FieldKind::List(k) => Ok(json!({"items": one(k)?, "type": "array"})),
         FieldKind::Map { .. } => Err("a map as an input isn't ported".into()),
     }
+}
+
+/// A reference's half as an input (typed/mcp.py `annotation`): its id as text or its number, its name as text. Only
+/// one reference is ported, not a list of them.
+fn half_annotation(pool: &DescriptorPool, req: &MessageDescriptor, d: &Field, half: &str) -> Result<Value, String> {
+    let r = leaf(pool, req, &d.at[..d.at.len() - 1]).ok_or("a reference's half outside its request")?;
+    if !matches!(r.kind(), FieldKind::Singular(SingularKind::Message(_))) {
+        return Err("a list of references as an input isn't ported".into());
+    }
+    Ok(if half == "id" { json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}) } else { json!({"type": "string"}) })
 }
 
 /// A message given as its JSON object: not an id, a ref, a time, a block or one of Google's, which typed/mcp.py takes
@@ -309,7 +332,11 @@ fn request(tool: &NodeTool, arguments: &Value) -> Result<Value, String> {
             }
             at = at.entry(g.json_name().to_string()).or_insert_with(|| json!({})).as_object_mut().ok_or("a message")?;
         }
-        at.insert(f.json_name().to_string(), input(pool, f, v).map_err(|why| format!("{}: {why}", d.name))?);
+        let value = match d.half.as_deref() {
+            Some(half) => half_given(pool, req, d, half, v),
+            None => input(pool, f, v),
+        };
+        at.insert(f.json_name().to_string(), value.map_err(|why| format!("{}: {why}", d.name))?);
     }
     let body = Value::Object(body);
     strict(pool, req, &body, "")?;
@@ -348,6 +375,26 @@ fn input(pool: &DescriptorPool, f: &FieldDescriptor, v: &Value) -> Result<Value,
         (FieldKind::Singular(k), v) => one(k, v),
         (FieldKind::Map { .. }, _) => Err("a map isn't an input here".into()),
     }
+}
+
+/// A reference's half as given (typed/mcp.py `half`): a name without a leading @ or #; an id as its text, or its
+/// number with its kind's prefix (3 in `share`: share_3).
+fn half_given(pool: &DescriptorPool, req: &MessageDescriptor, d: &Field, half: &str, v: &Value) -> Result<Value, String> {
+    let r = leaf(pool, req, &d.at[..d.at.len() - 1]).ok_or("a reference's half outside its request")?;
+    let FieldKind::Singular(SingularKind::Message(i)) = r.kind() else {
+        return Err("a list of references isn't an input here".into());
+    };
+    let text = match v {
+        Value::String(s) => s.trim().to_string(),
+        Value::Number(n) if half == "id" && (n.is_i64() || n.is_u64()) => n.to_string(),
+        other if half == "id" => return Err(format!("text or a whole number, not {other}")),
+        other => return Err(format!("text, not {other}")),
+    };
+    Ok(Value::String(if half == "id" {
+        typed::id(&typed::id_prefix(pool.message(i)).unwrap_or_default(), &text)
+    } else {
+        text.strip_prefix(['@', '#']).unwrap_or(&text).to_string()
+    }))
 }
 
 /// `v` holds only `m`'s fields (by their JSON or .proto names), at any depth, and each field `m` marks REQUIRED
