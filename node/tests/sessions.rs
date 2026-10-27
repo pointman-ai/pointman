@@ -294,9 +294,11 @@ async fn resident_sessions_in_their_own_terminals() {
     log_says(&node, "2 resident session(s) carried on").await;
     let listed = op(&sock, json!({"id": 4, "op": "session.list"})).await;
     let sessions = listed["sessions"].as_array().unwrap();
-    let handles: Vec<&str> = sessions.iter().map(|s| s["handle"].as_str().unwrap()).collect();
+    // each session's agent with both halves, its id from core's agent list (TYPES-20)
+    let handles: Vec<&str> = sessions.iter().map(|s| s["agent"]["name"].as_str().unwrap()).collect();
     assert_eq!(handles, ["ranger", "scout"], "{listed}");
-    let s = sessions.iter().find(|s| s["handle"] == "scout").unwrap();
+    let s = sessions.iter().find(|s| s["agent"]["name"] == "scout").unwrap();
+    assert_eq!(s["agent"]["id"], "mem_101", "{listed}");
     assert_eq!((s["pane"].as_str(), s["state"].as_str()), (Some(pane.as_str()), Some("idle")));
     assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
     // still prompted, as if nothing happened
@@ -923,7 +925,7 @@ async fn sessions_restart_when_each_is_next_idle() {
         let sock = sock.clone();
         async move {
             let s = op(&sock, json!({"id": 9, "op": "agent.restart.status"})).await;
-            s["restarts"].as_array().unwrap().iter().find(|r| r["handle"] == h).cloned().unwrap_or_default()
+            s["restarts"].as_array().unwrap().iter().find(|r| r["agent"]["name"] == h).cloned().unwrap_or_default()
         }
     };
     let until = |h: &'static str, want: &'static str, secs: u64| {
@@ -972,7 +974,7 @@ async fn sessions_restart_when_each_is_next_idle() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|s| (s["handle"].as_str().unwrap(), s["will"].as_str().unwrap()))
+        .map(|s| (s["agent"]["name"].as_str().unwrap(), s["will"].as_str().unwrap()))
         .collect();
     assert_eq!(wills, [("ranger", "none"), ("scout", "none")], "{v}");
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("wakes.json")).unwrap()).unwrap();

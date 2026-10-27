@@ -64,6 +64,20 @@ pub fn member(handle: &str) -> Option<MemberRef> {
     id.map(|id| MemberRef { id, name: handle.to_string(), ..Default::default() })
 }
 
+/// Before an answer that names these handles: when one isn't known, the agents listed again (once, at most every
+/// 30 s) and waited for, a few seconds at most, so the answer has their ids (a list in flight is waited for too).
+pub async fn settle(handles: &[&str]) {
+    let unknown = |k: &Known| handles.iter().any(|h| !h.is_empty() && !k.agents.contains_key(h.trim_start_matches('@')));
+    if !unknown(&known().lock().unwrap()) {
+        return;
+    }
+    relist(false);
+    let until = Instant::now() + Duration::from_secs(3);
+    while known().lock().unwrap().listing && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
 /// Every member reference with both halves in a command's params (standard JSON), learned.
 pub fn learn(params: &Value) {
     let mut found = vec![];

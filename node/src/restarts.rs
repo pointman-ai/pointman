@@ -96,6 +96,10 @@ impl Restarts {
         if let Some(h) = handles.iter().find(|h| !sessions::valid_handle(h)) {
             return Err(format!("{h:?}: an agent's name on the board, lowercase letters, digits, '-' and '_'"));
         }
+        // the answer names each session's agent with both halves: the ids it lacks, asked for first
+        let views = self.sessions.views().await.unwrap_or_default();
+        let named: Vec<&str> = views.iter().map(|v| v.handle.as_str()).chain(handles.iter().map(String::as_str)).collect();
+        crate::members::settle(&named).await;
         let nulls = |_: &SocketAgentRestartAnswer| ["pane", "why"];
         match op {
             "agent.restart" => {
