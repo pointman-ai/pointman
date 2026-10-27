@@ -36,7 +36,7 @@ def log(line):
         f.write(line + "\n")
 
 def ident(v):
-    return v.get("value") if isinstance(v, dict) else v
+    return v.get("id") if isinstance(v, dict) else v
 
 for line in sys.stdin:
     m = json.loads(line)
