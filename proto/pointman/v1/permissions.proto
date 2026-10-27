@@ -45,7 +45,10 @@ message Permission {
   // Who approved or declined it.
   optional MemberRef decided_by = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The device that signed the approval: its fingerprint.
-  optional string device = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional string device = 10 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"
+  ];
   // What the node said: added, or why it couldn't.
   optional string result = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 

@@ -251,7 +251,7 @@ message SecretRevealResult {
   // Sealed for the app's one-time key.
   string sealed = 1;
   // The signing device's fingerprint.
-  string device = 2;
+  string device = 2 [(buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
 }
 
 // ---------------------------------------------------------------- agents
@@ -620,7 +620,8 @@ message PaneOpenParams {
   message Viewer {
     // The person viewing.
     MemberRef person = 1;
-    optional string device = 2;
+    // The device that signed the open: its fingerprint.
+    optional string device = 2 [(buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
   }
 }
 message PaneOpenResult {
@@ -654,7 +655,8 @@ message PermissionAddResult {
   string file = 4;
   // False: it was there already.
   optional bool added = 5;
-  optional string device = 6;
+  // The device that signed the approval: its fingerprint.
+  optional string device = 6 [(buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
   // Added before: this job came again.
   optional bool again = 7;
 }

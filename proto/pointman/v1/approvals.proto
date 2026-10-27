@@ -50,7 +50,10 @@ message Approval {
   // Approved: its calls run until then (or until it's done).
   optional google.protobuf.Timestamp ends_at = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The fingerprint of the device that approved or denied it.
-  optional string decided_by_device = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional string decided_by_device = 16 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"
+  ];
   // The calls it made, in order.
   repeated Call calls = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
   // A read card's: how long it reads for once approved (12 h at most), or until its node's done.

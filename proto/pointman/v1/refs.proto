@@ -299,11 +299,10 @@ message DeviceRef {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"
   ];
-  // Its name, as Settings › Apps shows it (James's iPhone), or its short name in pane addresses (iphone), as
-  // devices.name and pane_agents.pick take them.
+  // Its short name in pane addresses: iphone (James's iPhone is its label).
   string name = 2 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string = {max_len: 64, pattern: "^.+$"},
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9-]{0,63}$",
     (buf.validate.field).cel = {
       id: "ref.name_not_an_id"
       message: "a name is never shaped like an id"
@@ -605,32 +604,32 @@ message ObjectRef {
     NeedRecordRef need_record = 22;
     TerminalRef terminal = 23;
     SecretRef secret = 24;
+    ItemRef item = 25;
+    BlockRef block = 26;
+    DeviceRef device = 27;
+    FileVersionRef file_version = 28;
+    MoveRef move = 29;
     string url = 30;  // a link outside Pointman
-    ItemRef item = 31;
-    BlockRef block = 34;
-    DeviceRef device = 35;
-    FileVersionRef file_version = 36;
-    MoveRef move = 37;
-    AppRef app = 38;
-    NodeRef node = 39;
-    EventRef event = 40;
-    NoteRef note = 41;
-    SyncRef sync = 43;
-    MemoryRef memory = 44;
-    SignInRef sign_in = 45;
-    TimingRef timing = 46;
-    QuestionRef question = 47;
-    PermissionRef permission = 49;
-    TodoRef todo = 51;
-    EngagementRef engagement = 52;
-    PinRef pin = 54;
-    GithubFollowRef github_follow = 55;
-    GithubInstallationRef github_installation = 56;
-    GithubWatchRef github_watch = 57;
-    WorkflowEventRef workflow_event = 59;
-    UploadRef upload = 60;
-    ThemeRef theme = 62;
-    SecretVersionRef secret_version = 64;
-    CallShareRef call_share = 65;
+    AppRef app = 31;
+    NodeRef node = 32;
+    EventRef event = 33;
+    NoteRef note = 34;
+    SyncRef sync = 35;
+    MemoryRef memory = 36;
+    SignInRef sign_in = 37;
+    TimingRef timing = 38;
+    QuestionRef question = 39;
+    PermissionRef permission = 40;
+    TodoRef todo = 41;
+    EngagementRef engagement = 42;
+    PinRef pin = 43;
+    GithubFollowRef github_follow = 44;
+    GithubInstallationRef github_installation = 45;
+    GithubWatchRef github_watch = 46;
+    WorkflowEventRef workflow_event = 47;
+    UploadRef upload = 48;
+    ThemeRef theme = 49;
+    SecretVersionRef secret_version = 50;
+    CallShareRef call_share = 51;
   }
 }

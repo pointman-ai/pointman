@@ -246,7 +246,7 @@ message ListDevicesResponse {
 }
 
 message CreateDeviceRequest {
-  // The device: its name, key and kind.
+  // The device: its label, key and kind.
   Device device = 1 [(buf.validate.field).required = true];
 }
 

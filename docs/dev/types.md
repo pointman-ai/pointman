@@ -209,7 +209,7 @@ message TaskRef {
 | Channel | `ch_2` | `general` (no #) |
 | Workflow | `flow_5` | `deploy-flow` |
 | Machine | `machine_4` (TYPES-19) | `mac-m4` |
-| Device | `dev_3` | `James's iPhone`, or its short name in pane addresses, `iphone` |
+| Device | `dev_3` | `iphone` (its short name in pane addresses; James's iPhone is its label) |
 | Secret (a vault item) | `secret_5` (TYPES-19: new) | `OPENAI_API_KEY` |
 | Extension, theme | `rota`, `dusk` | none: its id is its name, so only `id` |
 | Post, thread, file, version, secret version (`sec_5`), run, job, pane, call, call share (`share_3`), … | `thr_42` | none: only `id` |

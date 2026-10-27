@@ -363,7 +363,8 @@ message Ask {
       (buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"
     ];
     string file = 7;             // whose settings file: ~/.claude/settings.json
-    optional string device = 8;  // the device that signed its approval (its fingerprint)
+    // The device that signed its approval: its fingerprint.
+    optional string device = 8 [(buf.validate.field).string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
   }
   // A secret an agent needs; it never passes through the post.
   message Secret {

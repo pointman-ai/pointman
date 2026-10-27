@@ -23,7 +23,8 @@ message RunEvent {
   Kind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // The model that wrote it: text, thinking, a tool call and a turn's end.
   optional string model = 5 [(buf.validate.field).string.max_len = 128];
-  // A tool call's and its result's: the tool's name, and the id that pairs them.
+  // A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the
+  // client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
   optional string tool = 6 [(buf.validate.field).string.max_len = 256];
   optional string call = 7 [(buf.validate.field).string.max_len = 128];
   // A sub-agent's events: the tool call that started it.

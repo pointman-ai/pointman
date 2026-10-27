@@ -135,7 +135,14 @@ message Node {
 // A machine that sent a key for secrets: approved, waiting, or with a new key to approve.
 message Machine {
   option (google.api.resource) = { type: "pointman.ai/Machine" pattern: "workspaces/{workspace}/machines/{machine}" };
-  MachineRef name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its hostname, like mac-m4.
+  string name = 1;
+  // Its id (TYPES-19: core's number, no longer its name).
+  string id = 10 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   State state = 2;
   // The key it sent: compare it with what the machine shows.
   string fingerprint = 3;
@@ -146,7 +153,7 @@ message Machine {
   // The approved public key (base64), to seal to; unset until approved.
   optional string key = 8;
   // The devices its node has pinned, its roots, by fingerprint, as it last said.
-  repeated string devices = 9;
+  repeated string devices = 9 [(buf.validate.field).repeated.items.string.pattern = "^[0-9A-F]{4}(-[0-9A-F]{4}){3}$"];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -160,7 +167,13 @@ message Machine {
 // What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't
 // tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.
 message MachineSummary {
-  MachineRef name = 1;
+  // Its hostname, as Machine's.
+  string name = 1;
+  // Its id (TYPES-19), as Machine's.
+  string id = 6 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$"
+  ];
   Machine.State state = 2;
   bool online = 3;
   optional google.protobuf.Timestamp last_seen_at = 4;
