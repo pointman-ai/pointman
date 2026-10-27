@@ -59,6 +59,11 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 5. Checks every table: the same row count, and every row column by column by primary key. Any
    difference stops it with the row named.
 
+A SQLite board names machines, agents and vault items in columns that TYPES-19 replaced with
+their numbers, so today's core refuses it at step 1, before anything is copied. To bring one
+across, migrate it with a core from before TYPES-19, then upgrade: the new core's first start
+moves the names to numbers.
+
 On a copy of the real board from 2026-10-03 (6 MB: 21,447 rows in 53 tables, 1,298 posts): copied
 and every row checked in 0.8 s, 1.7 s for the whole command; nothing broke. On a 3,000-post
 synthetic board, the copy was then served through `MB_DATABASE_URL`: changes, search, a new post (its
