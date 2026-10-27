@@ -4,7 +4,7 @@ with its own state, and resolved for the reader: no_access for what isn't theirs
 
 import time
 
-from messageboard.server import db, needs
+from messageboard.server import db, names, needs
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_replies import ok, say, start
 from tests.test_text_refs import kind, project, read
@@ -49,8 +49,9 @@ def plant(env) -> dict:
             }
             conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at)
                             VALUES ('mac-m4', 'pk', 'nobody', ?)""", (now, ))
-            conn.execute("""INSERT INTO vault_items (name, created_by, created_at, workspace_id)
-                            VALUES ('GRAFANA_KEY', ?, ?, 1)""", (james, now))
+            got["secret"] = one("""INSERT INTO vault_items (name, created_by, created_at, workspace_id)
+                                   VALUES ('GRAFANA_KEY', ?, ?, 1)""", (james, now))
+            got["machine"] = names.machine_number(conn, "mac-m4")   # as a node's report makes it (TYPES-19)
             needs.put_one(conn, 1, "agents/scene", {"id": "agents/scene/look", "state": "blocked", "title": "Look",
                                                      "for": ["james"]}, "agent:scene")
         return got
@@ -80,8 +81,9 @@ def test_every_kind_is_a_reference_with_its_state(env):  # noqa: F811
     objects = [r.get("object") for r in refs]
     assert objects[0] == {"call": {"id": f"call_{ids['call']}"}}
     assert objects[3] == {"approval": {"id": f"apr_{ids['approval']}"}}
-    assert objects[6] == {"machine": {"name": "mac-m4"}} and objects[7] == {"extension": {"id": "github"}}
-    assert objects[8] == {"secret": {"id": "GRAFANA_KEY"}}
+    assert objects[6] == {"machine": {"id": f"machine_{ids['machine']}", "name": "mac-m4"}}
+    assert objects[7] == {"extension": {"id": "github"}}
+    assert objects[8] == {"secret": {"id": f"secret_{ids['secret']}", "name": "GRAFANA_KEY"}}
     assert objects[9] == {"needRecord": {"id": "agents/scene/look"}}
     assert objects[10] == {"milestone": {"id": f"ms_{ids['milestone']}"}}
     assert refs[13]["label"] == "design"                         # a label: its words, no id type
@@ -94,8 +96,10 @@ def test_every_kind_is_a_reference_with_its_state(env):  # noqa: F811
     assert [(x["title"], x["extension"], x["state"]) for x in linked["panes"]] == [
         ("Uploads", {"id": "youtube"}, "STATE_OPEN")]
     assert [(x["live"], x["kind"]) for x in linked["terminals"]] == [(True, "KIND_SESSION")]
-    assert [(x["name"], x["state"]) for x in linked["machines"]] == [({"name": "mac-m4"}, "STATE_PENDING")]
-    assert [x["name"] for x in linked["secrets"]] == [{"id": "GRAFANA_KEY"}] and linked["secrets"][0]["shared"]
+    assert [(x["id"], x["name"], x["state"]) for x in linked["machines"]] == [
+        (f"machine_{ids['machine']}", "mac-m4", "STATE_PENDING")]
+    assert [(x["id"], x["name"]) for x in linked["secrets"]] == [(f"secret_{ids['secret']}", "GRAFANA_KEY")]
+    assert linked["secrets"][0]["shared"]
     assert [(x["title"], x["state"]) for x in linked["needRecords"]] == [("Look", "STATE_BLOCKED")]
     assert [(x["title"], x["target"]) for x in linked["milestones"]] == [("Beta", {"year": 2026, "month": 11, "day": 1})]
     assert [x["name"] for x in linked["sprints"]] == ["Week 44"]
