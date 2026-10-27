@@ -399,6 +399,8 @@ mod tests {
                      "repos": "REPOS_SELECTED", "suspended": true},
                     {"id": {"value": "ghi_2"}, "account": "jamesbriggs", "accountKind": "ACCOUNT_KIND_USER"}]}),
             ),
+            // its one field a map, whose entry is a message too (TYPES-18): shown as the field, as the other maps
+            ("pointman.v1.RenameGithubRepoResponse", json!({"moved": {"github_follows": 2}})),
             ("pointman.v1.DeletePostResponse", json!({})),
             ("pointman.v1.ListPostsResponse", json!({"linked": {}})),
             ("pointman.v1.ListThreadsResponse", json!({"threads": [], "page": {}})),
@@ -449,6 +451,15 @@ mod tests {
         assert!(text.contains("@loupe (mem_7)") && text.contains("MB (project_3)"), "{text}");
         assert!(text.contains("\n\nid: task_13\n"), "{text}");
         assert!(text.ends_with("\nmore: --after c2"), "{text}");
+    }
+
+    #[test]
+    fn an_answer_whose_one_field_is_a_map_shows_the_field() {
+        let moved = json!({"moved": {"github_follows": 2, "items": 5}});
+        assert_eq!(
+            readable("pointman.v1.RenameGithubRepoResponse", &moved).unwrap(),
+            r#"moved: {"github_follows":2,"items":5}"#
+        );
     }
 
     #[test]

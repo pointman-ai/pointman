@@ -3,6 +3,7 @@ each one's inputs come from the .proto (its doors, over descriptors.pb), calls o
 beside them are only the 13 written by hand (mcp_tools.HAND_WRITTEN: what runs on the agent's machine or acts on its
 person's panes). A tool's answer is its response as text (typed/text.py)."""
 
+import json
 import re
 from pathlib import Path
 
@@ -273,3 +274,16 @@ def test_a_structs_whole_numbers_read_as_the_json_has_them():
     said = text.view(jobs_service_pb2.GetJobResponse(job=job))
     js = said.split("extension: ", 1)[1]                    # (a Struct's keys come in any order)
     assert re.search(r'"frames":2[,}]', js) and '"scale":0.5' in js and '"list":[1,2.5]' in js, said
+
+
+def test_an_answer_whose_one_field_is_a_map_shows_the_field():
+    """A map's entry is a message type too, so an answer whose only field is a map (RenameGithubRepo's `moved`) shows
+    the field with its entries, not the map as one message (TYPES-18: it raised AttributeError)."""
+    from pointman.v1 import github_service_pb2
+
+    from messageboard.typed import text
+
+    said = text.view(github_service_pb2.RenameGithubRepoResponse(moved={"github_follows": 2, "items": 5}))
+    assert said.startswith("moved: ") and "\n" not in said, said         # (a map's entries come in any order)
+    assert json.loads(said.removeprefix("moved: ")) == {"github_follows": 2, "items": 5}, said
+    assert text.view(github_service_pb2.RenameGithubRepoResponse()) == "Done."
