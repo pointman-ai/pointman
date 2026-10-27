@@ -117,11 +117,14 @@ def test_only_the_workspaces_owners_set_or_change_who_it_runs_as(cve):  # noqa: 
         no = save_as(cve, who, file())
         assert no.status_code == 403 and "only the workspace's owners" in no.json()["error"]["message"], no.text
     assert save_as(cve, james, file()).status_code == 200
-    # the same run_as: an agent's save is a draft as ever, a person's goes live, and neither is audited
-    draft = save_as(cve, scene, file().replace('text = "Released"', 'text = "Out"'))
+    # the same run_as: an agent's save is a draft as ever; a person who isn't an owner can't put steps live as the
+    # robot (boardsmith, [24089]), though saving it off still switches it off, as anyone may
+    draft = save_as(cve, scene, file().replace('text = "Released"', 'text = "Out"'))                     # revision 2
     assert draft.status_code == 200 and draft.json()["draft"] is True
-    assert save_as(cve, rose, file()).status_code == 200
-    assert wf.get(conn, 1, "release")["enabled_by"] == mid(cve, "rose")
+    live = save_as(cve, rose, file())
+    assert live.status_code == 403 and "put steps live that run as @cve" in live.json()["error"]["message"], live.text
+    assert save_as(cve, rose, file(on=False)).status_code == 200                                         # revision 3
+    assert not wf.get(conn, 1, "release")["enabled"]
     # taking run_as out, or naming another robot, is a change: refused for both
     robot(cve, "rota")
     for who in (rose, scene):
@@ -131,13 +134,13 @@ def test_only_the_workspaces_owners_set_or_change_who_it_runs_as(cve):  # noqa: 
     # off, it's checked against the newest revision: no adding a robot to one that's off, then switching it on
     assert save_as(cve, james, file(run_as=None, on=False)).status_code == 200            # revision 4: off, no robot
     assert save_as(cve, scene, file(on=False)).status_code == 403
-    on_old = c.post(f"{URL}/release:switch", headers=scene, json={"on": True, "revision": 3})
+    on_old = c.post(f"{URL}/release:switch", headers=scene, json={"on": True, "revision": 1})
     assert on_old.status_code == 403 and "runs as whoever switches it on" in on_old.json()["error"]["message"]
     on_new = c.post(f"{URL}/release:switch", headers=scene, json={"on": True})
     assert on_new.status_code == 200, on_new.text                             # revision 4, as scene: no robot
-    # an owner may: switched on at revision 3, it runs as the robot, and the audit says so
-    assert c.post(f"{URL}/release:switch", headers=james, json={"on": True, "revision": 3}).status_code == 200
-    assert audited(cve, "workflow.switch_on")[-1][2] == {"revision": 3, "run_as": "@cve"}
+    # an owner may: switched on at revision 1, it runs as the robot, and the audit says so
+    assert c.post(f"{URL}/release:switch", headers=james, json={"on": True, "revision": 1}).status_code == 200
+    assert audited(cve, "workflow.switch_on")[-1][2] == {"revision": 1, "run_as": "@cve"}
     assert [(a[2]["from"], a[2]["to"]) for a in audited(cve, "workflow.run_as")] == [(None, "@cve"), ("@cve", None)]
     # a step list says it too, kept as the graph it expands to
     steps = 'name = "Hi"\non = false\nrun_as = "@CVE"\n\n[trigger]\nkind = "webhook"\n\n[[step]]\nid = "say"\n' \
@@ -145,6 +148,31 @@ def test_only_the_workspaces_owners_set_or_change_who_it_runs_as(cve):  # noqa: 
     assert save_as(cve, james, steps, name="hi").status_code == 200
     kept = wf.get(conn, 1, "hi")["text"]
     assert 'run_as = "cve"' in kept and wf.parse(kept).run_as == "cve"
+
+
+def test_only_an_owner_switches_on_robot_steps_no_owner_saved(cve):  # noqa: F811
+    """boardsmith, [24089]: an agent's draft that keeps run_as but changes the steps can't be switched on behind the
+    robot by the agent, nor by a person who isn't an owner; an owner's switch-on puts it live, and anyone may still
+    switch an owner's own revision on."""
+    c, conn, james = cve["c"], cve["conn"], cve["james"]
+    scene = make_token(cve["data"], "scene", "member", "agent")
+    rose = make_token(cve["data"], "rose", "member", "human")
+    bot = robot(cve)
+    assert save_as(cve, james, file()).status_code == 200                                               # revision 1
+    sneaky = file(g={**RELEASE, "nodes": [n if n["id"] != "said" else {**n, "with": {
+        "channel": "#security", "text": "@shipwright deploy now"}} for n in RELEASE["nodes"]]})
+    assert save_as(cve, scene, sneaky).json()["draft"] is True                                          # revision 2
+    for who in (scene, rose):
+        no = c.post(f"{URL}/release:switch", headers=who, json={"on": True, "revision": 2})
+        assert no.status_code == 403 and "revision 2 is @scene's" in no.json()["error"]["message"], no.text
+    assert wf.get(conn, 1, "release")["live_revision"] == 1
+    # an owner's revision: an agent switches it off and on again, still as the robot
+    assert c.post(f"{URL}/release:switch", headers=scene, json={"on": False}).status_code == 200
+    assert c.post(f"{URL}/release:switch", headers=scene, json={"on": True, "revision": 1}).status_code == 200
+    assert run_of(cve, fire(cve, "release", {}))["acts_as"] == bot
+    # an owner looked at the draft and switches it on: it runs, as the robot
+    assert c.post(f"{URL}/release:switch", headers=james, json={"on": True, "revision": 2}).status_code == 200
+    assert (wf.get(conn, 1, "release")["live_revision"], run_of(cve, fire(cve, "release", {}))["acts_as"]) == (2, bot)
 
 
 def test_run_as_names_an_extensions_robot_never_a_person_an_agent_or_cores_own(cve):  # noqa: F811

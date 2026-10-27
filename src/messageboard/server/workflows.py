@@ -297,8 +297,8 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     nothing, and a workflow that's on keeps running the revision a person saved, so an agent (one a webhook's text
     talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
     patchbay's review, #security 18010 [18471]). Its `run_as` must name an extension's robot here (Problems), and only
-    the workspace's owners change it from who it runs as now (NotOwner; FLOW-29): `run_as` in what's returned is
-    (before, after) when it changed, for the audit."""
+    the workspace's owners change it from who it runs as now, or save one that has it switched on (NotOwner; FLOW-29):
+    `run_as` in what's returned is (before, after) when it changed, for the audit."""
     w = parse(text, sent=True)
     text = w.text
     row = get(conn, workspace_id, name)
@@ -311,8 +311,13 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
                                                             "workspace.", "Name an extension's robot (its id, like "
                                                                           "release), or take run_as out.")])
     was = run_as_now(conn, row)
-    if w.run_as != was and not owner(conn, workspace_id, member_id):
+    mine = owner(conn, workspace_id, member_id)
+    if w.run_as != was and not mine:
         raise NotOwner(_run_as_change(name, was, w.run_as))
+    if person and w.on and w.run_as and not mine:
+        # its steps would go live as the robot's: an owner's to save so, as they are to switch on (switch())
+        raise NotOwner(f"only the workspace's owners put steps live that run as @{w.run_as}: save it off, or ask an "
+                       f"owner to save this revision of {name}")
     now = db.now()
     rev = row["revision"] + 1 if row else 1
     if row is None:
@@ -657,8 +662,8 @@ def switch(conn, row, *, on: bool, member_id: int, revision: int | None = None) 
     """Inside the caller's transaction (FLOW-28; James, #general 17856 [23723]): workflow `row` switched on at
     `revision` (the newest unless given), its runs then acting as `member_id`, an agent's as that agent; or off, which
     stops its trigger and new starts while a run going on finishes. The revision's file must parse (Problems), and
-    its `on` line isn't read: that's a person's save's. One whose `run_as` isn't who it runs as now is the owners' to
-    switch on (NotOwner; FLOW-29). Refused while it's archived, and for a revision a person turned
+    its `on` line isn't read: that's a person's save's. One whose `run_as` isn't who it runs as now, or one with a
+    `run_as` that no owner saved, is the owners' to switch on (NotOwner; FLOW-29). Refused while it's archived, and for a revision a person turned
     down; ValueError for one it hasn't. Whoever it was on as hears when it isn't them. What changed, for the audit,
     or None when nothing did."""
     from . import needs
@@ -674,15 +679,23 @@ def switch(conn, row, *, on: bool, member_id: int, revision: int | None = None) 
     if row["archived_at"] is not None:
         raise Refused(f"{row['name']} is archived: restore it first")
     rev = revision or row["revision"]
-    kept = conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
+    kept = conn.execute("SELECT text, saved_by FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
                         (row["id"], rev)).fetchone()
     if kept is None:
         raise ValueError(f"{row['name']} has no revision {rev}: its newest is {row['revision']}")
     if row["rejected_revision"] == rev:
         raise Refused(f"a person turned revision {rev} down: save a new one")
     flow = parse(kept["text"])
-    if flow.run_as != (was := run_as_now(conn, row)) and not owner(conn, row["workspace_id"], member_id):
+    mine = owner(conn, row["workspace_id"], member_id)
+    if flow.run_as != (was := run_as_now(conn, row)) and not mine:
         raise NotOwner(_run_as_change(row["name"], was, flow.run_as))      # an older revision's robot, say
+    if flow.run_as and not mine and not (kept["saved_by"] and owner(conn, row["workspace_id"], kept["saved_by"])):
+        # the same robot, but steps an owner never saved: an agent's draft behind @release (boardsmith, [24089])
+        from . import board
+        by = board.member(conn, kept["saved_by"]) if kept["saved_by"] else None
+        whose = f"@{by['handle']}'s" if by else "no one's"
+        raise NotOwner(f"only the workspace's owners switch on a revision of {row['name']} that runs as "
+                       f"@{flow.run_as} and that no owner saved: revision {rev} is {whose}")
     if row["enabled"] and row["live_revision"] == rev and row["enabled_by"] == member_id:
         return None
     conn.execute("""UPDATE workflows SET enabled = 1, enabled_by = ?, live_revision = ?, failures = 0, updated_at = ?
