@@ -22,8 +22,8 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
 `permissions add|remove` (this machine's settings file), `config edit` and `themes check` (files here),
 `config list` (every setting, from the list built in), `config set|unset` (this machine's `node.*` keys, which core
-never sees), `projects export|apply|check` and `workflows edit` (TOML files here), and plain `pm` (the view, on this
-terminal).
+never sees), `projects export|apply|check` and `workflows edit` (TOML files here), `traces backfill` (this
+machine's run logs, sent as its node), and plain `pm` (the view, on this terminal).
 
 **Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
 `/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to
