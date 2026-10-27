@@ -158,7 +158,7 @@ def core_ext(admin, args) -> str:
         src = e.get("source")
         where = f"{src['repo']} {src['tag']} ({src.get('commit', '')[:7]})" if src else "core"
         on = ", ".join((n.get("machine") or {}).get("name") or "?" for n in e.get("nodes") or [])
-        rows.append(f"  {e['id']['value']:<14} {e.get('version', ''):<10} {where}{'  on ' + on if on else ''}")
+        rows.append(f"  {e['id']:<14} {e.get('version', ''):<10} {where}{'  on ' + on if on else ''}")
     return "\n".join(rows) or "  nothing yet"
 
 

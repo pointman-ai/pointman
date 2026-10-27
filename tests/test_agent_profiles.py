@@ -254,7 +254,7 @@ def test_spawn_from_a_profile(world):
     exts = {e["id"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
     assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runsIn"]) == (
         "KIND_PROFILE", ["ADDS_AGENT"], "RUNS_IN_NODE")
-    assert exts["loupe"]["agents"] == [got["id"]] and exts["loupe"]["state"] == "STATE_READY"
+    assert exts["loupe"]["agents"] == [{"id": got["id"], "name": "ux2"}] and exts["loupe"]["state"] == "STATE_READY"
     # and "/" offers it after --profile (thread 7431 [13557]), not as a type: /api's menu and ListCommands
     for cmds, optional in (({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
                             "optional"),
@@ -449,7 +449,7 @@ def test_owners_set_and_clear_an_agents_profile(world):
     assert r.status_code == 200 and r.json()["agent"]["profile"] == {"id": "loupe"} and \
         r.json()["agent"]["source"] == "SOURCE_CORE"
     for bad, status, why in (("blender", 400, "isn't an agent profile"), ("nothing", 400, "isn't an agent profile"),
-                             ("Bad!", 422, "changes.profile.value")):
+                             ("Bad!", 422, "changes.profile.id")):
         r = profile(bad)
         assert r.status_code == status and why in r.json()["error"]["message"], (bad, r.text)
     audit = kept(data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1")

@@ -13,17 +13,17 @@ WS = f"{NEXT}/workspaces/ws_1"
 
 
 def ids(rows, key="id"):
-    return [r[key]["value"] for r in rows]
+    return [r[key] for r in rows]
 
 
 def test_workspaces_and_their_status(core):  # noqa: F811
     c, james, scene, mac = core["c"], core["james"], core["scene"], core["mac"]
     r = c.get(f"{NEXT}/workspaces", headers=james)
     assert r.status_code == 200, r.text
-    assert r.json()["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
+    assert r.json()["workspaces"] == [{"id": "ws_1", "slug": "james", "name": "James's board",
                                        "role": "ROLE_OWNER", "traceDays": 90}]
     got = c.get(f"{WS}", headers=scene)
-    assert got.status_code == 200 and got.json()["workspace"]["id"] == {"value": "ws_1"}
+    assert got.status_code == 200 and got.json()["workspace"]["id"] == "ws_1"
     assert got.json()["workspace"]["role"] != "ROLE_OWNER"
     # a node reads them too, as on /v1
     assert c.get(f"{NEXT}/workspaces", headers=mac).status_code == 200
@@ -61,7 +61,7 @@ def test_members_one_member_and_unlocking(core):  # noqa: F811
     assert c.get(f"{WS}/members", headers=mac).status_code == 200
 
     # one member, by handle (with its @ or without) or by id
-    for who in ("scene", "@scene", by["scene"]["id"]["value"]):
+    for who in ("scene", "@scene", by["scene"]["id"]):
         one = c.get(f"{WS}/members/{who}", headers=james)
         assert one.status_code == 200, (who, one.text)
         assert one.json()["member"] == by["scene"]
@@ -90,20 +90,20 @@ def test_members_one_member_and_unlocking(core):  # noqa: F811
 def test_a_profile_and_its_posts(core):  # noqa: F811
     c, james, scene = core["c"], core["james"], core["scene"]
     general = general_id(c, james)
-    t = new_thread(c, scene, "Profiles", "post 0")["id"]["value"]
-    made = [new_post(c, scene, t, f"post {i}")["id"]["value"] for i in (1, 2)]
+    t = new_thread(c, scene, "Profiles", "post 0")["id"]
+    made = [new_post(c, scene, t, f"post {i}")["id"] for i in (1, 2)]
     r = c.get(f"{WS}/members/scene/profile", headers=james, params={"limit": 2})
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["member"]["handle"] == "scene" and got["profile"]["member"] == got["member"]["id"]
+    assert got["member"]["handle"] == "scene" and got["profile"]["member"] == {"id": got["member"]["id"], "name": "scene"}
     assert (got["profile"]["posts"], got["profile"]["threads"]) == (3, 1)
-    assert got["profile"]["channels"][0] == {"channel": {"value": general}, "posts": 3}
+    assert got["profile"]["channels"][0] == {"channel": {"id": general, "name": "general"}, "posts": 3}
     # newest first, each a Post; the threads, channels and author they name come once, beside them
     assert ids(got["posts"]) == made[::-1]
     assert [b["text"]["markdown"] for p in got["posts"] for b in p["blocks"]] == ["post 2", "post 1"]
-    assert [a["post"] for a in got["activity"]] == [p["id"] for p in got["posts"]]
-    assert got["linked"]["threads"] == [{"id": {"value": t}, "title": "Profiles", "channel": {"value": general}}]
-    assert got["linked"]["channels"] == [{"id": {"value": general}, "kind": "KIND_CHANNEL", "name": "general"}]
+    assert [a["post"] for a in got["activity"]] == [{"id": p["id"]} for p in got["posts"]]
+    assert got["linked"]["threads"] == [{"id": t, "title": "Profiles", "channel": {"id": general, "name": "general"}}]
+    assert got["linked"]["channels"] == [{"id": general, "kind": "KIND_CHANNEL", "name": "general"}]
     assert [m["handle"] for m in got["linked"]["members"]] == ["scene"]
     older = c.get(f"{WS}/members/scene/profile", headers=james, params={"after": got["page"]["next"]}).json()
     assert older["posts"][0]["blocks"][0]["text"]["markdown"] == "post 0"
@@ -132,16 +132,16 @@ def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
     from tests.test_terminals import pair_from
 
     other = pair_from(c, james, "Spare iPad")
-    gone = next(a for a in ok(c.get("/v1/me/apps", headers=other))["apps"] if a.get("current"))["id"]["value"]
+    gone = next(a for a in ok(c.get("/v1/me/apps", headers=other))["apps"] if a.get("current"))["id"]
     assert ok(c.delete(f"/v1/me/apps/{gone}", headers=james)) == {}
     r = c.get(f"{WS}/auditEvents", headers=james, params={"limit": 1})
     assert r.status_code == 200, r.text
     got = r.json()
     e = got["auditEvents"][0]
-    james_id = ok(c.get("/v1/me", headers=james))["me"]["id"]["value"]
-    assert (e["action"], e["target"], e["by"], e["byKind"]) == ("app.sign_out", gone, {"value": james_id},
+    james_id = ok(c.get("/v1/me", headers=james))["me"]["id"]
+    assert (e["action"], e["target"], e["by"], e["byKind"]) == ("app.sign_out", gone, {"id": james_id, "name": "james"},
                                                                 "TOKEN_KIND_APP")
-    assert e["detail"] == {"name": "Spare iPad"} and e["at"].endswith("Z") and e["app"]["value"].startswith("app_")
+    assert e["detail"] == {"name": "Spare iPad"} and e["at"].endswith("Z") and e["app"]["id"].startswith("app_")
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
     more = c.get(f"{WS}/auditEvents", headers=james, params={"after": got["page"]["next"]}).json()
     assert more["auditEvents"][0] != e
@@ -152,7 +152,7 @@ def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
     from messageboard.server import audit, db
 
     olive = make_token(core["data"], "olive", "member", "human")
-    olive_id = ok(c.get("/v1/me", headers=olive))["me"]["id"]["value"]
+    olive_id = ok(c.get("/v1/me", headers=olive))["me"]["id"]
     cx = db.connect(core["data"] / "board.db")
     try:
         audit.record(cx, int(olive_id[4:]), "test.left", "post_1", workspace_id=1)
@@ -160,5 +160,5 @@ def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
     finally:
         cx.close()
     got = c.get(f"{WS}/auditEvents", headers=james, params={"limit": 1}).json()
-    assert got["auditEvents"][0]["by"] == {"value": olive_id}
+    assert got["auditEvents"][0]["by"] == {"id": olive_id}
     assert [m["handle"] for m in got.get("linked", {}).get("members", [])] == []

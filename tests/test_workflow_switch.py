@@ -33,17 +33,17 @@ def test_an_agents_switch_on_runs_as_that_agent_and_a_queued_run_keeps_who_it_ac
     text, failed = call(c, scene, "switch_workflow", workflow="release", on=True)
     assert not failed, text
     got = ok(c.get(f"{FLOWS}/release", headers=james))["workflow"]
-    assert (got["on"], got["liveRevision"], got["switchedOnBy"]["value"]) == (True, 1, member_id(conn, "scene"))
+    assert (got["on"], got["liveRevision"], got["switchedOnBy"]["id"]) == (True, 1, member_id(conn, "scene"))
     assert audited(conn, "workflow.switch_on") == [(member_id(conn, "scene"), {"revision": 1})]
     assert told(conn, "release") == []                                    # it was off: no one to tell
     first = ok(start(c, scene, inputs={"sha": "abc"}))["run"]
-    assert first["actsAs"]["value"] == member_id(conn, "scene")
+    assert first["actsAs"]["id"] == member_id(conn, "scene")
     # James switches it on as himself while scene's run waits in the queue: that run still acts as scene
     ok(switch(c, james, on=True))
     second = ok(start(c, scene, inputs={"sha": "def"}))["run"]
-    assert second["actsAs"]["value"] == member_id(conn, "james")
-    runs = {r["id"]["value"]: r for r in ok(c.get(f"{FLOWS}/release/runs", headers=james))["runs"]}
-    assert runs[first["id"]["value"]]["actsAs"]["value"] == member_id(conn, "scene")
+    assert second["actsAs"]["id"] == member_id(conn, "james")
+    runs = {r["id"]: r for r in ok(c.get(f"{FLOWS}/release/runs", headers=james))["runs"]}
+    assert runs[first["id"]]["actsAs"]["id"] == member_id(conn, "scene")
     workflow_runs.run_ready(conn)
     assert conn.execute("SELECT COUNT(*) FROM workflow_runs WHERE state = 'done'").fetchone()[0] == 2
     # the same switch again changes nothing and isn't audited twice
@@ -77,7 +77,7 @@ def test_switch_on_takes_a_revision_never_one_turned_down(env, conn):  # noqa: F
     # revision 1's file says `on = false`: the switch doesn't read it, that's a person's save's
     got = ok(switch(c, scene, on=True, revision=1))["workflow"]
     assert (got["on"], got["liveRevision"], got["revision"]) == (True, 1, 2)
-    assert ok(c.get(f"{FLOWS}/release", headers=james))["workflow"]["switchedOnBy"]["value"] == \
+    assert ok(c.get(f"{FLOWS}/release", headers=james))["workflow"]["switchedOnBy"]["id"] == \
         member_id(conn, "scene")
 
 
@@ -98,7 +98,7 @@ def test_an_agent_archives_and_restores_it(env, conn):  # noqa: F811
     for r, says in ((switch(c, scene, on=True), "archived: restore it first"),
                     (save(c, james, "release", RELEASE), "archived: restore it first"),
                     (save(c, scene, "release", RELEASE), "archived: restore it first"),
-                    (c.post(f"{FLOWS}/release:propose", headers=scene, json={"person": {"handle": "james"}}),
+                    (c.post(f"{FLOWS}/release:propose", headers=scene, json={"person": {"name": "james"}}),
                      "archived: restore it first"),
                     (start(c, james, inputs={"sha": "abc"}), "it's archived")):
         assert r.status_code == 409 and says in r.json()["error"]["message"], r.text

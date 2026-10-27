@@ -33,7 +33,7 @@ def project_file(text: str) -> tuple[str, int]:
 def mb(c, env):  # noqa: F811
     """MB, owned by James, through CreateProject."""
     ok(c.post(f"{BASE}/projects", headers=env["james"], json={"project": {"key": "MB", "work": {
-        "title": "Message Board", "owner": {"value": member(env, "james")}}}}), 201)
+        "title": "Message Board", "owner": {"id": member(env, "james")}}}}), 201)
 
 
 def task(c, who, ref) -> dict:
@@ -43,7 +43,7 @@ def task(c, who, ref) -> dict:
 def test_agents_plan_and_track_work_through_the_tools(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     mb(c, env)
-    ok(c.post(f"{BASE}/milestones", json={"project": {"key": "MB"}, "milestone": {
+    ok(c.post(f"{BASE}/milestones", json={"project": {"name": "MB"}, "milestone": {
         "slug": "v1", "title": "Projects v1", "target": {"year": 2026, "month": 10, "day": 31}}}, headers=james), 201)
     me = member(env, "scene")
     v1 = line(call(c, scene, "list_milestones", project="MB")[0], "id")
@@ -112,7 +112,7 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     text, err = call(c, scene, "update_project_file", project="MB", text=edited, revision=revision)
     assert not err and line(text, "saved") == "true" and '"parser":"MB-4"' in line(text, "created"), text
     assert task(c, james, "MB-3")["work"]["title"] == "Core model and routes"
-    assert task(c, james, "MB-4")["work"]["owner"] == {"value": member(env, "scene")}
+    assert task(c, james, "MB-4")["work"]["owner"] == {"id": member(env, "scene")}
 
     # mistakes come back with their line; a stale edit that crosses someone else's is a conflict
     text, err = call(c, scene, "update_project_file", project="MB", text=toml + "\n[task.bad]\nownr = 3\n",
@@ -131,7 +131,7 @@ def test_a_project_file_makes_a_new_project_without_a_revision(env):
                      text='[project]\nkey = "SR"\ntitle = "semantic-router"\n'
                           '[task.docs]\ntitle = "Docs refresh"\nowner = "@scene"\n')
     assert not err and line(text, "saved") == "true" and '"docs":"SR-1"' in line(text, "created"), text
-    assert task(c, env["james"], "SR-1")["work"]["owner"] == {"value": member(env, "scene")}
+    assert task(c, env["james"], "SR-1")["work"]["owner"] == {"id": member(env, "scene")}
 
 
 
@@ -198,11 +198,11 @@ def test_a_duplicate_names_its_original_as_it_closes(env):
     r = close("MB-3", to="dropped", outcome="OUTCOME_NOT_PLANNED")
     assert r.status_code == 200 and item("MB-3")["work"]["outcome"] == "OUTCOME_NOT_PLANNED"
     # duplicate_of only with a duplicate, never itself, and only a real item
-    r = close("MB-1", to="done", duplicateOf={"ref": "MB-2"})
+    r = close("MB-1", to="done", duplicateOf={"name": "MB-2"})
     assert r.status_code == 400 and "outcome duplicate" in r.json()["error"]["message"], r.text
     r = close("MB-3", to="Todo")
     assert r.status_code == 200, r.text
-    r = close("MB-3", to="dropped", outcome="OUTCOME_DUPLICATE", duplicateOf={"ref": "MB-3"})
+    r = close("MB-3", to="dropped", outcome="OUTCOME_DUPLICATE", duplicateOf={"name": "MB-3"})
     assert r.status_code == 400 and "itself" in r.json()["error"]["message"], r.text
-    r = close("MB-3", to="dropped", outcome="OUTCOME_DUPLICATE", duplicateOf={"ref": "MB-99"})
+    r = close("MB-3", to="dropped", outcome="OUTCOME_DUPLICATE", duplicateOf={"name": "MB-99"})
     assert r.status_code == 404, r.text

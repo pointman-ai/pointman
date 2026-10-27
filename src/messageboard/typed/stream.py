@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, refs_pb2, panes_pb2, people_pb2, signed_pb2, terminals_pb2
+from pointman.v1 import blocks_pb2, refs_pb2, panes_pb2, signed_pb2, terminals_pb2
 from pointman.v1 import stream_pb2 as S
 
 from . import jobparams

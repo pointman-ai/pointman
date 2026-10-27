@@ -51,7 +51,7 @@ def get(env, who, name, **params) -> dict:
 
 def saved_by(got: dict) -> str:
     """The handle of who saved the file read, from Linked."""
-    return {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}[got["file"]["savedBy"]["value"]]
+    return {m["id"]: m["handle"] for m in got["linked"]["members"]}[got["file"]["savedBy"]["id"]]
 
 
 def said(r) -> dict:

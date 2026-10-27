@@ -8,7 +8,7 @@ from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref
 
 R = "/v1/workspaces/ws_1/needRecords"
 E = "/v1/workspaces/ws_1/events"
@@ -340,7 +340,7 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
         [("agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman")]
     assert got[0]["action"] == {"label": "Open the thread", "open": "pointman://thread/1"}
 
-    for args, why in (({"state": "done", "kind": "auth"}, "kind"), ({"people": ["nobody"]}, "@nobody"),
+    for args, why in (({"state": "done", "kind": "auth"}, "kind"), ({"people": ["nobody"]}, "no member nobody"),
                       ({"link": "file:///etc/passwd"}, "https://"), ({"label": "Go"}, "label goes with link")):
         text, err = call(c, scene, "raise_need_record", id="deploy", title="x", **args)
         assert err and why in text, (args, text)
@@ -361,7 +361,7 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
 def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     """MB-611 (refposts, thread 2141 [18755]): the apps open what a record is about without parsing its id. A record
     names a node, not a machine (loupe, [18785])."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from messageboard.server.v1.needs import about
 
     bind(env)
@@ -376,7 +376,7 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     finally:
         conn.close()
     assert (got["agent"], got["node"], got["thread"], got["post"]) == \
-        ({"id": f"mem_{scene}", "name": "scene"}, machine(env), {"id": "thr_40"}, {"id": "post_1170"})
+        ({"id": f"mem_{scene}", "name": "scene"}, machine_ref(env), {"id": "thr_40"}, {"id": "post_1170"})
     none = {"agent": None, "node": None, "thread": None, "post": None}
     assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
     mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})

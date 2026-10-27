@@ -205,6 +205,7 @@ def stored(core, name="DEER_API_KEY"):  # noqa: F811
     if not cx.execute("SELECT 1 FROM machine_keys WHERE machine = 'studio'").fetchone():
         cx.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
                    "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    names.machine_number(cx, "studio")        # (a machine core knows, as its node's report makes it: TYPES-19)
     cx.close()
     made = c.post(f"{NEXT}/secrets/{name}/versions", headers=james, json={})
     assert made.status_code == 201, made.text

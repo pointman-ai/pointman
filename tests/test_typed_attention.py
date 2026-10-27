@@ -6,7 +6,7 @@ them, and refuses what /v1 refuses, plus what the .proto's rules and callers do.
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_needs import BUILD, bind, report
 from tests.test_server import make_token
-from tests.test_v1 import general_id, machine, new_post, new_thread
+from tests.test_v1 import general_id, machine_ref, new_post, new_thread
 
 V1 = "/v1/workspaces/ws_1"
 NEXT = "/v1/workspaces/ws_1"
@@ -134,7 +134,7 @@ def test_needs_you_and_clearing_it(env):  # noqa: F811
 
 
 def test_needs_you_records_are_a_persons(env):  # noqa: F811
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     bind(env)
     assert report(env, BUILD).status_code == 200
@@ -144,7 +144,7 @@ def test_needs_you_records_are_a_persons(env):  # noqa: F811
     assert r == {"id": "studio/checks/build", "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION",
                  "app": "terraform", "title": "terraform apply", "msg": "Apply 3 to add?",
                  "action": {"label": "Open the terminal", "open": "pointman://terminal/term_1"},
-                 "version": str(version), "alert": True, "updatedAt": r["updatedAt"], "node": machine(env)}
+                 "version": str(version), "alert": True, "updatedAt": r["updatedAt"], "node": machine_ref(env)}
     # its id is a path, so it goes in the body: acknowledged at its version, a blocked one stays; dismissed, it goes
     rid = {"id": BUILD["id"]}
     assert ok(c.post(f"{NEXT}/needRecords:acknowledge", json={"record": rid, "version": version},
@@ -169,7 +169,7 @@ def test_needs_you_records_are_a_persons(env):  # noqa: F811
 
 def test_a_records_button_agent_and_thread(env):  # noqa: F811
     """A command button, and the agent and thread a record is about: the agent by id, its pill beside it."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     bind(env)
     thr, first = thread(c, james, "Builds")
@@ -183,9 +183,9 @@ def test_a_records_button_agent_and_thread(env):  # noqa: F811
     got = ok(c.get(f"{NEXT}/needRecords", headers=james))
     records = {r["id"]: r for r in got["needRecords"]}
     scene = next(m for m in got["linked"]["members"] if m["handle"] == "scene")
-    assert records[run["id"]]["agent"] == scene["id"] and scene["kind"] == "KIND_AGENT"
+    assert records[run["id"]]["agent"] == {"id": scene["id"], "name": "scene"} and scene["kind"] == "KIND_AGENT"
     assert records[run["id"]]["action"] == {"label": "Answer", "command": {
-        "command": "resolve.marker_done", "machine": machine(env), "params": {"marker": 3, "note": "ok"}}}
+        "command": "resolve.marker_done", "machine": machine_ref(env), "params": {"marker": 3, "note": "ok"}}}
     assert (records[opens["id"]]["thread"], records[opens["id"]]["post"]) == ({"id": thr}, {"id": first})
     assert records[opens["id"]]["state"] == "STATE_ERROR" and "kind" not in records[opens["id"]]
 
@@ -199,7 +199,7 @@ def test_following_side_threads(env):  # noqa: F811
     assert (f["post"], f["thread"], f["reason"]) == ({"id": root}, {"id": thr}, "REASON_MANUAL")
     assert f["followedAt"].endswith("Z") and "latest" not in f
     [summary] = made["linked"]["posts"]
-    assert summary == {"id": root, "thread": {"id": thr}, "author": made["linked"]["members"][0]["id"],
+    assert summary == {"id": root, "thread": {"id": thr}, "author": {"id": made["linked"]["members"][0]["id"], "name": "james"},
                        "preview": "A root", "createdAt": summary["createdAt"]} and summary["createdAt"].endswith("Z")
     assert made["linked"]["threads"][0]["title"] == "Types"
     # a reply from someone else: unread, the newest, its post linked beside the root's
@@ -273,17 +273,17 @@ def test_the_attention_doors(env):  # noqa: F811
 
     got = {m["method"]: (m["http"], m["path"], m["mcp"], m["cli"]) for s in doors(descriptors())["services"]
            if s["file"] == "pointman/v1/attention_service.proto" for m in s["methods"]}
-    w = "/v1/workspaces/{workspace}"
+    w = "/v1/workspaces/{workspace.id}"
     assert got == {
         "ListInbox": ("GET", f"{w}/inbox", "list_inbox", "pointman inbox list"),
         "TakeInbox": ("POST", f"{w}/inbox:take", "take_inbox", "pointman inbox take"),
-        "ListUnreadMentions": ("GET", f"{w}/channels/{{channel}}/mentions", "list_unread_mentions",
+        "ListUnreadMentions": ("GET", f"{w}/channels/{{channel.id}}/mentions", "list_unread_mentions",
                                "pointman unread-mentions list"),
         "UpdateInboxReadState": ("PATCH", f"{w}/inbox/readState", "update_inbox_read_state",
                                  "pointman inbox-read-states update"),
-        "UpdateThreadReadState": ("PATCH", f"{w}/threads/{{thread}}/readState", "update_thread_read_state",
+        "UpdateThreadReadState": ("PATCH", f"{w}/threads/{{thread.id}}/readState", "update_thread_read_state",
                                   "pointman thread-read-states update"),
-        "UpdateChannelReadState": ("PATCH", f"{w}/channels/{{channel}}/readState", "update_channel_read_state",
+        "UpdateChannelReadState": ("PATCH", f"{w}/channels/{{channel.id}}/readState", "update_channel_read_state",
                                    "pointman channel-read-states update"),
         "ListNeedsYou": ("GET", f"{w}/needsYou", "list_needs_you", "pointman needs-you list"),
         "ClearNeedsYou": ("POST", f"{w}/needsYou:clear", "clear_needs_you", "pointman needs-you clear"),
@@ -294,11 +294,11 @@ def test_the_attention_doors(env):  # noqa: F811
         "ClearNeedRecord": ("POST", f"{w}/needRecords:clear", "clear_need_record", "pointman need-records clear"),
         "ListFollows": ("GET", f"{w}/follows", "list_follows", "pointman follows list"),
         "CreateFollow": ("POST", f"{w}/follows", "create_follow", "pointman follows create"),
-        "DeleteFollow": ("DELETE", f"{w}/follows/{{post}}", "delete_follow", "pointman follows delete"),
+        "DeleteFollow": ("DELETE", f"{w}/follows/{{post.id}}", "delete_follow", "pointman follows delete"),
         "CompleteFollow": ("POST", f"{w}/follows:complete", "complete_follow", "pointman follows complete"),
         "CreateEngagement": ("POST", f"{w}/engagements", None, "pointman engagements create"),
-        "CloseEngagement": ("POST", f"{w}/engagements/{{engagement}}:close", None, "pointman engagements close"),
+        "CloseEngagement": ("POST", f"{w}/engagements/{{engagement.id}}:close", None, "pointman engagements close"),
     }
     paths = set(env["client"].get("/v1/openapi.json").json()["paths"])
-    assert {"/v1/workspaces/{workspace}/inbox", "/v1/workspaces/{workspace}/needRecords:acknowledge",
-            "/v1/workspaces/{workspace}/engagements/{engagement}:close"} <= paths
+    assert {"/v1/workspaces/{workspace.id}/inbox", "/v1/workspaces/{workspace.id}/needRecords:acknowledge",
+            "/v1/workspaces/{workspace.id}/engagements/{engagement.id}:close"} <= paths

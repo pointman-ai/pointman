@@ -58,7 +58,7 @@ def listed(c, headers) -> dict:
 
 
 def ids(c, headers) -> list[str]:
-    return [t["id"]["value"] for t in listed(c, headers).get("themes", [])]
+    return [t["id"] for t in listed(c, headers).get("themes", [])]
 
 
 def put(c, headers, theme_id: str, version: int, toml: str):
@@ -73,14 +73,14 @@ def test_themes_are_put_checked_versioned_and_reach_only_their_own_apps(env, bui
     c, james = env["client"], env["james"]
     none = listed(c, james)
     assert not {"themes", "version", "updatedAt", "updatedBy"} & set(none), none     # version 0, none yet
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     r = put(c, james, "mine", 0, MINE)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["version"] == 1 and got["theme"]["id"] == {"value": "mine"} and got["theme"]["toml"] == MINE
+    assert got["version"] == 1 and got["theme"]["id"] == "mine" and got["theme"]["toml"] == MINE
     assert got["theme"]["updatedAt"]
     now = listed(c, james)
-    assert [(t["id"]["value"], t["toml"]) for t in now["themes"]] == [("mine", MINE)] and now["version"] == 1
+    assert [(t["id"], t["toml"]) for t in now["themes"]] == [("mine", MINE)] and now["version"] == 1
     assert now["updatedBy"] == {m["handle"]: m["id"] for m in now["linked"]["members"]}["james"]
     # another device with the old version: 409, with what's there now
     stale = put(c, james, "mine", 0, MINE.replace("Mine", "Ours"))

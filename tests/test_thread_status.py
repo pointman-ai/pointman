@@ -23,7 +23,7 @@ def thread(c, james, root):
     got = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()
     handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
     return [{**line, "member": handles[line["member"]["id"]],
-             "waitingOn": [handles[w["value"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
+             "waitingOn": [handles[w["id"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
 
 
 def run(conn, member, root, *, activity="running UI tests", ago=0):

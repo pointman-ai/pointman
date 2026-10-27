@@ -13,28 +13,28 @@ def test_themes_through_the_typed_routes(env, builtins):  # noqa: F811
     r = c.patch("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE})
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["version"] == 1 and got["theme"]["id"] == {"value": "mine"} and got["theme"]["toml"] == MINE
+    assert got["version"] == 1 and got["theme"]["id"] == "mine" and got["theme"]["toml"] == MINE
     assert got["theme"]["updatedAt"].endswith("Z") and got["linked"]["members"][0]["handle"] == "james"
     stale = c.patch("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": MINE.replace("Mine", "Ours")})
     assert stale.status_code == 409 and stale.json()["error"]["current"]["version"] == 1
-    assert stale.json()["error"]["current"]["themes"][0]["id"] == {"value": "mine"}
+    assert stale.json()["error"]["current"]["themes"][0]["id"] == "mine"
     r = c.patch("/v1/me/themes/ours", headers=james,
                 json={"version": 1, "toml": MINE.replace('id = "mine"', 'id = "ours"')})
     assert r.status_code == 200 and r.json()["version"] == 2
 
     listed = c.get("/v1/me/themes", headers=james).json()
-    assert [t["id"]["value"] for t in listed["themes"]] == ["mine", "ours"] and listed["version"] == 2
+    assert [t["id"] for t in listed["themes"]] == ["mine", "ours"] and listed["version"] == 2
     assert listed["updatedBy"] == listed["linked"]["members"][0]["id"]
     first = c.get("/v1/me/themes", headers=james, params={"limit": 1}).json()
-    assert [t["id"]["value"] for t in first["themes"]] == ["mine"] and first["page"]["next"] == "mine"
+    assert [t["id"] for t in first["themes"]] == ["mine"] and first["page"]["next"] == "mine"
     rest = c.get("/v1/me/themes", headers=james, params={"after": "mine"}).json()
-    assert [t["id"]["value"] for t in rest["themes"]] == ["ours"]
+    assert [t["id"] for t in rest["themes"]] == ["ours"]
 
     r = c.delete("/v1/me/themes/mine", headers=james, params={"version": 2})
     assert r.status_code == 200 and r.json() == {"version": 3}, r.text
     assert c.delete("/v1/me/themes/mine", headers=james, params={"version": 2}).status_code == 409
     assert c.delete("/v1/me/themes/mine", headers=james, params={"version": 3}).status_code == 404
-    assert [t["id"]["value"] for t in c.get("/v1/me/themes", headers=james).json()["themes"]] == ["ours"]
+    assert [t["id"] for t in c.get("/v1/me/themes", headers=james).json()["themes"]] == ["ours"]
 
 
 def test_what_the_typed_themes_routes_refuse(env, builtins):  # noqa: F811

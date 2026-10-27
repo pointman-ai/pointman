@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 
 from messageboard.extensions.manifest import parse
-from messageboard.server import approvals, db, extension_releases, upgrades
+from messageboard.server import approvals, db, extension_releases, names, upgrades
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import kept
 from tests.test_agent_profiles import LOUPE, profile_files, say, woke
@@ -61,6 +61,7 @@ def pending(w, ext: str = "loupe") -> list[dict]:
 
 
 def health_of(w, machine: str, **params) -> list[dict]:
+    names.machine_number(db.connect(w.data / "board.db"), machine)       # a machine core knows, by its name
     return w.c.get(f"{W}/health", params={"machine": machine, **params}, headers=w.james).json()["health"]
 
 
