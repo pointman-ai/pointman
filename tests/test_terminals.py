@@ -55,9 +55,9 @@ def new_thread(c, who, title, text) -> str:
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=who).json()["channels"]
                    if ch.get("name") == "general")
     r = c.post("/v1/workspaces/ws_1/threads", headers=who,
-               json={"channel": general, "title": title, "blocks": [{"text": {"markdown": text}}]})
+               json={"channel": {"id": general}, "title": title, "blocks": [{"text": {"markdown": text}}]})
     assert r.status_code == 201, r.text
-    return r.json()["thread"]["id"]["value"]
+    return r.json()["thread"]["id"]
 
 
 def device(data, name):
@@ -136,9 +136,9 @@ def question(core, qid: str, who=None) -> dict:
 
 
 def with_answerer(got: dict) -> dict:
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
     q = got["question"]
-    return {**q, "answered_by": handles.get(q.get("answeredBy", {}).get("value"))}
+    return {**q, "answered_by": handles.get(q.get("answeredBy", {}).get("id"))}
 
 
 def answer_url(qid: str) -> str:
@@ -148,17 +148,17 @@ def answer_url(qid: str) -> str:
 def terminal(r) -> dict:
     """CreateTerminal's terminal, its id as text (term_12)."""
     assert r.status_code == 201, r.text
-    return {**r.json()["terminal"], "id": r.json()["terminal"]["id"]["value"]}
+    return r.json()["terminal"]
 
 
 def shell(key: str, **more) -> dict:
     """CreateTerminal's request for a shell on studio, 80×24."""
-    return {"machine": {"value": "studio"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key, **more}
+    return {"machine": {"name": "studio"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key, **more}
 
 
 def session(key: str, handle: str = "scene", **more) -> dict:
     """CreateTerminal's request for an agent's session on studio, 80×24."""
-    return shell(key, kind="KIND_SESSION", agent={"handle": handle}, **more)
+    return shell(key, kind="KIND_SESSION", agent={"name": handle}, **more)
 
 
 def sealed_key(machine_name: str = "studio", kind: str = "shell") -> tuple[str, X25519PrivateKey]:
