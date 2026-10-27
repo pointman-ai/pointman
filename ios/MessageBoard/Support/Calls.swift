@@ -42,6 +42,34 @@ struct CallState: Equatable, Identifiable, Sendable {
         }
     }
 
+    /// An agent asked in that's finishing a run (calls.proto's CallWait; VOICE-39, VOICE-40): it joins the moment that
+    /// run ends, or now with Force Invite. Busy, the apps say, with the run's thread.
+    struct Wait: Equatable, Identifiable, Sendable {
+        /// `mem_N`
+        let agent: String
+        /// the run it's finishing (`run_N`) and that run's thread; nil once the run has just ended and its join is on its way
+        var run: String?
+        var thread: Int?
+        /// that thread's channel, as the call's Linked names it: what "in #pm-voice" says
+        var channel: Int?
+        var channelName: String?
+        var dm = false
+        var since: Date?
+
+        var id: String { agent }
+
+        init(agent: String, run: String? = nil, thread: Int? = nil, channel: Int? = nil, channelName: String? = nil,
+             dm: Bool = false, since: Date? = nil) {
+            self.agent = agent
+            self.run = run
+            self.thread = thread
+            self.channel = channel
+            self.channelName = channelName
+            self.dm = dm
+            self.since = since
+        }
+    }
+
     /// `call_N`
     let id: String
     let thread: Int
@@ -65,10 +93,12 @@ struct CallState: Equatable, Identifiable, Sendable {
     /// what's shared in it (call-video.md: live ones while it's live, every one once it has ended); nil while core's
     /// client doesn't carry them (StartShare's provisional one, VOICE-32)
     var shares: [CallShare]?
+    /// the agents asked in that are finishing a run, while it's live (VOICE-40): each busy until it joins
+    var waiting: [Wait]
 
     init(id: String, thread: Int, machine: String, state: Phase = .live, startedBy: String? = nil, startedAt: Date? = nil,
          endedAt: Date? = nil, endReason: EndReason? = nil, endedBy: String? = nil, members: [Member] = [],
-         joined: [String] = [], agents: [String] = [], post: Int? = nil, shares: [CallShare]? = nil) {
+         joined: [String] = [], agents: [String] = [], post: Int? = nil, shares: [CallShare]? = nil, waiting: [Wait] = []) {
         self.id = id
         self.thread = thread
         self.machine = machine
@@ -83,12 +113,17 @@ struct CallState: Equatable, Identifiable, Sendable {
         self.agents = agents
         self.post = post
         self.shares = shares
+        self.waiting = waiting
     }
 
     /// not ended: starting or live
     var live: Bool { state != .ended }
 
     func member(_ id: String?) -> Member? { id.flatMap { id in members.first { $0.member == id } } }
+
+    /// The agents busy finishing a run, not in it yet: core stops listing one as it joins, and a face the node already
+    /// has wins.
+    var busy: [Wait] { live ? waiting.filter { w in !members.contains { $0.member == w.agent } } : [] }
 
     /// the people in it now, then the agents
     var peopleIn: [Member] { members.filter { !$0.agent } }
@@ -109,7 +144,9 @@ protocol CallsAPI: Sendable {
     func leave(_ call: String) async throws -> CallState
     /// UpdateCallMember: your own (`member`) mute and hand; nil leaves one as it is
     func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState
-    func invite(_ call: String, agents: [String]) async throws -> CallState
+    /// InviteCall. A busy agent joins once its run ends; with `force` (VOICE-40) core stops that run as your Stop would,
+    /// says why in its thread, and brings it in then.
+    func invite(_ call: String, agents: [String], force: Bool) async throws -> CallState
     /// ShowCall: what's shown (a post's, a task's or a file's blocks, anything a post holds) and its words in the
     /// thread, answered with the post it made there
     func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int
@@ -173,6 +210,9 @@ struct CallProblem: LocalizedError, Equatable {
     @ObservationIgnored private(set) var joinedHere: Set<String> = []
     /// the calls asked of core by id (load), so a thread's old cards ask once each
     @ObservationIgnored private var asked: Set<String> = []
+    /// the busy agents (`mem_N`) Force Invite was sent for from here, in this device's call: their faces say the run's
+    /// stopping until they join (core lists them as waiting till then)
+    private(set) var forced: Set<String> = []
 
     init(api: CallsAPI? = nil, me: String? = nil) {
         self.api = api
@@ -316,10 +356,22 @@ struct CallProblem: LocalizedError, Equatable {
         }
     }
 
-    /// InviteCall: agents into this device's call.
-    func invite(_ agents: [String]) async throws {
+    /// InviteCall: agents into this device's call. One finishing a run waits for it to end (busy), unless `force`: Force
+    /// Invite stops that run and brings it in (VOICE-40; James, 22556 [23219]). Answered with the call as core has it.
+    @discardableResult
+    func invite(_ agents: [String], force: Bool = false) async throws -> CallState {
         guard let mine else { throw CallProblem.notInCall }
-        take(try await needAPI().invite(mine.id, agents: agents))
+        let call = try await needAPI().invite(mine.id, agents: agents, force: force)
+        if force, self.mine?.id == call.id { forced.formUnion(agents) }
+        take(call)
+        return call
+    }
+
+    /// Force Invite (VOICE-40): one busy agent's run stopped, and it brought into this device's call once that has ended.
+    func forceInvite(_ agent: String) async {
+        do { try await invite([agent], force: true) } catch {
+            failure = LoadFailure.line("Couldn't bring it in", error)
+        }
     }
 
     /// ShowCall: blocks shown in this device's call, under your face, and posted in its thread with their words
@@ -375,6 +427,8 @@ struct CallProblem: LocalizedError, Equatable {
         if call.live {
             mine = call
             if let shares = call.shares { sharesEnded(keeping: shares) }
+            let busy = Set(call.busy.map(\.agent))
+            if !forced.isSubset(of: busy) { forced.formIntersection(busy) }    // in now, or its wait gone: no longer stopping
             if was.state == .starting, call.state == .live {
                 Task {
                     do { try await joinStarted(call.id) } catch {
@@ -405,6 +459,7 @@ struct CallProblem: LocalizedError, Equatable {
         speaking = []
         joinedHere = []
         asked = []
+        forced = []
         failure = nil
     }
 
@@ -417,6 +472,7 @@ struct CallProblem: LocalizedError, Equatable {
         stopSharing(call)                                               // leaving, ended, switched: nothing goes on showing
         mine = nil
         speaking = []
+        forced = []
         joinedHere.remove(call)
     }
 

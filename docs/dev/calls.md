@@ -214,6 +214,13 @@ too". One nixos to mac-m4 leg added 78 ms to a reply (callprobe, [22260]), again
   - what's shown in the call, under whoever showed it;
   - mute and hand, Leave, and End for everyone;
   - mute and hand go through `UpdateCallMember`.
+- **A busy agent** (VOICE-40): an agent asked in while it's finishing a run (`Call.waiting`) shows after the
+  faces, dimmed with a clock: "Busy: finishing a run in #channel", the run's thread a link.
+  - Force Invite beside it asks first ("Stop @x's run and bring it into the call?"), then sends `InviteCall` with
+    `force`. It joins as any agent does once its run has ended.
+  - The invite picker lists busy agents first, each with Force Invite. The call bar's line says who's waiting
+    ("Loupe finishing a run").
+  - Mac keys in the call: → and ← (J, K) select a face, F force-invites the busy one selected.
 - **Show in Call:** on any post, task card or file's menu while you're in a call. It sends that object's
   block with `ShowInCall`.
 - **Keys** (Mac, keyboard-only), each checked against keys/keys.toml: Start a Call, Join, Mute (M in the

@@ -17,6 +17,10 @@ struct CallStage: View {
     var layout: Layout = .beside
     /// stops a share of yours from its card (Stop Sharing)
     var stop: ((String) -> Void)? = nil
+    /// the agents asked in that are finishing a run (VOICE-40), after the faces; the Mac's selected face; Force Invite
+    var busy: [CallLook.Busy] = []
+    var selected: String? = nil
+    var force: ((CallLook.Busy) -> Void)? = nil
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
@@ -73,12 +77,18 @@ struct CallStage: View {
         }
     }
 
-    /// everyone in the call, small: lit while they talk
+    /// everyone in the call, small: lit while they talk; then who's busy finishing a run, dimmed
     @ViewBuilder private func faces(axis: Axis) -> some View {
         let members = faceList
-        let list = ForEach(members) { m in
-            CallFace(member: m, isMe: m.handle == me, size: 40, muted: m.handle == me && feed.muted,
-                     hand: m.handle == me ? feed.hand : m.hand)
+        let list = Group {
+            ForEach(members) { m in
+                CallFace(member: m, isMe: m.handle == me, size: 40, muted: m.handle == me && feed.muted,
+                         hand: m.handle == me ? feed.hand : m.hand, selected: selected == m.handle)
+            }
+            ForEach(busy) { b in
+                CallFace(member: CallRoom.Member(handle: b.handle, role: .agent), isMe: false, size: 40, muted: false, hand: false,
+                         busy: b, selected: selected == b.handle, force: force.map { f in { f(b) } })
+            }
         }
         // laid out while they fit, else a list that scrolls (as CallFaces), so a few faces never sit in a scroll view
         if axis == .vertical {
