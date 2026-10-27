@@ -24,7 +24,7 @@ def new(c, who, level, project=None, epic=None, **work) -> dict:
     if level == "project":
         body = {"project": {"key": project, "work": work}}
     else:
-        body = {"project": {"key": project}, level: {"work": work, **own, **({"epic": epic} if epic else {})}}
+        body = {"project": {"name": project}, level: {"work": work, **own, **({"epic": {"id": epic}} if epic else {})}}
     r = c.post(f"{BASE}/{PLURAL[level]}", headers=who, json=body)
     assert r.status_code == 201, r.text
     return r.json()[level]
@@ -40,8 +40,8 @@ def boards(c, who, env) -> dict:  # noqa: F811
     epic = new(c, who, "epic", "MB", title="Calls")
     task = new(c, who, "task", "MB", epic=epic["id"], title="Ring the agent", owner={"id": member(env, "james")},
                doers=[{"id": member(env, "scene")}], reviewers=[{"id": member(env, "editor")}], labels=["voice"],
-               links=["https://example.com/ring"], milestone=beta["milestone"]["id"], priority="PRIORITY_HIGH")
-    other = new(c, who, "task", "MB", title="Dial out", needs=[{"task": task["id"]}])
+               links=["https://example.com/ring"], milestone={"id": beta["milestone"]["id"]}, priority="PRIORITY_HIGH")
+    other = new(c, who, "task", "MB", title="Dial out", needs=[{"id": task["id"]}])
     ok(c.post(f"{BASE}/tasks/{task['ref']}:discuss", headers=who))
     there = new(c, who, "epic", "VOICE", title="Calls")
     return {"epic": epic, "task": task, "other": other, "there": there}
@@ -49,8 +49,8 @@ def boards(c, who, env) -> dict:  # noqa: F811
 
 def move(c, who, ref, to, epic=None, **more):
     """MoveTask: the task to project `to`, under `epic` there if named."""
-    return c.post(f"{BASE}/tasks/{ref}:move", headers=who, json={"to": to if isinstance(to, dict) else {"key": to},
-                                                                 **({"epic": {"ref": epic}} if epic else {}), **more})
+    return c.post(f"{BASE}/tasks/{ref}:move", headers=who, json={"to": to if isinstance(to, dict) else {"name": to},
+                                                                 **({"epic": {"name": epic}} if epic else {}), **more})
 
 
 def sql(env, query, args=()):  # noqa: F811
@@ -65,8 +65,8 @@ def get(c, who, ref, level="task") -> dict:
     return ok(c.get(f"{BASE}/{PLURAL[level]}/{ref}", headers=who))[level]
 
 
-def number(typed_id: dict) -> int:
-    return int(typed_id["value"].rsplit("_", 1)[1])
+def number(typed_id: str) -> int:
+    return int(typed_id.rsplit("_", 1)[1])
 
 
 def test_a_task_moves_and_keeps_itself(env):  # noqa: F811
@@ -88,13 +88,13 @@ def test_a_task_moves_and_keeps_itself(env):  # noqa: F811
     for f in ("title", "state", "owner", "doers", "reviewers", "labels", "links"):
         assert now["work"][f] == before["work"][f], f
     assert now["priority"] == before["priority"]
-    assert now["epic"] == epic_there["id"] and "milestone" not in now
+    assert now["epic"] == {"id": epic_there["id"], "name": epic_there["ref"]} and "milestone" not in now
     # the old ref opens it; the posts about it are still its
     assert get(c, james, "MB-2")["id"] == task["id"]
     assert sql(env, "SELECT id FROM messages WHERE item_id = ? ORDER BY id", (number(task["id"]),)) == posts
     # the task that needed it still does, and MB's file names it by its new ref
     other = ok(c.get(f"{BASE}/tasks/{b['other']['ref']}", headers=james))
-    assert other["task"]["work"]["needs"] == [{"task": task["id"]}]
+    assert other["task"]["work"]["needs"] == [{"id": task["id"], "name": "VOICE-2"}]
     assert [t["ref"] for t in other["linked"]["tasks"] if t["id"] == task["id"]] == ["VOICE-2"]
     mb = ok(c.get(f"{BASE}/projects/MB/file", headers=james))["file"]["text"]
     assert "Ring the agent" not in mb and '"VOICE-2"' in mb
@@ -103,9 +103,10 @@ def test_a_task_moves_and_keeps_itself(env):  # noqa: F811
     moves = ok(c.get(f"{BASE}/moves", headers=james, params={"task": "VOICE-2"}))["moves"]
     m = moves[0]
     voice = get(c, james, "VOICE", level="project")["id"]
-    assert (m.get("oldRef"), m.get("fromProject"), m.get("toProject")) == ("MB-2", before["project"], voice), m
+    assert (m.get("oldRef"), m.get("fromProject"), m.get("toProject")) == ("MB-2", before["project"],
+                                                                         {"id": voice, "name": "VOICE"}), m
     assert (m["fromState"], m["toState"], m["by"]) == (before["work"]["state"], before["work"]["state"],
-                                                       {"id": member(env, "james")})
+                                                       {"id": member(env, "james"), "name": "james"})
     assert "Moved from MB to VOICE" in m["reason"]
     r = c.post(f"{BASE}/moves/{m['id']}:undo", headers=james)
     assert r.status_code == 400 and "moving it back" in r.text
@@ -124,16 +125,16 @@ def test_an_epic_moves_with_everything_under_it(env):  # noqa: F811
     c, james = env["client"], env["james"]
     b = boards(c, james, env)
     sub = ok(c.post(f"{BASE}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {
-        "work": {"title": "Ring tone"}, "parentTask": b["task"]["id"]}}), 201)["task"]
+        "work": {"title": "Ring tone"}, "parentTask": {"id": b["task"]["id"]}}}), 201)["task"]
     r = c.post(f"{BASE}/epics/{b['epic']['ref']}:move", headers=james, json={"to": {"name": "VOICE"}})
     assert r.status_code == 200, r.text
     epic = r.json()["epic"]
     assert epic == get(c, james, b["epic"]["ref"], level="epic")
-    assert epic["ref"] == "VOICE-2" and "parentEpic" not in epic and epic["project"] == get(
-        c, james, "VOICE", level="project")["id"]
+    assert epic["ref"] == "VOICE-2" and "parentEpic" not in epic and epic["project"] == {"id": get(
+        c, james, "VOICE", level="project")["id"], "name": "VOICE"}
     task, subtask = get(c, james, "MB-2"), get(c, james, sub["ref"])
-    assert (task["ref"], task["epic"]) == ("VOICE-3", epic["id"])
-    assert (subtask["ref"], subtask["parentTask"]) == ("VOICE-4", task["id"])
+    assert (task["ref"], task["epic"]) == ("VOICE-3", {"id": epic["id"], "name": "VOICE-2"})
+    assert (subtask["ref"], subtask["parentTask"]) == ("VOICE-4", {"id": task["id"], "name": "VOICE-3"})
     slugs = sql(env, "SELECT slug FROM items WHERE ref IN ('VOICE-1', 'VOICE-2') ORDER BY ref")
     assert slugs == [("calls",), ("calls-2",)]
     assert get(c, james, "MB", level="project")["key"] == "MB" and b["other"]["ref"] == "MB-3" and \
@@ -163,9 +164,9 @@ def test_what_a_move_refuses(env):  # noqa: F811
     r = c.patch(f"{BASE}/tasks/MB-2", headers=james, json={"updateMask": "epic"})
     assert r.status_code == 200 and r.json()["task"]["ref"] == "MB-2" and "epic" not in r.json()["task"]
     # a parent in another project, alone, moves it there
-    r = c.patch(f"{BASE}/tasks/MB-2", headers=james, json={"changes": {"epic": b["there"]["id"]}})
+    r = c.patch(f"{BASE}/tasks/MB-2", headers=james, json={"changes": {"epic": {"id": b["there"]["id"]}}})
     assert r.status_code == 200 and r.json()["task"]["ref"] == "VOICE-2" and r.json()["task"]["epic"] == \
-        b["there"]["id"]
+        {"id": b["there"]["id"], "name": "VOICE-1"}
     assert sql(env, "SELECT COUNT(*) FROM item_moves WHERE to_ref IS NOT NULL") == [(1,)]
 
 
@@ -225,7 +226,7 @@ def test_the_slash_command_and_mcp_move_it(env):  # noqa: F811
     assert r.status_code == 200, r.text
     reply = r.json()["reply"]
     assert '"ref": "VOICE-2"' in reply and '"pastRefs": [\n      "MB-2"' in reply, reply
-    assert get(c, james, "VOICE-2")["epic"] == get(c, james, "VOICE-1", level="epic")["id"]
+    assert get(c, james, "VOICE-2")["epic"] == {"id": get(c, james, "VOICE-1", level="epic")["id"], "name": "VOICE-1"}
     r = run("move MB-3")
     assert "usage: /tasks move" in r.text
     text, err = call(c, scene, "move_task", task="MB-3", to="VOICE")

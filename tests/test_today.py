@@ -314,7 +314,7 @@ def test_today_updated_names_what_changed_and_is_todays_version(env):  # noqa: F
     todo = add(c, james, "One")
     [e] = todays_events(c, james, start)
     assert e["todayUpdated"] == {"sections": ["todos"]}
-    assert today(c, james)["today"]["version"] == e["id"]
+    assert today(c, james)["today"]["version"] == {"id": e["id"]}
     # todos are yours alone
     assert todays_events(c, make_person(env, "ada"), start) == []
 

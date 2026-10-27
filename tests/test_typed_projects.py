@@ -357,7 +357,8 @@ def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
         conn.close()
     got = ok(c.get(f"{NEXT}/tasks/{task['ref']}", headers=james))
     work = got["task"]["work"]
-    assert work["doers"] == [{"id": f"mem_{stray}"}] and work["reviewers"] == [{"id": f"mem_{gone}"}]
+    # (a Ref names only whom Linked may: editor wrote a post here, stray nothing)
+    assert work["doers"] == [{"id": f"mem_{stray}"}] and work["reviewers"] == [{"id": f"mem_{gone}", "name": "editor"}]
     handles = {m["handle"] for m in got["linked"]["members"]}
     assert "editor" in handles and "stray" not in handles
 
