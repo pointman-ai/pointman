@@ -638,11 +638,37 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
         for _ in range(5):
             r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
             next_of(node, "command")
-        assert statements(r) <= 14 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659),
-        # 13 before TYPES-19's machine lookup
+        assert statements(r) <= 21 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659),
+        # 13 before TYPES-19's machine lookup, 14 before TYPES-20: its context's task and machine Refs (2), the
+        # extension's summary (refkinds' catalogue; GitHub's own catalogue, installations, follows, MCP servers)
         saved = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
         assert statements(saved) <= 8                     # Linked takes its saver as the call read them (TYPES-15)
         assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 5
+
+
+def test_an_extensions_summary_costs_the_same_however_many_the_workspace_has(core):
+    """shipwright [25033]: the pane's extension in Linked is built alone (workspace_extensions' `only`), not with
+    every extension the workspace has: the same statements with the defaults and with 20 more."""
+    from tests.conftest import put_in_catalogue
+    from tests.test_extensions import MINIMAL
+
+    c, james = core["c"], core["james"]
+    listed = lambda: len(c.get("/v1/workspaces/ws_1/extensions", headers=james).json()["extensions"])  # noqa: E731
+
+    def opened():
+        for _ in range(3):
+            r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
+            next_of(node, "command")
+        summary = [(e["id"], e["state"]) for e in r.json()["linked"]["extensions"]]
+        return statements(r), summary
+
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP):
+        c.get("/v1/workspaces/ws_1/layout", headers=james)
+        few, n = opened(), listed()
+        for i in range(20):
+            put_in_catalogue(core["data"] / "board.db", {"extension.toml": MINIMAL.replace("demo", f"demo{i}")})
+        assert listed() == n + 20
+        assert opened() == few and few[1] == [("github", "STATE_NEEDS_SIGN_IN")]
 
 
 def test_a_manifest_declares_its_panes():
