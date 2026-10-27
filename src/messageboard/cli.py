@@ -93,7 +93,7 @@ class RemoteAdmin:
             spaces = self._do("GET", "/v1/me")["me"].get("workspaces") or []     # GetMe (TYPES-12)
             if not spaces:
                 raise SystemExit("server: this token's person isn't in a workspace")
-            self._workspace = spaces[0]["id"]["value"]
+            self._workspace = spaces[0]["id"]
         return self._workspace
 
     def create_token(self, name, role, member=None):
@@ -157,7 +157,7 @@ def core_ext(admin, args) -> str:
     for e in admin.extensions():
         src = e.get("source")
         where = f"{src['repo']} {src['tag']} ({src.get('commit', '')[:7]})" if src else "core"
-        on = ", ".join((n.get("machine") or {}).get("value") or "?" for n in e.get("nodes") or [])
+        on = ", ".join((n.get("machine") or {}).get("name") or "?" for n in e.get("nodes") or [])
         rows.append(f"  {e['id']['value']:<14} {e.get('version', ''):<10} {where}{'  on ' + on if on else ''}")
     return "\n".join(rows) or "  nothing yet"
 

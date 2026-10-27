@@ -261,7 +261,7 @@ def _hello(d: dict) -> Frame:
     if d.get("machine") is not None:
         h.machine.name = _str(d["machine"], "machine")
     for call in d.get("calls") or []:   # the calls it hosts now (VOICE-16)
-        h.calls.add(value=_str(call, "calls"))
+        h.calls.add(id=_str(call, "calls"))
     return Frame(node_hello=h)
 
 
