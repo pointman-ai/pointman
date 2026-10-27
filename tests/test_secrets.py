@@ -109,7 +109,7 @@ def test_the_tools_wait_for_the_mac(board):
                      thread=board["thr"], wait="15s")
     timer.join()
     assert not err and line(text, "share") == "sec_1" and line(text, "post").startswith("post_"), text
-    assert re.search(r"^to:\n  - @editor \(mem_\d+\)$", text, re.M) and "job:" not in text, text   # who can save it
+    assert re.fullmatch(r"@editor \(mem_\d+\)", line(text, "to")) and "job:" not in text, text   # who can save it
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
     text, err = call(c, s["editor"], "save_secret", share="sec_1", path="~/b/.env", wait="15s")
@@ -196,7 +196,7 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     text, err = call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"],
                      to=["editor"], thread=board["thr"], wait="15s")
     timer.join()
-    assert not err and re.search(r"^unsealed:\n  - linux$", text, re.M), text   # not approved for secrets yet
+    assert not err and line(text, "unsealed").startswith("linux"), text   # not approved for secrets yet
     assert c.get("/api/agent/secrets/1/seal", params={"machine": "linux"}, headers=linux_token).status_code == 404
     # agents can't approve machines; a person can, if the fingerprint is the one they compared
     assert c.post("/api/machines/approve", headers=board["t"]["scene"], json={"machine": "linux"}).status_code == 403
@@ -323,10 +323,10 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines):
         text, err = call(c, s["scene"], "store_secret", secret="OPENAI_API_KEY", path="~/a/.env",
                          keys=["OPENAI_API_KEY"], wait="15s")
         assert not err and line(text, "stored") == "sec_2" and line(text, "version") == "2", text
-        assert re.search(r"^saved_before:\n  - ~/b on laptop$", text, re.M), text   # where v1 was saved
+        assert line(text, "saved_before") == "~/b on laptop (v1)", text   # where v1 was saved
         # one command gets it, without a file: a ticket for `pointman secrets run`
         text, err = call(c, s["editor"], "use_secret", item="OPENAI_API_KEY", wait="15s")
-    assert not err and re.search(r"^sets:\n  - OPENAI_API_KEY$", text, re.M) and KEY2 not in text, text
+    assert not err and line(text, "sets") == "OPENAI_API_KEY" and KEY2 not in text, text
     assert line(text, "machine").startswith("laptop") and line(text, "expires_at"), text
     ticket = line(text, "ticket")
     assert laptop.redeem(ticket) == {"kind": "env", "vars": {"OPENAI_API_KEY": KEY2}}
