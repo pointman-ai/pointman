@@ -129,6 +129,7 @@ extension SettingsItem {
 
     static let machineKeys = SettingsItem(id: "security.machines", title: "Machine keys", page: .security, words: "machines approve fingerprint nodes keys secrets")
     static let vault = SettingsItem(id: "security.vault", title: "Vault", page: .security, words: "secrets passwords tokens api keys revoke")
+    static let traces = SettingsItem(id: "security.traces", title: "Traces kept for", page: .security, words: "workspace agents runs records words logs retention delete days year forever privacy trace_days")
 
     static let connection = SettingsItem(id: "advanced.connection", title: "Connection", page: .advanced, words: "server version live updates polling mac agent node status")
     static let storage = SettingsItem(id: "advanced.storage", title: "Storage", page: .advanced, words: "cache clear images offline downloaded space")
@@ -143,7 +144,7 @@ extension SettingsItem {
         vim, shortcuts,
         terminalApp, onExit, terminalTheme, terminalOpacity,
         thisMac, agentPanes, extensions, addMcpServer, browseExtensions,
-        machineKeys, vault,
+        machineKeys, vault, traces,
         connection, storage, files, about,
     ]
 

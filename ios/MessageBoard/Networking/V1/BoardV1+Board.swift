@@ -821,6 +821,25 @@ extension BoardV1 {
         }
     }
 
+    /// The workspace as core has it now (GetWorkspace): your role in it, and how many days it keeps its agents' runs'
+    /// words (`traceDays`, 0 for good: MB-680).
+    func workspaceSettings(_ ws: String) async throws -> Components.Schemas.Workspace {
+        switch try await client.getWorkspace(path: .init(workspace: ws)) {
+        case .ok(let ok): return try ok.body.json.workspace.orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Keeps the workspace's agents' runs' words for `days` (0: for good), its owners' and admins' to change
+    /// (UpdateWorkspace, MB-680). Core changes only what's given, so 0 goes as itself.
+    func setTraceDays(_ days: Int, in ws: String) async throws -> Components.Schemas.Workspace {
+        let body = Components.Schemas.UpdateWorkspaceRequest(changes: .init(traceDays: Int32(days)))
+        switch try await client.updateWorkspace(path: .init(workspace: ws), body: .json(body)) {
+        case .ok(let ok): return try ok.body.json.workspace.orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node it's
     /// on (thread 10562 [10785]) unless `nodes` names some, and a form's (`form`, its item `label`): core seals the
     /// token to each, and to a node that joins later. Core waits up to 20 s for the link, so call it on

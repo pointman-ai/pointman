@@ -115,4 +115,86 @@ final class SettingsPagesTests: XCTestCase {
         }
         nav.path = []
     }
+
+    // MARK: Traces kept for (MB-680)
+
+    /// The choices as words, a number core holds that isn't one among them, ← and → round the list, and who changes it.
+    func testTracesKeptForChoicesAndWho() {
+        XCTAssertEqual(TraceKeep.choices.map(TraceKeep.words), ["30 days", "90 days", "1 year", "Forever"])
+        XCTAssertEqual(TraceKeep.words(45), "45 days")
+        XCTAssertEqual(TraceKeep.choices(with: 90), [30, 90, 365, 0])
+        XCTAssertEqual(TraceKeep.choices(with: nil), [30, 90, 365, 0])
+        XCTAssertEqual(TraceKeep.choices(with: 45), [30, 45, 90, 365, 0], "another number shows as itself, in its place")
+        XCTAssertEqual(TraceKeep.choices(with: 730), [30, 90, 365, 730, 0], "Forever stays last")
+        XCTAssertEqual(TraceKeep.stepped(90, by: 1), 365)
+        XCTAssertEqual(TraceKeep.stepped(365, by: 1), 0)
+        XCTAssertEqual(TraceKeep.stepped(0, by: 1), 30, "→ on Forever goes round to the shortest")
+        XCTAssertEqual(TraceKeep.stepped(30, by: -1), 0)
+        XCTAssertEqual(TraceKeep.stepped(45, by: 1), 90)
+        XCTAssertEqual(TraceKeep.stepped(45, by: -1), 30)
+        XCTAssertEqual(["owner", "admin", "member", "guest", "agent", nil].map(TraceKeep.canChange), [true, true, false, false, false, false])
+        XCTAssertTrue(TraceKeep.footer(canChange: false).hasSuffix(" The workspace's owners and admins change it."))
+        XCTAssertFalse(TraceKeep.footer(canChange: true).contains("owners and admins"))
+        XCTAssertEqual(TraceKeep.privacy.absoluteString, "https://pointman.ai/privacy#agents-run-records")
+        XCTAssertEqual(SettingsItem.search("traces").first, .traces)
+        XCTAssertTrue(SettingsItem.search("retention").contains(.traces))
+        XCTAssertEqual(SettingsItem.traces.page, .security)
+    }
+
+    /// Core's side: GetWorkspace's traceDays and role, and UpdateWorkspace with traceDays given, 0 (Forever) as itself.
+    func testTracesKeptForReadsAndChangesCore() async throws {
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_tracekeep")
+        let sent = Locked<[String]>([])
+        let days = Locked<Int>(90)
+        BoardV1.answer(api, with: Recorder { method, path, body in
+            guard path == Typed.v1("/workspaces/ws_1") else { return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#) }
+            if method == "PATCH" {
+                sent.withLock { $0.append(body) }
+                let given = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
+                days.withLock { $0 = (given?["changes"] as? [String: Any])?["traceDays"] as? Int ?? $0 }
+            }
+            let now = days.withLock { $0 }
+            return (200, #"{"workspace": {"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_ADMIN", "traceDays": \#(now)}}"#)
+        })
+        let v1 = BoardV1(api)
+        let read = try await v1.workspaceSettings("ws_1")
+        XCTAssertEqual(read.traceDays, 90)
+        XCTAssertEqual(BoardV1.word(read.role, "ROLE_"), "admin")
+        let forever = try await v1.setTraceDays(0, in: "ws_1")
+        XCTAssertEqual(forever.traceDays, 0)
+        let year = try await v1.setTraceDays(365, in: "ws_1")
+        XCTAssertEqual(year.traceDays, 365)
+        XCTAssertEqual(sent.withLock { $0 }, [#"{"changes":{"traceDays":0}}"#, #"{"changes":{"traceDays":365}}"#])
+    }
+
+    /// Privacy & Security › Traces kept for, as an owner (the picker) and a member (read-only, saying who changes it),
+    /// by day and by night: PNGs in SETTINGS_PROOF_DIR (TEST_RUNNER_SETTINGS_PROOF_DIR). Skipped without it.
+    func testRenderTracesKeptFor() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SETTINGS_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SETTINGS_PROOF_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = AppModel()                                         // no board: the section shows what it's given
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for (who, role, days) in [("owner", "ROLE_OWNER", 90), ("member", "ROLE_MEMBER", 0)] {
+            let ws = Components.Schemas.Workspace(id: .init(value: "ws_1"), name: "Aurelio", role: role, slug: "aurelio", traceDays: Int32(days))
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: NavigationStack {
+                    Form { TraceKeepSection(workspace: ws) }.navigationTitle("Privacy & Security")
+                }.environment(model))
+                try await Task.sleep(for: .seconds(1))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let url = dir.appendingPathComponent("traces-kept-\(who)-\(style == .dark ? "night" : "day").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+    }
 }

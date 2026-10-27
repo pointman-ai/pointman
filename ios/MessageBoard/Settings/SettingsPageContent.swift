@@ -57,6 +57,7 @@ struct SettingsPageContent: View {
         case .security:
             MachinesSection()
             VaultSection()
+            TraceKeepSection()
         case .advanced:
             ConnectionSection()
             StorageSection()
@@ -283,6 +284,116 @@ struct ReplyBoxSection: View {
     }
 }
 #endif
+
+// MARK: - Privacy & Security
+
+/// How long a workspace keeps its agents' runs' words (MB-680; James, thread 23172 [23403]): 30 days, 90, a year or
+/// for good (0). Core keeps `Workspace.traceDays`; any other number it holds shows as its days, among the choices.
+enum TraceKeep {
+    static let choices = [30, 90, 365, 0]
+    /// The privacy policy's section on what's kept of agents' runs.
+    static let privacy = URL(string: "https://pointman.ai/privacy#agents-run-records")!
+
+    static func words(_ days: Int) -> String {
+        switch days {
+        case 0: "Forever"
+        case 1: "1 day"
+        case 365: "1 year"
+        default: "\(days) days"
+        }
+    }
+
+    /// The picker's choices, shortest first and Forever last, with `days` among them when it isn't one.
+    static func choices(with days: Int?) -> [Int] {
+        guard let days, !choices.contains(days) else { return choices }
+        return (choices + [days]).sorted { ($0 == 0 ? Int.max : $0) < ($1 == 0 ? Int.max : $1) }
+    }
+
+    /// ← and → on the Mac: the next choice shorter or longer, round to the other end.
+    static func stepped(_ days: Int, by: Int) -> Int {
+        cycled(days, in: choices(with: days), by: by) ?? days
+    }
+
+    /// Who changes it: the workspace's owners and admins. Everyone else reads it.
+    static func canChange(_ role: String?) -> Bool { ["owner", "admin"].contains(role ?? "") }
+
+    /// What goes after that time and what stays; to those who can't change it, who can.
+    static func footer(canChange: Bool) -> String {
+        "After this long, agents' runs lose their words and logs: prompts, replies, thinking, tool calls and results. "
+            + "Their shape stays: tools, timings, tokens and cost." + (canChange ? "" : " The workspace's owners and admins change it.")
+    }
+}
+
+/// Settings › Privacy & Security › Traces kept for (MB-680): a picker for the workspace's owners and admins, the value
+/// for everyone else, and what goes and what stays, with the privacy policy's section.
+struct TraceKeepSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var workspace: Components.Schemas.Workspace?
+    @State private var saving = false
+    @State private var problem: String?
+
+    /// `workspace`: what to show before core answers (renders give it, with no board to ask)
+    init(workspace: Components.Schemas.Workspace? = nil) { _workspace = State(initialValue: workspace) }
+
+    private var days: Int? { workspace?.traceDays.map(Int.init) }
+    private var canChange: Bool { TraceKeep.canChange(BoardV1.word(workspace?.role, "ROLE_")) }
+
+    var body: some View {
+        Section {
+            if canChange, let days {
+                Picker(selection: Binding(get: { days }, set: { pick in Task { await save(pick) } })) {
+                    ForEach(TraceKeep.choices(with: days), id: \.self) { Text(TraceKeep.words($0)).tag($0) }
+                } label: { Text("Traces kept for") }
+                .disabled(saving)
+                .settingStop(SettingsItem.traces.id, change: { by in Task { await save(TraceKeep.stepped(days, by: by)) } })
+                .accessibilityIdentifier("security-traces")
+            } else {
+                LabeledContent("Traces kept for", value: days.map(TraceKeep.words) ?? (problem == nil ? "…" : "Not known"))
+                    .settingStop(SettingsItem.traces.id)
+                    .accessibilityIdentifier("security-traces")
+            }
+            if let problem {
+                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
+            }
+        } header: {
+            Text(workspace?.name.map { "Workspace: \($0)" } ?? "Workspace")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(TraceKeep.footer(canChange: canChange || workspace == nil))
+                Link("What we keep of agents' runs", destination: TraceKeep.privacy)
+                    .settingRef(SettingsItem.traces.id, TraceKeep.privacy)
+                    .accessibilityIdentifier("security-traces-privacy")
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            workspace = try await v1.workspaceSettings(ws)
+            problem = nil
+        } catch {
+            problem = LoadFailure(error).message
+        }
+    }
+
+    private func save(_ pick: Int) async {
+        guard let api = model.api, pick != days, !saving else { return }
+        saving = true
+        defer { saving = false }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            workspace = try await v1.setTraceDays(pick, in: ws)
+            problem = nil
+        } catch {
+            problem = LoadFailure(error).message
+        }
+    }
+}
 
 // MARK: - Advanced
 
