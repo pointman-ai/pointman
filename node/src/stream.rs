@@ -591,7 +591,7 @@ impl Stream {
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         self.attach(tx, said);
         *welcomed = true;
-        crate::members::welcomed(None);
+        crate::members::welcomed(welcome.machine.as_option());
         info!(
             "connected to core {} as {} (machine {}, core {}, protocol {}, ping {:?}) in {:.0} ms",
             link.url,

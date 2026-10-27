@@ -487,6 +487,10 @@ fn welcome(d: &Obj) -> Option<frame::Kind> {
     if let Some(v) = given(d, "term_resume") {
         w.term_resume = duration(v)?.into();
     }
+    // this node's machine, both halves (TYPES-20): an object on today's frame too
+    if let Some(v) = given(d, "machine") {
+        w.machine = serde_json::from_value::<pb::MachineRef>(v.clone()).ok()?.into();
+    }
     Some(w.into())
 }
 
@@ -1046,6 +1050,7 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
             let o = out.as_object_mut()?;
             insert_some(o, "pane_resume", w.pane_resume.as_option().map(duration_out));
             insert_some(o, "term_resume", w.term_resume.as_option().map(duration_out));
+            insert_some(o, "machine", w.machine.as_option().map(|m| json!({"id": m.id, "name": m.name})));
             out
         }
         K::AppWelcome(w) => json!({"t": "welcome", "protocol": w.protocol, "core": w.core, "app": w.app,
