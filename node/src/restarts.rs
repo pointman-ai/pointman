@@ -354,6 +354,10 @@ mod tests {
         for done in ["restarted", "put away", "closed", "failed", "cancelled"] {
             assert!(!r(done).pending(), "{done}");
         }
-        assert_eq!(r("waiting").view("loupe").agent.name, "loupe");
+        // an agent core gave an id: both halves; one it hasn't, unset (TYPES-20)
+        crate::members::know_for_test("loupe", "mem_7");
+        let a = r("waiting").view("loupe").agent;
+        assert_eq!((a.id.as_str(), a.name.as_str()), ("mem_7", "loupe"));
+        assert!(r("waiting").view("unknown-agent").agent.is_unset());
     }
 }

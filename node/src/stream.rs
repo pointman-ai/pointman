@@ -1080,7 +1080,7 @@ mod tests {
         );
         let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
         assert_eq!(c.params, serde_json::json!({"week": 43}));
-        s.on_frame(r#"{"cancel": {"id": "job_412"}}"#, &ctx);
+        s.on_frame(r#"{"cancel": {"job": {"id": "job_412"}}}"#, &ctx);
         assert!(matches!(crx.try_recv(), Ok(Order::Cancel(412))));
         s.on_frame(r#"{"command": {"id": "job_x", "kind": "node_ping"}}"#, &ctx); // not a job's id: dropped
         s.on_frame(r#"{"t": "command", "id": 413, "kind": "node_ping", "params": {}}"#, &ctx); // protocol 1's: not a Frame's kind

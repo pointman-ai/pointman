@@ -1495,7 +1495,7 @@ mod tests {
         // call.end: everyone hears who ended it, its panes close, the engine ends it; core ended it, so no CloseCall
         let out = r.hosted.perform(&job("call.end", json!({"call": {"id": "call_7"}, "by": {"name": "james"}}))).await;
         assert_eq!(out.status, "done", "{}", out.message);
-        assert_eq!(p3.held_for_test().last().unwrap(), &json!({"kind": "ended", "reason": "ended", "by": {"name": "james"}}));
+        assert_eq!(p3.held_for_test().last().unwrap(), &json!({"kind": "ended", "reason": "ended", "by": "james"}));
         assert!(r.closed.lock().unwrap().iter().any(|(p, why)| p == "pane_3" && why == "ended"));
         until("ended", || r.engine.methods().contains(&"engine.end".to_string())).await;
         tokio::time::sleep(Duration::from_millis(30)).await;

@@ -88,7 +88,7 @@ def heard(prefix, secs=10):
 def to_wire(params):
     o = dict(params)
     if "live" in o: o["live"] = {"id": "run_%d" % o["live"]}
-    if "agent" in o: o["agent"] = {"handle": o["agent"]}
+    if "agent" in o: o["agent"] = {"name": o["agent"]}
     if "pane" in o: o["pane"] = {"id": o["pane"]}
     if "effort" in o: o["effort"] = "EFFORT_" + o["effort"].upper()
     return o
