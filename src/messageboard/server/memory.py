@@ -161,7 +161,7 @@ def _refs(conn, member_id: int, refs) -> str:
     return db.dumps(ids)
 
 
-def remember(conn, member_id: int, workspace_id: int, text: str, kind: str | None = "note", refs=()) -> int:
+def create(conn, member_id: int, workspace_id: int, text: str, kind: str | None = "note", refs=()) -> int:
     """Keep a memory for the member. Returns its id."""
     now = db.now()
     return conn.execute("""INSERT INTO memories (workspace_id, member_id, kind, body, refs, created_at, updated_at)
@@ -197,7 +197,7 @@ def update(conn, member_id: int, memory_id: int, text: str | None = None, kind: 
     return get(conn, member_id, memory_id)
 
 
-def forget(conn, member_id: int, memory_id: int):
+def delete(conn, member_id: int, memory_id: int):
     """Forget a memory: it's found no more (the outbox takes it out of the service), and its words go (MB-649;
     pointman.ai/privacy): the row keeps whose it was and when. Returns it as it was."""
     row = get(conn, member_id, memory_id)

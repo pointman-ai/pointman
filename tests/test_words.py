@@ -200,7 +200,7 @@ def test_a_search_looks_its_words_up_rather_than_scanning_them(board_):
 def test_items_and_memories_are_in_it_too(board_):
     conn, who = board_
     ws = conn.execute("SELECT workspace_id FROM channels LIMIT 1").fetchone()[0]
-    m = memory.remember(conn, who["scene"], ws, "Routers stay off on the cx23", "decision")
+    m = memory.create(conn, who["scene"], ws, "Routers stay off on the cx23", "decision")
     assert conn.execute("SELECT len FROM words_docs WHERE kind = 'memory' AND doc_id = ?", (m,)).fetchone()[0] == 4
-    memory.forget(conn, who["scene"], m)
+    memory.delete(conn, who["scene"], m)
     assert conn.execute("SELECT 1 FROM words_docs WHERE kind = 'memory' AND doc_id = ?", (m,)).fetchone() is None

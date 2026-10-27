@@ -1008,7 +1008,7 @@ def test_bs_folders_show_none_of_as_files(walls):
 
 
 @gap("reads", "A memory B keeps can cite A's post, and its answer names that post's thread (its id; /v1's gave its "
-     "title)", "memory.remember / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
+     "title)", "memory.create / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
      "refs only to posts in the memory's workspace")
 def test_bs_memory_cant_cite_as_post(walls, a_thread):
     r = walls["c"].post("/v1/workspaces/ws_2/memories", headers=walls["bea"],
