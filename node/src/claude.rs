@@ -118,6 +118,15 @@ impl ClientSpec for Claude {
                     let now = crate::runs::step_text(block);
                     out.push(Event::ToolUse { activity: Some(now).filter(|n| !n.is_empty()) });
                 }
+                // the session's own calls, not a subagent's (its messages name the tool call it's in)
+                let usage = &v["message"]["usage"];
+                if usage.is_object() && v["parent_tool_use_id"].is_null() {
+                    let tokens = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+                        .iter()
+                        .filter_map(|k| usage[k].as_u64())
+                        .sum();
+                    out.push(Event::Context { tokens });
+                }
                 out
             }
             Some("rate_limit_event") => vec![Event::Limit { info: v["rate_limit_info"].clone() }],
@@ -342,6 +351,20 @@ mod tests {
             assert!(Claude.live_events(line).is_empty(), "{line}");
             assert!(Claude.events(line).is_empty(), "{line}");
         }
+    }
+
+    /// MB-684: each of the session's own model calls says the context it read; a subagent's calls don't count.
+    #[test]
+    fn its_calls_say_their_context() {
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}],"usage":
+            {"input_tokens":6,"cache_read_input_tokens":240000,"cache_creation_input_tokens":1500,"output_tokens":90}},
+            "parent_tool_use_id":null}"#;
+        assert_eq!(
+            Claude.events(&call.replace('\n', "")),
+            [Event::Message { text: "On it.".into() }, Event::Context { tokens: 241_506 }]
+        );
+        let sub = call.replace('\n', "").replace(r#""parent_tool_use_id":null"#, r#""parent_tool_use_id":"toolu_09""#);
+        assert_eq!(Claude.events(&sub), [Event::Message { text: "On it.".into() }]);
     }
 
     /// Lines as Claude Code 2.1.306 wrote them with `--include-partial-messages` (mac-m4, 22 Oct).

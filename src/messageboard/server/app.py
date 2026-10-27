@@ -403,6 +403,7 @@ class RunPatch(BaseModel):
     status: Literal["running", "done", "failed", "cancelled"] | None = None
     session_id: str | None = None
     cost_usd: float | None = None
+    context_tokens: int | None = Field(None, ge=0)   # its session's context at its end (MB-684: waking.outgrown)
     error: str | None = None
     summary: str | None = None
     activity: str | None = Field(None, max_length=300)   # what it's doing now, from its transcript (wake.py)

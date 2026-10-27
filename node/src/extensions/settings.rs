@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Map, Value};
 
 use super::manifest::Manifest;
-use crate::appconfig::{self, toml_key};
+use crate::appconfig::{self, toml_key, Key};
 
 /// Every extension's key starts with this on the command line; its file leaves it off.
 pub const SCOPE: &str = "node.extensions.";
@@ -115,6 +115,32 @@ fn shown(v: &Value) -> String {
     appconfig::toml_value(v)
 }
 
+/// The keys as `pointman config list` lists them (`node.extensions.<id>.<key>`), each with its doc, what it
+/// takes and its default.
+pub fn keys(m: &Manifest) -> Vec<Key> {
+    properties(m)
+        .into_iter()
+        .map(|(name, s)| {
+            let values: Vec<String> = s
+                .get("enum")
+                .and_then(Value::as_array)
+                .map(|e| e.iter().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).collect())
+                .unwrap_or_default();
+            Key {
+                key: format!("{SCOPE}{}.{name}", m.id()),
+                kind: if values.is_empty() { takes(&s) } else { "enum".into() },
+                values,
+                default: s.get("default").cloned().unwrap_or(Value::Null),
+                doc: doc(&s),
+                // the schema itself checks an extension's numbers (minimum/maximum)
+                min: None,
+                max: None,
+            }
+        })
+        .collect()
+}
+
+/// A property's title and description, a line each.
 fn doc(s: &Value) -> String {
     ["title", "description"].iter().filter_map(|f| s.get(*f).and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
 }

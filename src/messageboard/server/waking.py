@@ -48,6 +48,10 @@ OPEN = ("working", "idle", "blocked")
 RESTARTING = 120
 # seconds a new post waits for an agent's attached channel to offer it before the waker delivers it itself
 CHANNEL_GRACE = 10
+# tokens of context: a session whose last run ended with more isn't resumed, its agent's next wake starts a fresh
+# one (MB-684; James, thread 7937 [23874]). Every model call re-reads the whole session, so a long one costs that
+# much each call: 98% of mac-m4's tokens were cache reads, at a median 365k a call ([23766])
+ROTATE_AT = 200_000
 
 SETTINGS = """SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
@@ -198,6 +202,17 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
     session_id = known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
     keep_session(conn, handle, session_id)
     return session_id, "resume" if known else "new"
+
+
+def outgrown(conn, session_id: str | None) -> bool:
+    """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
+    end) ended above it (MB-684). Only runs a node runs as `claude -p` say it, so a resident session, and one whose
+    client doesn't, carries on as before."""
+    if not session_id:
+        return False
+    row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL
+                          ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1""", (session_id,)).fetchone()
+    return row is not None and row["context_tokens"] > ROTATE_AT
 
 
 def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: int, session: tuple[str, str]) -> dict:
@@ -558,11 +573,13 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 run = create_run(conn, m["id"], trigger, session_id, through, a.get("machine"))
                 kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items)}
             else:
-                session = start_session(conn, handle, known, now)
+                # its session grew too long to resume (MB-684): a fresh one, told where what it knew is
+                fresh = outgrown(conn, known)
+                session = start_session(conn, handle, None if fresh else known, now)
                 run = create_run(conn, m["id"], trigger, session[0], through, a.get("machine"))
                 kind, params = "agent.wake", {
                     **wake_params(conn, m["id"], handle, a, run, root, session),
-                    "prompt": prompt_v4(handle, items),
+                    "prompt": prompt_v4(handle, items, fresh=fresh),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session
                     "resident": a.get("resident", True)}

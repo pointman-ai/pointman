@@ -183,6 +183,16 @@ def test_work_an_agent_repeats_becomes_a_workflow():
     assert "save_workflow" in rule and "not a script in your scratchpad" in rule and "`call`" in rule
 
 
+def test_a_fresh_session_is_told_where_what_it_knew_is():
+    """MB-684: a session started in place of one grown too long says so first, and where to read up."""
+    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
+            "body": "carry on", "length": 8, "root": 7, "context": []}
+    lines = prompt_v4("scene", [item], fresh=True).splitlines()
+    assert lines[2].startswith("This is a fresh session") and all(
+        w in lines[2] for w in ("recall_memories", "MEMORY.md", "my_work", "get_thread"))
+    assert "fresh session" not in prompt_v4("scene", [item])
+
+
 def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
     """A person's reply in a thread an agent is in wakes it; another agent's post there doesn't
     (that agent @mentions it to ask for something)."""

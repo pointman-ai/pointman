@@ -141,7 +141,8 @@ enum Cmd {
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: add one (approved in the app), remove one
     Permissions(cli::permissions::PermissionsArgs),
-    /// Your app settings: edit app.toml (--on: a group's or a device's); this machine's node.* settings: set, unset
+    /// Your settings: list every one (--docs, --default), edit app.toml (--on: a group's or a device's); this
+    /// machine's node.* settings: set, unset
     Config(cli::settings::ConfigArgs),
     /// Themes: make one of yours from another, check a file
     Themes(cli::themes::ThemesArgs),

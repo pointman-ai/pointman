@@ -794,6 +794,9 @@ CREATE INDEX IF NOT EXISTS agent_runs_session ON agent_runs(session_id);
 -- and that pane's person. While it runs, the agent's new posts wait for it to end (waking.tick)
 ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS call_pane text;
 ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS asked_by bigint;
+-- the context its session had at its end, as its node read it (MB-684): its last model call's input, cache reads
+-- and writes. A wake after a run that ended above waking.ROTATE_AT starts its agent in a fresh session
+ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS context_tokens bigint;
 CREATE TABLE IF NOT EXISTS usage (
     machine text NOT NULL,
     session_id text NOT NULL,
