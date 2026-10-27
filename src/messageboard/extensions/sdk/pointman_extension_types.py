@@ -323,6 +323,16 @@ class ExtensionRef(Message):
     id: str = ""
 
 
+@dataclass(kw_only=True)
+class CommandRef(Message):
+    """A command an extension runs: the node's own id, also its work folder's name (req-412 for core's job, local-…
+    for the node socket's ext.call).
+    """
+
+    # Its id. It never changes.
+    id: str = ""
+
+
 # ---------------------------------------------------------------- pointman/v1/waterfall.proto
 
 
@@ -1202,15 +1212,6 @@ class Protocol(enum.IntEnum):
 
 
 @dataclass(kw_only=True)
-class CommandId(Message):
-    """A command's id: the node's own, also its work folder's name (req-412 for core's job, local-… for the node
-    socket's ext.call).
-    """
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
 class InitializeRequest(Message):
 
     protocol: Protocol = 0
@@ -1251,7 +1252,7 @@ class ShutdownResponse(Message):
 @dataclass(kw_only=True)
 class CommandStartRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # One of its manifest's [[commands]].
     kind: str = ""
     # What the command was given, as its manifest's params say.
@@ -1272,7 +1273,7 @@ class CommandStartResponse(Message):
 @dataclass(kw_only=True)
 class CommandCancelRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1285,7 +1286,7 @@ class CommandCancelResponse(Message):
 @dataclass(kw_only=True)
 class ProgressRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # From 0 to 1; unset when it can't tell.
     fraction: float | None = None
     # What it's doing, in a few words.
@@ -1305,7 +1306,7 @@ class OutputRequest(Message):
         ROLE_THUMB = 4
         ROLE_CONTACT_SHEET = 5
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # In its work folder.
     path: str = ""
     # What it is: sequence, image, video, page, model.
@@ -1318,7 +1319,7 @@ class OutputRequest(Message):
 @dataclass(kw_only=True)
 class DoneRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # What it answers, as its manifest says.
     result: Any | None = None
 
@@ -1326,7 +1327,7 @@ class DoneRequest(Message):
 @dataclass(kw_only=True)
 class FailedRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # Why, for a person.
     error: str = ""
     # Worth trying again later.
@@ -1340,7 +1341,7 @@ class FailedRequest(Message):
 @dataclass(kw_only=True)
 class CheckpointRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # Small; unset forgets it.
     state: Any | None = None
 
@@ -2147,6 +2148,7 @@ JobRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 SignInRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 PaneRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 ExtensionRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+CommandRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 WaterfallView.Totals._SPEC = (('ms', 'ms', 'int64', None, 'one', None), ('cost_usd', 'costUsd', 'double', None, 'one', None), ('tokens', 'tokens', 'int64', None, 'one', None), ('tokens_cached', 'tokensCached', 'int64', None, 'one', None), ('llm_calls', 'llmCalls', 'int64', None, 'one', None), ('tool_calls', 'toolCalls', 'int64', None, 'one', None), ('errors', 'errors', 'int64', None, 'one', None))
 WaterfallView.Span._SPEC = (('id', 'id', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('kind', 'kind', 'enum', WaterfallView.Span.Kind, 'one', None), ('name', 'name', 'string', None, 'one', None), ('detail', 'detail', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('model', 'model', 'string', None, 'opt', None), ('service', 'service', 'string', None, 'opt', None), ('start_ms', 'startMs', 'int64', None, 'one', None), ('end_ms', 'endMs', 'int64', None, 'opt', None), ('cost_usd', 'costUsd', 'double', None, 'opt', None), ('tokens_in', 'tokensIn', 'int64', None, 'opt', None), ('tokens_out', 'tokensOut', 'int64', None, 'opt', None), ('tokens_cached', 'tokensCached', 'int64', None, 'opt', None), ('state', 'state', 'enum', WaterfallView.Span.State, 'one', None), ('input', 'input', 'string', None, 'opt', None), ('output', 'output', 'string', None, 'opt', None), ('withheld', 'withheld', 'bool', None, 'one', None))
 WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
@@ -2217,20 +2219,19 @@ PaneEdit.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('cells', 'cell
 PaneEdit._SPEC = (('insert', 'insert', 'message', PaneEdit.Insert, 'opt', 'edit'), ('replace', 'replace', 'message', PaneEdit.Replace, 'opt', 'edit'), ('remove', 'remove', 'string', None, 'opt', 'edit'), ('move', 'move', 'message', PaneEdit.Move, 'opt', 'edit'), ('put_items', 'putItems', 'message', PaneEdit.Items, 'opt', 'edit'), ('remove_items', 'removeItems', 'message', PaneEdit.ItemIds, 'opt', 'edit'))
 PaneEdit._ONEOFS = {'edit': ('insert', 'replace', 'remove', 'move', 'put_items', 'remove_items')}
 PaneInput._SPEC = (('kind', 'kind', 'string', None, 'one', None), ('fields', 'fields', 'struct', None, 'opt', None))
-CommandId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 InitializeRequest._SPEC = (('protocol', 'protocol', 'enum', Protocol, 'one', None), ('node', 'node', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('settings', 'settings', 'struct', None, 'opt', None), ('work_dir', 'workDir', 'string', None, 'one', None), ('state_dir', 'stateDir', 'string', None, 'one', None), ('config_dir', 'configDir', 'string', None, 'one', None), ('roots', 'roots', 'string', None, 'rep', None))
 InitializeResponse._SPEC = (('protocol', 'protocol', 'enum', Protocol, 'one', None), ('id', 'id', 'string', None, 'one', None), ('version', 'version', 'string', None, 'one', None))
 ShutdownRequest._SPEC = ()
 ShutdownResponse._SPEC = ()
-CommandStartRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('kind', 'kind', 'string', None, 'one', None), ('params', 'params', 'struct', None, 'opt', None), ('work', 'work', 'string', None, 'one', None), ('checkpoint', 'checkpoint', 'value', None, 'opt', None))
+CommandStartRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('kind', 'kind', 'string', None, 'one', None), ('params', 'params', 'struct', None, 'opt', None), ('work', 'work', 'string', None, 'one', None), ('checkpoint', 'checkpoint', 'value', None, 'opt', None))
 CommandStartResponse._SPEC = (('already', 'already', 'bool', None, 'one', None),)
-CommandCancelRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None),)
+CommandCancelRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None),)
 CommandCancelResponse._SPEC = (('found', 'found', 'bool', None, 'one', None),)
-ProgressRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('fraction', 'fraction', 'double', None, 'opt', None), ('stage', 'stage', 'string', None, 'opt', None), ('detail', 'detail', 'struct', None, 'opt', None))
-OutputRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('path', 'path', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('role', 'role', 'enum', OutputRequest.Role, 'one', None), ('meta', 'meta', 'struct', None, 'opt', None))
-DoneRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('result', 'result', 'value', None, 'opt', None))
-FailedRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('error', 'error', 'string', None, 'one', None), ('retry', 'retry', 'bool', None, 'one', None), ('cancelled', 'cancelled', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None))
-CheckpointRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('state', 'state', 'value', None, 'opt', None))
+ProgressRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('fraction', 'fraction', 'double', None, 'opt', None), ('stage', 'stage', 'string', None, 'opt', None), ('detail', 'detail', 'struct', None, 'opt', None))
+OutputRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('path', 'path', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('role', 'role', 'enum', OutputRequest.Role, 'one', None), ('meta', 'meta', 'struct', None, 'opt', None))
+DoneRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('result', 'result', 'value', None, 'opt', None))
+FailedRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('error', 'error', 'string', None, 'one', None), ('retry', 'retry', 'bool', None, 'one', None), ('cancelled', 'cancelled', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None))
+CheckpointRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('state', 'state', 'value', None, 'opt', None))
 EventRequest._SPEC = (('name', 'name', 'string', None, 'one', None), ('data', 'data', 'struct', None, 'opt', None))
 PaneOpenRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('open', 'open', 'string', None, 'one', None), ('target', 'target', 'struct', None, 'opt', None), ('context', 'context', 'message', PaneContext, 'opt', None), ('viewer', 'viewer', 'message', PaneViewer, 'opt', None))
 PaneViewer._SPEC = (('person', 'person', 'message', MemberRef, 'opt', None),)

@@ -54,7 +54,7 @@ def GetGithubLink(req: svc.GetGithubLinkRequest, x: Call) -> svc.GetGithubLinkRe
 
 def task_item(task) -> str:
     """A TaskRef as /v1's item: its ref (MB-12), or task_412 as today's item_412."""
-    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.split("_", 1)[1]
+    return task.name if task.name else "item_" + task.id.split("_", 1)[1]
 
 
 def CreateGithubIssue(req: svc.CreateGithubIssueRequest, x: Call) -> svc.CreateGithubIssueResponse:

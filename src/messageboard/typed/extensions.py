@@ -84,7 +84,7 @@ def scope_pb(scope) -> E.Scope:
 
 def nodes_of(req) -> list[str] | None:
     """A request's `nodes` as /v1's: None (every node) when it names none."""
-    return [m.value for m in req.nodes] or None
+    return [m.name for m in req.nodes] or None
 
 
 def on_node_pb(n) -> E.OnNode:
@@ -260,7 +260,7 @@ def server_nodes(s: extensions_pb2.McpServer) -> list[str] | None:
     them is on no machine."""
     if not s.HasField("scope") or s.scope.all:
         return None
-    return [m.value for m in s.scope.machines]
+    return [m.name for m in s.scope.machines]
 
 
 def mcp_in(name: str, s: extensions_pb2.McpServer, nodes: list[str] | None) -> McpExtensionIn:

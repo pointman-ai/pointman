@@ -481,11 +481,10 @@ def agents_of(x: Call, refs, field: str) -> list:
     """MemberRefs as agents of the workspace (their member rows), in order, each once."""
     out, seen_ids = [], set()
     for ref in refs:
-        kind = ref.WhichOneof("kind")
-        if kind == "handle":
+        if ref.name:
             m = x.c.execute("SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
-                            "WHERE m.handle = ?", (x.w.id, ref.handle.lstrip("@").lower())).fetchone()
-        elif kind == "id":
+                            "WHERE m.handle = ?", (x.w.id, ref.name.lower())).fetchone()
+        elif ref.id:
             m = x.c.execute("SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
                             "WHERE m.id = ?", (x.w.id, convert.number(ref.id))).fetchone()
         else:
