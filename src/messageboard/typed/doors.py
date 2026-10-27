@@ -184,11 +184,11 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         kind = kind[:-3]
         return ("task, epic, project or initiative" if kind == "Item" else snake(kind).replace("_", " ")), "name" in names
 
-    def ref_docs(msg_full: str, field, at: list[str], needed: bool = False, by_id: bool = False) -> list[dict]:
+    def ref_docs(msg_full: str, field, at: list[str], needed: bool = False) -> list[dict]:
         """A reference's inputs, which say which half they are by their names (TYPES-20, docs/dev/types.md): `task`,
         its name (MB-12), and `task_id`, its id (a list: `reviewers` and `reviewers_ids`); one of the two when it's
-        required. A kind with no name: its id alone, under the field's name (`thread`); a named kind's id alone,
-        `secret_id`, when the path holds it before its last part (`by_id`). node/src/cli/doors.rs has the same."""
+        required (`needed`: the path holds it). A kind with no name: its id alone, under the field's name (`thread`).
+        node/src/cli/doors.rs has the same."""
         kind, named = ref_of(field.type_name)
         d = field_doc(msg_full, field, at)
         many = field.label == 3
@@ -199,7 +199,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
             return d["limits"] + field_doc(field.type_name, inner[half])["limits"]
         ident = dict(d, name=f"{field.name}_id{'s' if many else ''}" if named else field.name, type=f"{lst}{kind} id",
                      limits=limits("id"), ref="id", at=[*at, "id"])
-        if not named or by_id:
+        if not named:
             return [ident]
         either = {"either": field.name} if d["required"] or needed else {}
         doc = (f"`{field.name}` by their ids, instead of their names." if many
@@ -346,14 +346,13 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                  {"name": "limit", "type": "integer", "required": False, "optional": True,
                                   "doc": "How many at most.", "limits": [], "at": [fl.name, "limit"]}]
                         continue
-                    if ref_of(fl.type_name):   # a named kind in the path before its last part: by its id alone
-                        docs += ref_docs(req_full, fl, [fl.name], fl.name in in_path,
-                                         fl.name in in_path and by_name != fl.name)
+                    if ref_of(fl.type_name):
+                        docs += ref_docs(req_full, fl, [fl.name], fl.name in in_path)
                         continue
                     docs.append(field_doc(req_full, fl))
                     if verb == "Update":
                         docs += removal(fl, [fl.name])
-                def pathed(d: dict) -> bool:   # a reference in the path, by either half: `secret_id`, `task`, `task_id`
+                def pathed(d: dict) -> bool:   # a reference in the path, by either half: `task`, `task_id`
                     return d["name"] in in_path or ("ref" in d and len(d["at"]) == 2 and field_of(d) in in_path)
                 for d in docs:
                     if pathed(d) and "either" not in d:

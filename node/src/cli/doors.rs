@@ -458,9 +458,8 @@ impl<'a> Schema<'a> {
 
     /// A reference's inputs, which say which half they are by their names (TYPES-20, docs/dev/types.md): `task`, its
     /// name (MB-12), and `task_id`, its id (a list: `reviewers` and `reviewers_ids`); one of the two when it's
-    /// required. A kind with no name: its id alone, under the field's name (`thread`); a named kind's id alone,
-    /// `secret_id`, when the path holds it before its last part (`by_id`).
-    fn ref_docs(&self, msg_full: &str, field: &FieldDescriptorProto, at: Vec<String>, needed: bool, by_id: bool) -> Vec<Field> {
+    /// required (`needed`: the path holds it). A kind with no name: its id alone, under the field's name (`thread`).
+    fn ref_docs(&self, msg_full: &str, field: &FieldDescriptorProto, at: Vec<String>, needed: bool) -> Vec<Field> {
         let (kind, named) = self.ref_of(type_name(field)).expect("a kind's Ref");
         let d = self.field_doc(msg_full, field, at.clone());
         let many = repeated(field);
@@ -479,7 +478,7 @@ impl<'a> Schema<'a> {
             at: [at.clone(), vec!["id".into()]].concat(),
             ..d.clone()
         };
-        if !named || by_id {
+        if !named {
             return vec![id];
         }
         let either = (d.required || needed).then(|| fname.to_string());
@@ -529,7 +528,7 @@ impl<'a> Schema<'a> {
                 continue;
             }
             if self.ref_of(inner).is_some() {
-                for mut d in self.ref_docs(msg_full, g, here.clone(), false, false) {
+                for mut d in self.ref_docs(msg_full, g, here.clone(), false) {
                     if update {
                         d.required = false;
                         d.either = None;
@@ -706,7 +705,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                             format!("Take these from its {base}.")
                         };
                         let mut ds = if s.ref_of(type_name(fl)).is_some() {
-                            s.ref_docs(&req_full, fl, vec![fname.into()], false, false)
+                            s.ref_docs(&req_full, fl, vec![fname.into()], false)
                         } else {
                             vec![s.field_doc(&req_full, fl, vec![fname.into()])]
                         };
@@ -734,10 +733,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                         continue;
                     }
                     if s.ref_of(type_name(fl)).is_some() {
-                        // a named kind in the path before its last part: by its id alone
-                        let held = in_path.contains(fname);
-                        let by_id = held && by_name.as_deref() != Some(fname);
-                        docs.extend(s.ref_docs(&req_full, fl, vec![fname.into()], held, by_id));
+                        docs.extend(s.ref_docs(&req_full, fl, vec![fname.into()], in_path.contains(fname)));
                         continue;
                     }
                     docs.push(s.field_doc(&req_full, fl, vec![fname.into()]));
@@ -745,7 +741,7 @@ pub fn doors(pool: &Arc<DescriptorPool>) -> Vec<Service> {
                         docs.extend(s.removal(fl, &[fname.into()]));
                     }
                 }
-                // (a reference in the path, by either half: `secret_id`, `task` and `task_id`)
+                // (a reference in the path, by either half: `task` and `task_id`)
                 let pathed = |d: &Field| {
                     in_path.contains(d.name.as_str()) || (d.half.is_some() && d.at.len() == 2 && in_path.contains(field_of(d)))
                 };

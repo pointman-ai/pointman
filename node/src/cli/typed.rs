@@ -554,7 +554,8 @@ fn json_of(text: &str) -> Result<Value> {
 /// The route's path under [`BASE`], each `{variable}` the request's value there (an id as its text), and the query
 /// of what isn't in the path, when the request goes in the query (GET, DELETE): an id as its text, a reference's half
 /// by its place (`task.name`, `side_of.id`), the page's `after` and `limit` by their names. A named kind given by its
-/// name alone, where the path wants its id, goes to the door's twin instead (`…/tasks:get?task.name=MB-12`; TYPES-20).
+/// name alone, where the path wants its id, goes to the door's twin instead (`…/tasks:get?task.name=MB-12`; TYPES-20),
+/// or, where it has none (`…/projects/{project.id}/file`), puts its name in the id's place.
 pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(String, String)> {
     let Some(pattern) = d.path.as_deref() else { bail!("{} has no route", d.method) };
     let pool = types::pool();
@@ -579,7 +580,9 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
             path.push_str(part);
             continue;
         };
-        let text = at(var).with_context(|| format!("{}: no {var} for its route", d.cli))?;
+        // (a named kind given by its name where the path has no twin: the name in its place, which core reads as one)
+        let named = || var.strip_suffix(".id").and_then(|f| at(&format!("{f}.name")));
+        let text = at(var).or_else(named).with_context(|| format!("{}: no {var} for its route", d.cli))?;
         path.push_str(&api::part(&text));
         path.push_str(rest);
     }
