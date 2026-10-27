@@ -32,7 +32,7 @@ from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.files import file_row
-from . import blocks as typed_blocks, convert
+from . import blocks as typed_blocks, convert, refs
 from .blocks import NoHome, block_dict, block_pb
 from .routes import Call
 
@@ -202,6 +202,9 @@ def stored(b: blocks_pb2.Block) -> str:
     kept.ClearField("id")
     for _, children, _ in kids(kept):
         del children[:]
+    for _, _, ref in refs.refs_in(kept):   # what it names by its id alone, as core keeps it (TYPES-19): its name is
+        if ref.id:                         # filled in when it's read, so a rename never leaves an old one
+            ref.ClearField("name")
     return json.dumps(json_format.MessageToDict(kept), separators=(",", ":"))
 
 
