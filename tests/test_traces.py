@@ -64,11 +64,11 @@ def ok(r, status=200) -> dict:
 
 
 def thread(core, title) -> int:
-    general = next(ch["id"]["value"] for ch in ok(core["c"].get(f"{WS}/channels", headers=core["james"]))["channels"]
+    general = next(ch["id"] for ch in ok(core["c"].get(f"{WS}/channels", headers=core["james"]))["channels"]
                    if ch.get("name") == "general")
     t = ok(core["c"].post(f"{WS}/threads", headers=core["james"], json={
-        "channel": {"value": general}, "title": title, "blocks": [{"text": {"markdown": "Today's work"}}]}), 201)
-    return int(t["thread"]["id"]["value"][4:])
+        "channel": {"id": general}, "title": title, "blocks": [{"text": {"markdown": "Today's work"}}]}), 201)
+    return int(t["thread"]["id"][4:])
 
 
 def run(core, rid=RUN, thread=None, machine="studio", status="done", started_ms=None, ended_ms=None) -> str:
@@ -242,9 +242,9 @@ def test_list_run_events_pages_by_seq_and_kind(core):
 
 def test_a_run_in_a_thread_you_cant_see_isnt_there(core):
     sent(core)
-    r = core["c"].post(f"{WS}/dms:open", headers=core["james"], json={"members": [{"handle": "rose"}]})
+    r = core["c"].post(f"{WS}/dms:open", headers=core["james"], json={"members": [{"name": "rose"}]})
     assert r.status_code in (200, 201), r.text
-    sql(core, "UPDATE agent_runs SET channel_id = ? WHERE id = ?", (int(r.json()["channel"]["id"]["value"][3:]), RUN))
+    sql(core, "UPDATE agent_runs SET channel_id = ? WHERE id = ?", (int(r.json()["channel"]["id"][3:]), RUN))
     assert core["c"].get(f"{WS}/runs/run_{RUN}/events", headers=core["lee"]).status_code == 404
     assert listed(core, who="rose")
 
@@ -259,7 +259,7 @@ def spans_of(view: dict, handles: dict[str, str]) -> list[dict]:
 
     return [{"id": s["id"], "parent": s.get("parent"), "kind": s["kind"].removeprefix("KIND_").lower(),
              "name": s["name"], "detail": s.get("detail", ""),
-             "agent": handles.get(s.get("agent", {}).get("id", {}).get("value")), "model": s.get("model"),
+             "agent": handles.get(s.get("agent", {}).get("id")), "model": s.get("model"),
              "service": s.get("service"), "start_ms": int(s.get("startMs", 0)), "end_ms": n(s, "endMs"),
              "cost_usd": s.get("costUsd"), "tokens_in": n(s, "tokensIn"), "tokens_out": n(s, "tokensOut"),
              "tokens_cached": n(s, "tokensCached"), "state": s["state"].removeprefix("STATE_").lower(),
@@ -304,7 +304,7 @@ def test_the_waterfall_is_pointman_traces_from_the_runs_events(core):
         view = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params=params))["trace"]["view"]
         assert drawn(view, handles) == expected(key, threads), key
     a = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
-    assert a["title"] == "Setup" and a["thread"]["value"] == f"thr_{core['a']}"
+    assert a["title"] == "Setup" and a["thread"]["id"] == f"thr_{core['a']}"
     live = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}",
                                                                            "compact": "true"}))["trace"]["view"]
     assert live["compact"] is True and [s["kind"] for s in live["spans"]] == ["KIND_AGENT", "KIND_RUN"]
@@ -328,12 +328,12 @@ def test_a_running_run_is_live_and_its_spawner_is_above_it(core):
 def test_the_traces_list_has_a_row_per_thread_with_its_totals(core):
     sent(core)
     got = ok(core["c"].get(f"{WS}/traces", headers=core["lee"], params={"days": 366}))["traces"]
-    rows = {int(r["thread"]["value"][4:]): r for r in got["items"]}
+    rows = {int(r["thread"]["id"][4:]): r for r in got["items"]}
     assert set(rows) == {core["a"], core["b"]}
     want = EXPECTED["waterfalls"]
     for n, key in ((core["a"], "900"), (core["b"], "901")):
         r = rows[n]
-        assert r["state"] == "STATE_DONE" and r["machines"] == [{"value": "studio"}]
+        assert r["state"] == "STATE_DONE" and r["machines"] == [{"name": "studio"}]
         assert {k: int(v) for k, v in r["totals"].items() if k != "costUsd"} == {
             "ms": want[key]["totals"]["ms"], "tokens": want[key]["totals"]["tokens"],
             "tokensCached": want[key]["totals"]["tokens_cached"], "llmCalls": want[key]["totals"]["llm_calls"],
@@ -356,8 +356,8 @@ def test_search_finds_a_word_from_a_tool_result(core):
     got = hits(core, "zanzibar")
     assert len(got) == 1
     hit = got[0]
-    assert hit["kind"] == "KIND_TOOL_RESULT" and hit["run"]["value"] == f"run_{RUN}"
-    assert hit["thread"]["value"] == f"thr_{core['a']}" and "zanzibar" in hit["snippet"]
+    assert hit["kind"] == "KIND_TOOL_RESULT" and hit["run"]["id"] == f"run_{RUN}"
+    assert hit["thread"]["id"] == f"thr_{core['a']}" and "zanzibar" in hit["snippet"]
     assert hits(core, "zanzibar from:@scene", "rose")
     assert hits(core, "zanzibar is:tool_call") == []
     assert hits(core, "zanzibar", "lee") == []                  # not their agent's: its words aren't theirs
@@ -400,9 +400,9 @@ def test_a_runs_log_is_the_workspaces_bytes_kept_in_storage(core):
     attach = f"{WS}/runs/{rid}/log:attach"
     assert core["c"].post(attach, headers=core["mac"], json={"sha256": sha}).status_code == 404     # not sent yet
     up = ok(core["c"].post(f"{WS}/uploads", headers=core["mac"], json={"sha256": sha, "size": len(log)}), 201)["upload"]
-    ok(core["c"].put(f"{WS}/uploads/{up['id']['value']}", headers=core["mac"], params={"offset": 0}, content=log))
+    ok(core["c"].put(f"{WS}/uploads/{up['id']}", headers=core["mac"], params={"offset": 0}, content=log))
     got = ok(core["c"].post(attach, headers=core["mac"], json={"sha256": sha}))["log"]
-    assert got["sha256"] == sha and int(got["bytes"]) == len(log) and got["run"]["value"] == rid
+    assert got["sha256"] == sha and int(got["bytes"]) == len(log) and got["run"]["id"] == rid
     assert core["c"].post(attach, headers=core["nixos"], json={"sha256": sha}).status_code == 403
     assert sql(core, "SELECT blob, bytes FROM run_logs") == [{"blob": sha, "bytes": len(log)}]
     conn = db.connect(core["data"] / "board.db")
@@ -453,7 +453,7 @@ def attach_log(core, rid=f"run_{RUN}") -> str:
     log = gzip.compress((FIXTURES / f"run-{RUN}.json").read_bytes())
     sha = hashlib.sha256(log).hexdigest()
     up = ok(core["c"].post(f"{WS}/uploads", headers=core["mac"], json={"sha256": sha, "size": len(log)}), 201)["upload"]
-    ok(core["c"].put(f"{WS}/uploads/{up['id']['value']}", headers=core["mac"], params={"offset": 0}, content=log))
+    ok(core["c"].put(f"{WS}/uploads/{up['id']}", headers=core["mac"], params={"offset": 0}, content=log))
     ok(core["c"].post(f"{WS}/runs/{rid}/log:attach", headers=core["mac"], json={"sha256": sha}))
     return sha
 
@@ -570,7 +570,7 @@ def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
     by_agent: dict[str, list[dict]] = {}
     ids = {f"mem_{r['id']}": r["handle"] for r in sql(core, "SELECT id, handle FROM members")}
     for s in view["spans"]:
-        by_agent.setdefault(ids.get(s.get("agent", {}).get("id", {}).get("value"), "?"), []).append(s)
+        by_agent.setdefault(ids.get(s.get("agent", {}).get("id"), "?"), []).append(s)
     kip, scene = by_agent["kip"], by_agent["scene"]
     assert {s["id"] for s in kip} >= {"a:kip", "r:44", "t:k_1", "t:k_2"}           # its agent, run, task, sub-agent call
     assert all(s.get("withheld") for s in kip)

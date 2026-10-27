@@ -3,10 +3,12 @@ its doors give it (doors.py), taking and answering protobuf's standard JSON, che
 Since the switch (TYPES-12) they're /v1 (server/v1/__init__.py), beside the routes that stay plain there.
 
 A route builds the method's request from the body (POST, PATCH) or the query (GET, DELETE) and its path's variables
-(each given as text: a Ref's id when it's shaped as one, else its name, as from_text says),
-refuses one that doesn't parse (400) or doesn't validate (422, each violation's field and words), checks the method's
-callers (people, agents, nodes: options.proto), and hands the request to its implementation, whose answer is the
-method's response message. A request with no `workspace` is the caller's own (your todos), with no workspace check."""
+(each given as text: a Ref's id when it's shaped as one, else its name, as from_text says). A call whose path ends in a
+named kind's id has a twin by its name (TYPES-20, doors.py's `twin`): `GET …/tasks:get?task=MB-12`, the reference
+in the query or, for a POST or PATCH, the body. It refuses one that doesn't parse (400) or doesn't validate (422, each
+violation's field and words), checks the method's callers (people, agents, nodes: options.proto), and hands the
+request to its implementation, whose answer is the method's response message. A request with no `workspace` is the
+caller's own (your todos), with no workspace check."""
 
 from __future__ import annotations
 
@@ -115,20 +117,22 @@ def from_text(field, text: str):
     for f in members:   # an id first: its prefix says which (mem_7 would match a handle's pattern too)
         prefix = f.message_type.GetOptions().Extensions[options_pb2.id_prefix] if f.message_type else ""
         if prefix and text.startswith(prefix + "_"):
-            return {f.json_name: {"value": text}}
+            return {f.json_name: {"id": text}}
     for f in members:
         if f.message_type is None:
             rules = f.GetOptions().Extensions[validate_pb2.field]
             if not rules.string.pattern or re.match(rules.string.pattern, text):
                 return {f.json_name: text}
     strings = [f for f in members if f.message_type is None]
-    return {(strings or members)[0].json_name: text if strings else {"value": text}}
+    return {(strings or members)[0].json_name: text if strings else {"id": text}}
 
 
 def from_query(fields: dict, params) -> dict:
     """A GET's or DELETE's query as its request's JSON: each value as its field's type (from_text), a repeated field's
     every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py). A request with
-    no `page` has its own `after` or `limit` (ListEvents' cursor, GetThread's limit), taken as its other fields are."""
+    no `page` has its own `after` or `limit` (ListEvents' cursor, GetThread's limit), taken as its other fields are.
+    A reference is under its field's name, either half, which its shape says (from_text: `task=MB-12`,
+    `task=task_412`)."""
     given = dict(params)
     page = {k: given.pop(k) for k in ("after", "limit") if k in given} if "page" in fields else {}
     if page:
@@ -176,8 +180,12 @@ def router(impls: dict[str, Callable]) -> APIRouter:
     for name, fn in impls.items():
         s, m = methods[name]
         desc = next(x for x in services[s["service"]].method if x.name == m["method"])
-        r.add_api_route(served(m["path"].removeprefix("/v1")), endpoint(desc, m, fn), methods=[m["http"]], name=name,
+        handle = endpoint(desc, m, fn)
+        r.add_api_route(served(m["path"].removeprefix("/v1")), handle, methods=[m["http"]], name=name,
                         summary=m["doc"] or None)
+        if m["twin"]:   # the same call by a name, the reference in the query or the body (TYPES-20)
+            r.add_api_route(served(m["twin"].removeprefix("/v1")), handle, methods=[m["http"]], name=f"{name} by name",
+                            summary=m["doc"] or None)
     return r
 
 
@@ -221,7 +229,10 @@ def endpoint(desc, door: dict, fn: Callable):
             if inner:   # the resource's own id, in the path: the path's, whatever the body says
                 if not isinstance(given.setdefault(f.json_name, {}), dict):
                     raise ApiError(400, "invalid_request", f"{f.json_name}: a {f.message_type.name} object")
-                given[f.json_name][sub.json_name] = from_text(sub, value)
+                if inner == "id" and f.message_type.full_name in refs.named():   # (a name there finds it too)
+                    given[f.json_name].update(from_text(f, value))
+                else:
+                    given[f.json_name][sub.json_name] = from_text(sub, value)
             else:
                 given[f.json_name] = from_text(f, value)
         try:

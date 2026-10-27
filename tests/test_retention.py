@@ -38,7 +38,7 @@ def edit(c, who, pid, words):
 def test_deleting_a_post_leaves_none_of_its_words_in_the_audit(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = new_thread(c, james, "T", "first")
-    pid = new_post(c, scene, t["id"]["value"], "the launch code is tangerine")["id"]["value"]
+    pid = new_post(c, scene, t["id"], "the launch code is tangerine")["id"]
     ok(c.delete(f"/v1/workspaces/ws_1/posts/{pid}", headers=james))         # the owner may delete any post
     rows = audit_rows(env)
     assert anywhere(rows, "tangerine") == []
@@ -52,10 +52,10 @@ def test_deleting_a_post_leaves_none_of_its_words_in_the_audit(env):
 def test_an_edit_then_a_delete_leaves_none_of_its_words_and_other_posts_edits_keep_theirs(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = new_thread(c, james, "T", "first")
-    pid = new_post(c, scene, t["id"]["value"], "the plan is apricot")["id"]["value"]
+    pid = new_post(c, scene, t["id"], "the plan is apricot")["id"]
     edit(c, scene, pid, "the plan was always blueberry")
     edit(c, scene, pid, "the plan is cherry")
-    kept = new_post(c, scene, t["id"]["value"], "a post about damsons")["id"]["value"]
+    kept = new_post(c, scene, t["id"], "a post about damsons")["id"]
     edit(c, scene, kept, "a post about elderberries")
     ok(c.delete(f"/v1/workspaces/ws_1/posts/{pid}", headers=james))
     rows = audit_rows(env)
@@ -77,10 +77,10 @@ def test_the_start_takes_deleted_posts_words_out_of_the_audit_from_before(env):
     edits'. Every other row stays as it was, and a second start changes nothing."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = new_thread(c, james, "T", "first")
-    gone = new_post(c, scene, t["id"]["value"], "fig")["id"]["value"]
+    gone = new_post(c, scene, t["id"], "fig")["id"]
     edit(c, scene, gone, "grape")
     ok(c.delete(f"/v1/workspaces/ws_1/posts/{gone}", headers=james))
-    kept = new_post(c, scene, t["id"]["value"], "honeydew")["id"]["value"]
+    kept = new_post(c, scene, t["id"], "honeydew")["id"]
     edit(c, scene, kept, "kiwi")
     conn = db.connect(env["data"] / "board.db")
     try:

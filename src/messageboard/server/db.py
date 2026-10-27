@@ -257,6 +257,10 @@ def _migrate_data(conn) -> None:
     # those notes' words)
     from . import board
     board.deleted_notes_posts(conn)
+    # stored pointman.v1 JSON onto the {id, name} Refs (TYPES-20), last: after pg.SCHEMA's TYPES-19 moves, once
+    # everything above has written its rows; finds nothing after the first start
+    from ..typed import storedrefs
+    storedrefs.move(conn)
 
 
 def reset_id_sequence(conn, table: str) -> None:

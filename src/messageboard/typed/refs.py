@@ -257,9 +257,22 @@ def fill(out, x, skip: tuple[str, ...] = ()):
     return out
 
 
+@cache
+def on_machine() -> frozenset[str]:
+    """The requests of the methods marked `from_machine` (options.proto, TYPES-14), which work on the caller's own
+    machine."""
+    from .doors import descriptors
+
+    return frozenset(m.input_type.lstrip(".") for f in descriptors().file for s in f.service for m in s.method
+                     if m.options.Extensions[options_pb2.from_machine])
+
+
 def called(fn, req, x):
     """An implementation called through any door: its request resolved, its answer filled. An async one's answer is
-    filled once awaited (`afill`)."""
+    filled once awaited (`afill`). One on the caller's own machine is refused first when core can't tell which, before
+    any name in it is looked up (Call.machine)."""
+    if req.DESCRIPTOR.full_name in on_machine():
+        x.machine()
     resolve(req, x)
     out = fn(req, x)
     if hasattr(out, "__await__"):
