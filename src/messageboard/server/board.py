@@ -132,9 +132,9 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     # column beside MAX() was, on both databases)
     last_public = {r["author_id"]: dict(r) for r in conn.execute(
         """SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel,
-                  COALESCE(m.thread_id, m.id) AS thread_id,
-                  (SELECT title FROM messages WHERE id = COALESCE(m.thread_id, m.id)) AS title
+                  COALESCE(m.thread_id, m.id) AS thread_id, t.title, t.deleted AS thread_deleted
            FROM messages m JOIN channels c ON c.id = m.channel_id
+           LEFT JOIN messages t ON t.id = COALESCE(m.thread_id, m.id)
            WHERE m.id IN (SELECT MAX(x.id) FROM messages x JOIN channels y ON y.id = x.channel_id
                           WHERE x.deleted = 0 AND y.kind = 'channel' AND y.deleted_at IS NULL
                           GROUP BY x.author_id)""")}
