@@ -134,7 +134,7 @@ def test_a_new_member_signs_in_and_their_device_is_in(core, issuer):
     # already a device's (no Let in), named after it, and audited
     assert you["app"]["name"] == "Sam's iPhone" and you["app"]["device"] is True
     granted = audit(core["client"], core["james"], "auth.grant")
-    assert len(granted) == 1 and granted[0]["target"] == you["app"]["id"]
+    assert len(granted) == 1 and granted[0]["target"] == {"app": {"id": you["app"]["id"]}}
     # their WorkOS user is who they are here from now on
     conn = db.connect(core["data"] / "board.db")
     row = conn.execute("SELECT * FROM identities WHERE tool = 'workos'").fetchone()
@@ -366,7 +366,7 @@ def test_a_removal_shuts_someone_out(core, issuer):
         assert c.get("/v1/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
     assert "sam-rivers" not in handles(c, core["james"])
     removed = audit(c, core["james"], "auth.remove")
-    assert len(removed) == 1 and removed[0]["target"] == "@sam-rivers"
+    assert len(removed) == 1 and removed[0]["target"]["member"]["name"] == "sam-rivers"
     # core starting again doesn't put them back (db._migrate_data joins everyone only on a board from before
     # workspaces)
     with TestClient(create_app(core["data"])) as again:
@@ -479,7 +479,7 @@ def test_a_new_role_reaches_devices_already_in(core, issuer):
     assert r.json() == {"changed": True, "member": "sam-rivers", "role": "member", "was": "admin"}
     # the same device, no new sign-in: a member now
     assert me(c, sam)["workspaces"][0]["role"] == "ROLE_MEMBER"
-    assert [a["target"] for a in audit(c, core["james"], "auth.role")] == ["@sam-rivers"]
+    assert [a["target"]["member"]["name"] for a in audit(c, core["james"], "auth.role")] == ["sam-rivers"]
 
 
 def test_a_role_change_for_someone_not_here(core, issuer):

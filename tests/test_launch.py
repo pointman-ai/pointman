@@ -99,7 +99,7 @@ def test_each_part_is_its_own_routes_answer(env):
     assert {m["handle"] for m in out["members"]["members"]} >= {"james", "scene"}
     assert out["needsYou"]["items"][0]["post"]["id"] == s["asked"]["id"]
     assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
-    assert [x["id"] for x in out["runs"]["runs"]] == [{"id": f"run_{s['run']}"}]
+    assert [x["id"] for x in out["runs"]["runs"]] == [f"run_{s['run']}"]
     assert "general" in {ch.get("name") for ch in out["channels"]["channels"]}
     assert out["projects"]["projects"][0]["key"] == "MB"
 

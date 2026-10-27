@@ -69,7 +69,8 @@ def test_update_puts_them_on_the_list_and_takes_them_off(env):
     assert r.status_code == 200, r.text
     assert access(env) == ["james", "scene", "editor"]
     audit = env["client"].get(f"{W}/auditEvents", headers=env["james"]).json()["auditEvents"][0]
-    assert (audit["action"], audit["target"]) == ("secret.access_given", "DEER_API_KEY")
+    assert (audit["action"], audit["target"]["secret"]["name"]) == ("secret.access_given", "DEER_API_KEY")
+    assert audit["target"]["secret"]["id"].startswith("secret_")
     text, err = call(env["client"], env["scene"], "list_secrets")        # and scene can use it now
     assert not err and line(text, "name") == "DEER_API_KEY", text
     assert run(env, "/secrets update DEER_API_KEY --access-remove @editor").status_code == 200
@@ -106,8 +107,8 @@ def test_only_a_person_who_stored_it_or_an_admin(env):
     editor = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()["id"]
     conn.execute("INSERT INTO members (handle, name, kind, parent_id, session_id, created_at) "
                  "VALUES ('editor-ab', 'editor-ab', 'agent', ?, 'sess-ab', 0)", (editor,))
-    for bad, says in (("/secrets update NOPE --access-add @scene", "no such secret"),
-                      ("/secrets update DEER_API_KEY --access-add @nobody-here", "no such member"),
+    for bad, says in (("/secrets update NOPE --access-add @scene", "no secret NOPE"),       # (refs.resolve's 404)
+                      ("/secrets update DEER_API_KEY --access-add @nobody-here", "no member nobody-here"),
                       ("/secrets update DEER_API_KEY --access-add @editor", "never given a secret")):
         r = run(env, bad)
         assert r.status_code in (400, 404) and says in json.dumps(r.json()), (bad, r.text)

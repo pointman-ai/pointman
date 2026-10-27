@@ -43,7 +43,7 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
     finish(req, "done", "Open the link and sign in for rota.work",
            {"url": URL, "prompt": "Paste the code the page shows.", "item": "rota.work"})
     got = sign_in(c, app, sid)
-    assert (got["state"], got["url"], got["secret"]) == ("STATE_CODE", URL, "rota.work")
+    assert (got["state"], got["url"], got["secret"]) == ("STATE_CODE", URL, {"name": "rota.work"})   # (not in the vault yet)
 
     # the person pastes the code; the node takes it once, gets the value, seals it and stores it as James's
     assert answer(c, app, sid, "c0de-c0de").json()["signIn"]["state"] == "STATE_STORING"
@@ -59,7 +59,8 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
         {"machine": t["machine"], "sealed": sealing.seal(TOKEN.encode(), t["key"], number)} for t in made["seal_to"]]})
     finish(req, "done", "rota.work is in the vault, version 1", {"item": "rota.work", "version": 1})
     got = sign_in(c, app, sid)
-    assert (got["state"], got["secret"], got["version"]) == ("STATE_DONE", "rota.work", 1)
+    assert (got["state"], got["secret"]["name"], got["version"]) == ("STATE_DONE", "rota.work", 1)
+    assert got["secret"]["id"].startswith("secret_")                                # in the vault: both halves
 
     # what core keeps opens with the machine's key, to the value, bound to that version's number
     row = conn.execute("""SELECT x.sealed, s.id FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
@@ -91,7 +92,7 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
                    "code": "B6A7-33B7", "waits": True, "item": "github.work"}})
     got = sign_in(c, app, sid)
     assert (got["state"], got["code"], got["waits"], got["secret"]) == ("STATE_WAITING", "B6A7-33B7", True,
-                                                                       "github.work")
+                                                                       {"name": "github.work"})
 
     # nothing to paste: sending one is refused, and the node already has its wait job
     sent = answer(c, app, sid, "B6A7-33B7")
@@ -111,6 +112,6 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
         "status": "done", "message": "github.work is in the vault, version 1",
         "result": {"item": "github.work", "version": 1}})
     got = sign_in(c, app, sid)
-    assert (got["state"], got["secret"], got["version"]) == ("STATE_DONE", "github.work", 1)
+    assert (got["state"], got["secret"]["name"], got["version"]) == ("STATE_DONE", "github.work", 1)
     jobs = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])
     assert "gho_" not in jobs

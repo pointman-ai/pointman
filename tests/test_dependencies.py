@@ -300,9 +300,9 @@ def test_a_setup_card_core_asks_for(core):
     assert (got["kind"], got["routes"], got["limit"]) == (
         "KIND_SETUP", [{"method": "POST", "path": f"{V1}/extensions/opendesign:install"},
                        {"method": "POST", "path": f"{V1}/extensions/karpathy:install"}], 2)
-    setup = got["setup"]
-    assert setup.pop("machine")["name"] == "studio"           # its id too once core has heard of it (TYPES-19)
-    assert setup == {"profile": {"id": "loupe"}, "version": "0.3.0", "agent": {"name": "ux2"},   # (no ux2 yet)
+    shown = dict(got["setup"])
+    assert shown.pop("machine")["name"] == "studio"           # its id too once core has heard of it (TYPES-19)
+    assert shown == {"profile": {"id": "loupe"}, "version": "0.3.0", "agent": {"name": "ux2"},   # (no ux2 yet)
                             "needs": [{"id": "opendesign", "kind": "NEED_KIND_NODE", "required": True,
                                        "state": "NEED_STATE_MISSING", "action": "NEED_ACTION_INSTALL"}]}
     # the plan as served: each call with its body, and none for one that sends none (never null)
@@ -573,7 +573,7 @@ def test_a_non_owners_spawn_asks_the_owners(world):
     assert r.status_code == 200, r.text
     said = r.json()
     james = kept(w.data, "SELECT id FROM members WHERE handle = 'james'")
-    assert said["setup"]["decides"] == [{"id": f"mem_{james}"}]
+    assert said["setup"]["decides"] == [{"id": f"mem_{james}", "name": "james"}]
     assert said["setup"]["approval"]["id"].startswith("apr_")
     assert said["reply"].endswith("First, its setup waits for @james to approve it: install opendesign.")
 
@@ -645,7 +645,7 @@ def test_a_failed_setup_call_or_install_ends_the_spawn(world, monkeypatch):
     # an install its node fails ends a spawn waiting for it
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.5.0"')))
     mid = say(w.c, w.james, w.tid, "/spawn ux4 --profile loupe").json()["id"]
-    a = next(x for x in cards(w) if x["setup"]["agent"] == "ux4")
+    a = next(x for x in cards(w) if x["setup"]["agent"]["name"] == "ux4")
     assert allow(w, a).json()["approval"]["state"] == "STATE_DONE"
     rid = kept(w.data, "SELECT id FROM requests WHERE kind = 'extension.install' ORDER BY id DESC LIMIT 1")
     w.node.report(rid, "failed", "the package's hash didn't match")
@@ -701,8 +701,10 @@ def test_pointman_add_adds_and_installs_the_required_ones(world, monkeypatch):
     jobs = {json.loads(p)["id"]: j for j, p in [(r_["id"], r_["params"]) for r_ in _rows(
         w.data, "SELECT id, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]}
     assert list(jobs) == ["opendesign", "tickets", "needy"]          # its dependencies first
-    assert needs["opendesign"]["jobs"] == [{"machine": studio[0], "job": {"id": f"job_{jobs['opendesign']}"}}]
-    assert out["jobs"] == [{"machine": studio[0], "job": {"id": f"job_{jobs['needy']}"}}]
+    on = {**studio[0], "id": needs["opendesign"]["jobs"][0]["machine"]["id"]}       # an answer's: both halves
+    assert on["id"].startswith("machine_")
+    assert needs["opendesign"]["jobs"] == [{"machine": on, "job": {"id": f"job_{jobs['opendesign']}"}}]
+    assert out["jobs"] == [{"machine": on, "job": {"id": f"job_{jobs['needy']}"}}]
     assert json.loads(kept(w.data, "SELECT nodes FROM extension_scopes WHERE extension = 'tickets'")) == ["studio"]
     # a community publisher's needs the warning confirmed: a node's confirm is enough, as an agent's `pointman add`
     # sends it (James, 21796 [21893], EXT-88)
