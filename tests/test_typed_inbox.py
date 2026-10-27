@@ -151,7 +151,7 @@ def test_the_new_attention_doors(env):  # noqa: F811
 
     got = {m["method"]: (m["http"], m["path"], m["mcp"], m["cli"], m["callers"]) for s in doors(descriptors())["services"]
            for m in s["methods"] if m["method"] in ("TakeInbox", "RaiseNeedRecord", "ClearNeedRecord")}
-    w = "/v1/workspaces/{workspace}"
+    w = "/v1/workspaces/{workspace.id}"
     assert got == {
         "TakeInbox": ("POST", f"{w}/inbox:take", "take_inbox", "pointman inbox take", ["people", "agents"]),
         "RaiseNeedRecord": ("POST", f"{w}/needRecords:raise", "raise_need_record", "pointman need-records raise",
