@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from google.protobuf import json_format
 
-from pointman.v1 import common_pb2, refs_pb2, themes_pb2, themes_service_pb2
+from pointman.v1 import common_pb2, themes_pb2, themes_service_pb2
 
 from ..server.v1 import themes as v1_themes
 from ..server.v1.common import ApiError, not_found
