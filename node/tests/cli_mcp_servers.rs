@@ -485,8 +485,10 @@ fn import_seals_each_value_here_and_core_never_has_it() {
         (200, json!({"secrets": [{"name": "OTHER"}]})),
         (
             201,
-            json!({"secretVersion": {"id": "sec_41", "secret": "MCP_LINEAR_AUTHORIZATION", "version": 1},
-                   "sealTo": [{"machine": {"name": "studio"}, "key": key.public_key()}]}),
+            // its references with both halves, as core's answers give them (TYPES-20)
+            json!({"secretVersion": {"id": "sec_41", "secret": {"id": "secret_1", "name": "MCP_LINEAR_AUTHORIZATION"},
+                                     "version": 1},
+                   "sealTo": [{"machine": {"id": "machine_6", "name": "studio"}, "key": key.public_key()}]}),
         ),
         (200, json!({"secret": {"name": "MCP_LINEAR_AUTHORIZATION"}})),
         (201, json!({"mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP"}})),
@@ -521,7 +523,7 @@ fn import_seals_each_value_here_and_core_never_has_it() {
     let got = core.got();
     assert_eq!(
         got[3].body,
-        json!({"workspace": ws(), "secret": "MCP_LINEAR_AUTHORIZATION", "access": [],
+        json!({"workspace": ws(), "secret": {"name": "MCP_LINEAR_AUTHORIZATION"}, "access": [],
                "note": "the Authorization header of the MCP server linear (pm import-mcp)"})
     );
     // the sealed copy opens with the machine's key, bound to its version, to the whole header's value
