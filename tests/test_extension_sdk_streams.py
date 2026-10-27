@@ -48,7 +48,7 @@ lock = threading.Lock()
 
 @ext.method("agents.text")
 def text(req):                      # an AgentsTextRequest; its text says how to behave: boom, or sleep=<s>
-    seq, live = req.seq, req.live.value
+    seq, live = req.seq, req.live.id
     if req.text == "boom":
         raise RuntimeError("a bad piece")
     sleep = float(req.text[6:]) if req.text.startswith("sleep=") else 0.002 * (40 - seq) if seq < 40 else 0
@@ -61,7 +61,7 @@ def text(req):                      # an AgentsTextRequest; its text says how to
 @ext.method("pane.mic")
 def mic(req):
     with lock:
-        seen.setdefault("pane:" + req.pane.value, []).append(req.seq)
+        seen.setdefault("pane:" + req.pane.id, []).append(req.seq)
 
 
 @ext.method("streams.seen")
@@ -86,11 +86,11 @@ def ext_root(tmp_path: Path) -> Path:
 
 
 def text(live: str, seq: int, words: str = "") -> types.AgentsTextRequest:
-    return types.AgentsTextRequest(live=types.RunId(value=live), seq=seq, text=words or f"piece {seq}")
+    return types.AgentsTextRequest(live=types.RunRef(id=live), seq=seq, text=words or f"piece {seq}")
 
 
 def mic(pane: str, seq: int) -> types.PaneMicRequest:
-    return types.PaneMicRequest(pane=types.PaneId(value=pane), seq=seq, opus=b"\xfc")
+    return types.PaneMicRequest(pane=types.PaneRef(id=pane), seq=seq, opus=b"\xfc")
 
 
 def wait_for(node: StandInNode, test, timeout: float = 10) -> dict:
@@ -140,12 +140,12 @@ def test_requests_still_get_an_answer_each(ext_root):
 
 
 def test_which_stream_a_notification_is_in():
-    # its ids as the typed protocol has them (a RunId, a PaneId: {"value": …}), or bare
-    assert stream_key("agents.text", {"live": {"value": "call-1"}, "pane": {"value": "pane_1"}}) == "live:call-1"
-    assert stream_key("pane.mic", {"pane": {"value": "pane_1"}}) == "pane:pane_1"
+    # its ids as the typed protocol has them (a RunRef, a PaneRef: {"id": …}), or bare
+    assert stream_key("agents.text", {"live": {"id": "call-1"}, "pane": {"id": "pane_1"}}) == "live:call-1"
+    assert stream_key("pane.mic", {"pane": {"id": "pane_1"}}) == "pane:pane_1"
     assert stream_key("pane.mic", {"pane": "pane_1"}) == "pane:pane_1"
     assert stream_key("pane.mic", {"pane": 7}) == "pane:7"
-    assert stream_key("x.y", {"live": {}, "pane": {"value": ""}}) == "method:x.y"
+    assert stream_key("x.y", {"live": {}, "pane": {"id": ""}}) == "method:x.y"
     assert stream_key("x.y", {"live": True, "pane": ""}) == "method:x.y"
     assert stream_key("x.y", ["not", "a", "dict"]) == "method:x.y"
     assert stream_key("x.y", {}) == "method:x.y"
