@@ -335,7 +335,7 @@ def test_an_app_hears_only_what_its_person_may_see(core):
               if ch["kind"] == "KIND_DM")
     with connect(c, editor, APP) as (ws, _):
         r = c.post("/v1/workspaces/ws_1/threads", headers=james,
-                   json={"channel": dm["id"], "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
+                   json={"channel": {"id": dm["id"]}, "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
         assert r.status_code == 201, r.text
         new_thread(c, james, "all", "everyone")
         e = events(ws, 1)[0]

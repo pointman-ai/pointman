@@ -31,7 +31,8 @@ def test_machines_approved_by_their_fingerprint(env):  # noqa: F811
     c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": sealing.public_key(sealing.new_key())})
     r = c.get(f"{NEXT}/machines", headers=james)
     assert r.status_code == 200, r.text
-    (m,) = [k for k in r.json()["machines"] if k["name"] == studio]
+    (m,) = [k for k in r.json()["machines"] if k["name"] == "studio"]
+    assert m["id"] == studio["id"]                                                # its own id, as core keeps it
     assert m["state"] == "STATE_PENDING" and m["fingerprint"] and m["sentAt"].endswith("Z")
     # only the key whose fingerprint the person compared
     bad = c.post(f"{NEXT}/machines/studio:approve", headers=james, json={"fingerprint": "AAAA-BBBB"})
@@ -54,10 +55,10 @@ def test_machines_approved_by_their_fingerprint(env):  # noqa: F811
     # a key never approved is forgotten when it's turned down; an approved machine keeps its approved key
     laptop = make_token(env["data"], "laptop", "agent")
     c.put("/api/agent/machine-key", headers=laptop, json={"machine": "laptop", "public_key": sealing.public_key(sealing.new_key())})
-    assert laptop_ in [k["name"] for k in c.get(f"{NEXT}/machines", headers=james).json()["machines"]]
+    assert laptop_ in [{"id": k.get("id"), "name": k["name"]} for k in c.get(f"{NEXT}/machines", headers=james).json()["machines"]]
     assert c.post(f"{NEXT}/machines/laptop:reject", headers=james).status_code == 200
     assert c.post(f"{NEXT}/machines/studio:reject", headers=james).status_code == 200
-    states = {k["name"]["name"]: k["state"] for k in c.get(f"{NEXT}/machines", headers=james).json()["machines"]}
+    states = {k["name"]: k["state"] for k in c.get(f"{NEXT}/machines", headers=james).json()["machines"]}
     assert states == {"studio": "STATE_APPROVED"}
 
 
