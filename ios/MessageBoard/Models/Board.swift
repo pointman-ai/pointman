@@ -19,12 +19,16 @@ struct Member: Codable, Hashable, Identifiable {
     var extensionId: String? = nil
     /// an agent's: the machine its node runs it on (VOICE-23: a call takes agents from any machine)
     var machine: String? = nil
+    /// in the workspace's agent registry (ListAgents); nil when the app hasn't read it with this member
+    var registered: Bool? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
     /// extension's own account (@spacesheep). A mention wakes none, and they're listed apart from agents.
     var isRobot: Bool { kind == "robot" }
-    var isSession: Bool { session != nil }
+    /// a session of its own, not an agent: one that began as a session and was registered since (@boardsmith,
+    /// @shipwright: core still gives them their session) is an agent (MB-687)
+    var isSession: Bool { session != nil && registered != true }
     /// the Mac starts a Claude Code session for it when it's mentioned
     var wakes: Bool { wake ?? false }
     var initials: String {
