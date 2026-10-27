@@ -12,7 +12,8 @@ core sends is made through the classes. proto/fixtures/stream/ holds each kind b
   command's `created_at`, a driver's `until`) and Durations (welcome's `ping`, `pane_resume`, `term_resume`, in
   seconds as a dict), a terminal's and a page's bytes `bytes` (base64 in both).
 - **A command's params** are its kind's message (jobs.proto's JobParams). Core keeps a job's params in its rows as
-  before, and typed/jobparams.py maps them to the message and back.
+  before, and typed/jobparams.py maps them to the message and back; a command core sends has both halves of each
+  reference in them (`command_frame`).
 - **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
   it's a string kept byte for byte (as node_socket.proto's bodies are), never a Value whose writers turn 3 into 3.0.
 - **What stays free-form:** a call's query, a board, a pane input's fields, an extension's target. Their whole
@@ -293,6 +294,19 @@ def _command(d: dict) -> Frame:
     if d.get("created_by") is not None:
         c.created_by.CopyFrom(_handle(d["created_by"], "created_by"))
     return Frame(command=c)
+
+
+def command_frame(c, workspace_id: int | None, d: dict) -> Frame:
+    """A job for a node as its Frame, from today's command (server/stream.py's): each reference in its params with both
+    halves (refs.fill, TYPES-20), since the node finds an agent by its handle and a machine by its name, so it reads
+    `name`. A reference nothing has keeps the half it came with."""
+    from types import SimpleNamespace
+
+    from . import refs
+    f = _command(d)
+    refs.fill(f.command.params, SimpleNamespace(c=c, w=SimpleNamespace(id=workspace_id) if workspace_id else None,
+                                                p=None))
+    return f
 
 
 def _term_ctl(d: dict) -> Frame | None:
