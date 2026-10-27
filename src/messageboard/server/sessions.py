@@ -19,7 +19,7 @@ import json
 import re
 import time
 
-from . import audit, db, settings
+from . import audit, db, names, settings
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
@@ -84,12 +84,14 @@ def rename_machine(conn, old: str, new: str) -> int:
     new = clean_machine(new)
     if not new or not MACHINE_NAME.fullmatch(new):
         raise ValueError("a machine's name is letters, digits, - and _ (up to 32), like mac-m4")
-    taken = conn.execute("SELECT approved_key FROM machine_keys WHERE machine = ?", (new,)).fetchone()
+    taken = conn.execute("SELECT approved_key FROM machine_keys WHERE machine_id = ?",
+                         (names.machine_number(conn, new, make=False),)).fetchone()
     if taken is not None and taken["approved_key"]:
         raise ValueError(f"there's already a machine called {new}, with a key for secrets")
     with db.transaction(conn):
+        old_n, new_n = names.machine_number(conn, old, make=False), names.machine_number(conn, new)
         if taken is not None:          # its node reported under the new name first: its key, not yet approved
-            conn.execute("DELETE FROM machine_keys WHERE machine = ?", (new,))
+            conn.execute("DELETE FROM machine_keys WHERE machine_id = ?", (new_n,))
         n = conn.execute("UPDATE members SET machine = ?, description = REPLACE(description, ?, ?) WHERE machine = ?",
                          (new, f" on {old}", f" on {new}", old)).rowcount
         conn.execute("UPDATE messages SET machine = ? WHERE machine = ?", (new, old))
@@ -97,17 +99,19 @@ def rename_machine(conn, old: str, new: str) -> int:
         conn.execute("UPDATE session_lookups SET machine = ? WHERE machine = ?", (new, old))
         # what's its by name: the agents it wakes, its key for secrets, their seals, its queue
         conn.execute("UPDATE members SET wake_machine = ? WHERE wake_machine = ?", (new, old))
-        conn.execute("UPDATE machine_keys SET machine = ? WHERE machine = ?", (new, old))
+        conn.execute("UPDATE machine_keys SET machine_id = ? WHERE machine_id = ?", (new_n, old_n))
         conn.execute("UPDATE secrets SET machine = ? WHERE machine = ?", (new, old))
         conn.execute("UPDATE secret_seals SET machine = ? WHERE machine = ?", (new, old))
         conn.execute("UPDATE requests SET machine = ? WHERE machine = ?", (new, old))
         # where its agents run and come back, which node serves it, sign-ins and tickets under way
         conn.execute("UPDATE members SET spawned_machine = ? WHERE spawned_machine = ?", (new, old))
-        for table in ("agent_settings", "node_machines", "owned_machines", "sign_ins", "vault_tickets", "oauth_states",
+        for table in ("agent_settings", "sign_ins", "vault_tickets", "oauth_states",
                       "usage", "machine_metrics", "vault_log"):    # (its history keeps reading as one machine)
             conn.execute(f"UPDATE {table} SET machine = ? WHERE machine = ?", (new, old))
+        for table in ("node_machines", "owned_machines"):
+            conn.execute(f"UPDATE {table} SET machine_id = ? WHERE machine_id = ?", (new_n, old_n))
         # what its node reports, it reports again under the new name
-        conn.execute("DELETE FROM node_health WHERE machine = ?", (old,))
+        conn.execute("DELETE FROM node_health WHERE machine_id = ?", (old_n,))
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (old,))
     return n
 

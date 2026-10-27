@@ -7,7 +7,7 @@ nodes with an agent it changes for; the grants from before move into a server ma
 import json
 from pathlib import Path
 
-from messageboard.server import db, mcp_servers, vault
+from messageboard.server import db, mcp_servers, names, vault
 from messageboard.typed import jobparams
 from tests.fake_waker import general, post, world  # noqa: F401  (world is a fixture)
 from tests.test_server import make_token
@@ -24,9 +24,9 @@ def connect(world):
 
 
 def approve(conn, machine: str, token: str = "mac") -> None:
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
-                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (machine) DO UPDATE SET approved_key = excluded.approved_key""",
-                 (machine, f"key-{machine}", token, db.now(), f"key-{machine}"))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key)
+                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (machine_id) DO UPDATE SET approved_key = excluded.approved_key""",
+                 (names.machine_number(conn, machine), f"key-{machine}", token, db.now(), f"key-{machine}"))
 
 
 def store(conn, name: str, seals: dict[str, str], owner: str = "james") -> int:

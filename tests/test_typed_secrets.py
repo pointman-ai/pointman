@@ -5,7 +5,7 @@ agent asks for a secret, gives up access and revokes what it stored (ask_secret,
 
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_secret_reveal import NAME, hello, in_background, signed, vault  # noqa: F401  (vault: a fixture)
 from tests.test_sign_ins import claim, finish, setup
@@ -19,8 +19,8 @@ NEXT = "/v1/workspaces/ws_1"
 def machines(env):
     conn = db.connect(env["data"] / "board.db")
     for machine in ("studio", "nixos"):
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES (?, ?, 'mac', 0, ?)", (machine, f"age1{machine}", f"age1{machine}"))
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, machine), f"age1{machine}", f"age1{machine}"))
     return conn
 
 

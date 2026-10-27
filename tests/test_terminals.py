@@ -994,11 +994,11 @@ def test_heartbeats_say_which_devices_each_machine_pinned(core):
     assert c.post("/v1/node/agent/heartbeat", headers=mac,
                   json={"info": {"hostname": "studio", "node": "rust", "devices": two}}).status_code == 200
     assert pinned() == two
-    written = rows(core, "SELECT updated_at FROM machine_devices WHERE machine = 'studio'")
+    written = rows(core, "SELECT updated_at FROM machine_devices WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')")
     c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "version": "py"}})   # the Python node
     c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "devices": two}})
     assert pinned() == two
-    assert rows(core, "SELECT updated_at FROM machine_devices WHERE machine = 'studio'") == written   # unchanged: not written
+    assert rows(core, "SELECT updated_at FROM machine_devices WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')") == written   # unchanged: not written
     c.post("/v1/node/agent/heartbeat", headers=mac, json={"info": {"devices": "293E-0000-0000-0000"}})
     assert pinned() == two                                       # not a list: not a report
     c.post("/v1/node/agent/heartbeat", headers=mac,
@@ -1012,7 +1012,7 @@ def test_heartbeats_say_which_devices_each_machine_pinned(core):
     # a node token bound to no machine says nothing about any
     other = make_token(core["data"], "nixos", "agent")
     c.post("/v1/node/agent/heartbeat", headers=other, json={"info": {"hostname": "studio", "devices": two}})
-    assert pinned() == [] and [r["machine"] for r in rows(core, "SELECT machine FROM machine_devices")] == ["studio"]
+    assert pinned() == [] and [r["machine"] for r in rows(core, "SELECT mc.name AS machine FROM machine_devices d JOIN machines mc ON mc.id = d.machine_id")] == ["studio"]
 
 
 # ---------------------------------------------------------------- coming back to a shell (James, thread 6653 [7831])

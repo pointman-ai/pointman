@@ -3,7 +3,7 @@ rota's accounts are sealed for a machine as rota is installed there, before its 
 
 import json
 
-from messageboard.server import db, ext_scope, ext_vault, vault
+from messageboard.server import db, ext_scope, ext_vault, names, vault
 from tests.fake_waker import world  # noqa: F401  (world is a fixture)
 from tests.test_mcp_servers import approve, connect, jobs, store
 from tests.test_server import make_token
@@ -21,9 +21,9 @@ def reports(conn, machine: str, *extensions: str) -> None:
     """`machine`'s node last reported these extensions installed (node health)."""
     parts = json.dumps([{"id": "node", "kind": "node"}, *({"id": f"extension/{e}", "kind": "extension"}
                                                           for e in extensions)])
-    conn.execute("""INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (1, ?, ?, ?)
-                    ON CONFLICT (workspace_id, machine) DO UPDATE SET parts = excluded.parts""",
-                 (machine, parts, db.now()))
+    conn.execute("""INSERT INTO node_health (workspace_id, machine_id, parts, reported_at) VALUES (1, ?, ?, ?)
+                    ON CONFLICT (workspace_id, machine_id) DO UPDATE SET parts = excluded.parts""",
+                 (names.machine_number(conn, machine), parts, db.now()))
 
 
 def test_an_install_seals_the_extensions_items_for_its_machine_first(world):

@@ -12,7 +12,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import agent_moves, board, db, mcp_tools, sessions
+from messageboard.server import agent_moves, board, db, mcp_tools, names, sessions
 from messageboard.server.admin import hash_token
 from messageboard.server.app import create_app
 from tests.fake_waker import open_run
@@ -683,8 +683,8 @@ NIXOS_KEY = "bml4b3Mtc2VhbGluZy1rZXktMzItYnl0ZXMtbG9uZyE="    # 32 bytes, base64
 
 
 def approved_key(conn, machine="nixos", key=NIXOS_KEY):
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
-                    VALUES (?, ?, ?, 0, ?)""", (machine, key, machine, key))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key)
+                    VALUES (?, ?, ?, 0, ?)""", (names.machine_number(conn, machine), key, machine, key))
 
 
 def jobs(conn) -> list[dict]:

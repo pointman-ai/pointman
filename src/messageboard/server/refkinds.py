@@ -50,8 +50,9 @@ def services() -> frozenset[str]:
 
 def machine_here(conn, ws: int, name: str) -> bool:
     from .node_binding import workspace_of_machine
-    known = conn.execute("""SELECT 1 FROM node_machines WHERE machine = ?
-                            UNION ALL SELECT 1 FROM machine_keys WHERE machine = ? LIMIT 1""", (name, name)).fetchone()
+    known = conn.execute("""SELECT 1 FROM node_machines n JOIN machines mc ON mc.id = n.machine_id WHERE mc.name = ?
+                            UNION ALL SELECT 1 FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id
+                            WHERE mc.name = ? LIMIT 1""", (name, name)).fetchone()
     return known is not None and workspace_of_machine(conn, name) == ws
 
 
@@ -141,18 +142,19 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
         return {r["name"]: dict(r) for r in conn.execute(f"""
             SELECT m.name, COALESCE(
                 (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                 JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine = m.name
+                 JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = m.id
                  ORDER BY n.bound_at, w.workspace_id LIMIT 1),
                 (SELECT w.workspace_id FROM machine_keys k2 JOIN tokens t ON t.name = k2.token_name
-                 JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine = m.name
+                 JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine_id = m.id
                  ORDER BY w.workspace_id LIMIT 1), 1) AS workspace_id,
                 k.public_key, k.approved_key, k.token_name, k.approved_token_name,
                 (SELECT MAX(a.last_seen) FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                 JOIN agents a ON a.name = t.name WHERE n.machine = m.name) AS last_seen,
+                 JOIN agents a ON a.name = t.name WHERE n.machine_id = m.id) AS last_seen,
                 (SELECT MAX(s.updated_at) FROM needs_sources s WHERE s.prefix = m.name) AS reported_at
-            FROM (SELECT machine AS name FROM node_machines WHERE machine IN ({marks(keys)})
-                  UNION SELECT machine FROM machine_keys WHERE machine IN ({marks(keys)})) m
-            LEFT JOIN machine_keys k ON k.machine = m.name""", (*keys, *keys))}
+            FROM machines m LEFT JOIN machine_keys k ON k.machine_id = m.id
+            WHERE m.name IN ({marks(keys)})
+                AND (k.machine_id IS NOT NULL OR EXISTS (SELECT 1 FROM node_machines n WHERE n.machine_id = m.id))
+            """, keys)}
     if kind == "extension":
         from .extension_releases import catalogue
         found = catalogue(conn, workspace_id=ws)

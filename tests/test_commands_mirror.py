@@ -7,7 +7,7 @@ run as its /next route runs it. A secret's value is never taken: only its sealed
 import json
 from pathlib import Path
 
-from messageboard.server import commands, db, ext_commands, secret_access
+from messageboard.server import commands, db, ext_commands, names, secret_access
 from tests.test_approvals import call, james_device, signed
 from tests.test_permissions import NODE, in_background
 from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
@@ -202,9 +202,9 @@ def stored(core, name="DEER_API_KEY"):  # noqa: F811
     """James stores `name` from the app, sealed to studio."""
     c, james = core["c"], core["james"]
     cx = db.connect(core["data"] / "board.db")
-    if not cx.execute("SELECT 1 FROM machine_keys WHERE machine = 'studio'").fetchone():
-        cx.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                   "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    if not cx.execute("SELECT 1 FROM machine_keys WHERE machine_id = ?", (names.machine_number(cx, "studio"),)).fetchone():
+        cx.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                   "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(cx, "studio"),))
     cx.close()
     made = c.post(f"{NEXT}/secrets/{name}/versions", headers=james, json={})
     assert made.status_code == 201, made.text
@@ -449,7 +449,7 @@ def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noq
     r = run(core, "/permissions create 'Bash(gh pr merge:*)' --list allow --why 'merge reviewed PRs' --machine studio",
             thread=core["thread"])
     assert typed(r)["permission"]["rule"] == "Bash(gh pr merge:*)"
-    assert rows(core, "SELECT rule, machine FROM permission_requests") == [{"rule": "Bash(gh pr merge:*)",
+    assert rows(core, "SELECT r.rule, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id") == [{"rule": "Bash(gh pr merge:*)",
                                                                             "machine": "studio"}]
 
 

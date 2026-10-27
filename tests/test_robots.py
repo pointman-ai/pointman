@@ -6,7 +6,8 @@ as before, and an extension's holds no token."""
 
 import pytest
 
-from messageboard.server import admin, agent_registry, board, db, github, mcp_tools, robots, thread_status, unheard
+from messageboard.server import (admin, agent_registry, board, db, github, mcp_tools, names, robots, thread_status,
+                                  unheard)
 from messageboard.server import waking
 from messageboard.server.admin import AdminError
 from messageboard.server.v1.common import ApiError
@@ -42,8 +43,8 @@ def test_the_start_makes_core_s_own_and_the_machines_nodes_robots(conn):
     admin.create_token(conn, "mac", "daemon", "mac")
     admin.create_token(conn, "james-node", "daemon", "james")         # a person's own node from before: still them
     admin.create_token(conn, "scene-mcp", "member", "scene")          # an agent's own token: still an agent
-    conn.execute("""INSERT INTO owned_machines (machine, workspace_id, member_id, node_id, created_at)
-                    VALUES ('james-mbp', 1, ?, ?, 0)""", (james, ids["james-mbp"]))
+    conn.execute("""INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, created_at)
+                    VALUES (?, 1, ?, ?, 0)""", (names.machine_number(conn, "james-mbp"), james, ids["james-mbp"]))
     db.migrate(conn)
     assert kinds(conn) == {"james": "human", "board": "robot", "github": "robot", "mac": "robot",
                            "james-mbp": "robot", "scene": "agent"}

@@ -54,7 +54,9 @@ def sql(core, statement, args=()):
 
 
 def bind(core, token_name, machine):
-    sql(core, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO UPDATE SET "
+        "name = excluded.name RETURNING id) INSERT INTO node_machines (token_id, machine_id, bound_at) "
+        "SELECT t.id, mc.id, ? FROM tokens t, mc WHERE t.name = ?",
         (machine, time.time(), token_name))
 
 

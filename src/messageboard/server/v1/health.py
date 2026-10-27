@@ -200,7 +200,8 @@ def health_check(body: HealthCheck, w: Workspace = Depends(workspace), p=Depends
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read node health")
     machines = [body.machine] if body.machine else [r[0] for r in c.execute(
-        "SELECT machine FROM node_health WHERE workspace_id = ? ORDER BY machine", (w.id,))]
+        """SELECT mc.name FROM node_health h JOIN machines mc ON mc.id = h.machine_id WHERE h.workspace_id = ?
+           ORDER BY mc.name""", (w.id,))]
     with core_db.transaction(c):
         jobs = node_health.check_now(c, w.id, p, machines)
     return [HealthJobOut(job=f"job_{j['job']}", machine=j["machine"], part=None, action="check") for j in jobs]

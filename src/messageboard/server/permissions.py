@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from . import audit, board, db, decisions, terminals
+from . import audit, board, db, decisions, names, terminals
 
 KIND = "permission.add"
 LIST_KIND = "permission.list"                    # what's in the five lists now: read-only, unsigned
@@ -99,9 +99,10 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
     why = " ".join(str(why or "").split())[:MAX_WHY]
     if not why:
         raise board.BoardError("why: what it's for, in a line")
-    same = conn.execute("""SELECT id FROM permission_requests WHERE workspace_id = ? AND asked_by = ? AND machine = ?
+    same = conn.execute("""SELECT id FROM permission_requests WHERE workspace_id = ? AND asked_by = ? AND machine_id = ?
                            AND list = ? AND rule = ? AND state IN ('open', 'approved') ORDER BY id DESC LIMIT 1""",
-                        (workspace_id, asker_id, machine, list_, rule)).fetchone()
+                        (workspace_id, asker_id, names.machine_number(conn, machine, make=False), list_,
+                         rule)).fetchone()
     if same is not None:
         return same["id"], False
     who = owners(conn, workspace_id)
@@ -111,10 +112,10 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
         mid = board.post(conn, root["channel_id"], asker_id, card_text(who, machine, rule, list_, why),
                          thread_id=thread, kind="permission", meta={"needs": sorted(o["id"] for o in who)})
         pid = conn.execute("""INSERT INTO permission_requests (workspace_id, channel_id, message_id, thread, asked_by,
-                                                              machine, rule, list, file, why, created_at, updated_at)
+                                                              machine_id, rule, list, file, why, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, thread, asker_id, machine, rule, list_, FILE, why,
-                            t, t)).fetchone()[0]
+                           (workspace_id, root["channel_id"], mid, thread, asker_id, names.machine_number(conn, machine),
+                            rule, list_, FILE, why, t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "permission")
     return pid, True
@@ -179,8 +180,8 @@ def decline(conn, r, p, workspace_id: int) -> None:
 def job_ended(conn, req, status: str, message: str | None) -> None:
     """Its node answered permission.add: done makes the card `added`, failed (or cancelled) `failed` with
     the node's words. Either way the owner who approved it replies in the thread, mentioning whoever asked."""
-    r = conn.execute("SELECT * FROM permission_requests WHERE request_id = ? AND state = 'approved'",
-                     (req["id"],)).fetchone()
+    r = conn.execute("""SELECT r.*, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id
+                        WHERE r.request_id = ? AND r.state = 'approved'""", (req["id"],)).fetchone()
     if r is None:
         return
     added = status == "done"

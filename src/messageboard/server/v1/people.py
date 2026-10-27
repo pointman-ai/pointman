@@ -468,10 +468,10 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
             procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],
             scratch_partial=bool(r["scratch_partial"]), seen_at=iso(r["seen_at"])))
     out = []
-    for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
+    for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, mc.name AS machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
                           LEFT JOIN agents a ON a.name = t.name
-                          LEFT JOIN machine_keys k ON k.token_name = t.name
+                          LEFT JOIN machine_keys k ON k.token_name = t.name LEFT JOIN machines mc ON mc.id = k.machine_id
                           WHERE t.kind = 'node'""", (workspace_id,)):
         info = json.loads(r["info"] or "{}")
         s = on_stream.get(r["name"])

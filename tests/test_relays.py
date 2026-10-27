@@ -87,8 +87,9 @@ def core(tmp_path, monkeypatch, cloud):
 
 
 def rows(conn) -> list[dict]:
-    return [dict(r) for r in conn.execute("SELECT endpoint_id, workspace_id, machine, device_id FROM iroh_endpoints "
-                                          "ORDER BY endpoint_id")]
+    return [dict(r) for r in conn.execute("SELECT e.endpoint_id, e.workspace_id, mc.name AS machine, e.device_id "
+                                          "FROM iroh_endpoints e LEFT JOIN machines mc ON mc.id = e.machine_id "
+                                          "ORDER BY e.endpoint_id")]
 
 
 def in_cloud(cloud) -> list[dict]:
