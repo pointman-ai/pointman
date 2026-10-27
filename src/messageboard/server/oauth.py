@@ -186,11 +186,11 @@ def new_tokens(conn, *, extension: str, person_id: int, machine: str, state: str
     if signing is None and had not in (None, machine):
         raise NotRefresher(f"{had} refreshes @{person['handle']}'s {extension} sign-in, not {machine}: this machine "
                            f"uses what {had} stores")
-    if had != machine:
-        _hand_to(conn, name, machine, had)
     sid = vault.store(conn, name=name, member_id=person_id, machine=machine, grant=[], hours=None,
                       note=f"{extension} sign-in for @{person['handle']} (kept by the node; never shown)",
                       channel_id=None, thread_id=None, title=None, text="")
+    if had != machine:            # (after the store: a first sign-in's item has its number from it)
+        _hand_to(conn, name, machine, had)
     if signing is not None:
         conn.execute("UPDATE oauth_states SET secret_id = ? WHERE state_hash = ?", (sid, signing))
     return sid
