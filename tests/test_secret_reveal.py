@@ -12,6 +12,7 @@ import threading
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from messageboard.server import db, names
 from messageboard.server.v1 import secrets as v1secrets
 from tests.test_device_network import pin
 from tests.test_permissions import sql
@@ -30,6 +31,7 @@ def hello(machine):
 def a_machine(core, name):
     """A machine with its own node token, bound to it, and its key approved: its token."""
     c = core["c"]
+    names.machine_number(db.connect(core["data"] / "board.db"), name)   # (a node's report makes it, TYPES-19)
     token = core["mac"] if name == "studio" else make_token(core["data"], name, "agent")
     c.post("/api/agent/resident", headers=token, json={"machine": name, "sessions": []})
     public = base64.b64encode(X25519PrivateKey.generate().public_key().public_bytes_raw()).decode()

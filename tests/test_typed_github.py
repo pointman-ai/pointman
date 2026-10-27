@@ -28,7 +28,7 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     assert back.status_code == 200, back.text
     (inst,) = c.get(f"{NEXT}/github/installations", headers=james).json()["installations"]
     assert (inst["id"], inst["account"], inst["accountKind"], inst["repos"]) == (
-        {"id": "ghi_77"}, "pointman-ai", "ACCOUNT_KIND_ORGANIZATION", "REPOS_SELECTED")
+        "ghi_77", "pointman-ai", "ACCOUNT_KIND_ORGANIZATION", "REPOS_SELECTED")
 
     # the repos it covers, and a channel following one
     general = channel_id(c, made["env"]["james"], "general")
@@ -94,7 +94,7 @@ def test_a_tasks_issue(env):  # noqa: F811
     c, james = env["client"], env["james"]
     assert c.post(f"{NEXT}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    assert c.post(f"{NEXT}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Typed"}}},
+    assert c.post(f"{NEXT}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Typed"}}},
                   headers=james).status_code == 201
     r = c.post(f"{NEXT}/tasks/MB-1/github-issues", headers=james, json={"repo": REPO})
     assert r.status_code == 409 and "installed" in r.text, r.text   # no App on the repo's owner

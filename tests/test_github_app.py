@@ -233,7 +233,7 @@ def test_installing_connects_only_what_the_person_can_see(made):
     connect(made)
     got = c.get(f"{NEXT}/github/installations", headers=made["james"]).json()["installations"]  # ListGithubInstallations
     assert [(i["id"], i["account"], i["repos"]) for i in got] == [
-        ({"id": "ghi_77"}, "pointman-ai", "REPOS_SELECTED")]
+        ("ghi_77", "pointman-ai", "REPOS_SELECTED")]
     assert fake.revoked == ["user-token", "user-token"]
 
     # a plain sign-in (connect_url) links what the person can see; a used state never works again

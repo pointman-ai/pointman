@@ -2,7 +2,7 @@
 them. The old integrations list (v1/integrations.py) went with today's /v1 at the switch (TYPES-12): what it said is
 read here through ListExtensions."""
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
@@ -33,6 +33,7 @@ url = "https://mcp.example/mcp"
 
 def with_sheep(env):  # noqa: F811
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
+    names.machine_number(db.connect(env["data"] / "board.db"), "studio")   # (a node's report makes it, TYPES-19)
 
 
 def listed(c, who) -> dict:

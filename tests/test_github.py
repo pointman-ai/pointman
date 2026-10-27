@@ -138,7 +138,7 @@ def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811
 def test_follows(gh):
     c, james = gh["client"], gh["james"]
     follows = c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()["follows"]       # ListGithubFollows
-    channel = {"id": f"ch_{gh['channel']}"}
+    channel = {"id": f"ch_{gh['channel']}", "name": "general"}
     assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", channel)]
     bad = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {"repo": "not a repo",
                                                                                "channel": channel}})

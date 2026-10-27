@@ -24,7 +24,7 @@ def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811
     assert w["id"].startswith("ghw_") and w["thread"] == {"id": thr}
     assert (w["repo"], w["number"], w["sha"]) == ("pointman-ai/message-board", 42, "abc1234")
     assert w["askedBy"]["id"] in {m["id"] for m in r.json()["linked"]["members"]}
-    note = c.get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=james).json()["post"]
+    note = c.get(f"{NEXT}/posts/{r.json()['post']['id']}", headers=james).json()["post"]
     assert note["blocks"][0]["text"]["markdown"].startswith(f"👀 Watching CI on {PR_URL} at `abc1234`")
     # an agent watches the same PR from here too; the same person twice is once (/v1's words)
     r = c.post(watches, headers=scene, json={"pr": "pointman-ai/message-board#42"})

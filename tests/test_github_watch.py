@@ -44,7 +44,7 @@ def watch(made, thr, pr):
 def note(made, r, status=201) -> str:
     """The note a watch's call posted in the thread: its words (GetPost's text blocks)."""
     assert r.status_code == status, r.text
-    return text_of(made["client"].get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=made["james"]).json()["post"])
+    return text_of(made["client"].get(f"{NEXT}/posts/{r.json()['post']['id']}", headers=made["james"]).json()["post"])
 
 
 def refused(r) -> str:
