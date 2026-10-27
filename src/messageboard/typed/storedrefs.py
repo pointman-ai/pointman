@@ -33,8 +33,9 @@ log = logging.getLogger(__name__)
 
 ID = re.compile(r"[a-z]+_[0-9]+")   # what a name is never shaped as (refs.proto's ref.name_not_an_id)
 NAMES = ("handle", "ref", "key", "name")   # a oneof ref's name: a member's, a task's, a project's, a workflow's
-# text only an old shape holds: a row with none of it has nothing to move (the walk decides for the rest)
-OLD = ('"value"', '"handle"', '"ref"', '"key"')
+# how an old shape's JSON opens (an XId, a oneof ref's name), as these columns' writers keep it (compact: blockrows.stored,
+# panes.compact, db.dumps): a row with none of it has nothing to move, and the walk decides for the rest (a Struct's)
+OLD = ('{"value":', '{"handle":', '{"ref":', '{"key":')
 BATCH = 1000
 
 
@@ -137,8 +138,20 @@ def _like(column: str) -> str:
     return "(" + " OR ".join(f"{column} LIKE '%{o}%'" for o in OLD) + ")"
 
 
-def _post_blocks(conn) -> tuple[int, int, int]:
+def _update(conn, table: str, column: str, keys: tuple[str, ...], rows: list[tuple]) -> int:
+    """`rows` (the new text, then each key) written in one statement per BATCH, each in its own transaction."""
     from ..server import db
+    for i in range(0, len(rows), BATCH):
+        part = rows[i:i + BATCH]
+        one = "(?::text, " + ", ".join(f"?::{'bigint' if k.endswith('id') else 'text'}" for k in keys) + ")"
+        with db.transaction(conn):
+            conn.execute(f"UPDATE {table} AS t SET {column} = v.new FROM (VALUES {', '.join([one] * len(part))}) "
+                         f"AS v(new, {', '.join(keys)}) WHERE {' AND '.join(f't.{k} = v.{k}' for k in keys)}",
+                         [x for r in part for x in r])
+    return len(rows)
+
+
+def _post_blocks(conn) -> tuple[int, int, int]:
     from . import blockrows
     B = blocks_pb2.Block
     seen = done = bad = 0
@@ -162,18 +175,14 @@ def _post_blocks(conn) -> tuple[int, int, int]:
                 bad += 1
                 continue
             updates.append((blockrows.stored(b), r["id"]))
-        if updates:
-            with db.transaction(conn):
-                for u in updates:
-                    conn.execute("UPDATE post_blocks SET body = ? WHERE id = ?", u)
-            done += len(updates)
+        done += _update(conn, "post_blocks", "body", ("id",), updates)
     return seen, done, bad
 
 
 def _pane_snapshots(conn) -> tuple[int, int, int]:
     from ..server import db, panes
     B = blocks_pb2.Block.DESCRIPTOR
-    seen = done = bad = 0
+    seen = bad = 0
     rows = conn.execute(f"SELECT member_id, key, content FROM pane_snapshots WHERE {_like('content')}").fetchall()
     updates = []
     for r in rows:
@@ -192,12 +201,7 @@ def _pane_snapshots(conn) -> tuple[int, int, int]:
             bad += 1
             continue
         updates.append((panes.compact({**content, "blocks": new}), r["member_id"], r["key"]))
-    if updates:
-        with db.transaction(conn):
-            for u in updates:
-                conn.execute("UPDATE pane_snapshots SET content = ? WHERE member_id = ? AND key = ?", u)
-        done = len(updates)
-    return seen, done, bad
+    return seen, _update(conn, "pane_snapshots", "content", ("member_id", "key"), updates), bad
 
 
 @cache
@@ -228,7 +232,7 @@ def request_of(method: str, path: str):
 
 def _approvals(conn) -> tuple[int, int, int]:
     from ..server import db
-    seen = done = bad = 0
+    seen = bad = 0
     rows = conn.execute(f"SELECT id, plan FROM approvals WHERE plan IS NOT NULL AND {_like('plan')}").fetchall()
     updates = []
     for r in rows:
@@ -251,12 +255,7 @@ def _approvals(conn) -> tuple[int, int, int]:
             bad += 1
             continue
         updates.append((db.dumps(plan), r["id"]))
-    if updates:
-        with db.transaction(conn):
-            for u in updates:
-                conn.execute("UPDATE approvals SET plan = ? WHERE id = ?", u)
-        done = len(updates)
-    return seen, done, bad
+    return seen, _update(conn, "approvals", "plan", ("id",), updates), bad
 
 
 COLUMNS = {"post_blocks.body": _post_blocks, "pane_snapshots.content": _pane_snapshots,

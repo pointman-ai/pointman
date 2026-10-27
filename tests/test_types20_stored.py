@@ -75,7 +75,7 @@ def test_a_posts_old_block_rows_move_once_and_read_back_on_the_refs(env):  # noq
                          (post["id"], i, family, json.dumps(body, separators=(",", ":"))))
         chart_was = conn.execute("SELECT body FROM post_blocks WHERE family = 'chart'").fetchone()["body"]
 
-        assert moved(conn, "post_blocks.body") == (2, 1, 0)           # both say "value"; the chart's is a Struct's
+        assert moved(conn, "post_blocks.body") == (2, 1, 0)           # both hold {"value": …}; the chart's is a Struct's
         assert moved(conn, "post_blocks.body") == (1, 0, 0)           # the next start: nothing (the chart's looked at)
         assert json.loads(conn.execute("SELECT body FROM post_blocks WHERE family = 'list'").fetchone()["body"]) == \
             {"list": {"items": [{"id": "r1", "title": "Review", "who": {"id": f"mem_{jid}"}}]}}
@@ -99,14 +99,14 @@ def test_a_typed_panes_old_snapshot_moves_once_and_reads_back_on_the_refs(core):
                           {"name": "who", "list": {"items": [{"id": "a", "title": "Review",
                                                               "who": {"value": f"mem_{jid}"}}]}}]}
         panes.save_snapshot(conn, jid, panes.key_of("github", "view", PR), "blocks", "PR 42", old, t)
-        # today's block dicts (each says its `type`) and a board are no Blocks: left, though they say "value"
+        # today's block dicts (each says its `type`) and a board are no Blocks: left, the board holding {"value": …}
         today = {"blocks": [{"type": "stat", "id": "n", "label": "Nodes", "value": "2"}]}
         board = {"board": {"value": {"value": 1}}}
         panes.save_snapshot(conn, jid, "today", "blocks", None, today, t)
         panes.save_snapshot(conn, jid, "board", "board", None, board, t)
 
-        assert moved(conn, "pane_snapshots.content") == (3, 1, 0)
-        assert moved(conn, "pane_snapshots.content") == (2, 0, 0)
+        assert moved(conn, "pane_snapshots.content") == (2, 1, 0)
+        assert moved(conn, "pane_snapshots.content") == (1, 0, 0)
         assert panes.snapshot(conn, jid, "today")["content"] == today
         assert panes.snapshot(conn, jid, "board")["content"] == board
 
