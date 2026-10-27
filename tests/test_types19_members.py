@@ -74,9 +74,9 @@ def rows(conn) -> dict[str, list[tuple]]:
 
 def test_a_board_from_before_moves_every_handle_and_machine_to_its_number_once(conn):
     james = db.owner_member(conn)
-    scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
+    db.ensure_member(conn, "scene", "Scene", "agent", None)
     editor = db.ensure_member(conn, "editor", "Editor", "agent", None)
-    mac = db.ensure_member(conn, "mac", "Mac", "robot", None)
+    db.ensure_member(conn, "mac", "Mac", "robot", None)
     audit.record(conn, editor, "member.rename", "@editor", {"old": "cutter"}, workspace_id=1)   # editor was cutter
     conn.execute("INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES (900, 'dailies', 'Dailies', 0, 0)")
     conn.execute("INSERT INTO assets (id, project_id, path, title, kind, created_at, updated_at) "
