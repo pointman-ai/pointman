@@ -180,6 +180,26 @@ def test_jobs_come_down_as_commands_and_survive_a_reconnect(core):
         assert done["status"] == "done" and done["result"] == {"node": "studio-rs"}
 
 
+def test_a_commands_references_come_with_both_halves(core):
+    """Core fills each reference in a command's params before it sends it (TYPES-20): the node finds an agent by its
+    handle, so it reads `name`, whichever half the job was stored with."""
+    from messageboard.server import db
+    from messageboard.typed import stream as wire
+    c, james = core["c"], core["james"]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        scene = f"mem_{conn.execute('SELECT id FROM members WHERE handle = ?', ('scene',)).fetchone()[0]}"
+    finally:
+        conn.close()
+    with connect(c, core["mac"], {**HELLO, "kinds": ["rescan"]}) as (ws, _):
+        for stored in ("scene", scene):            # by its handle, as core stores it, and by its id
+            r = c.post("/api/requests", headers=james, json={"kind": "rescan",
+                                                             "params": {"request_id": 1, "by": stored}})
+            assert r.status_code == 200, r.text
+            got = wire.loads(ws.receive_text()).command.params.rescan
+            assert (got.by.id, got.by.name, got.job.id) == (scene, "scene", "job_1")
+
+
 def test_a_node_takes_only_its_kinds_and_its_machine(core):
     c, james = core["c"], core["james"]
     with connect(c, core["mac"], {**HELLO, "kinds": []}) as (ws, _):
