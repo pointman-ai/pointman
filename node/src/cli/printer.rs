@@ -103,10 +103,11 @@ fn without_media(pool: &DescriptorPool, m: &MessageDescriptor, v: &Value) -> Val
             if media(f).is_some() {
                 o.remove(f.json_name());
             } else if let (Some(inner), Some(at)) = (message_of(pool, f), o.get_mut(f.json_name())) {
-                *at = match at {
+                let kept = match &*at {
                     Value::Array(items) => items.iter().map(|x| without_media(pool, inner, x)).collect(),
                     one => without_media(pool, inner, one),
                 };
+                *at = kept;
             }
         }
     }

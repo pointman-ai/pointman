@@ -475,8 +475,8 @@ fn rule(r: &DynamicMessage, given: Option<&Value>, name: &str) -> Result<(), Str
             }
             ("double" | "float", Some(d)) => {
                 let Some(x) = given.and_then(Value::as_f64) else { continue };
-                for k in set(&d) {
-                    let bound = match doors::get(&d, &k) {
+                for k in set(d) {
+                    let bound = match doors::get(d, &k) {
                         Some(Reflected::F64(b)) => *b,
                         Some(Reflected::F32(b)) => f64::from(*b),
                         _ => return Err(format!("{name}: the number rule {k} isn't ported to the node")),
@@ -501,8 +501,8 @@ fn rule(r: &DynamicMessage, given: Option<&Value>, name: &str) -> Result<(), Str
             }
             ("repeated", Some(l)) => {
                 let Some(items) = given.and_then(Value::as_array) else { continue };
-                for k in set(&l) {
-                    let n = doors::number(doors::get(&l, &k)) as usize;
+                for k in set(l) {
+                    let n = doors::number(doors::get(l, &k)) as usize;
                     match k.as_str() {
                         "min_items" if items.len() < n => return Err(format!("{name}: at least {n}")),
                         "max_items" if items.len() > n => return Err(format!("{name}: at most {n}")),
