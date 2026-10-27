@@ -31,7 +31,7 @@ BUDGETS = {"me": 6, "inbox": 12, "needs-you": 11,
 
 def handles(got: dict) -> dict[str, str]:
     """Each member id an answer names, as its handle (from its Linked)."""
-    return {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
 
 
 def statements(c, path: str, headers: dict, **params) -> int:
@@ -140,7 +140,7 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     one, who = got["secret"], handles(got)
     assert next(s for s in listed if s["name"] == "KEY_3") == {**one, "log": one["log"][:3]}
     assert [who[a["value"]] for a in one["access"]] == ["james", "scene"] and one["note"] == "key 3"
-    assert who[one["versions"][0]["storedBy"]["value"]] == "james"
+    assert who[one["versions"][0]["storedBy"]["id"]] == "james"
 
 
 def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(env):
@@ -175,5 +175,5 @@ def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(en
     assert statements(c, page, james) == few
     got = c.get(page, headers=james).json()
     who = handles(got)
-    status = {who[s["member"]["value"]]: s for s in got["status"]}
+    status = {who[s["member"]["id"]]: s for s in got["status"]}
     assert status["lead7"]["state"] == "STATE_WAITING" and [who[w["value"]] for w in status["lead7"]["waitingOn"]] == ["help7"]

@@ -52,7 +52,7 @@ def todays_events(c, headers, after) -> list[dict]:
 
 
 def cursor(c, headers) -> str:
-    return ok(c.get(f"{BASE}/events", headers=headers))["next"]["value"]
+    return ok(c.get(f"{BASE}/events", headers=headers))["next"]["id"]
 
 
 def set_times(data, todo_id: str, **times):
@@ -71,11 +71,11 @@ def test_todos_carry_over_by_query_and_keep_their_history(env):  # noqa: F811
     yesterday, before = (now - timedelta(days=1)).date(), (now - timedelta(days=3)).date()
     at = lambda d, h: datetime(d.year, d.month, d.day, h, tzinfo=z).timestamp()  # noqa: E731
     old = add(c, james, "Write the contract")              # made three days ago, still open
-    set_times(env["data"], old["id"]["value"], created_at=at(before, 9))
+    set_times(env["data"], old["id"], created_at=at(before, 9))
     done_then = add(c, james, "Ship the core half")         # made three days ago, done yesterday
-    set_times(env["data"], done_then["id"]["value"], created_at=at(before, 10), done_at=at(yesterday, 15))
+    set_times(env["data"], done_then["id"], created_at=at(before, 10), done_at=at(yesterday, 15))
     fresh = add(c, james, "Review the apps' half", link="messageboard://thread/7945?post=7958")
-    r = c.patch(f"/v1/me/todos/{fresh['id']['value']}", headers=james, json={"done": True})
+    r = c.patch(f"/v1/me/todos/{fresh['id']}", headers=james, json={"done": True})
     assert r.status_code == 200 and r.json()["todo"]["doneAt"], r.text
 
     got = todos(c, james)
@@ -93,9 +93,9 @@ def test_todos_carry_over_by_query_and_keep_their_history(env):  # noqa: F811
     assert ok(c.get("/v1/me/todoDays", headers=james, params={**TZ, "after": yesterday.isoformat(), "limit": 1})
               )["todoDays"] == [days[2]]
     # unticked, it's open again; deleted, it's gone from history too
-    c.patch(f"/v1/me/todos/{fresh['id']['value']}", headers=james, json={"done": False})
+    c.patch(f"/v1/me/todos/{fresh['id']}", headers=james, json={"done": False})
     assert texts(todos(c, james)["open"]) == ["Write the contract", "Review the apps' half"]
-    assert c.delete(f"/v1/me/todos/{done_then['id']['value']}", headers=james).status_code == 200
+    assert c.delete(f"/v1/me/todos/{done_then['id']}", headers=james).status_code == 200
     assert "done" not in todos(c, james, day=yesterday.isoformat())
     # another person's are theirs alone
     editor = c.get("/v1/me/todos", headers=env["scene"], params=TZ)
@@ -105,33 +105,33 @@ def test_todos_carry_over_by_query_and_keep_their_history(env):  # noqa: F811
 def test_todos_keep_their_order_and_refuse_what_isnt_a_todo(env):  # noqa: F811
     c, james = env["client"], env["james"]
     a, b, d = (add(c, james, t) for t in ("a", "b", "d"))
-    add(c, james, "c", after=b["id"])
+    add(c, james, "c", after={"id": b["id"]})
     assert texts(todos(c, james)["open"]) == ["a", "b", "c", "d"]
-    assert c.patch(f"/v1/me/todos/{d['id']['value']}", headers=james, json={"before": a["id"]}).status_code == 200
-    c.patch(f"/v1/me/todos/{a['id']['value']}", headers=james, json={"after": b["id"]})
+    assert c.patch(f"/v1/me/todos/{d['id']}", headers=james, json={"before": {"id": a["id"]}}).status_code == 200
+    c.patch(f"/v1/me/todos/{a['id']}", headers=james, json={"after": {"id": b["id"]}})
     assert texts(todos(c, james)["open"]) == ["d", "b", "a", "c"]
     # moved between the same two often enough, they're numbered again and the order holds
     for _ in range(40):
-        c.patch(f"/v1/me/todos/{a['id']['value']}", headers=james, json={"after": d["id"]})
-        c.patch(f"/v1/me/todos/{b['id']['value']}", headers=james, json={"after": d["id"]})
+        c.patch(f"/v1/me/todos/{a['id']}", headers=james, json={"after": {"id": d["id"]}})
+        c.patch(f"/v1/me/todos/{b['id']}", headers=james, json={"after": {"id": d["id"]}})
     got = todos(c, james)["open"]
     assert texts(got) == ["d", "b", "a", "c"] and len({t.get("position", 0) for t in got}) == 4
 
-    item = f"/v1/me/todos/{a['id']['value']}"
+    item = f"/v1/me/todos/{a['id']}"
     bad = {"tz": ("get", "/v1/me/todos", {"tz": "Mars/Olympus"}, None, 422),
            "day": ("get", "/v1/me/todos", {**TZ, "day": "tomorrow"}, None, 400),
            "lines": ("post", "/v1/me/todos", None, {"todo": {"text": "one\ntwo"}}, 422),
            "empty": ("post", "/v1/me/todos", None, {"todo": {"text": "   "}}, 422),
            "long": ("post", "/v1/me/todos", None, {"todo": {"text": "x" * 501}}, 422),
            "link": ("post", "/v1/me/todos", None, {"todo": {"text": "x", "link": "javascript:alert(1)"}}, 422),
-           "after": ("post", "/v1/me/todos", None, {"todo": {"text": "x"}, "after": {"value": "todo_999"}}, 422),
-           "both": ("patch", item, None, {"before": b["id"], "after": d["id"]}, 422),
-           "itself": ("patch", item, None, {"after": a["id"]}, 422)}
+           "after": ("post", "/v1/me/todos", None, {"todo": {"text": "x"}, "after": {"id": "todo_999"}}, 422),
+           "both": ("patch", item, None, {"before": {"id": b["id"]}, "after": {"id": d["id"]}}, 422),
+           "itself": ("patch", item, None, {"after": {"id": a["id"]}}, 422)}
     for why, (method, path, params, body, status) in bad.items():
         r = c.request(method, path, headers=james, params=params, json=body)
         assert r.status_code == status, (why, r.text)
     assert c.patch("/v1/me/todos/todo_999", headers=james, json={"done": True}).status_code == 404
-    someone = add(c, env["james"], "mine")["id"]["value"]
+    someone = add(c, env["james"], "mine")["id"]
     other = make_person(env, "ada")
     assert c.patch(f"/v1/me/todos/{someone}", headers=other, json={"done": True}).status_code == 404
     assert c.delete(f"/v1/me/todos/{someone}", headers=other).status_code == 404
@@ -146,21 +146,21 @@ def seeded(env) -> dict:
     """A decision for james, a run going on, a task closed and a ✅ result to him: each by its id (thr_12, post_34,
     task_5), the posts with when they were made, the task with its ref (MB-2)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "Relight", "go @scene")["id"]["value"]
+    t = new_thread(c, james, "Relight", "go @scene")["id"]
     asked = new_post(c, scene, t, "@james which model?")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
-    decisions.attach(conn, int(asked["id"]["value"][5:]), ["SDXL", "FLUX"], 2)
+    decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
     decisions.refresh(conn, None)
     run = open_run(env["data"], "scene", int(t[4:]), "s1")
     ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
     task = new_task(c, james, "Launch")
     conn.execute("""UPDATE items SET category = 'done', closed_at = ?, owner_id = (SELECT id FROM members
-                    WHERE handle = 'james') WHERE id = ?""", (time.time(), int(task["id"]["value"][5:])))
+                    WHERE handle = 'james') WHERE id = ?""", (time.time(), int(task["id"][5:])))
     result = new_post(c, scene, t, "@james ✅ Relit the set\n\nDetails…")
-    return {"thread": {"id": t}, "asked": {"id": asked["id"]["value"], "created_at": asked["createdAt"]}, "run": run,
-            "task": {"id": task["id"]["value"], "ref": task["ref"]},
-            "result": {"id": result["id"]["value"], "created_at": result["createdAt"]}, "conn": conn}
+    return {"thread": {"id": t}, "asked": {"id": asked["id"], "created_at": asked["createdAt"]}, "run": run,
+            "task": {"id": task["id"], "ref": task["ref"]},
+            "result": {"id": result["id"], "created_at": result["createdAt"]}, "conn": conn}
 
 
 def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
@@ -192,7 +192,7 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
     assert cards["name"] == "needs_you" and cards["list"]["style"] == "STYLE_CARDS"
     thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
     assert cards["list"]["items"] == [{
-        "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": members["scene"],
+        "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": members["scene"], "name": "scene"},
         "at": s["asked"]["created_at"], "icon": "hand.point.up.left.fill", "tone": "TONE_WARN", "badge": "Decision",
         "context": "#general", "note": "1. SDXL   2. FLUX", "link": f"messageboard://thread/{thread}?post={post}",
         "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}]
@@ -207,11 +207,11 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
     [done] = blocks(out, "done")
     assert done["name"] == "done" and done["list"]["style"] == "STYLE_LINES" and done["list"]["limit"] == 5
     result, task = done["list"]["items"]              # newest first
-    assert result == {"id": s["result"]["id"], "title": "@james ✅ Relit the set", "who": members["scene"],
+    assert result == {"id": s["result"]["id"], "title": "@james ✅ Relit the set", "who": {"id": members["scene"], "name": "scene"},
                       "at": s["result"]["created_at"],
                       "link": f"messageboard://thread/{thread}?post={s['result']['id'][5:]}"}
     assert task["title"] == f"{s['task']['ref']} · Launch" and task["icon"] == "checkmark.circle.fill"
-    assert task["link"] == f"messageboard://item/{s['task']['ref']}" and task["who"] == members["james"]
+    assert task["link"] == f"messageboard://item/{s['task']['ref']}" and task["who"] == {"id": members["james"], "name": "james"}
 
 
 def test_the_nodes_ring_counts_nodes_not_machines(core):  # noqa: F811
@@ -222,7 +222,7 @@ def test_the_nodes_ring_counts_nodes_not_machines(core):  # noqa: F811
     with stream(c, core["mac"], NODE), stream(c, second, {**NODE, "node": "studio-two"}):
         nodes = ok(c.get(f"{BASE}/nodes", headers=james))["nodes"]
         ring = blocks(today(c, james), "rings")[0]["layout"]["stack"]["children"][2]
-        assert {n["machine"]["value"] for n in nodes if n.get("online")} == {NODE["machine"]}, "both on one machine"
+        assert {n["machine"]["name"] for n in nodes if n.get("online")} == {NODE["machine"]}, "both on one machine"
         assert (ring["name"], ring["chart"]["title"], ring["chart"]["data"]["rows"], ring["chart"]["options"]["max"]) == \
             ("ring.nodes", "Nodes", [[2, f"2 of {len(nodes)} online"]], len(nodes))
 
@@ -336,7 +336,7 @@ def test_today_updated_names_what_changed_and_is_todays_version(env):  # noqa: F
     start = cursor(c, james)
     new_thread(c, env["scene"], "Chat", "✗ not yet ✅")
     assert todays_events(c, james, start) == []
-    assert c.patch(f"/v1/me/todos/{todo['id']['value']}", headers=james, json={"done": True}).status_code == 200
+    assert c.patch(f"/v1/me/todos/{todo['id']}", headers=james, json={"done": True}).status_code == 200
 
 
 def test_an_extensions_sections_come_from_its_nodes_report(core):  # noqa: F811
@@ -350,10 +350,10 @@ def test_an_extensions_sections_come_from_its_nodes_report(core):  # noqa: F811
             "app.today.sections": ["ext:github/reviews", "todos"]}})
         out = today(c, james, available="true")
         assert out["today"]["sections"][0] == {"id": "ext:github/reviews", "title": "Reviews",
-                                               "pane": {"extension": {"value": "github"}, "pane": "view",
+                                               "pane": {"extension": {"id": "github"}, "pane": "view",
                                                         "target": {"url": "https://github.com/x"}}}
         assert [x["id"] for x in out["today"]["sections"]] == ["ext:github/reviews", "todos"]
-        assert {"id": "ext:github/reviews", "title": "Reviews", "extension": {"value": "github"}} in out["available"]
+        assert {"id": "ext:github/reviews", "title": "Reviews", "extension": {"id": "github"}} in out["available"]
         assert len([a for a in out["available"] if "extension" in a]) == 1     # the rest didn't check
     # its node gone, its section isn't there to show
     assert [x["id"] for x in today(c, james)["today"]["sections"]] == ["todos"]

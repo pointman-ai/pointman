@@ -36,7 +36,7 @@ def test_a_projects_token_applies_project_files_and_nothing_else(env):  # noqa: 
                                ("GET", f"{BASE}/moves?epic=MB-1", None),
                                ("POST", f"{BASE}/tasks/MB-2:transition", {"to": "Done"}),
                                ("PATCH", f"{BASE}/tasks/MB-2", {"changes": {"work": {"title": "x"}}}),
-                               ("POST", f"{BASE}/threads", {"channel": {"value": f"ch_{general}"}, "title": "x"}),
+                               ("POST", f"{BASE}/threads", {"channel": {"id": f"ch_{general}"}, "title": "x"}),
                                ("POST", f"{BASE}/commands/token:run", {"args": "create x admin"}),
                                ("PATCH", "/v1/me", {"name": "Not James"}),
                                ("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
