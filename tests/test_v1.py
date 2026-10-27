@@ -2103,7 +2103,7 @@ def test_projects_items_moves_and_rank(env):
     m = c.post(f"{base}/milestones", json={"project": {"name": "MB"}, "milestone": {
         "slug": "v1", "title": "v1", "target": day("2026-11-01")}}, headers=james)
     m = ok(m, 201)["milestone"]
-    assert m["project"] == mb["id"]
+    assert m["project"] == {"id": mb["id"], "name": "MB"}
     # (filtered, on Postgres too: a parameter only compared with NULL has no type there)
     assert [x["name"] for x in ok(c.get(f"{base}/sprints", params={"team": "board"}, headers=james))["sprints"]] == \
         ["S1"]

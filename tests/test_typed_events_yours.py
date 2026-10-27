@@ -78,7 +78,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     # moved: the move, and the task as it is now (as the item's own state, it's In progress)
     [moved] = of(page, "itemMoved")
     move, now = moved["itemMoved"]["move"], moved["itemMoved"]["task"]
-    assert move["id"] == tr["move"]["id"] and move["item"] == {"task": {"id": task["id"], "name": task["ref"]}} and move["by"] == {"id": scene_id, "name": "scene"}
+    assert move["id"] == tr["move"]["id"] and move["item"] == {"id": task["id"], "name": task["ref"]} and move["by"] == {"id": scene_id, "name": "scene"}
     assert move["fromState"] == {"kind": "task", "name": "Backlog", "category": "CATEGORY_BACKLOG"}
     assert move["toState"]["category"] == "CATEGORY_ACTIVE" and move["reason"] == "starting"
     assert now["id"] == task["id"] and now["work"]["state"]["category"] == "CATEGORY_ACTIVE"
