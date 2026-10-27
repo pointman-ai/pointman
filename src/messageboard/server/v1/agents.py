@@ -17,8 +17,8 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query, Request
 
 from ...typed import jobparams
-from .. import (agent_moves, agent_registry, audit, board, extension_releases, mcp_servers, node_binding, sessions,
-               spawning, vault, waking)
+from .. import (agent_moves, agent_registry, answer, audit, board, extension_releases, mcp_servers, node_binding,
+               sessions, spawning, vault, waking)
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
@@ -303,13 +303,19 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
     """GET …/available's answer for a thread and channel already found and checked (a thread's own answer
     carries it too: include=available)."""
     members = {r[0] for r in c.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ?", (w.id,))}
-    channels = {r[0] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ? AND kind = 'channel' "
-                                        "AND deleted_at IS NULL", (w.id,))}
+    public = c.execute("SELECT id, kind, name, workspace_id FROM channels WHERE workspace_id = ? AND kind = 'channel' "
+                       "AND deleted_at IS NULL", (w.id,)).fetchall()
+    channels = {r["id"] for r in public}
+    answer.channels(public)     # (the workspace's channels: anyone in it may see them; for a typed answer's Linked)
     out = []
     for m in board.available_members(c, p.member_id, thread_id=thread_id, channel_id=channel_id):
         if m["id"] not in members:
             continue
+        answer.members([m], w.id)
         last = m.get("last_post")
+        if last and m.get("last_thread_deleted") is not None:
+            answer.messages([{"id": last["thread_id"], "thread_id": None, "channel_id": last["channel_id"],
+                              "deleted": m["last_thread_deleted"], "title": last["title"]}])
         out.append(AvailableOut(
             member=AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"]),
             status=m["status"], registered=m["registered"] if m["kind"] == "agent" else None,

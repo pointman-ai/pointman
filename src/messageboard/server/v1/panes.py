@@ -10,7 +10,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import audit, devices, ext_commands, extension_releases, pairing, pane_agents, panes, terminals
+from .. import answer, audit, devices, ext_commands, extension_releases, pairing, pane_agents, panes, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
 from .models import LayoutIn, LayoutOut, NewPane, PaneControlIn, PaneDevice, PaneOut, PaneSnapshot
@@ -253,7 +253,12 @@ def device_out(d: dict | None) -> PaneDevice | None:
 def layout_out(c: sqlite3.Connection, row, device: dict | None = None) -> LayoutOut:
     if row is None:
         return LayoutOut(version=0, device=device_out(device))
-    by = c.execute("SELECT handle FROM members WHERE id = ?", (row["updated_by"],)).fetchone() if row["updated_by"] else None
+    # (with what a typed answer's Linked takes of them: answer.py)
+    by = c.execute("""SELECT id, handle, name, kind, avatar_sha,
+                             id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
+                      FROM members WHERE id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
+        if row["updated_by"] else None
+    answer.members([by] if by else [], row["workspace_id"])
     return LayoutOut(version=row["version"], windows=(core_db.loads(row["layout"], None) or {}).get("windows"),
                      updated_at=iso(row["updated_at"]), updated_by=by["handle"] if by else None,
                      device=device_out(device))

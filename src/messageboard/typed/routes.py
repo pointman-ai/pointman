@@ -27,6 +27,7 @@ from buf.validate import validate_pb2
 from pointman.v1 import options_pb2
 
 from ..server import node_binding
+from ..server.answer import ROWS, Rows
 from ..server.v1.common import ApiError, Workspace, caller, conn, workspace
 from .doors import descriptors, doors
 from .jsonout import as_json
@@ -230,15 +231,19 @@ def endpoint(desc, door: dict, fn: Callable):
             w = workspace(req.workspace.value, p=p, c=c) if "workspace" in fields else None
             return fn(req, Call(request, c, w, p))
 
-        if inspect.iscoroutinefunction(fn):   # an async implementation (a long poll), on the event loop
-            out = await call()
-        else:
-            # a sync one in a worker thread, as FastAPI ran /v1's sync routes: its reads never hold up the loop (the
-            # stream, every other call), and one that waits on the loop can (RunCommand's /config update, /themes
-            # new: v1people, thread 20439 [20905])
-            out = await anyio.to_thread.run_sync(call)
-            if inspect.isawaitable(out):
-                out = await out
+        read = ROWS.set(Rows())   # what the answer reads, for its Linked to take (TYPES-15)
+        try:
+            if inspect.iscoroutinefunction(fn):   # an async implementation (a long poll), on the event loop
+                out = await call()
+            else:
+                # a sync one in a worker thread, as FastAPI ran /v1's sync routes: its reads never hold up the loop
+                # (the stream, every other call), and one that waits on the loop can (RunCommand's /config update,
+                # /themes new: v1people, thread 20439 [20905])
+                out = await anyio.to_thread.run_sync(call)
+                if inspect.isawaitable(out):
+                    out = await out
+        finally:
+            ROWS.reset(read)
         answer = JSONResponse(as_json(out), status_code=201 if door["method"].startswith("Create") else 200)
         for k, v in response.headers.items():   # what its dependencies set, as on /v1: caller's RateLimit-Limit, -Remaining
             if k not in ("content-length", "content-type"):
