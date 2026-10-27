@@ -77,6 +77,14 @@ struct TerminalTarget: Hashable, Identifiable {
         }
     }
 
+    /// the agent and the machine its title names, each opening its own (MB-660)
+    var named: [(name: String, url: URL?)] {
+        var out: [(name: String, url: URL?)] = []
+        if let handle { out.append((name: "@" + handle, url: Ref.member(handle))) }
+        out.append((name: machine, url: Ref.machine(machine)))
+        return out
+    }
+
 }
 
 /// A terminal's frames: ChaCha20-Poly1305 under a fresh 32-byte key. The nonce is the direction (a
@@ -1450,9 +1458,10 @@ struct TerminalLiveBanner: View {
         HStack(spacing: Space.s) {
             LiveDot(live: session.isLive)
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.target.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(RefLinks.linked(session.target.title, session.target.named)).font(.subheadline.weight(.semibold)).lineLimit(1)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(Self.line(session, now: context.date, why: show != nil)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                    Text(RefLinks.linked(Self.line(session, now: context.date, why: show != nil), session.target.named))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: Space.s)
@@ -1470,6 +1479,9 @@ struct TerminalLiveBanner: View {
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
         .statusCard(session.isOpen ? Tone.done : Color.primary, quiet: !session.isOpen)
+        .refTargets(session.target.title, session.target.named.compactMap { n in       // ⌥⌘L: its agent and machine (MB-660)
+            n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) }
+        }, level: .header)
         .accessibilityElement(children: .contain)          // no id here: a container's would hide its buttons'
 
     }
@@ -1503,7 +1515,7 @@ struct TerminalAwayLine: View {
     var body: some View {
         HStack(spacing: Space.s) {
             MarkLoader(scheme: .dark).controlSize(.small)
-            Text("\(machine) is away. Waiting for it to come back…")
+            Text(RefLinks.linked("\(machine) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
                 .font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -1562,7 +1574,8 @@ struct TerminalDriverLine: View {
         if let d = session.driver {
             HStack(spacing: Space.s) {
                 Image(systemName: d.mode == .type ? "keyboard" : "eye")
-                Text("\(d.words) · until \(d.until.formatted(date: .omitted, time: .shortened))").lineLimit(1)
+                Text(RefLinks.linked("\(d.words) · until \(d.until.formatted(date: .omitted, time: .shortened))",
+                                       [("@" + d.handle, Ref.member(d.handle))])).lineLimit(1)
                 Button("Take back") { session.takeBack() }
                     .buttonStyle(.bordered).tint(.white).controlSize(.small)
                     .accessibilityIdentifier("terminal-take-back")

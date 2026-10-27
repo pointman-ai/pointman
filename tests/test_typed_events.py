@@ -361,5 +361,5 @@ def test_every_kind_is_read_back_by_a_test():
 
     text = "".join(p.read_text() for p in Path(__file__).parent.glob("test_typed_events*.py"))
     names = [f.json_name for f in Event.DESCRIPTOR.oneofs_by_name["payload"].fields]
-    assert len(names) == 45
+    assert len(names) == 46
     assert [n for n in names if f'"{n}"' not in text] == []

@@ -16,24 +16,29 @@ struct VaultSection: View {
                     .settingStop(SettingsItem.vault.id)
             }
             ForEach(items) { item in
-                Button { open = item } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.name).fontWeight(.medium).foregroundStyle(.primary)
-                            Text(VaultText.summary(item)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        if item.expired {
-                            Text("Expired").font(.caption).foregroundStyle(Tone.warm)
-                        } else if let v = item.version {
-                            Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
+                let stop = item.id == items.first?.id ? SettingsItem.vault.id : "security.vault.\(item.name)"
+                // the row opens the secret; who has it and where it was last used open themselves (MB-660), so the row
+                // is a tap, not a button around them
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name).fontWeight(.medium).foregroundStyle(.primary)
+                        RefWords(VaultText.summaryParts(item), stop: stop).font(.caption).foregroundStyle(.secondary)
                     }
-                    .contentShape(Rectangle())
+                    Spacer()
+                    if item.expired {
+                        Text("Expired").font(.caption).foregroundStyle(Tone.warm)
+                    } else if let v = item.version {
+                        Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
-                .buttonStyle(.plain).clickable()
-                .settingStop(item.id == items.first?.id ? SettingsItem.vault.id : "security.vault.\(item.name)",
-                             activate: { open = item })
+                .contentShape(Rectangle())
+                .onTapGesture { open = item }
+                .clickable()
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open = item }
+                .contextMenu { RefMenuItems(RefWords.targets(VaultText.summaryParts(item))) }
+                .settingStop(stop, activate: { open = item })
                 .accessibilityIdentifier("vault-\(item.name)")
             }
             if let problem {
@@ -79,8 +84,19 @@ struct VaultItemSheet: View {
                     Section {
                         LabeledContent("What", value: VaultText.what(item))
                         if let v = item.version { LabeledContent("Version", value: "v\(v)") }
-                        if let by = item.createdBy { LabeledContent("Stored first by", value: "@\(by)") }
-                        LabeledContent("Sealed for", value: item.machines.isEmpty ? "–" : item.machines.joined(separator: ", "))
+                        // who and where open their own pages (MB-660): their profile, the machine's page
+                        if let by = item.createdBy { LabeledContent("Stored first by") { RefLink("@\(by)", Ref.member(by)) } }
+                        LabeledContent("Sealed for") {
+                            if item.machines.isEmpty { Text("–") } else {
+                                // each machine as a chip with whether it's online; its names as links where they don't fit
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: Space.xs) {
+                                        ForEach(item.machines, id: \.self) { RefChip(model.look(machine: $0), url: Ref.machine($0), small: true) }
+                                    }
+                                    RefWords(RefWords.list(item.machines.map { ($0, Ref.machine($0)) }))
+                                }
+                            }
+                        }
                         if let e = item.expiresAt {
                             LabeledContent(item.expired ? "Expired" : "Expires", value: Fmt.ago(e))
                         }
@@ -89,7 +105,7 @@ struct VaultItemSheet: View {
                     Section {
                         ForEach(item.access, id: \.self) { handle in
                             HStack {
-                                Text("@\(handle)")
+                                RefLink("@\(handle)", Ref.member(handle))
                                 Spacer()
                                 if handle != item.createdBy {
                                     Button("Remove", role: .destructive) { removing = handle }
@@ -105,7 +121,8 @@ struct VaultItemSheet: View {
                         ForEach(item.log) { entry in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(alignment: .firstTextBaseline) {
-                                    Label(VaultText.action(entry), systemImage: VaultText.icon(entry.action))
+                                    // who and where open, as the Vault row's line has them (refset's parts)
+                                    Label { RefWords(VaultText.actionParts(entry)) } icon: { Image(systemName: VaultText.icon(entry.action)) }
                                         .font(.callout)
                                     Spacer()
                                     Text(Fmt.ago(entry.at)).font(.caption).foregroundStyle(.secondary)
@@ -160,6 +177,8 @@ struct VaultItemSheet: View {
         }
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 520)
+        #else
+        .linksClose { SettingsNav.shared.shown = false }     // Settings' sheet, this one with it: what opens isn't behind them
         #endif
     }
 
@@ -207,6 +226,37 @@ enum VaultText {
         return who
     }
 
+    /// `summary` with each person and machine opening it (MB-660); the same words.
+    static func summaryParts(_ item: VaultItem) -> [RefWords.Part] {
+        var out: [RefWords.Part] = []
+        for (i, h) in item.access.enumerated() {
+            if i > 0 { out.append(.words(", ")) }
+            out.append(.ref("@\(h)", Ref.member(h)))
+        }
+        guard let last = item.log.first else { return out }
+        return out + [.words(" · ")] + actionParts(last) + [.words(" \(Fmt.ago(last.at))")]
+    }
+
+    /// `action` with who did it and the machine as links.
+    static func actionParts(_ e: VaultLogEntry) -> [RefWords.Part] {
+        let words = action(e)
+        var refs: [(String, URL)] = []
+        if let by = e.by { refs.append(("@\(by)", Ref.member(by))) }
+        if let m = e.machine { refs.append((m, Ref.machine(m))) }
+        var out: [RefWords.Part] = []
+        var rest = Substring(words)
+        for (label, url) in refs {
+            let key = url.host() == "machine" ? " on " + label : label
+            guard let at = rest.range(of: key) else { continue }
+            let start = url.host() == "machine" ? rest.index(at.lowerBound, offsetBy: 4) : at.lowerBound
+            out.append(.words(String(rest[..<start])))
+            out.append(.ref(label, url))
+            rest = rest[at.upperBound...]
+        }
+        if !rest.isEmpty { out.append(.words(String(rest))) }
+        return out.filter { if case .words(let w) = $0 { !w.isEmpty } else { true } }
+    }
+
     static func action(_ e: VaultLogEntry) -> String {
         let by = e.by.map { "@\($0)" } ?? "Someone"
         let on = e.machine.map { " on \($0)" } ?? ""
@@ -234,5 +284,25 @@ enum VaultText {
         case "revoked": return "xmark.seal"
         default: return "circle"
         }
+    }
+}
+
+extension View {
+    /// Links in a sheet that covers the app (the iPhone's and iPad's): `close` puts it away first, then the link opens
+    /// as the app's links do, so what it opens isn't hidden behind the sheet.
+    func linksClose(_ close: @escaping () -> Void) -> some View { modifier(LinksClose(close: close)) }
+}
+
+private struct LinksClose: ViewModifier {
+    /// the app's, from outside the sheet
+    @Environment(\.openURL) private var openURL
+    let close: () -> Void
+
+    func body(content: Content) -> some View {
+        content.environment(\.openURL, OpenURLAction { url in
+            close()
+            openURL(url)
+            return .handled
+        })
     }
 }

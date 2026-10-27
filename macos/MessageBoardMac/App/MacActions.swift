@@ -48,6 +48,18 @@ struct MacActions {
     /// focused panel, while it's on the board
     var keyTask: String? { model.projects.keyTask.flatMap { model.projects.items[$0] != nil ? $0 : nil } }
 
+    /// the task whose references Open a Reference… lists (MB-610): the key task's, while a panel has the keys
+    private var taskRefs: String? {
+        guard nav.keysIn == nil, let task = keyTask, !model.references(of: task).isEmpty else { return nil }
+        return task
+    }
+
+    /// what Open a Reference… lists otherwise (MB-660): what the place with the keys names, the sidebar's selected row,
+    /// the thread list's, or the focused panel's selection, header or the page over it (RefSelection)
+    var selectionRefs: RefSelection.Entry? {
+        RefSelection.shared.current(in: nav.keysIn == .sidebar ? .sidebar : nav.keysIn == .list ? .list : .panel)
+    }
+
     /// Whether it can be done now: its menu item is on, and its other keys act.
     func can(_ id: String) -> Bool {
         let panels = nav.panels
@@ -81,7 +93,8 @@ struct MacActions {
         // the selected card on the focused board, or a task's card on its own there (MB-576)
         case "task.close_done", "task.close_not_needed", "task.close_duplicate": return keyTask.map(model.canClose) ?? false
         case "task.delete": return keyTask.map(model.canDelete) ?? false
-        case "task.references": return keyTask.map { !model.references(of: $0).isEmpty } ?? false   // MB-610
+        case "task.references":                         // a task's references (MB-610), else what has the keys names (MB-660)
+            return taskRefs != nil || selectionRefs != nil
         case "task.move_project": return keyTask.map(model.canMove) ?? false                            // MB-627
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
@@ -186,9 +199,10 @@ struct MacActions {
         case "task.delete":
             guard let task = keyTask else { return false }
             model.askDelete(task)
-        case "task.references":                             // Open a Reference…: its picker (MB-610)
-            guard let task = keyTask, !model.references(of: task).isEmpty else { return false }
-            model.askReferences(task)
+        case "task.references":                             // Open a Reference…: its picker (MB-610, MB-660)
+            if let task = taskRefs { model.askReferences(task) }
+            else if let refs = selectionRefs { RefSelection.shared.asked = refs }
+            else { return false }
         case "task.move_project":                           // Move to Project…: its picker (MB-627)
             guard let task = keyTask, model.canMove(task) else { return false }
             model.askMove(task)

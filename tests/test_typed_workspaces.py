@@ -21,7 +21,7 @@ def test_workspaces_and_their_status(core):  # noqa: F811
     r = c.get(f"{NEXT}/workspaces", headers=james)
     assert r.status_code == 200, r.text
     assert r.json()["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
-                                       "role": "ROLE_OWNER"}]
+                                       "role": "ROLE_OWNER", "traceDays": 90}]
     got = c.get(f"{WS}", headers=scene)
     assert got.status_code == 200 and got.json()["workspace"]["id"] == {"value": "ws_1"}
     assert got.json()["workspace"]["role"] != "ROLE_OWNER"

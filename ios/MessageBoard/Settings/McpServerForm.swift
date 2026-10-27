@@ -56,7 +56,8 @@ struct McpServerListRow: View {
     private var row: some View {
         HStack(alignment: .top, spacing: Space.m) {
             VStack(alignment: .leading, spacing: 2) {
-                McpServerRow(server: server, machines: machines, notRunning: McpText.notRunning(server, health: model.upkeep.machines))
+                McpServerRow(server: server, machines: machines, notRunning: McpText.notRunning(server, health: model.upkeep.machines),
+                             stop: stop)
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou).padding(.leading, ExtensionIcon.settingsSize + Space.m)
                 }
@@ -82,6 +83,8 @@ struct McpServerListRow: View {
             Button("Sign In") { Task { await signIn() } }
         }
         if canEdit { Button("Remove…", role: .destructive) { removing = true } }
+        RefMenuItems(McpServerRow(server: server, machines: machines,
+                                  notRunning: McpText.notRunning(server, health: model.upkeep.machines)).names)
     }
 
     private var signInAction: (() -> Void)? {
@@ -152,7 +155,9 @@ struct McpServerRow: View {
     /// the workspace's machines: where a server that's on every node is
     var machines: [String] = []
     /// machines whose nodes don't give it to their agents, and why: red when it's failing, grey when it's off there
-    var notRunning: [(text: String, failing: Bool)] = []
+    var notRunning: [(text: String, failing: Bool, machine: String)] = []
+    /// its row's stop on the Mac's page: each secret, agent and machine it names is a stop after it (MB-660)
+    var stop: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
@@ -165,17 +170,24 @@ struct McpServerRow: View {
                 }
                 Text(McpText.target(server)).font(.caption.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
-                Label(McpText.auth(server, machines: machines), systemImage: authSymbol)
+                Label { RefWords(McpText.authParts(server, machines: machines), stop: stop.map { $0 + ".auth" }) } icon: { Image(systemName: authSymbol) }
                     .font(.caption)
                     .foregroundStyle(McpText.needsSignIn(server, machines: machines) ? Tone.needsYou : Color.secondary)
-                Text("\(McpText.agents(server.agents)) · \(McpText.nodes(server.nodes))")
+                RefWords(McpText.whoParts(server), stop: stop.map { $0 + ".who" })
                     .font(.caption).foregroundStyle(.secondary)
-                ForEach(notRunning, id: \.text) { Text($0.text).font(.caption).foregroundStyle($0.failing ? Tone.needsYou : Color.secondary) }
+                ForEach(notRunning, id: \.text) { line in
+                    RefWords(McpText.notRunningParts(line), stop: stop.map { $0 + ".down" }).font(.caption).foregroundStyle(line.failing ? Tone.needsYou : Color.secondary)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+    }
+
+    /// what its lines name, for its row's menu
+    var names: [RefTarget] {
+        RefWords.targets(McpText.authParts(server, machines: machines) + McpText.whoParts(server) + notRunning.flatMap(McpText.notRunningParts))
     }
 
     private var authSymbol: String {

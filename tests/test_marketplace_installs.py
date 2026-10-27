@@ -265,15 +265,15 @@ def test_a_public_repo_comes_without_the_app(m):
     assert r.status_code == 404 and error(r)["message"] == "no public pointman-ai/pointman-nothing"
 
     # a private repo needs the App
-    m.gh.add("pointman-ai/pointman-secret", "v0.1.0", rota_files("0.1.0", "secret"), {})
-    r = m.add("pointman-ai/pointman-secret")
+    m.gh.add("pointman-ai/pointman-private", "v0.1.0", rota_files("0.1.0", "private"), {})
+    r = m.add("pointman-ai/pointman-private")
     assert r.status_code == 404 and error(r)["message"] == (
-        "pointman-ai/pointman-secret isn't a public repo on GitHub, and the GitHub App isn't installed on pointman-ai "
+        "pointman-ai/pointman-private isn't a public repo on GitHub, and the GitHub App isn't installed on pointman-ai "
         "for this workspace: install it first")
     # with the App, it comes through it, as before
     m.connect()
     n = len(m.gh.anonymous)
-    assert m.add("pointman-ai/pointman-secret").status_code == 201 and len(m.gh.anonymous) == n
+    assert m.add("pointman-ai/pointman-private").status_code == 201 and len(m.gh.anonymous) == n
 
     # GitHub's hourly limit for calls with no token, said as that
     m.gh.limited = True

@@ -1469,6 +1469,54 @@ extension Components {
                 case _protocol = "protocol"
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest`.
+        internal struct AppendRunEventsRequest: Codable, Hashable, Sendable {
+            /// In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/events`.
+            internal var events: [Components.Schemas.RunEvent]
+            /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/run`.
+            internal var run: Components.Schemas.RunId
+            /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `AppendRunEventsRequest`.
+            ///
+            /// - Parameters:
+            ///   - events: In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
+            ///   - run:
+            ///   - workspace:
+            internal init(
+                events: [Components.Schemas.RunEvent],
+                run: Components.Schemas.RunId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.events = events
+                self.run = run
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case events
+                case run
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AppendRunEventsResponse`.
+        internal struct AppendRunEventsResponse: Codable, Hashable, Sendable {
+            /// The run's last seq core has now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppendRunEventsResponse/last`.
+            internal var last: Swift.String?
+            /// Creates a new `AppendRunEventsResponse`.
+            ///
+            /// - Parameters:
+            ///   - last: The run's last seq core has now.
+            internal init(last: Swift.String? = nil) {
+                self.last = last
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case last
+            }
+        }
         /// A card asking to act as you, and the calls it made once approved. Everything its hash covers is here as served: a device recomputes `request_sha256` from it before it signs.
         ///
         /// - Remark: Generated from `#/components/schemas/Approval`.
@@ -2008,6 +2056,55 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalState`.
         internal typealias ApprovalState = Swift.String
+        /// What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its person sees it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ApprovalSummary`.
+        internal struct ApprovalSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/expiresAt`.
+            internal var expiresAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/id`.
+            internal var id: Components.Schemas.ApprovalId?
+            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/kind`.
+            internal var kind: Components.Schemas.ApprovalKind?
+            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/person`.
+            internal var person: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/state`.
+            internal var state: Components.Schemas.ApprovalState?
+            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/summary`.
+            internal var summary: Swift.String?
+            /// Creates a new `ApprovalSummary`.
+            ///
+            /// - Parameters:
+            ///   - expiresAt:
+            ///   - id:
+            ///   - kind:
+            ///   - person:
+            ///   - state:
+            ///   - summary:
+            internal init(
+                expiresAt: Foundation.Date? = nil,
+                id: Components.Schemas.ApprovalId? = nil,
+                kind: Components.Schemas.ApprovalKind? = nil,
+                person: Components.Schemas.MemberId? = nil,
+                state: Components.Schemas.ApprovalState? = nil,
+                summary: Swift.String? = nil
+            ) {
+                self.expiresAt = expiresAt
+                self.id = id
+                self.kind = kind
+                self.person = person
+                self.state = state
+                self.summary = summary
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case expiresAt
+                case id
+                case kind
+                case person
+                case state
+                case summary
+            }
+        }
         /// Known values: TIER_UNSPECIFIED, TIER_OFFICIAL, TIER_VERIFIED, TIER_COMMUNITY
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalTier`.
@@ -2978,6 +3075,52 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AtWorkState`.
         internal typealias AtWorkState = Swift.String
+        /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest`.
+        internal struct AttachRunLogRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest/run`.
+            internal var run: Components.Schemas.RunId
+            /// The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest/sha256`.
+            internal var sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `AttachRunLogRequest`.
+            ///
+            /// - Parameters:
+            ///   - run:
+            ///   - sha256: The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).
+            ///   - workspace:
+            internal init(
+                run: Components.Schemas.RunId,
+                sha256: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.run = run
+                self.sha256 = sha256
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case run
+                case sha256
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AttachRunLogResponse`.
+        internal struct AttachRunLogResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AttachRunLogResponse/log`.
+            internal var log: Components.Schemas.RunLog?
+            /// Creates a new `AttachRunLogResponse`.
+            ///
+            /// - Parameters:
+            ///   - log:
+            internal init(log: Components.Schemas.RunLog? = nil) {
+                self.log = log
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case log
+            }
+        }
         /// Known values: ATTENTION_UNSPECIFIED, ATTENTION_HELD, ATTENTION_BLOCKED, ATTENTION_WAITING, ATTENTION_STALE, ATTENTION_WORKING
         ///
         /// - Remark: Generated from `#/components/schemas/Attention`.
@@ -3394,6 +3537,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Call/thread`.
             internal var thread: Components.Schemas.ThreadId?
+            /// Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/waiting`.
+            internal var waiting: [Components.Schemas.CallWait]?
             /// Creates a new `Call`.
             ///
             /// - Parameters:
@@ -3411,6 +3558,7 @@ extension Components {
             ///   - startedBy:
             ///   - state:
             ///   - thread: Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+            ///   - waiting: Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
             internal init(
                 agents: [Components.Schemas.MemberId]? = nil,
                 endReason: Components.Schemas.CallEndReason? = nil,
@@ -3425,7 +3573,8 @@ extension Components {
                 startedAt: Foundation.Date? = nil,
                 startedBy: Components.Schemas.MemberId? = nil,
                 state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadId? = nil,
+                waiting: [Components.Schemas.CallWait]? = nil
             ) {
                 self.agents = agents
                 self.endReason = endReason
@@ -3441,6 +3590,7 @@ extension Components {
                 self.startedBy = startedBy
                 self.state = state
                 self.thread = thread
+                self.waiting = waiting
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
@@ -3457,6 +3607,7 @@ extension Components {
                 case startedBy
                 case state
                 case thread
+                case waiting
             }
         }
         /// call.end: end a call it hosts for everyone, as a person asked (EndCall).
@@ -4505,6 +4656,63 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallState`.
         internal typealias CallState = Swift.String
+        /// What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallSummary`.
+        internal struct CallSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallSummary/endReason`.
+            internal var endReason: Components.Schemas.CallEndReason?
+            /// - Remark: Generated from `#/components/schemas/CallSummary/endedAt`.
+            internal var endedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallSummary/id`.
+            internal var id: Components.Schemas.CallId?
+            /// Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallSummary/members`.
+            internal var members: [Components.Schemas.MemberId]?
+            /// - Remark: Generated from `#/components/schemas/CallSummary/startedAt`.
+            internal var startedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallSummary/state`.
+            internal var state: Components.Schemas.CallState?
+            /// - Remark: Generated from `#/components/schemas/CallSummary/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `CallSummary`.
+            ///
+            /// - Parameters:
+            ///   - endReason:
+            ///   - endedAt:
+            ///   - id:
+            ///   - members: Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
+            ///   - startedAt:
+            ///   - state:
+            ///   - thread:
+            internal init(
+                endReason: Components.Schemas.CallEndReason? = nil,
+                endedAt: Foundation.Date? = nil,
+                id: Components.Schemas.CallId? = nil,
+                members: [Components.Schemas.MemberId]? = nil,
+                startedAt: Foundation.Date? = nil,
+                state: Components.Schemas.CallState? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.endReason = endReason
+                self.endedAt = endedAt
+                self.id = id
+                self.members = members
+                self.startedAt = startedAt
+                self.state = state
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case endReason
+                case endedAt
+                case id
+                case members
+                case startedAt
+                case state
+                case thread
+            }
+        }
         /// call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.
         ///
         /// - Remark: Generated from `#/components/schemas/CallUnshareParams`.
@@ -4528,6 +4736,45 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case call
                 case share
+            }
+        }
+        /// An agent asked into a call while it has a run going (VOICE-39, VOICE-40): it's busy until that run ends.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallWait`.
+        internal struct CallWait: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallWait/agent`.
+            internal var agent: Components.Schemas.MemberId?
+            /// The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallWait/run`.
+            internal var run: Components.Schemas.RunId?
+            /// - Remark: Generated from `#/components/schemas/CallWait/since`.
+            internal var since: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallWait/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `CallWait`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            ///   - run: The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+            ///   - since:
+            ///   - thread:
+            internal init(
+                agent: Components.Schemas.MemberId? = nil,
+                run: Components.Schemas.RunId? = nil,
+                since: Foundation.Date? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.agent = agent
+                self.run = run
+                self.since = since
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case run
+                case since
+                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
@@ -10900,6 +11147,8 @@ extension Components {
             internal var questionUpdated: Components.Schemas.EventQuestionUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/reactionChanged`.
             internal var reactionChanged: Components.Schemas.EventReactionChanged?
+            /// - Remark: Generated from `#/components/schemas/Event/runEvents`.
+            internal var runEvents: Components.Schemas.EventRunEvents?
             /// - Remark: Generated from `#/components/schemas/Event/runUpdated`.
             internal var runUpdated: Components.Schemas.EventRunUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/sideUpdated`.
@@ -10969,6 +11218,7 @@ extension Components {
             ///   - projectUpdated:
             ///   - questionUpdated:
             ///   - reactionChanged:
+            ///   - runEvents:
             ///   - runUpdated:
             ///   - sideUpdated:
             ///   - themesUpdated:
@@ -11020,6 +11270,7 @@ extension Components {
                 projectUpdated: Components.Schemas.EventProjectUpdated? = nil,
                 questionUpdated: Components.Schemas.EventQuestionUpdated? = nil,
                 reactionChanged: Components.Schemas.EventReactionChanged? = nil,
+                runEvents: Components.Schemas.EventRunEvents? = nil,
                 runUpdated: Components.Schemas.EventRunUpdated? = nil,
                 sideUpdated: Components.Schemas.EventSideUpdated? = nil,
                 themesUpdated: Components.Schemas.EventThemesUpdated? = nil,
@@ -11071,6 +11322,7 @@ extension Components {
                 self.projectUpdated = projectUpdated
                 self.questionUpdated = questionUpdated
                 self.reactionChanged = reactionChanged
+                self.runEvents = runEvents
                 self.runUpdated = runUpdated
                 self.sideUpdated = sideUpdated
                 self.themesUpdated = themesUpdated
@@ -11123,6 +11375,7 @@ extension Components {
                 case projectUpdated
                 case questionUpdated
                 case reactionChanged
+                case runEvents
                 case runUpdated
                 case sideUpdated
                 case themesUpdated
@@ -12055,6 +12308,31 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case activity
                 case post
+            }
+        }
+        /// A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventRunEvents`.
+        internal struct EventRunEvents: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventRunEvents/events`.
+            internal var events: [Components.Schemas.RunEvent]?
+            /// - Remark: Generated from `#/components/schemas/EventRunEvents/run`.
+            internal var run: Components.Schemas.RunId?
+            /// Creates a new `EventRunEvents`.
+            ///
+            /// - Parameters:
+            ///   - events:
+            ///   - run:
+            internal init(
+                events: [Components.Schemas.RunEvent]? = nil,
+                run: Components.Schemas.RunId? = nil
+            ) {
+                self.events = events
+                self.run = run
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case events
+                case run
             }
         }
         /// An agent's run started, changed or finished: as it is now.
@@ -13075,6 +13353,51 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionState`.
         internal typealias ExtensionState = Swift.String
+        /// What an extension's chip draws (MB-659): its name, its state in the reader's workspace (ready: on; available: not added), its version, and a newer one waiting.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionSummary`.
+        internal struct ExtensionSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/id`.
+            internal var id: Components.Schemas.ExtensionId?
+            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/state`.
+            internal var state: Components.Schemas.ExtensionState?
+            /// A newer version waiting to be installed; unset when it has the newest.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/update`.
+            internal var update: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/version`.
+            internal var version: Swift.String?
+            /// Creates a new `ExtensionSummary`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - name:
+            ///   - state:
+            ///   - update: A newer version waiting to be installed; unset when it has the newest.
+            ///   - version:
+            internal init(
+                id: Components.Schemas.ExtensionId? = nil,
+                name: Swift.String? = nil,
+                state: Components.Schemas.ExtensionState? = nil,
+                update: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
+                self.state = state
+                self.update = update
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case name
+                case state
+                case update
+                case version
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/File`.
         internal struct File: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/File/audio`.
@@ -14546,6 +14869,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/themes`.
             internal var themes: Components.Schemas.ThemesFrame?
+            /// app → core: the traces it shows now, which Event.run_events then follows.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/tracesHeld`.
+            internal var tracesHeld: Components.Schemas.TracesHeldFrame?
             /// node → core: what it takes changed.
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/update`.
@@ -14572,6 +14899,7 @@ extension Components {
             ///   - term: app ↔ node, through core: a terminal's sealed bytes.
             ///   - termCtl: app ↔ node, through core (and core itself): a terminal's control.
             ///   - themes: core → node: a person's themes changed; read them again.
+            ///   - tracesHeld: app → core: the traces it shows now, which Event.run_events then follows.
             ///   - update: node → core: what it takes changed.
             internal init(
                 appHello: Components.Schemas.AppHelloFrame? = nil,
@@ -14593,6 +14921,7 @@ extension Components {
                 term: Components.Schemas.TermFrame? = nil,
                 termCtl: Components.Schemas.TermCtlFrame? = nil,
                 themes: Components.Schemas.ThemesFrame? = nil,
+                tracesHeld: Components.Schemas.TracesHeldFrame? = nil,
                 update: Components.Schemas.UpdateFrame? = nil
             ) {
                 self.appHello = appHello
@@ -14614,6 +14943,7 @@ extension Components {
                 self.term = term
                 self.termCtl = termCtl
                 self.themes = themes
+                self.tracesHeld = tracesHeld
                 self.update = update
             }
             internal enum CodingKeys: String, CodingKey {
@@ -14636,6 +14966,7 @@ extension Components {
                 case term
                 case termCtl
                 case themes
+                case tracesHeld
                 case update
             }
         }
@@ -15543,6 +15874,21 @@ extension Components {
                 case available
                 case linked
                 case today
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GetTraceResponse`.
+        internal struct GetTraceResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetTraceResponse/trace`.
+            internal var trace: Components.Schemas.Trace?
+            /// Creates a new `GetTraceResponse`.
+            ///
+            /// - Parameters:
+            ///   - trace:
+            internal init(trace: Components.Schemas.Trace? = nil) {
+                self.trace = trace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case trace
             }
         }
         /// - Remark: Generated from `#/components/schemas/GetUsageResponse`.
@@ -16829,6 +17175,43 @@ extension Components {
                 case value
             }
         }
+        /// What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.
+        ///
+        /// - Remark: Generated from `#/components/schemas/InitiativeSummary`.
+        internal struct InitiativeSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/id`.
+            internal var id: Components.Schemas.InitiativeId?
+            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/ref`.
+            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/state`.
+            internal var state: Components.Schemas.State?
+            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/title`.
+            internal var title: Swift.String?
+            /// Creates a new `InitiativeSummary`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - ref:
+            ///   - state:
+            ///   - title:
+            internal init(
+                id: Components.Schemas.InitiativeId? = nil,
+                ref: Swift.String? = nil,
+                state: Components.Schemas.State? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.id = id
+                self.ref = ref
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case ref
+                case state
+                case title
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Input`.
         internal struct Input: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Input/actions`.
@@ -17257,6 +17640,10 @@ extension Components {
             internal var agents: [Components.Schemas.MemberRef]
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/call`.
             internal var call: Components.Schemas.CallId
+            /// Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
+            ///
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/force`.
+            internal var force: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceId?
             /// Creates a new `InviteCallRequest`.
@@ -17264,19 +17651,23 @@ extension Components {
             /// - Parameters:
             ///   - agents:
             ///   - call:
+            ///   - force: Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
             ///   - workspace:
             internal init(
                 agents: [Components.Schemas.MemberRef],
                 call: Components.Schemas.CallId,
+                force: Swift.Bool? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.agents = agents
                 self.call = call
+                self.force = force
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
                 case call
+                case force
                 case workspace
             }
         }
@@ -17960,6 +18351,61 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/JobState`.
         internal typealias JobState = Swift.String
+        /// What a job's chip draws (MB-659): its kind, state and progress, and where it runs.
+        ///
+        /// - Remark: Generated from `#/components/schemas/JobSummary`.
+        internal struct JobSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JobSummary/id`.
+            internal var id: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/JobSummary/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/JobSummary/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/JobSummary/message`.
+            internal var message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/JobSummary/progress`.
+            internal var progress: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/JobSummary/state`.
+            internal var state: Components.Schemas.JobState?
+            /// - Remark: Generated from `#/components/schemas/JobSummary/updatedAt`.
+            internal var updatedAt: Foundation.Date?
+            /// Creates a new `JobSummary`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - kind:
+            ///   - machine:
+            ///   - message:
+            ///   - progress:
+            ///   - state:
+            ///   - updatedAt:
+            internal init(
+                id: Components.Schemas.JobId? = nil,
+                kind: Swift.String? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                message: Swift.String? = nil,
+                progress: Swift.Double? = nil,
+                state: Components.Schemas.JobState? = nil,
+                updatedAt: Foundation.Date? = nil
+            ) {
+                self.id = id
+                self.kind = kind
+                self.machine = machine
+                self.message = message
+                self.progress = progress
+                self.state = state
+                self.updatedAt = updatedAt
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case kind
+                case machine
+                case message
+                case progress
+                case state
+                case updatedAt
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/JoinCallRequest`.
         internal struct JoinCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/JoinCallRequest/call`.
@@ -18454,61 +18900,153 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Linked`.
         internal struct Linked: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Linked/approvals`.
+            internal var approvals: [Components.Schemas.ApprovalSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/calls`.
+            internal var calls: [Components.Schemas.CallSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/channels`.
             internal var channels: [Components.Schemas.ChannelSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/epics`.
             internal var epics: [Components.Schemas.EpicSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/extensions`.
+            internal var extensions: [Components.Schemas.ExtensionSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/files`.
             internal var files: [Components.Schemas.FileSummary]?
+            /// MB-659: every other kind a person can open, each with its resource's own state.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Linked/initiatives`.
+            internal var initiatives: [Components.Schemas.InitiativeSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/jobs`.
+            internal var jobs: [Components.Schemas.JobSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/machines`.
+            internal var machines: [Components.Schemas.MachineSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/members`.
             internal var members: [Components.Schemas.MemberSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/milestones`.
+            internal var milestones: [Components.Schemas.MilestoneSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/needRecords`.
+            internal var needRecords: [Components.Schemas.NeedRecordSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/panes`.
+            internal var panes: [Components.Schemas.PaneSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/posts`.
             internal var posts: [Components.Schemas.PostSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/projects`.
             internal var projects: [Components.Schemas.ProjectSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/runs`.
+            internal var runs: [Components.Schemas.RunSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/secrets`.
+            internal var secrets: [Components.Schemas.SecretSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/sprints`.
+            internal var sprints: [Components.Schemas.SprintSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/tasks`.
             internal var tasks: [Components.Schemas.TaskSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/terminals`.
+            internal var terminals: [Components.Schemas.TerminalSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/threads`.
             internal var threads: [Components.Schemas.ThreadSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/workflowRuns`.
+            internal var workflowRuns: [Components.Schemas.WorkflowRunSummary]?
+            /// - Remark: Generated from `#/components/schemas/Linked/workflows`.
+            internal var workflows: [Components.Schemas.WorkflowSummary]?
             /// Creates a new `Linked`.
             ///
             /// - Parameters:
+            ///   - approvals:
+            ///   - calls:
             ///   - channels:
             ///   - epics:
+            ///   - extensions:
             ///   - files:
+            ///   - initiatives: MB-659: every other kind a person can open, each with its resource's own state.
+            ///   - jobs:
+            ///   - machines:
             ///   - members:
+            ///   - milestones:
+            ///   - needRecords:
+            ///   - panes:
             ///   - posts:
             ///   - projects:
+            ///   - runs:
+            ///   - secrets:
+            ///   - sprints:
             ///   - tasks:
+            ///   - terminals:
             ///   - threads:
+            ///   - workflowRuns:
+            ///   - workflows:
             internal init(
+                approvals: [Components.Schemas.ApprovalSummary]? = nil,
+                calls: [Components.Schemas.CallSummary]? = nil,
                 channels: [Components.Schemas.ChannelSummary]? = nil,
                 epics: [Components.Schemas.EpicSummary]? = nil,
+                extensions: [Components.Schemas.ExtensionSummary]? = nil,
                 files: [Components.Schemas.FileSummary]? = nil,
+                initiatives: [Components.Schemas.InitiativeSummary]? = nil,
+                jobs: [Components.Schemas.JobSummary]? = nil,
+                machines: [Components.Schemas.MachineSummary]? = nil,
                 members: [Components.Schemas.MemberSummary]? = nil,
+                milestones: [Components.Schemas.MilestoneSummary]? = nil,
+                needRecords: [Components.Schemas.NeedRecordSummary]? = nil,
+                panes: [Components.Schemas.PaneSummary]? = nil,
                 posts: [Components.Schemas.PostSummary]? = nil,
                 projects: [Components.Schemas.ProjectSummary]? = nil,
+                runs: [Components.Schemas.RunSummary]? = nil,
+                secrets: [Components.Schemas.SecretSummary]? = nil,
+                sprints: [Components.Schemas.SprintSummary]? = nil,
                 tasks: [Components.Schemas.TaskSummary]? = nil,
-                threads: [Components.Schemas.ThreadSummary]? = nil
+                terminals: [Components.Schemas.TerminalSummary]? = nil,
+                threads: [Components.Schemas.ThreadSummary]? = nil,
+                workflowRuns: [Components.Schemas.WorkflowRunSummary]? = nil,
+                workflows: [Components.Schemas.WorkflowSummary]? = nil
             ) {
+                self.approvals = approvals
+                self.calls = calls
                 self.channels = channels
                 self.epics = epics
+                self.extensions = extensions
                 self.files = files
+                self.initiatives = initiatives
+                self.jobs = jobs
+                self.machines = machines
                 self.members = members
+                self.milestones = milestones
+                self.needRecords = needRecords
+                self.panes = panes
                 self.posts = posts
                 self.projects = projects
+                self.runs = runs
+                self.secrets = secrets
+                self.sprints = sprints
                 self.tasks = tasks
+                self.terminals = terminals
                 self.threads = threads
+                self.workflowRuns = workflowRuns
+                self.workflows = workflows
             }
             internal enum CodingKeys: String, CodingKey {
+                case approvals
+                case calls
                 case channels
                 case epics
+                case extensions
                 case files
+                case initiatives
+                case jobs
+                case machines
                 case members
+                case milestones
+                case needRecords
+                case panes
                 case posts
                 case projects
+                case runs
+                case secrets
+                case sprints
                 case tasks
+                case terminals
                 case threads
+                case workflowRuns
+                case workflows
             }
         }
         /// - Remark: Generated from `#/components/schemas/List`.
@@ -19889,6 +20427,29 @@ extension Components {
                 case page
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ListRunEventsResponse`.
+        internal struct ListRunEventsResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListRunEventsResponse/events`.
+            internal var events: [Components.Schemas.RunEvent]?
+            /// - Remark: Generated from `#/components/schemas/ListRunEventsResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// Creates a new `ListRunEventsResponse`.
+            ///
+            /// - Parameters:
+            ///   - events:
+            ///   - page:
+            internal init(
+                events: [Components.Schemas.RunEvent]? = nil,
+                page: Components.Schemas.PageInfo? = nil
+            ) {
+                self.events = events
+                self.page = page
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case events
+                case page
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ListRunsResponse`.
         internal struct ListRunsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListRunsResponse/linked`.
@@ -20289,6 +20850,29 @@ extension Components {
                 case open
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ListTracesResponse`.
+        internal struct ListTracesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListTracesResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// - Remark: Generated from `#/components/schemas/ListTracesResponse/traces`.
+            internal var traces: Components.Schemas.TracesView?
+            /// Creates a new `ListTracesResponse`.
+            ///
+            /// - Parameters:
+            ///   - page:
+            ///   - traces:
+            internal init(
+                page: Components.Schemas.PageInfo? = nil,
+                traces: Components.Schemas.TracesView? = nil
+            ) {
+                self.page = page
+                self.traces = traces
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case page
+                case traces
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ListUnreadMentionsResponse`.
         internal struct ListUnreadMentionsResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ListUnreadMentionsResponse/page`.
@@ -20521,6 +21105,49 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/MachineState`.
         internal typealias MachineState = Swift.String
+        /// What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MachineSummary`.
+        internal struct MachineSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MachineSummary/lastSeenAt`.
+            internal var lastSeenAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/MachineSummary/name`.
+            internal var name: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/MachineSummary/online`.
+            internal var online: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/MachineSummary/platform`.
+            internal var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MachineSummary/state`.
+            internal var state: Components.Schemas.MachineState?
+            /// Creates a new `MachineSummary`.
+            ///
+            /// - Parameters:
+            ///   - lastSeenAt:
+            ///   - name:
+            ///   - online:
+            ///   - platform:
+            ///   - state:
+            internal init(
+                lastSeenAt: Foundation.Date? = nil,
+                name: Components.Schemas.MachineId? = nil,
+                online: Swift.Bool? = nil,
+                platform: Swift.String? = nil,
+                state: Components.Schemas.MachineState? = nil
+            ) {
+                self.lastSeenAt = lastSeenAt
+                self.name = name
+                self.online = online
+                self.platform = platform
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case lastSeenAt
+                case name
+                case online
+                case platform
+                case state
+            }
+        }
         /// mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.
         ///
         /// - Remark: Generated from `#/components/schemas/McpChangedParams`.
@@ -21434,6 +22061,49 @@ extension Components {
                 case value
             }
         }
+        /// What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MilestoneSummary`.
+        internal struct MilestoneSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/deadline`.
+            internal var deadline: Components.Schemas.Date?
+            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/id`.
+            internal var id: Components.Schemas.MilestoneId?
+            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/project`.
+            internal var project: Components.Schemas.ProjectId?
+            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/target`.
+            internal var target: Components.Schemas.Date?
+            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/title`.
+            internal var title: Swift.String?
+            /// Creates a new `MilestoneSummary`.
+            ///
+            /// - Parameters:
+            ///   - deadline:
+            ///   - id:
+            ///   - project:
+            ///   - target:
+            ///   - title:
+            internal init(
+                deadline: Components.Schemas.Date? = nil,
+                id: Components.Schemas.MilestoneId? = nil,
+                project: Components.Schemas.ProjectId? = nil,
+                target: Components.Schemas.Date? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.deadline = deadline
+                self.id = id
+                self.project = project
+                self.target = target
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case deadline
+                case id
+                case project
+                case target
+                case title
+            }
+        }
         /// An extension an agent's profile needs that isn't on its machine.
         ///
         /// - Remark: Generated from `#/components/schemas/MissingDependency`.
@@ -22092,6 +22762,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/version`.
             internal var version: Swift.String?
+            /// The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecord/workflow`.
+            internal var workflow: Components.Schemas.WorkflowId?
             /// Creates a new `NeedRecord`.
             ///
             /// - Parameters:
@@ -22110,6 +22784,7 @@ extension Components {
             ///   - title: One line.
             ///   - updatedAt:
             ///   - version: Goes up each time it changes: give it when you acknowledge or dismiss it.
+            ///   - workflow: The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
             internal init(
                 action: Components.Schemas.NeedRecordAction? = nil,
                 agent: Components.Schemas.MemberId? = nil,
@@ -22125,7 +22800,8 @@ extension Components {
                 thread: Components.Schemas.ThreadId? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
-                version: Swift.String? = nil
+                version: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowId? = nil
             ) {
                 self.action = action
                 self.agent = agent
@@ -22142,6 +22818,7 @@ extension Components {
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
+                self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case action
@@ -22159,6 +22836,7 @@ extension Components {
                 case title
                 case updatedAt
                 case version
+                case workflow
             }
         }
         /// One button: it opens a link, or runs a node's command as the person who taps it.
@@ -22258,6 +22936,49 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NeedRecordState`.
         internal typealias NeedRecordState = Swift.String
+        /// What a Needs you record's chip draws (MB-659): its title, state and app, and whether the reader took it off their Needs you (dismissed at this version, or a done one seen). Only those it's for see it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NeedRecordSummary`.
+        internal struct NeedRecordSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/app`.
+            internal var app: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/dismissed`.
+            internal var dismissed: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/id`.
+            internal var id: Components.Schemas.NeedRecordId?
+            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/state`.
+            internal var state: Components.Schemas.NeedRecordState?
+            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/title`.
+            internal var title: Swift.String?
+            /// Creates a new `NeedRecordSummary`.
+            ///
+            /// - Parameters:
+            ///   - app:
+            ///   - dismissed:
+            ///   - id:
+            ///   - state:
+            ///   - title:
+            internal init(
+                app: Swift.String? = nil,
+                dismissed: Swift.Bool? = nil,
+                id: Components.Schemas.NeedRecordId? = nil,
+                state: Components.Schemas.NeedRecordState? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.app = app
+                self.dismissed = dismissed
+                self.id = id
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case app
+                case dismissed
+                case id
+                case state
+                case title
+            }
+        }
         /// What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.
         ///
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
@@ -23410,104 +24131,184 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ObjectId`.
         internal struct ObjectId: Codable, Hashable, Sendable {
+            /// An approval: pointman://approval/apr_N.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/approval`.
+            internal var approval: Components.Schemas.ApprovalId?
+            /// A call: pointman://call/call_N.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/channel`.
             internal var channel: Components.Schemas.ChannelId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/epic`.
             internal var epic: Components.Schemas.EpicId?
+            /// An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/file`.
             internal var file: Components.Schemas.FileId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/initiative`.
             internal var initiative: Components.Schemas.InitiativeId?
+            /// A job: pointman://job/job_N.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/job`.
+            internal var job: Components.Schemas.JobId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/machine`.
             internal var machine: Components.Schemas.MachineId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/member`.
             internal var member: Components.Schemas.MemberId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/milestone`.
             internal var milestone: Components.Schemas.MilestoneId?
+            /// A record in Needs you: pointman://needs/PATH.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/needRecord`.
+            internal var needRecord: Components.Schemas.NeedRecordId?
+            /// A pane open on a device: pointman://pane/pane_N.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/pane`.
+            internal var pane: Components.Schemas.PaneId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/post`.
             internal var post: Components.Schemas.PostId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/project`.
             internal var project: Components.Schemas.ProjectId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/run`.
             internal var run: Components.Schemas.RunId?
+            /// A vault item, by its name: pointman://secret/NAME (never its value).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/secret`.
+            internal var secret: Components.Schemas.SecretName?
             /// - Remark: Generated from `#/components/schemas/ObjectId/sprint`.
             internal var sprint: Components.Schemas.SprintId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/task`.
             internal var task: Components.Schemas.TaskId?
+            /// A terminal: pointman://terminal/term_N.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/terminal`.
+            internal var terminal: Components.Schemas.TerminalId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/thread`.
             internal var thread: Components.Schemas.ThreadId?
             /// a link outside Pointman
             ///
             /// - Remark: Generated from `#/components/schemas/ObjectId/url`.
             internal var url: Swift.String?
+            /// A workflow: pointman://workflow/flow_N (MB-657).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/workflow`.
+            internal var workflow: Components.Schemas.WorkflowId?
+            /// One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ObjectId/workflowRun`.
+            internal var workflowRun: Components.Schemas.WorkflowRunId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/workspace`.
             internal var workspace: Components.Schemas.WorkspaceId?
             /// Creates a new `ObjectId`.
             ///
             /// - Parameters:
+            ///   - approval: An approval: pointman://approval/apr_N.
+            ///   - call: A call: pointman://call/call_N.
             ///   - channel:
             ///   - epic:
+            ///   - _extension: An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
             ///   - file:
             ///   - initiative:
+            ///   - job: A job: pointman://job/job_N.
             ///   - machine:
             ///   - member:
             ///   - milestone:
+            ///   - needRecord: A record in Needs you: pointman://needs/PATH.
+            ///   - pane: A pane open on a device: pointman://pane/pane_N.
             ///   - post:
             ///   - project:
             ///   - run:
+            ///   - secret: A vault item, by its name: pointman://secret/NAME (never its value).
             ///   - sprint:
             ///   - task:
+            ///   - terminal: A terminal: pointman://terminal/term_N.
             ///   - thread:
             ///   - url: a link outside Pointman
+            ///   - workflow: A workflow: pointman://workflow/flow_N (MB-657).
+            ///   - workflowRun: One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
             ///   - workspace:
             internal init(
+                approval: Components.Schemas.ApprovalId? = nil,
+                call: Components.Schemas.CallId? = nil,
                 channel: Components.Schemas.ChannelId? = nil,
                 epic: Components.Schemas.EpicId? = nil,
+                _extension: Components.Schemas.ExtensionId? = nil,
                 file: Components.Schemas.FileId? = nil,
                 initiative: Components.Schemas.InitiativeId? = nil,
+                job: Components.Schemas.JobId? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 member: Components.Schemas.MemberId? = nil,
                 milestone: Components.Schemas.MilestoneId? = nil,
+                needRecord: Components.Schemas.NeedRecordId? = nil,
+                pane: Components.Schemas.PaneId? = nil,
                 post: Components.Schemas.PostId? = nil,
                 project: Components.Schemas.ProjectId? = nil,
                 run: Components.Schemas.RunId? = nil,
+                secret: Components.Schemas.SecretName? = nil,
                 sprint: Components.Schemas.SprintId? = nil,
                 task: Components.Schemas.TaskId? = nil,
+                terminal: Components.Schemas.TerminalId? = nil,
                 thread: Components.Schemas.ThreadId? = nil,
                 url: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowId? = nil,
+                workflowRun: Components.Schemas.WorkflowRunId? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
+                self.approval = approval
+                self.call = call
                 self.channel = channel
                 self.epic = epic
+                self._extension = _extension
                 self.file = file
                 self.initiative = initiative
+                self.job = job
                 self.machine = machine
                 self.member = member
                 self.milestone = milestone
+                self.needRecord = needRecord
+                self.pane = pane
                 self.post = post
                 self.project = project
                 self.run = run
+                self.secret = secret
                 self.sprint = sprint
                 self.task = task
+                self.terminal = terminal
                 self.thread = thread
                 self.url = url
+                self.workflow = workflow
+                self.workflowRun = workflowRun
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case approval
+                case call
                 case channel
                 case epic
+                case _extension = "extension"
                 case file
                 case initiative
+                case job
                 case machine
                 case member
                 case milestone
+                case needRecord
+                case pane
                 case post
                 case project
                 case run
+                case secret
                 case sprint
                 case task
+                case terminal
                 case thread
                 case url
+                case workflow
+                case workflowRun
                 case workspace
             }
         }
@@ -24095,6 +24896,31 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case next
+            }
+        }
+        /// Every list is paged the same way: pass `next` back as `after`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PageRequest`.
+        internal struct PageRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PageRequest/after`.
+            internal var after: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PageRequest/limit`.
+            internal var limit: Swift.Int32?
+            /// Creates a new `PageRequest`.
+            ///
+            /// - Parameters:
+            ///   - after:
+            ///   - limit:
+            internal init(
+                after: Swift.String? = nil,
+                limit: Swift.Int32? = nil
+            ) {
+                self.after = after
+                self.limit = limit
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case limit
             }
         }
         /// A one-time code that signs a new device in as you (an iPad, a second phone): it works once, for 10 minutes, and the device gets its own app, which you can sign out on its own.
@@ -25822,6 +26648,57 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PaneState`.
         internal typealias PaneState = Swift.String
+        /// What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneSummary`.
+        internal struct PaneSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneSummary/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// - Remark: Generated from `#/components/schemas/PaneSummary/id`.
+            internal var id: Components.Schemas.PaneId?
+            /// - Remark: Generated from `#/components/schemas/PaneSummary/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// Which of its panes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneSummary/open`.
+            internal var open: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneSummary/state`.
+            internal var state: Components.Schemas.PaneState?
+            /// - Remark: Generated from `#/components/schemas/PaneSummary/title`.
+            internal var title: Swift.String?
+            /// Creates a new `PaneSummary`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - id:
+            ///   - machine:
+            ///   - open: Which of its panes.
+            ///   - state:
+            ///   - title:
+            internal init(
+                _extension: Components.Schemas.ExtensionId? = nil,
+                id: Components.Schemas.PaneId? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                open: Swift.String? = nil,
+                state: Components.Schemas.PaneState? = nil,
+                title: Swift.String? = nil
+            ) {
+                self._extension = _extension
+                self.id = id
+                self.machine = machine
+                self.open = open
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case id
+                case machine
+                case open
+                case state
+                case title
+            }
+        }
         /// A panel's place on the telemetry board.
         ///
         /// - Remark: Generated from `#/components/schemas/PanelPlace`.
@@ -26961,6 +27838,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ProjectSummary`.
         internal struct ProjectSummary: Codable, Hashable, Sendable {
+            /// Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectSummary/archived`.
+            internal var archived: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/id`.
             internal var id: Components.Schemas.ProjectId?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/key`.
@@ -26970,19 +27851,23 @@ extension Components {
             /// Creates a new `ProjectSummary`.
             ///
             /// - Parameters:
+            ///   - archived: Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).
             ///   - id:
             ///   - key:
             ///   - title:
             internal init(
+                archived: Swift.Bool? = nil,
                 id: Components.Schemas.ProjectId? = nil,
                 key: Swift.String? = nil,
                 title: Swift.String? = nil
             ) {
+                self.archived = archived
                 self.id = id
                 self.key = key
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
+                case archived
                 case id
                 case key
                 case title
@@ -29644,6 +30529,153 @@ extension Components {
                 case decides
             }
         }
+        /// One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunEvent`.
+        internal struct RunEvent: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunEvent/at`.
+            internal var at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/RunEvent/call`.
+            internal var call: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunEvent/costUsd`.
+            internal var costUsd: Swift.Double?
+            /// The words were longer and were cut.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/cut`.
+            internal var cut: Swift.Bool?
+            /// A tool result or a turn that failed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/error`.
+            internal var error: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/RunEvent/kind`.
+            internal var kind: Components.Schemas.RunEventKind?
+            /// The model that wrote it: text, thinking, a tool call and a turn's end.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/model`.
+            internal var model: Swift.String?
+            /// How long it took: a tool call's, from call to result; a turn's, from its prompt.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/ms`.
+            internal var ms: Swift.String?
+            /// A sub-agent's events: the tool call that started it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/parentCall`.
+            internal var parentCall: Swift.String?
+            /// Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/request`.
+            internal var request: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunEvent/run`.
+            internal var run: Components.Schemas.RunId?
+            /// Its place in the run, from 0 with no gaps.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/seq`.
+            internal var seq: Swift.String?
+            /// The words: the prompt, the text or thinking, a tool call's input (JSON) or its result. At most 16 KB here; the run's log (AttachRunLog) keeps the whole of it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunEvent/tokensCached`.
+            internal var tokensCached: Swift.String?
+            /// Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/tokensIn`.
+            internal var tokensIn: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunEvent/tokensOut`.
+            internal var tokensOut: Swift.String?
+            /// A tool call's and its result's: the tool's name, and the id that pairs them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/tool`.
+            internal var tool: Swift.String?
+            /// Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunEvent/withheld`.
+            internal var withheld: Swift.Bool?
+            /// Creates a new `RunEvent`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - call:
+            ///   - costUsd:
+            ///   - cut: The words were longer and were cut.
+            ///   - error: A tool result or a turn that failed.
+            ///   - kind:
+            ///   - model: The model that wrote it: text, thinking, a tool call and a turn's end.
+            ///   - ms: How long it took: a tool call's, from call to result; a turn's, from its prompt.
+            ///   - parentCall: A sub-agent's events: the tool call that started it.
+            ///   - request: Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.
+            ///   - run:
+            ///   - seq: Its place in the run, from 0 with no gaps.
+            ///   - text: The words: the prompt, the text or thinking, a tool call's input (JSON) or its result. At most 16 KB here; the run's log (AttachRunLog) keeps the whole of it.
+            ///   - tokensCached:
+            ///   - tokensIn: Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.
+            ///   - tokensOut:
+            ///   - tool: A tool call's and its result's: the tool's name, and the id that pairs them.
+            ///   - withheld: Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
+            internal init(
+                at: Foundation.Date? = nil,
+                call: Swift.String? = nil,
+                costUsd: Swift.Double? = nil,
+                cut: Swift.Bool? = nil,
+                error: Swift.Bool? = nil,
+                kind: Components.Schemas.RunEventKind? = nil,
+                model: Swift.String? = nil,
+                ms: Swift.String? = nil,
+                parentCall: Swift.String? = nil,
+                request: Swift.String? = nil,
+                run: Components.Schemas.RunId? = nil,
+                seq: Swift.String? = nil,
+                text: Swift.String? = nil,
+                tokensCached: Swift.String? = nil,
+                tokensIn: Swift.String? = nil,
+                tokensOut: Swift.String? = nil,
+                tool: Swift.String? = nil,
+                withheld: Swift.Bool? = nil
+            ) {
+                self.at = at
+                self.call = call
+                self.costUsd = costUsd
+                self.cut = cut
+                self.error = error
+                self.kind = kind
+                self.model = model
+                self.ms = ms
+                self.parentCall = parentCall
+                self.request = request
+                self.run = run
+                self.seq = seq
+                self.text = text
+                self.tokensCached = tokensCached
+                self.tokensIn = tokensIn
+                self.tokensOut = tokensOut
+                self.tool = tool
+                self.withheld = withheld
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case call
+                case costUsd
+                case cut
+                case error
+                case kind
+                case model
+                case ms
+                case parentCall
+                case request
+                case run
+                case seq
+                case text
+                case tokensCached
+                case tokensIn
+                case tokensOut
+                case tool
+                case withheld
+            }
+        }
+        /// Known values: KIND_UNSPECIFIED, KIND_PROMPT, KIND_TEXT, KIND_THINKING, KIND_TOOL_CALL, KIND_TOOL_RESULT, KIND_TURN_END, KIND_SYSTEM
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunEventKind`.
+        internal typealias RunEventKind = Swift.String
         /// - Remark: Generated from `#/components/schemas/RunId`.
         internal struct RunId: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunId/value`.
@@ -29688,10 +30720,106 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/RunItemHow`.
         internal typealias RunItemHow = Swift.String
+        /// A run's whole log, gzipped, kept in the workspace's bytes (MB-669): what its events' cut text leaves out.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunLog`.
+        internal struct RunLog: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunLog/attachedAt`.
+            internal var attachedAt: Foundation.Date?
+            /// Its size, gzipped.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunLog/bytes`.
+            internal var bytes: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunLog/run`.
+            internal var run: Components.Schemas.RunId?
+            /// - Remark: Generated from `#/components/schemas/RunLog/sha256`.
+            internal var sha256: Swift.String?
+            /// Creates a new `RunLog`.
+            ///
+            /// - Parameters:
+            ///   - attachedAt:
+            ///   - bytes: Its size, gzipped.
+            ///   - run:
+            ///   - sha256:
+            internal init(
+                attachedAt: Foundation.Date? = nil,
+                bytes: Swift.String? = nil,
+                run: Components.Schemas.RunId? = nil,
+                sha256: Swift.String? = nil
+            ) {
+                self.attachedAt = attachedAt
+                self.bytes = bytes
+                self.run = run
+                self.sha256 = sha256
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case attachedAt
+                case bytes
+                case run
+                case sha256
+            }
+        }
         /// Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_CANCELLING, STATE_DONE, STATE_FAILED, STATE_CANCELLED
         ///
         /// - Remark: Generated from `#/components/schemas/RunState`.
         internal typealias RunState = Swift.String
+        /// What an agent run's chip draws (MB-659): whose it is, its state, what it's doing, and when.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunSummary`.
+        internal struct RunSummary: Codable, Hashable, Sendable {
+            /// What it's doing now, while it runs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunSummary/activity`.
+            internal var activity: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/agent`.
+            internal var agent: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/finishedAt`.
+            internal var finishedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/id`.
+            internal var id: Components.Schemas.RunId?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/startedAt`.
+            internal var startedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/state`.
+            internal var state: Components.Schemas.RunState?
+            /// - Remark: Generated from `#/components/schemas/RunSummary/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `RunSummary`.
+            ///
+            /// - Parameters:
+            ///   - activity: What it's doing now, while it runs.
+            ///   - agent:
+            ///   - finishedAt:
+            ///   - id:
+            ///   - startedAt:
+            ///   - state:
+            ///   - thread:
+            internal init(
+                activity: Swift.String? = nil,
+                agent: Components.Schemas.MemberId? = nil,
+                finishedAt: Foundation.Date? = nil,
+                id: Components.Schemas.RunId? = nil,
+                startedAt: Foundation.Date? = nil,
+                state: Components.Schemas.RunState? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.activity = activity
+                self.agent = agent
+                self.finishedAt = finishedAt
+                self.id = id
+                self.startedAt = startedAt
+                self.state = state
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case agent
+                case finishedAt
+                case id
+                case startedAt
+                case state
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest`.
         internal struct SaveWorkflowRequest: Codable, Hashable, Sendable {
             /// Check it and say what it would be, saving nothing.
@@ -30105,6 +31233,125 @@ extension Components {
                 case thread
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SearchTracesRequest`.
+        internal struct SearchTracesRequest: Codable, Hashable, Sendable {
+            /// At most 100 a page; 20 unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SearchTracesRequest/page`.
+            internal var page: Components.Schemas.PageRequest?
+            /// Words, with filters.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SearchTracesRequest/query`.
+            internal var query: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `SearchTracesRequest`.
+            ///
+            /// - Parameters:
+            ///   - page: At most 100 a page; 20 unless you say.
+            ///   - query: Words, with filters.
+            ///   - workspace:
+            internal init(
+                page: Components.Schemas.PageRequest? = nil,
+                query: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.page = page
+                self.query = query
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case page
+                case query
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SearchTracesResponse`.
+        internal struct SearchTracesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponse/hits`.
+            internal var hits: [Components.Schemas.SearchTracesResponseHit]?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// Creates a new `SearchTracesResponse`.
+            ///
+            /// - Parameters:
+            ///   - hits:
+            ///   - page:
+            internal init(
+                hits: [Components.Schemas.SearchTracesResponseHit]? = nil,
+                page: Components.Schemas.PageInfo? = nil
+            ) {
+                self.hits = hits
+                self.page = page
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case hits
+                case page
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit`.
+        internal struct SearchTracesResponseHit: Codable, Hashable, Sendable {
+            /// Its run's agent, thread and when.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/agent`.
+            internal var agent: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/at`.
+            internal var at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/kind`.
+            internal var kind: Components.Schemas.RunEventKind?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/run`.
+            internal var run: Components.Schemas.RunId?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/seq`.
+            internal var seq: Swift.String?
+            /// The matching words, with a little either side.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/snippet`.
+            internal var snippet: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/tool`.
+            internal var tool: Swift.String?
+            /// Creates a new `SearchTracesResponseHit`.
+            ///
+            /// - Parameters:
+            ///   - agent: Its run's agent, thread and when.
+            ///   - at:
+            ///   - kind:
+            ///   - run:
+            ///   - seq:
+            ///   - snippet: The matching words, with a little either side.
+            ///   - thread:
+            ///   - tool:
+            internal init(
+                agent: Components.Schemas.MemberId? = nil,
+                at: Foundation.Date? = nil,
+                kind: Components.Schemas.RunEventKind? = nil,
+                run: Components.Schemas.RunId? = nil,
+                seq: Swift.String? = nil,
+                snippet: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId? = nil,
+                tool: Swift.String? = nil
+            ) {
+                self.agent = agent
+                self.at = at
+                self.kind = kind
+                self.run = run
+                self.seq = seq
+                self.snippet = snippet
+                self.thread = thread
+                self.tool = tool
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case at
+                case kind
+                case run
+                case seq
+                case snippet
+                case thread
+                case tool
+            }
+        }
         /// An item in the vault, by its name: its versions, who may use it, the machines that hold it, and its uses.
         ///
         /// - Remark: Generated from `#/components/schemas/Secret`.
@@ -30235,6 +31482,23 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SecretKind`.
         internal typealias SecretKind = Swift.String
+        /// A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretName`.
+        internal struct SecretName: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SecretName/value`.
+            internal var value: Swift.String?
+            /// Creates a new `SecretName`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            internal init(value: Swift.String? = nil) {
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case value
+            }
+        }
         /// secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
         ///
         /// - Remark: Generated from `#/components/schemas/SecretReadParams`.
@@ -30462,6 +31726,53 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case path
+            }
+        }
+        /// What a secret's chip draws (MB-659): its name (never a value), its current version's status, whether the reader may use it, and whether it's expired.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretSummary`.
+        internal struct SecretSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SecretSummary/expired`.
+            internal var expired: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SecretSummary/name`.
+            internal var name: Components.Schemas.SecretName?
+            /// Yours, or shared with you.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretSummary/shared`.
+            internal var shared: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SecretSummary/status`.
+            internal var status: Components.Schemas.SecretVersionStatus?
+            /// Its current version; unset before one is ready.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretSummary/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `SecretSummary`.
+            ///
+            /// - Parameters:
+            ///   - expired:
+            ///   - name:
+            ///   - shared: Yours, or shared with you.
+            ///   - status:
+            ///   - version: Its current version; unset before one is ready.
+            internal init(
+                expired: Swift.Bool? = nil,
+                name: Components.Schemas.SecretName? = nil,
+                shared: Swift.Bool? = nil,
+                status: Components.Schemas.SecretVersionStatus? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.expired = expired
+                self.name = name
+                self.shared = shared
+                self.status = status
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case expired
+                case name
+                case shared
+                case status
+                case version
             }
         }
         /// One use of an item.
@@ -31268,6 +32579,43 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned, active or closed is its dates against today, as the board says it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SprintSummary`.
+        internal struct SprintSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SprintSummary/finish`.
+            internal var finish: Components.Schemas.Date?
+            /// - Remark: Generated from `#/components/schemas/SprintSummary/id`.
+            internal var id: Components.Schemas.SprintId?
+            /// - Remark: Generated from `#/components/schemas/SprintSummary/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SprintSummary/start`.
+            internal var start: Components.Schemas.Date?
+            /// Creates a new `SprintSummary`.
+            ///
+            /// - Parameters:
+            ///   - finish:
+            ///   - id:
+            ///   - name:
+            ///   - start:
+            internal init(
+                finish: Components.Schemas.Date? = nil,
+                id: Components.Schemas.SprintId? = nil,
+                name: Swift.String? = nil,
+                start: Components.Schemas.Date? = nil
+            ) {
+                self.finish = finish
+                self.id = id
+                self.name = name
+                self.start = start
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case finish
+                case id
+                case name
+                case start
             }
         }
         /// - Remark: Generated from `#/components/schemas/StartCallRequest`.
@@ -33030,6 +34378,61 @@ extension Components {
                 case terminal
             }
         }
+        /// What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TerminalSummary`.
+        internal struct TerminalSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/agent`.
+            internal var agent: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/device`.
+            internal var device: Components.Schemas.TerminalDevice?
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/id`.
+            internal var id: Components.Schemas.TerminalId?
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/kind`.
+            internal var kind: Components.Schemas.TerminalKind?
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/live`.
+            internal var live: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/TerminalSummary/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// Creates a new `TerminalSummary`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            ///   - device:
+            ///   - folder:
+            ///   - id:
+            ///   - kind:
+            ///   - live:
+            ///   - machine:
+            internal init(
+                agent: Components.Schemas.MemberId? = nil,
+                device: Components.Schemas.TerminalDevice? = nil,
+                folder: Swift.String? = nil,
+                id: Components.Schemas.TerminalId? = nil,
+                kind: Components.Schemas.TerminalKind? = nil,
+                live: Swift.Bool? = nil,
+                machine: Components.Schemas.MachineId? = nil
+            ) {
+                self.agent = agent
+                self.device = device
+                self.folder = folder
+                self.id = id
+                self.kind = kind
+                self.live = live
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case device
+                case folder
+                case id
+                case kind
+                case live
+                case machine
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest`.
         internal struct TestWorkflowRequest: Codable, Hashable, Sendable {
             /// The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger saw, else a sample.
@@ -33213,7 +34616,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/label`.
             internal var label: Swift.String?
-            /// What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
+            /// What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659).
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/object`.
             internal var object: Components.Schemas.ObjectId?
@@ -33235,7 +34638,7 @@ extension Components {
             ///   - block: The text block it's in, in a post; unset in a task's body.
             ///   - end: Where it ends, exclusive.
             ///   - label: What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
-            ///   - object: What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
+            ///   - object: What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659).
             ///   - start: Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
             ///   - state: Whether what it names is still there for you.
             ///   - written: The text there, as written.
@@ -34208,6 +35611,48 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Tone`.
         internal typealias Tone = Swift.String
+        /// A thread's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Trace`.
+        internal struct Trace: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Trace/view`.
+            internal var view: Components.Schemas.WaterfallView?
+            /// Creates a new `Trace`.
+            ///
+            /// - Parameters:
+            ///   - view:
+            internal init(view: Components.Schemas.WaterfallView? = nil) {
+                self.view = view
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case view
+            }
+        }
+        /// The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TracesHeldFrame`.
+        internal struct TracesHeldFrame: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/runs`.
+            internal var runs: [Components.Schemas.RunId]?
+            /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/threads`.
+            internal var threads: [Components.Schemas.ThreadId]?
+            /// Creates a new `TracesHeldFrame`.
+            ///
+            /// - Parameters:
+            ///   - runs:
+            ///   - threads:
+            internal init(
+                runs: [Components.Schemas.RunId]? = nil,
+                threads: [Components.Schemas.ThreadId]? = nil
+            ) {
+                self.runs = runs
+                self.threads = threads
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case runs
+                case threads
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/TracesView`.
         internal struct TracesView: Codable, Hashable, Sendable {
             /// How far back it lists.
@@ -34251,6 +35696,8 @@ extension Components {
                 case more
             }
         }
+        /// A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).
+        ///
         /// - Remark: Generated from `#/components/schemas/TracesViewRow`.
         internal struct TracesViewRow: Codable, Hashable, Sendable {
             /// Every agent that worked in it, the first to start first.
@@ -37233,6 +38680,56 @@ extension Components {
                 case value
             }
         }
+        /// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest`.
+        internal struct UpdateWorkspaceRequest: Codable, Hashable, Sendable {
+            /// Its new values: trace_days.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/changes`.
+            internal var changes: Components.Schemas.Workspace?
+            /// Which of them to change: the fields given.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/updateMask`.
+            internal var updateMask: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `UpdateWorkspaceRequest`.
+            ///
+            /// - Parameters:
+            ///   - changes: Its new values: trace_days.
+            ///   - updateMask: Which of them to change: the fields given.
+            ///   - workspace:
+            internal init(
+                changes: Components.Schemas.Workspace? = nil,
+                updateMask: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.changes = changes
+                self.updateMask = updateMask
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case changes
+                case updateMask
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceResponse`.
+        internal struct UpdateWorkspaceResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceResponse/workspace`.
+            internal var workspace: Components.Schemas.Workspace?
+            /// Creates a new `UpdateWorkspaceResponse`.
+            ///
+            /// - Parameters:
+            ///   - workspace:
+            internal init(workspace: Components.Schemas.Workspace? = nil) {
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workspace
+            }
+        }
         /// Bytes on their way in. Done: the workspace has them, and files may use them.
         ///
         /// - Remark: Generated from `#/components/schemas/Upload`.
@@ -38098,6 +39595,10 @@ extension Components {
             internal var tokensIn: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WaterfallViewSpan/tokensOut`.
             internal var tokensOut: Swift.String?
+            /// Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and sub-agents' too; never on a span the reader may read.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaterfallViewSpan/withheld`.
+            internal var withheld: Swift.Bool?
             /// Creates a new `WaterfallViewSpan`.
             ///
             /// - Parameters:
@@ -38118,6 +39619,7 @@ extension Components {
             ///   - tokensCached:
             ///   - tokensIn: A model call's.
             ///   - tokensOut:
+            ///   - withheld: Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and sub-agents' too; never on a span the reader may read.
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
                 costUsd: Swift.Double? = nil,
@@ -38135,7 +39637,8 @@ extension Components {
                 state: Components.Schemas.WaterfallViewSpanState? = nil,
                 tokensCached: Swift.String? = nil,
                 tokensIn: Swift.String? = nil,
-                tokensOut: Swift.String? = nil
+                tokensOut: Swift.String? = nil,
+                withheld: Swift.Bool? = nil
             ) {
                 self.agent = agent
                 self.costUsd = costUsd
@@ -38154,6 +39657,7 @@ extension Components {
                 self.tokensCached = tokensCached
                 self.tokensIn = tokensIn
                 self.tokensOut = tokensOut
+                self.withheld = withheld
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
@@ -38173,6 +39677,7 @@ extension Components {
                 case tokensCached
                 case tokensIn
                 case tokensOut
+                case withheld
             }
         }
         /// Known values: KIND_UNSPECIFIED, KIND_AGENT, KIND_RUN, KIND_LLM, KIND_TOOL, KIND_TASK
@@ -39399,6 +40904,51 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRunState`.
         internal typealias WorkflowRunState = Swift.String
+        /// What a workflow run's chip draws (MB-657): its workflow, its state, and when it last moved.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary`.
+        internal struct WorkflowRunSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/at`.
+            internal var at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/id`.
+            internal var id: Components.Schemas.WorkflowRunId?
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/state`.
+            internal var state: Components.Schemas.WorkflowRunState?
+            /// Its workflow's title.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/workflow`.
+            internal var workflow: Components.Schemas.WorkflowId?
+            /// Creates a new `WorkflowRunSummary`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - id:
+            ///   - state:
+            ///   - title: Its workflow's title.
+            ///   - workflow:
+            internal init(
+                at: Foundation.Date? = nil,
+                id: Components.Schemas.WorkflowRunId? = nil,
+                state: Components.Schemas.WorkflowRunState? = nil,
+                title: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowId? = nil
+            ) {
+                self.at = at
+                self.id = id
+                self.state = state
+                self.title = title
+                self.workflow = workflow
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case id
+                case state
+                case title
+                case workflow
+            }
+        }
         /// What a waiting run waits on: an answer to its ask, a reply, or a time.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRunWait`.
@@ -39805,6 +41355,65 @@ extension Components {
                 case with
             }
         }
+        /// What a workflow's chip draws (MB-657; James, 22216 [22626]: "linkable with their current state visualised like github links with their state"): its title, on or off, a draft waiting, and its last run.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowSummary`.
+        internal struct WorkflowSummary: Codable, Hashable, Sendable {
+            /// An agent's draft waits for a person to save it on or turn it down.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/draft`.
+            internal var draft: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/id`.
+            internal var id: Components.Schemas.WorkflowId?
+            /// Its last run's state; unset before its first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/lastRun`.
+            internal var lastRun: Components.Schemas.WorkflowRunState?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/lastRunAt`.
+            internal var lastRunAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/on`.
+            internal var on: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSummary/title`.
+            internal var title: Swift.String?
+            /// Creates a new `WorkflowSummary`.
+            ///
+            /// - Parameters:
+            ///   - draft: An agent's draft waits for a person to save it on or turn it down.
+            ///   - id:
+            ///   - lastRun: Its last run's state; unset before its first.
+            ///   - lastRunAt:
+            ///   - name:
+            ///   - on:
+            ///   - title:
+            internal init(
+                draft: Swift.Bool? = nil,
+                id: Components.Schemas.WorkflowId? = nil,
+                lastRun: Components.Schemas.WorkflowRunState? = nil,
+                lastRunAt: Foundation.Date? = nil,
+                name: Swift.String? = nil,
+                on: Swift.Bool? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.draft = draft
+                self.id = id
+                self.lastRun = lastRun
+                self.lastRunAt = lastRunAt
+                self.name = name
+                self.on = on
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case draft
+                case id
+                case lastRun
+                case lastRunAt
+                case name
+                case on
+                case title
+            }
+        }
         /// Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowTriggerKind`.
@@ -39825,6 +41434,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workspace/slug`.
             internal var slug: Swift.String?
+            /// How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Workspace/traceDays`.
+            internal var traceDays: Swift.Int32?
             /// Creates a new `Workspace`.
             ///
             /// - Parameters:
@@ -39832,22 +41445,26 @@ extension Components {
             ///   - name:
             ///   - role: Your role in it.
             ///   - slug: Its name in addresses.
+            ///   - traceDays: How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.
             internal init(
                 id: Components.Schemas.WorkspaceId? = nil,
                 name: Swift.String? = nil,
                 role: Components.Schemas.MemberRole? = nil,
-                slug: Swift.String? = nil
+                slug: Swift.String? = nil,
+                traceDays: Swift.Int32? = nil
             ) {
                 self.id = id
                 self.name = name
                 self.role = role
                 self.slug = slug
+                self.traceDays = traceDays
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case name
                 case role
                 case slug
+                case traceDays
             }
         }
         /// The workspace's own file (TOML): its teams and their sprint cadences, its initiatives, and its kinds.

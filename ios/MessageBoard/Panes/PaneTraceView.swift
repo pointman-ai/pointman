@@ -142,12 +142,13 @@ struct PaneTraceView: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack(spacing: Space.s) {
                 Image(systemName: "sparkle").foregroundStyle(Tone.working)
-                (Text("Trace ").fontWeight(.semibold) + Text(trace.title).foregroundStyle(.secondary))
+                (Text("Trace ").fontWeight(.semibold) + Text(trace.titleLinked).foregroundStyle(.secondary))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: Space.s)
                 TraceStatePill(live: trace.state == .live)
             }
             .font(.headline)
+            .refTargets(trace.title, trace.refs, level: .header)        // ⌥⌘L: its thread, agents, machines (MB-660)
             TraceStats(trace: trace, now: now)
             HStack(spacing: Space.s) {
                 HStack(spacing: Space.xs) {
@@ -843,7 +844,8 @@ struct TraceRowView: View, Equatable {
     @ViewBuilder private var icon: some View {
         let l = look
         if let agent = l.agent {
-            HandleAvatar(handle: agent, size: 20)
+            RefLink(Ref.member(agent)) { HandleAvatar(handle: agent, size: 20) }     // the agent's profile (MB-660)
+                .help("Open @\(agent)")
         } else {
             Image(systemName: l.symbol)
                 .font(.caption.weight(.semibold))
@@ -984,8 +986,12 @@ private struct TraceCard: View {
                     .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(LookEdge()))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(span.name).font(.headline).lineLimit(1)
-                    Text(TraceText.kind(span)).font(.caption).foregroundStyle(.secondary)
+                    if let url = span.link {                        // the run's page, the agent's profile (MB-660)
+                        RefLink(url) { Text(span.name).font(.headline).foregroundColor(Tone.new).lineLimit(1) }
+                    } else {
+                        Text(span.name).font(.headline).lineLimit(1)
+                    }
+                    Text(RefLinks.linked(TraceText.kind(span), span.named)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: Space.s)
                 state(running)
@@ -1029,6 +1035,7 @@ private struct TraceCard: View {
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .refTargets(span.name, span.refs)                    // ⌥⌘L on the Mac: its run, agent and machine (MB-660)
         .accessibilityIdentifier("trace-card")
     }
 
@@ -1174,6 +1181,59 @@ private struct TraceCompact: View {
         }
         .buttonStyle(.plain).clickable()
         .disabled(trace.thread == nil)
+        .contextMenu { RefMenuItems(trace.refs) }        // its thread, agents and machines (MB-660)
         .accessibilityIdentifier("trace-compact")
+    }
+}
+
+// MB-660: what a trace names opens it: its thread, a run's page, an agent's profile, the machine it ran on.
+extension PaneTrace {
+    /// its thread's number: `thr_21420` or `21420`
+    var threadNumber: Int? { thread.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
+
+    /// what it names, for a menu: its thread, its agents and the machines they're on
+    var refs: [RefTarget] {
+        var out: [RefTarget] = []
+        if let n = threadNumber { out.append(.thread(n, title: title)) }
+        var seen = Set<String>()
+        for s in spans where s.kind == .agent { if let a = s.agent, seen.insert(a).inserted { out.append(.member(a)) } }
+        out += machines.map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) }
+        return out
+    }
+
+    /// its title, a link to its thread when it has one
+    var titleLinked: AttributedString {
+        var out = AttributedString(title)
+        if let n = threadNumber { out.link = Ref.thread(n) }
+        return out
+    }
+}
+
+extension PaneTrace.Span {
+    /// what its name opens: a run's page (span `r:5220` is run_5220), an agent's or a sub-agent's profile
+    var link: URL? {
+        switch kind {
+        case .run:
+            guard id.hasPrefix("r:"), let n = Int(id.dropFirst(2)) else { return nil }
+            return Ref.run("run_\(n)")
+        case .agent, .task: return agent.map { Ref.member($0) }
+        case .llm, .tool: return nil
+        }
+    }
+
+    /// what its card names, for ⌥⌘L: itself (a run, an agent), then its agent and machine
+    var refs: [RefTarget] {
+        var out: [RefTarget] = []
+        if let link { out.append(RefTarget(name, link, symbol: RefTargets.symbol(link))) }
+        for n in named { if let url = n.url, url != link { out.append(RefTarget(n.name, url, symbol: RefTargets.symbol(url))) } }
+        return out
+    }
+
+    /// the agent and the machine its kind line names ("Run · @pm-cli · on mac-m4"), each opening its own
+    var named: [(name: String, url: URL?)] {
+        var out: [(name: String, url: URL?)] = []
+        if let agent { out.append(("@" + agent, Ref.member(agent))) }
+        if let machine { out.append((machine, Ref.machine(machine))) }
+        return out
     }
 }

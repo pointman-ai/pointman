@@ -92,14 +92,16 @@ class UpdateCallMemberResponse(_message.Message):
     def __init__(self, call: _Optional[_Union[_calls_pb2.Call, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class InviteCallRequest(_message.Message):
-    __slots__ = ("workspace", "call", "agents")
+    __slots__ = ("workspace", "call", "agents", "force")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CALL_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
+    FORCE_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     call: _ids_pb2.CallId
     agents: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ...) -> None: ...
+    force: bool
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., force: _Optional[bool] = ...) -> None: ...
 
 class InviteCallResponse(_message.Message):
     __slots__ = ("call", "linked")

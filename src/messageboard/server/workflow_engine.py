@@ -10,8 +10,13 @@ wires, kept in core, one node a write transaction, so it runs with every machine
   ran, or a pure node worked out there and then. Every text reaching a post, wake, ask, panel or Needs you is
   neutralised as workflows.fill does it (no value mentions anyone; a post's escaped for Markdown), whether it came by a
   ref or a wire.
-- **Waits:** an ask or a wait parks its branch as a row of workflow_waits; the answer, the reply or the clock (the
-  run's resume_at is its soonest) sends it on, out of answered, done or timed_out. The other branches go on.
+- **Waits:** an ask, a wait or a call parks its branch as a row of workflow_waits; the answer, the reply, the call's
+  job ending (`jobs`) or the clock (the run's resume_at is its soonest) sends it on, out of answered, done or
+  timed_out, or a call's failed. The other branches go on.
+- **Calls** (CVE-14): a call queues its extension's command as a job, as the workflow's person, and waits for it as
+  any wait does, no thread held: its answer's top-level fields are its outputs, its list `items`, out of done; its
+  job's error, its machine off or no answer within its timeout_minutes go out of failed with `why`, else the run
+  fails. A job still open when the call stops waiting, or its run ends, is cancelled.
 - **Failure:** an action that fails is tried 3 times a minute apart (one that can't be done, at once); then its
   `failed` exit, or the run fails. A limit (500 node runs, 200 items, 20 wakes a day) fails the run.
 - **What it records:** each wire as it's taken (`wires`: a data wire's value as its reader read it, an order wire with
@@ -40,6 +45,7 @@ MAX_NODE_RUNS = 500
 MAX_ITEMS = 200
 VALUE_SHOWN = 4000              # a value on a wire, as JSON, at most: longer is kept cut short, as text
 READERS = ("post", "wake", "ask", "panel", "needs_you")          # what reads text a person or agent sees
+EFFECTS = (*READERS, "wait", "call", "stop")                       # each has a line in the log: what it did
 MARKDOWN = {("post", "text"), ("ask", "text")}                     # escaped as a post's Markdown
 POSTS = {("post", "reply_to"), ("post", "thread"), ("wake", "thread"), ("ask", "thread"), ("wait", "reply_in"),
          ("panel", "thread")}                                      # a post, by its id
@@ -226,7 +232,7 @@ class Engine:
             self.ran(nid, "failed")
             self.said(nid, error=failing)
             if self.order.get(f"{nid}.failed"):
-                self.out[nid] = {}
+                self.out[nid] = {"why": failing} if kind == "call" else {}
                 self.send(nid, "failed")
                 return {"went": nid}
             return {"fail": f"{nid}: {failing}"}
@@ -277,13 +283,6 @@ class Engine:
                 self.state["loops"].pop(nid, None)
                 self.send(nid, "finished")
             return {"went": nid}
-        if kind == "call":
-            if not self.dry:
-                raise StepError("a call node runs an extension's command, which this core doesn't do yet")
-            self.out[nid] = {"items": [f"<{nid}'s first item>", f"<{nid}'s second item>"]}
-            self.ran(nid)
-            self.send(nid, "done")
-            return {"went": nid}
         # an action: its effect, then on out of its main exit, or park, or stop
         got = preset if preset is not None else self.act(nid, kind, self.inputs(nid, kind))
         if "outside" in got:
@@ -328,6 +327,9 @@ class Engine:
             return {"person": a.get("person"), "thread": posts["thread"], "said": a.get("thread"),
                     "project": a.get("project"), "page": a.get("page"), "extension": a.get("extension"),
                     "pane": a.get("pane"), "instructions": a.get("instructions")}
+        if kind == "call":
+            return {"kind": a.get("kind"), "machine": a.get("machine"), "params": a.get("params"),
+                    "minutes": a.get("timeout_minutes") or graph.CALL_MINUTES}
         return {"as": a.get("as") or "done", "why": a.get("why") or ""}
 
     def post(self, value, typed: bool):
@@ -342,10 +344,13 @@ class Engine:
             return int(m.group(1))
         return value if self.dry and isinstance(value, str) and value.startswith("<") else None
 
-    def resume(self, nid: str, exit: str, gave: dict) -> None:
-        """A parked node's answer, reply or time came: its outputs, and on out of `exit`."""
+    def resume(self, nid: str, exit: str, gave: dict, *, did: str | None = None, error: str | None = None) -> None:
+        """A parked node's answer, reply or time came: its outputs, and on out of `exit` (`error`: why it failed)."""
         self.out[nid] = gave
-        self.said(nid, {"answered": "answered", "done": "went on", "timed_out": "timed out"}.get(exit, exit))
+        if error is not None:
+            self.said(nid, error=error)
+        else:
+            self.said(nid, did or {"answered": "answered", "done": "went on", "timed_out": "timed out"}.get(exit, exit))
         self.send(nid, exit)
 
     def left_waiting(self) -> list[str]:
@@ -361,7 +366,7 @@ class Engine:
         out = [{"node": nid, "iteration": 1, "outcome": "skipped"} for nid, k in self.kinds.items()
                if k is not None and not k.pure and not self.state["seen"].get(nid)]
         for o in out:
-            if self.nodes[o["node"]]["kind"] in (*READERS, "wait", "stop"):
+            if self.nodes[o["node"]]["kind"] in EFFECTS:
                 self.said(o["node"], "skipped: not reached")
         return out
 
@@ -389,6 +394,10 @@ def dry_act(nid: str, kind: str, a: dict) -> dict:
         return {"gave": {"post": f"<{nid}'s reply>"}, "exit": "done", "did": did}
     if kind == "needs_you":
         return {"gave": {}, "did": f"put in @{a['person']}'s Needs you: {a['title']}"}
+    if kind == "call":
+        return {"gave": {"items": [f"<{nid}'s first item>", f"<{nid}'s second item>"]},
+                "did": f"run {a['kind']} on {a.get('machine') or 'a machine running it'}, then wait for its answer "
+                       f"(up to {a['minutes']} min)"}
     if kind == "panel":
         return {"gave": {}, "did": f"open a pane for @{a['person']}"
                 + (f" with: {a['instructions']}" if a.get("instructions") else "")}
@@ -413,7 +422,7 @@ def dry_run(flow: wf.Workflow, event: dict) -> dict:
         except (Limit, Unfit) as err:
             ended = f"failed: {err}"
             break
-        if e.nodes[nid]["kind"] in (*READERS, "wait", "stop") and e.log and e.log[-1]["id"] == nid \
+        if e.nodes[nid]["kind"] in EFFECTS and e.log and e.log[-1]["id"] == nid \
                 and e.log[-1].get("did"):
             lines.append({"id": nid, "kind": e.nodes[nid]["kind"], "would": e.log[-1]["did"]})
         if "stop" in got:
@@ -470,10 +479,10 @@ def _save(conn, run, e: Engine, *, state: str = "running") -> None:
 
 
 def _park(conn, run, wait: dict) -> None:
-    conn.execute("""INSERT INTO workflow_waits (run_id, node, iteration, ask, reply, from_member, after, until,
-                                                created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (run["id"], wait["node"], wait["iteration"], wait.get("ask"), wait.get("reply"), wait.get("from"),
-                  wait.get("after"), wait.get("until"), db.now()))
+    conn.execute("""INSERT INTO workflow_waits (run_id, node, iteration, ask, reply, job, from_member, after, until,
+                                                created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (run["id"], wait["node"], wait["iteration"], wait.get("ask"), wait.get("reply"), wait.get("job"),
+                  wait.get("from"), wait.get("after"), wait.get("until"), db.now()))
 
 
 def _finish(conn, run, row, flow, e: Engine) -> None:
@@ -525,10 +534,14 @@ def advance(conn, rid: int) -> int:
             if due:
                 for w in due:
                     run = conn.execute("SELECT * FROM workflow_runs WHERE id = ?", (rid,)).fetchone()
+                    if run["state"] not in ("queued", "running", "waiting"):
+                        break                   # a call that failed with no failed exit ended it
                     if w["ask"] is not None:
                         _resume(conn, run, flow, event, w, "timed_out", {"post": w["ask"]})
                     elif w["reply"] is not None:
                         _resume(conn, run, flow, event, w, "timed_out", {"post": None})
+                    elif w["job"] is not None:
+                        _took(conn, run, row, flow, event, w)
                     else:
                         _resume(conn, run, flow, event, w, "done", {})
                 taken += len(due)
@@ -594,15 +607,16 @@ def advance(conn, rid: int) -> int:
             failing = str(err)
 
 
-def _resume(conn, run, flow, event, wait, exit: str, gave: dict) -> None:
+def _resume(conn, run, flow, event, wait, exit: str, gave: dict, *, did: str | None = None,
+            error: str | None = None) -> Engine:
     """Inside the caller's transaction: parked node `wait` goes on out of `exit` with `gave`; its outcome for that
-    time is `ran` now, and the run is queued to go on."""
+    time is `ran` now (`failed`, with `error`), and the run is queued to go on. Its engine."""
     e = Engine(flow, event, db.loads(run["machine"], None) or start(), db.loads(run["gave"], {}) or {}, None)
-    e.resume(wait["node"], exit, gave)
+    e.resume(wait["node"], exit, gave, did=did, error=error)
     nodes = db.loads(run["nodes"], []) or []
     for o in reversed(nodes):
         if (o["node"], o["iteration"], o["outcome"]) == (wait["node"], wait["iteration"], "waiting"):
-            o["outcome"] = "ran"
+            o["outcome"] = "ran" if error is None else "failed"
             break
     conn.execute("DELETE FROM workflow_waits WHERE id = ?", (wait["id"],))
     conn.execute("""UPDATE workflow_runs SET machine = ?, gave = ?, state = 'queued', resume_at = NULL, nodes = ?,
@@ -611,6 +625,7 @@ def _resume(conn, run, flow, event, wait, exit: str, gave: dict) -> None:
                     WHERE id = ?""",
                  (db.dumps(e.state), db.dumps(e.out), db.dumps(nodes + e.outcomes), db.dumps(e.wires),
                   db.dumps(e.log), db.now(), run["id"]))
+    return e
 
 
 def answered(conn, message_id: int, member_id: int, choice: int | None) -> None:
@@ -645,5 +660,85 @@ def replies(conn) -> int:
             continue
         _, flow, event = _load(conn, run)
         _resume(conn, run, flow, event, w, "done", {"post": got[0]})
+        moved += 1
+    return moved
+
+
+# ------------------------------------------------------------------------------------------- calls' jobs
+
+
+def answer_of(result) -> dict:
+    """A call's outputs from its job's result: each top-level field by its name, the whole as `answer`, and its list on
+    `items` (the result's `items`, or the result when it's a list)."""
+    fields = result if isinstance(result, dict) else {}
+    items = result if isinstance(result, list) else fields.get("items")
+    return {**fields, "answer": fields, "items": items if isinstance(items, list) else []}
+
+
+def _ended(job) -> str:
+    """Why a call's job that ended other than done failed it: its node's word on it."""
+    said = job["message"] if job["message"] and job["message"] != job["kind"] else None
+    result = db.loads(job["result"], None)
+    said = said or (result.get("error") if isinstance(result, dict) and isinstance(result.get("error"), str) else None)
+    where = f" on {job['machine']}" if job["machine"] else ""
+    if job["status"] == "cancelled":
+        return f"{job['kind']} (job {job['id']}) was cancelled{where}" + (f": {said}" if said else "")
+    return f"{job['kind']} (job {job['id']}) {job['status']}{where}: {said or 'no reason given'}"
+
+
+def _late(conn, wait, job) -> str:
+    """A call's time ran out with its job still open (or gone): the job is cancelled, and why the call failed."""
+    minutes = round((wait["until"] - wait["created_at"]) / 60)
+    if job is None:
+        return f"no answer in {minutes} min: its job is gone"
+    conn.execute("""UPDATE requests SET status = 'cancelled', message = 'its workflow stopped waiting for it',
+                        updated_at = ? WHERE id = ? AND status IN ('queued', 'running')""", (db.now(), job["id"]))
+    where = job["machine"] or "any machine running it"
+    still = f"still queued for {where}: is it on?" if job["status"] == "queued" else \
+        f"still running on {job['claimed_by'] or where}"
+    return f"no answer from {job['kind']} (job {job['id']}) in {minutes} min, {still}; cancelled it"
+
+
+def _called(conn, run, row, flow, event, wait, *, gave: dict | None = None, why: str | None = None) -> None:
+    """Inside the caller's transaction: parked call `wait` goes on, out of done with its answer (`gave`), or, failed
+    (`why`), out of its failed exit with why, else the run fails and its person hears."""
+    nid = wait["node"]
+    if why is None:
+        _resume(conn, run, flow, event, wait, "done", gave or {}, did=f"answered (job {wait['job']})")
+        return
+    e = _resume(conn, run, flow, event, wait, "failed", {"why": why}, error=why)
+    if e.order.get(f"{nid}.failed"):
+        return
+    run = conn.execute("SELECT * FROM workflow_runs WHERE id = ?", (run["id"],)).fetchone()
+    _close(conn, run, _engine(conn, row, flow, run, event), "failed", f"{nid}: {why}")
+    _failed(conn, row, flow, f"{nid}: {why}")
+
+
+def _took(conn, run, row, flow, event, wait) -> None:
+    """Inside the caller's transaction: parked call `wait`'s job ended, or its time ran out first: it goes on with its
+    answer, or failed, saying why."""
+    job = conn.execute("SELECT * FROM requests WHERE id = ?", (wait["job"],)).fetchone()
+    if job is not None and job["status"] == "done":
+        _called(conn, run, row, flow, event, wait, gave=answer_of(db.loads(job["result"], None)))
+    elif job is not None and job["status"] not in ("queued", "running"):
+        _called(conn, run, row, flow, event, wait, why=_ended(job))
+    else:
+        _called(conn, run, row, flow, event, wait, why=_late(conn, wait, job))
+
+
+def jobs(conn) -> int:
+    """Inside the caller's transaction: graph runs whose call waits on a job that has ended: each goes on, out of done
+    with its answer, or failed. How many."""
+    moved = 0
+    for w in conn.execute("""SELECT w.* FROM workflow_waits w JOIN requests r ON r.id = w.job
+                             WHERE w.job IS NOT NULL AND r.status NOT IN ('queued', 'running')
+                             ORDER BY w.id""").fetchall():
+        run = conn.execute("SELECT * FROM workflow_runs WHERE id = ? FOR UPDATE", (w["run_id"],)).fetchone()
+        if run is None or run["state"] not in ("queued", "running", "waiting"):
+            continue
+        row, flow, event = _load(conn, run)
+        if row is None or flow is None:
+            continue
+        _took(conn, run, row, flow, event, w)
         moved += 1
     return moved

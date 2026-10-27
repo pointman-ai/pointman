@@ -186,6 +186,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/get(getWorkspace)`.
     func getWorkspace(_ input: Operations.GetWorkspace.Input) async throws -> Operations.GetWorkspace.Output
+    /// Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)`.
+    func updateWorkspace(_ input: Operations.UpdateWorkspace.Input) async throws -> Operations.UpdateWorkspace.Output
     /// The workspace's agents and their settings, by handle.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents`.
@@ -1101,6 +1106,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/activity`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/activity/get(listRunActivity)`.
     func listRunActivity(_ input: Operations.ListRunActivity.Input) async throws -> Operations.ListRunActivity.Output
+    /// A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events/get(listRunEvents)`.
+    func listRunEvents(_ input: Operations.ListRunEvents.Input) async throws -> Operations.ListRunEvents.Output
+    /// The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again keeps the first: a retry is safe.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/events:append`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events:append/post(appendRunEvents)`.
+    func appendRunEvents(_ input: Operations.AppendRunEvents.Input) async throws -> Operations.AppendRunEvents.Output
+    /// The run's whole log, gzipped, once it ends: what the events' cut text leaves out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/log:attach`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/log:attach/post(attachRunLog)`.
+    func attachRunLog(_ input: Operations.AttachRunLog.Input) async throws -> Operations.AttachRunLog.Output
     /// Stop a run: its node ends the session. A person, not a guest.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}:stop`.
@@ -1356,6 +1376,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/today/sections/{today_section}:input`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/today/sections/{today_section}:input/post(inputTodaySection)`.
     func inputTodaySection(_ input: Operations.InputTodaySection.Input) async throws -> Operations.InputTodaySection.Output
+    /// A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/trace`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/trace/get(getTrace)`.
+    func getTrace(_ input: Operations.GetTrace.Input) async throws -> Operations.GetTrace.Output
+    /// The traces list: a row per thread agents worked in, running ones first, then the last days'.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/traces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces/get(listTraces)`.
+    func listTraces(_ input: Operations.ListTraces.Input) async throws -> Operations.ListTraces.Output
+    /// Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/traces:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces:search/post(searchTraces)`.
+    func searchTraces(_ input: Operations.SearchTraces.Input) async throws -> Operations.SearchTraces.Output
     /// Agents that post under their name but that nothing wakes, with where each seems to run: register one to wake it.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/unregistered-agents`.
@@ -1914,6 +1949,21 @@ extension APIProtocol {
         try await getWorkspace(Operations.GetWorkspace.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)`.
+    internal func updateWorkspace(
+        path: Operations.UpdateWorkspace.Input.Path,
+        headers: Operations.UpdateWorkspace.Input.Headers = .init(),
+        body: Operations.UpdateWorkspace.Input.Body
+    ) async throws -> Operations.UpdateWorkspace.Output {
+        try await updateWorkspace(Operations.UpdateWorkspace.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// The workspace's agents and their settings, by handle.
@@ -4581,6 +4631,51 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events/get(listRunEvents)`.
+    internal func listRunEvents(
+        path: Operations.ListRunEvents.Input.Path,
+        query: Operations.ListRunEvents.Input.Query = .init(),
+        headers: Operations.ListRunEvents.Input.Headers = .init()
+    ) async throws -> Operations.ListRunEvents.Output {
+        try await listRunEvents(Operations.ListRunEvents.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again keeps the first: a retry is safe.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/events:append`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events:append/post(appendRunEvents)`.
+    internal func appendRunEvents(
+        path: Operations.AppendRunEvents.Input.Path,
+        headers: Operations.AppendRunEvents.Input.Headers = .init(),
+        body: Operations.AppendRunEvents.Input.Body
+    ) async throws -> Operations.AppendRunEvents.Output {
+        try await appendRunEvents(Operations.AppendRunEvents.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The run's whole log, gzipped, once it ends: what the events' cut text leaves out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/log:attach`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/log:attach/post(attachRunLog)`.
+    internal func attachRunLog(
+        path: Operations.AttachRunLog.Input.Path,
+        headers: Operations.AttachRunLog.Input.Headers = .init(),
+        body: Operations.AttachRunLog.Input.Body
+    ) async throws -> Operations.AttachRunLog.Output {
+        try await attachRunLog(Operations.AttachRunLog.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Stop a run: its node ends the session. A person, not a guest.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}:stop`.
@@ -5321,6 +5416,51 @@ extension APIProtocol {
         body: Operations.InputTodaySection.Input.Body
     ) async throws -> Operations.InputTodaySection.Output {
         try await inputTodaySection(Operations.InputTodaySection.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/trace`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/trace/get(getTrace)`.
+    internal func getTrace(
+        path: Operations.GetTrace.Input.Path,
+        query: Operations.GetTrace.Input.Query = .init(),
+        headers: Operations.GetTrace.Input.Headers = .init()
+    ) async throws -> Operations.GetTrace.Output {
+        try await getTrace(Operations.GetTrace.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// The traces list: a row per thread agents worked in, running ones first, then the last days'.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/traces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces/get(listTraces)`.
+    internal func listTraces(
+        path: Operations.ListTraces.Input.Path,
+        query: Operations.ListTraces.Input.Query = .init(),
+        headers: Operations.ListTraces.Input.Headers = .init()
+    ) async throws -> Operations.ListTraces.Output {
+        try await listTraces(Operations.ListTraces.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/traces:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces:search/post(searchTraces)`.
+    internal func searchTraces(
+        path: Operations.SearchTraces.Input.Path,
+        headers: Operations.SearchTraces.Input.Headers = .init(),
+        body: Operations.SearchTraces.Input.Body
+    ) async throws -> Operations.SearchTraces.Output {
+        try await searchTraces(Operations.SearchTraces.Input(
             path: path,
             headers: headers,
             body: body

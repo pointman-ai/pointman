@@ -135,6 +135,10 @@ extension EnvironmentValues {
         get { self[ChartPickKey.self] }
         set { self[ChartPickKey.self] = newValue }
     }
+
+    /// What a table's cell opens, by its column's field and its words, where the chart's owner says (telemetry's
+    /// machines, MB-660); nil, and every cell is words
+    @Entry var chartCellLink: ((String, String) -> URL?)? = nil
 }
 
 struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
@@ -443,6 +447,7 @@ struct StatView: View {
 
 /// The rows themselves: the table type, the fallback for any type not drawn, and the data view.
 struct ChartTable: View {
+    @Environment(\.chartCellLink) private var cellLink
     let spec: ChartSpec
     var limit: Int? = 12
 
@@ -472,7 +477,12 @@ struct ChartTable: View {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
                 GridRow {
                     ForEach(Array(row.enumerated()), id: \.offset) { i, v in
-                        Text(ChartFormat.cell(v, channel(i), format: tooltipFormat(i))).font(.caption).monospacedDigit()
+                        let words = ChartFormat.cell(v, channel(i), format: tooltipFormat(i))
+                        if let url = cellLink?(spec.data.columns[i], words) {
+                            RefLink(words, url).font(.caption).monospacedDigit()
+                        } else {
+                            Text(words).font(.caption).monospacedDigit()
+                        }
                     }
                 }
             }

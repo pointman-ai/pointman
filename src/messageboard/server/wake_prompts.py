@@ -107,6 +107,10 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "result. Keep the plan, the "
         "checking and the final report for yourself: take_inbox(wait=...) (or end your turn: their mention wakes you), "
         "then /despawn each once its part is in. Small or tightly coupled work: just do it.",
+        "- Work you'll do again (a release, a deploy, a check, a report, a clean-up) becomes a workflow, not a script "
+        "in your scratchpad: save_workflow, so it shows in the Workflows panel with its runs, and anyone can find, run "
+        "and change it. A step on a machine is a `call` to an extension's command, kept in that extension's repo. "
+        "One-off work stays as it is.",
         "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at files: get_file(<id>) has "
         "their versions, sizes, durations and notes.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "

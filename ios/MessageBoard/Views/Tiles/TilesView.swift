@@ -343,6 +343,11 @@ private struct TileMenuItems: View {
     }
 
     var body: some View {
+        let named = TileTitles.refs(panel.content, model: model)
+        if !named.isEmpty {                     // what its strip names: the channel, who opened it, its machine (MB-660)
+            RefMenuItems(named)
+            Divider()
+        }
         if case .thread? = panel.content?.kind, let t = panel.content?.thread {
             Button {
                 UIPasteboard.general.string = PostActions.thread(t)

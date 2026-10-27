@@ -128,7 +128,16 @@ struct AgentPanesSection: View {
                         let unblock = { model.saveConfig { blocked($0.panesBlocked.filter { $0 != handle }) } }
                         LabeledContent {
                             Button("Allow", action: unblock)
-                        } label: { SettingName("Not @\(handle)", settings.file(AppConfig.blockedKey)) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 4) {                    // the agent opens its profile (MB-660)
+                                    Text("Not")
+                                    RefLink("@\(handle)", Ref.member(handle))
+                                        .settingRef("agents.blocked.\(handle)", Ref.member(handle))
+                                }
+                                if let file = settings.file(AppConfig.blockedKey) { SettingFrom(file) }
+                            }
+                        }
                         .settingStop("agents.blocked.\(handle)", activate: unblock, delete: unblock)
                     }
                     if !agents.isEmpty {

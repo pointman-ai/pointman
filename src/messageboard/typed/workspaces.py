@@ -17,6 +17,8 @@ from pointman.v1 import (
     workspaces_service_pb2,
 )
 
+from ..server import audit
+from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1 import people as v1_people
 from ..server.v1.common import ApiError, not_found
@@ -55,11 +57,26 @@ def given(changes, mask, allowed: set[str], what: str) -> set[str]:
     return paths
 
 
-def workspace_pb(w) -> conversations_pb2.Workspace:
-    """Today's WorkspaceOut (or the routes' Workspace) as a Workspace, with your role."""
+def workspace_pb(w, days: dict[int, int] | None = None) -> conversations_pb2.Workspace:
+    """Today's WorkspaceOut (or the routes' Workspace) as a Workspace, with your role, and how many days it keeps its
+    agents' runs' words (`days`, from trace_days(), by workspace)."""
     wid = w.id if isinstance(w.id, str) else f"ws_{w.id}"
-    return conversations_pb2.Workspace(id=ids_pb2.WorkspaceId(value=wid), slug=w.slug, name=w.name,
-                                       role=ROLES.get(w.role, people_pb2.Member.ROLE_UNSPECIFIED))
+    out = conversations_pb2.Workspace(id=ids_pb2.WorkspaceId(value=wid), slug=w.slug, name=w.name,
+                                      role=ROLES.get(w.role, people_pb2.Member.ROLE_UNSPECIFIED))
+    if getattr(w, "trace_days", None) is not None:
+        out.trace_days = w.trace_days
+    elif days is not None:
+        out.trace_days = days.get(convert.number(wid), 0)
+    return out
+
+
+def trace_days(c, workspaces) -> dict[int, int]:
+    """Each workspace's trace_days (MB-669), by its number."""
+    ids = sorted({convert.number(w.id if isinstance(w.id, str) else f"ws_{w.id}") for w in workspaces})
+    if not ids:
+        return {}
+    return {r[0]: r[1] for r in c.execute(f"SELECT id, trace_days FROM workspaces WHERE id IN ({convert.marks(ids)})",
+                                          ids)}
 
 
 def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None,
@@ -137,12 +154,31 @@ def handle_of(x: Call, ref: people_pb2.MemberRef) -> str:
 
 
 def ListWorkspaces(req: workspaces_service_pb2.ListWorkspacesRequest, x: Call) -> workspaces_service_pb2.ListWorkspacesResponse:
-    items, page = paged(v1_people.list_workspaces(p=x.p, c=x.c), req.page)
+    items, page = paged(v1_people.list_workspaces(p=x.p, c=x.c), req.page)       # (each with its trace_days)
     return workspaces_service_pb2.ListWorkspacesResponse(workspaces=[workspace_pb(w) for w in items], page=page)
 
 
 def GetWorkspace(req: workspaces_service_pb2.GetWorkspaceRequest, x: Call) -> workspaces_service_pb2.GetWorkspaceResponse:
-    return workspaces_service_pb2.GetWorkspaceResponse(workspace=workspace_pb(v1_people.get_workspace(w=x.w)))
+    w = v1_people.get_workspace(w=x.w)
+    return workspaces_service_pb2.GetWorkspaceResponse(workspace=workspace_pb(w, trace_days(x.c, [w])))
+
+
+def UpdateWorkspace(req: workspaces_service_pb2.UpdateWorkspaceRequest,
+                    x: Call) -> workspaces_service_pb2.UpdateWorkspaceResponse:
+    """How long it keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): its owners and admins, through
+    an app (the call is people's alone), audited with the old and new values."""
+    if x.w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only the workspace's owners and admins change its settings")
+    paths = given(req.changes, req.update_mask, {"trace_days"}, "trace_days only")   # nothing given: no change
+    if "trace_days" in paths:
+        was = x.c.execute("SELECT trace_days FROM workspaces WHERE id = ?", (x.w.id,)).fetchone()[0]
+        if was != req.changes.trace_days:
+            with core_db.transaction(x.c):
+                x.c.execute("UPDATE workspaces SET trace_days = ? WHERE id = ?", (req.changes.trace_days, x.w.id))
+                audit.by(x.c, x.p, "workspace.update", f"ws_{x.w.id}",
+                         {"trace_days": {"from": was, "to": req.changes.trace_days}}, workspace_id=x.w.id)
+    w = v1_people.get_workspace(w=x.w)
+    return workspaces_service_pb2.UpdateWorkspaceResponse(workspace=workspace_pb(w, trace_days(x.c, [w])))
 
 
 STORAGE = {"local": workspaces_pb2.WorkspaceStatus.STORAGE_LOCAL, "s3": workspaces_pb2.WorkspaceStatus.STORAGE_S3}
@@ -248,7 +284,8 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
 
 
 IMPLS = {
-    **{f"WorkspaceService.{fn.__name__}": fn for fn in (ListWorkspaces, GetWorkspace, GetWorkspaceStatus)},
+    **{f"WorkspaceService.{fn.__name__}": fn for fn in (ListWorkspaces, GetWorkspace, UpdateWorkspace,
+                                                        GetWorkspaceStatus)},
     "ApiCallService.ListApiCalls": ListApiCalls,
     "AuditEventService.ListAuditEvents": ListAuditEvents,
     **{f"MemberService.{fn.__name__}": fn for fn in (ListMembers, GetMember, UpdateMember)},

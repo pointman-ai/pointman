@@ -22,6 +22,9 @@ struct MainWindow: View {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openBoardLink)) { note in   // one a terminal printed (MB-660)
+            if let url = note.object as? URL { _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) }
+        }
         .onAppear {                                       // a terminal's link: that terminal, where this app has it
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }
@@ -35,6 +38,9 @@ struct MainWindow: View {
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from a project's menus or ⇧⌘A (MB-537)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
+        .sheet(item: Binding(get: { RefSelection.shared.asked }, set: { RefSelection.shared.asked = $0 })) {
+            SelectionRefPicker(entry: $0)                 // Open a Reference… on what has the keys, ⌥⌘L (MB-660)
+        }
         .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
         .onChange(of: model.calls.failure) { _, failure in   // a call that didn't go through says so (VOICE-16)
             guard let failure else { return }
@@ -543,7 +549,9 @@ struct RouteView: View {
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
         case .item(let id): ProjectItemView(id: id)
-        case .channel, .project, .roadmap, .folder, .requests, .myWork, .node: Color.clear   // not pushed here (boards are panels): the sky alone
+        case .channel, .project, .roadmap, .folder, .requests, .myWork, .machine, .workflow, .run, .ext, .pane, .call, .job, .approval,
+             .needs, .terminal, .secret:
+            Color.clear   // not pushed here (boards and lists are panels; the rest opens where it lives): the sky alone
         }
     }
 }
@@ -596,6 +604,8 @@ struct Sidebar: View {
             ForEach(layout.shown, id: \.self) { part($0) }      // app.sidebar.items, in your order
         }
         .listStyle(.sidebar)
+        .refTargets(sidebarRefs.title, sidebarRefs.targets)         // what the row the keys are on names, for ⌥⌘L (MB-660)
+        .environment(\.refScope, .sidebar)
         .animation(.snappy(duration: 0.2), value: model.sidebarLayout)    // a fold, a group, a move
         .inFrontLook(inFront)
         .focused($focused)
@@ -654,6 +664,39 @@ struct Sidebar: View {
                 .help("New thread, channel or direct message")
             } }
         }
+    }
+
+    /// What the row the keys are on names, for Open a Reference… (⌥⌘L, MB-660): a channel and what its topic links, a
+    /// direct message's people, a project's board, the machines with something wrong; and always you and this Mac, as
+    /// the foot of the sidebar shows them.
+    private var sidebarRefs: (title: String, targets: [RefTarget]) {
+        var title = "The sidebar"
+        var targets: [RefTarget] = []
+        switch cursor {
+        case .panel(.project(let key))?, .panel(.archived(let key))?:
+            let name = model.connectedProjects.shown(key)?.name ?? key
+            title = name
+            targets.append(RefTarget(name, Ref.project(key), symbol: "folder"))
+        case .panel(.list(.machines))?:
+            title = "Machines"
+            for name in Set(model.machineProblems.compactMap(\.machine)).sorted() {
+                targets.append(RefTarget(model.look(machine: name), Ref.machine(name)))
+            }
+        case .item(.channel(let id))?:
+            if let c = model.channels.first(where: { $0.id == id }) {
+                title = c.isDM ? c.title : "#" + (c.name ?? c.title)
+                targets.append(.channel(c.id, name: title))
+                if c.isDM {
+                    for m in c.members ?? [] where m.id != model.me?.id { targets.append(.member(m.handle, name: m.name)) }
+                }
+                if let topic = c.topic { targets += RefTargets.links(inPost: topic) }
+            }
+        default:
+            break
+        }
+        if let me = model.me { targets.append(.member(me.handle, name: "You (@\(me.handle))")) }
+        if let mac = MacStatusFooter.machine { targets.append(RefTarget(model.look(machine: mac), Ref.machine(mac))) }
+        return (title, targets)
     }
 
     /// A panel's row (Needs you, Extensions…): a click anywhere on it opens its panel (RowClick: the list never has the
@@ -943,17 +986,32 @@ struct SidebarChannelRow: View {
 struct MacStatusFooter: View {
     @Environment(AppModel.self) private var model
 
-    var body: some View {
+    /// this Mac's name among your machines, once its node is set up (agent.toml's), read once
+    static let machine: String? = ThisMacNode.machineHere()
+
+    private var status: some View {
         HStack(spacing: 6) {
             StatusDot(online: model.macOnline)
             Text(model.macOnline ? "Mac online" : "Mac offline").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            // this Mac among your machines, and you: each opens (MB-660), as everything that names one does
+            if let mac = Self.machine {
+                RefLink(Ref.machine(mac)) { status }.help("\(mac) in Machines")
+            } else {
+                status
+            }
             Spacer()
             if !model.liveUpdates {
                 Image(systemName: "bolt.slash").font(.caption).foregroundStyle(.secondary)
                     .help("Live updates unavailable: refreshing every few seconds")
             }
             if let me = model.me {
-                Avatar(member: me, size: 18).help("Signed in as \(me.name) (@\(me.handle))")
+                RefLink(Ref.member(me.handle)) { Avatar(member: me, size: 18) }
+                    .help("Signed in as \(me.name) (@\(me.handle)): your profile")
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

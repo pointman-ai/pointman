@@ -120,6 +120,7 @@ struct ArchivedProjectRow: View {
 /// A project: its key, name, state and lead.
 struct ProjectRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let project: BoardV1.Item
 
     var body: some View {
@@ -131,12 +132,16 @@ struct ProjectRow: View {
             }
             Spacer(minLength: 0)
             if let lead = project.leadHandle ?? project.ownerHandle {
-                Avatar(member: model.members.first { $0.handle == lead }, size: 24)
+                RefLink(Ref.member(lead)) { Avatar(member: model.members.first { $0.handle == lead }, size: 24) }   // MB-660
+                    .accessibilityLabel("@\(lead)'s profile")
             }
             if project.progress != nil { ProgressRing(progress: project.progress) }
         }
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Open lead's profile") {
+            if let lead = project.leadHandle ?? project.ownerHandle { openURL(Ref.member(lead)) }
+        }
     }
 
     /// "Active · 6 open · team mb"

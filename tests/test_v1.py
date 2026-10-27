@@ -87,7 +87,7 @@ def test_me_workspaces_and_errors(env):
     me = c.get("/v1/me", headers=james).json()["me"]
     assert me["handle"] == "james" and me["kind"] == "KIND_PERSON" and me["id"]["value"].startswith("mem_")
     assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
-                                 "role": "ROLE_OWNER"}]
+                                 "role": "ROLE_OWNER", "traceDays": 90}]
     assert me["app"]["current"] and me["app"]["id"]["value"].startswith("app_")
     # errors: always {"error": {"code", "message"}}
     r = c.get("/v1/me")

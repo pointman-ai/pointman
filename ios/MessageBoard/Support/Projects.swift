@@ -142,11 +142,31 @@ final class ProjectsModel {
         }
     }
 
-    /// A project's cards for a column, in the manual order (tasks only: epics are what they sit under).
-    func cards(_ key: String, in column: ProjectColumn) -> [BoardV1.Item] {
+    /// A project's cards for a column, in the manual order (tasks only: epics are what they sit under), only those in
+    /// its filter while it has one.
+    func cards(_ key: String, in column: ProjectColumn, filter: ProjectFilter? = nil) -> [BoardV1.Item] {
         (boards[key] ?? []).compactMap { items[$0] }
-            .filter { $0.level == "task" && $0.category == column.rawValue }
+            .filter { it in it.level == "task" && it.category == column.rawValue && (filter.map { holds(it, $0) } ?? true) }
             .sorted { $0.rank < $1.rank }
+    }
+
+    /// Whether an item is in a filter: aimed at its milestone (its own, else its epic's, as the Timeline aims it), in its
+    /// sprint, and labelled with its label, for each it names. An item holds its sprint's name and its milestone's slug
+    /// (BoardV1.Plans), or the id while that isn't known yet: either matches.
+    func holds(_ item: BoardV1.Item, _ filter: ProjectFilter) -> Bool {
+        if let m = filter.milestone {
+            let slug = milestones.first { $0.id == m }?.slug
+            let aim = item.milestoneRef ?? item.parentKey.flatMap { self.item($0)?.milestoneRef }
+            guard let aim, aim.id == m || aim.id == slug else { return false }
+        }
+        if let s = filter.sprint {
+            let name = sprints.first { $0.id == s }?.name
+            guard let own = item.sprintRef, own.id == s || own.id == name else { return false }
+        }
+        if let label = filter.label, !item.labelNames.contains(where: { $0.caseInsensitiveCompare(label) == .orderedSame }) {
+            return false
+        }
+        return true
     }
 
     /// Moves a card to a column (its kind's first state there) or to a state by name. The card moves
@@ -243,7 +263,7 @@ final class ProjectsModel {
         let open = ProjectColumn.allCases.filter { $0 != .done }.flatMap { c in tasks.filter { $0.category == c.rawValue }.sorted { $0.rank < $1.rank } }
         let shut = tasks.filter { Self.closed($0.category) }.sorted { ($0.closedAt ?? .distantPast) > ($1.closedAt ?? .distantPast) }
         return (open + shut).map { t in
-            KeyPick(id: t.ref ?? t.id, title: t.title, detail: "\(t.ref ?? "") · \(t.state)", also: t.ref ?? "")
+            KeyPick(id: t.ref ?? t.id, title: t.title, detail: "\(t.ref ?? "") · \(t.state)", also: t.ref ?? "", link: t.ref.map(Ref.item))
         }
     }
 
@@ -453,6 +473,12 @@ struct TaskCloseAsks: ViewModifier {
 struct DuplicatePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    #if os(iOS)
+    @Environment(\.closeCardSheet) private var closeCardSheet
+    #else
+    private let closeCardSheet: (() -> Void)? = nil
+    #endif
     let ask: TaskAsk
 
     var body: some View {
@@ -476,7 +502,8 @@ struct DuplicatePicker: View {
                   pick: { row, _ in
                       dismiss()
                       Task { await model.closeTask(ask.item, as: .duplicate(of: row.id)) }
-                  }, back: { dismiss() })
+                  }, back: { dismiss() },
+                  open: { url in dismiss(); KeyPicks.open(url, model: model, openURL: openURL, closeCardSheet: closeCardSheet) })
             .accessibilityIdentifier("duplicate-picker")
             .task { await loadBoard() }
     }
@@ -514,7 +541,7 @@ extension ProjectsModel {
         let own = items[id]?.projectKey
         return projects.compactMap { p in
             guard let key = p.ref, key != own else { return nil }
-            return KeyPick(id: key, title: p.title, mark: .key(key), also: key)
+            return KeyPick(id: key, title: p.title, mark: .key(key), also: key, link: Ref.project(key))
         }
     }
 
@@ -524,7 +551,7 @@ extension ProjectsModel {
             .filter { $0.level == "epic" && !Self.closed($0.category) }
             .sorted { $0.rank < $1.rank }
         return [KeyPick(id: MovePicker.none, title: "None", detail: "straight under \(key)")]
-            + epics.map { KeyPick(id: $0.ref ?? $0.id, title: $0.title, detail: $0.ref, also: $0.ref ?? "") }
+            + epics.map { KeyPick(id: $0.ref ?? $0.id, title: $0.title, detail: $0.ref, also: $0.ref ?? "", link: $0.ref.map(Ref.item)) }
     }
 
     /// What the move changes, said before it's made: "MB-12 gets a VOICE ref, its sprint and milestone are cleared, its 3
@@ -606,6 +633,12 @@ extension AppModel {
 struct MovePicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    #if os(iOS)
+    @Environment(\.closeCardSheet) private var closeCardSheet
+    #else
+    private let closeCardSheet: (() -> Void)? = nil
+    #endif
     let ask: TaskAsk
 
     /// the project picked: its epics show next
@@ -647,7 +680,7 @@ struct MovePicker: View {
                           pick: { row, _ in
                               dismiss()
                               Task { await model.moveTask(ask.item, to: project, under: row.id == Self.none ? nil : row.id) }
-                          }, back: { step(to: nil) })
+                          }, back: { step(to: nil) }, open: opens)
                     .padding(.top, Space.xs)
             }
             .id(project)                                    // a new picker, with the keys
@@ -655,7 +688,8 @@ struct MovePicker: View {
             .task(id: project) { await load(project) }
         } else {
             KeyPicker(title: Self.titled ? Self.title(ask) : nil, prompt: "Find a project",
-                      rows: model.projects.moveProjects(for: ask.item), pick: { row, _ in step(to: row.id) }, back: { dismiss() })
+                      rows: model.projects.moveProjects(for: ask.item), pick: { row, _ in step(to: row.id) }, back: { dismiss() },
+                      open: opens)
                 .overlay {
                     if model.projects.projects.count < 2 && model.projects.loadedOnce {
                         Text("There's no other project").foregroundStyle(.secondary)
@@ -664,6 +698,12 @@ struct MovePicker: View {
                 .accessibilityIdentifier("move-picker")
                 .task { await loadOwn() }
         }
+    }
+
+    /// a row's link opened from its menu (a project's board, an epic's card): the move put off (MB-660)
+    private func opens(_ url: URL) {
+        dismiss()
+        KeyPicks.open(url, model: model, openURL: openURL, closeCardSheet: closeCardSheet)
     }
 
     /// to the epics of the project picked, or back to the projects (nil)

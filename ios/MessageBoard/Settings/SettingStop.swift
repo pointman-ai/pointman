@@ -39,10 +39,14 @@ final class SettingStopOrder {
     /// set as each row draws, so they act on what it shows now; never observed
     @ObservationIgnored private var actions: [String: SettingStopActions] = [:]
 
-    /// The stops top to bottom, then left to right.
+    /// The stops top to bottom, then left to right; on a row's line, the row before its own links (`<row>.ref.…`, which
+    /// may start where it does).
     var ids: [String] {
         places.sorted { a, b in
-            abs(a.value.y - b.value.y) > 2 ? a.value.y < b.value.y : a.value.x < b.value.x
+            if abs(a.value.y - b.value.y) > 2 { return a.value.y < b.value.y }
+            if b.key.hasPrefix(a.key + ".") { return true }
+            if a.key.hasPrefix(b.key + ".") { return false }
+            return a.value.x < b.value.x
         }.map(\.key)
     }
 
@@ -138,5 +142,154 @@ struct SettingStopKeys: ViewModifier {
         #else
         content.id(id)
         #endif
+    }
+}
+
+// MARK: references on a page (MB-660)
+
+// Every name on a Settings page that stands for something (a machine, an agent, an extension, a secret) opens it
+// (James, thread 22216 [22626]: "every place in the ui that references an object … should be clickable to go to that
+// thing"). By keys on the Mac each is a stop of its own after its row's (`<row>.ref.<kind>.<name>`): ↓ reaches it,
+// Return opens it, as a click does. No Tab stop per link (loupe, thread 22629 [22787]).
+
+extension View {
+    /// A link on a Settings page as its own stop: Return or Space opens `url`, as a click or a tap does.
+    func settingRef(_ row: String, _ url: URL) -> some View {
+        modifier(SettingRefStop(id: SettingRefs.stop(row, url), url: url))
+    }
+}
+
+private struct SettingRefStop: ViewModifier {
+    let id: String
+    let url: URL
+    @Environment(\.openURL) private var openURL
+    @Environment(\.closeCardSheet) private var closeCardSheet
+
+    func body(content: Content) -> some View {
+        content.settingStop(id, activate: {
+            closeCardSheet?()
+            openURL(url)
+        })
+    }
+}
+
+enum SettingRefs {
+    /// A link's stop, after its row's: "agents.extension.blender.ref.machine.nixos".
+    static func stop(_ row: String, _ url: URL) -> String {
+        "\(row).ref.\(url.host() ?? "link").\(url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent)"
+    }
+}
+
+/// A line of words with the things it names as links, wrapping by words (FlowLine): "On studio and nixos", each
+/// machine opening its page. `stop`: the line's, under its row's (`<row>.<line>`), so each link is a stop after the row
+/// on the Mac's page (nil: none); a thing named twice is two stops, the second `….2`.
+struct RefWords: View {
+    enum Part: Hashable {
+        case words(String)
+        case ref(String, URL)
+    }
+
+    let parts: [Part]
+    var stop: String? = nil
+
+    init(_ parts: [Part], stop: String? = nil) {
+        self.parts = parts
+        self.stop = stop
+    }
+
+    /// the line as text: what VoiceOver reads, and what the words alone said before
+    static func text(_ parts: [Part]) -> String {
+        parts.map { part in
+            switch part {
+            case .words(let w): w
+            case .ref(let label, _): label
+            }
+        }.joined()
+    }
+
+    /// "a, b and c", each a link, as ExtensionList.list and McpText.list join names.
+    static func list(_ refs: [(String, URL)]) -> [Part] {
+        var out: [Part] = []
+        for (i, r) in refs.enumerated() {
+            if i > 0 { out.append(.words(i == refs.count - 1 ? " and " : ", ")) }
+            out.append(.ref(r.0, r.1))
+        }
+        return out
+    }
+
+    /// what the line links to, in order, for a row's menu
+    static func targets(_ parts: [Part]) -> [RefTarget] {
+        parts.compactMap { part in
+            guard case .ref(let label, let url) = part else { return nil }
+            return RefTarget(label, url, symbol: RefTargets.symbol(url))
+        }
+    }
+
+    private enum Piece {
+        /// a link, and which of the line's links to the same thing it is (0 the first), so each is its own stop
+        case word(String), gap, ref(String, URL, Int)
+    }
+
+    private var pieces: [Piece] {
+        var out: [Piece] = []
+        var seen: [URL: Int] = [:]
+        for part in parts {
+            switch part {
+            case .ref(let label, let url):
+                out.append(.ref(label, url, seen[url, default: 0]))
+                seen[url, default: 0] += 1
+            case .words(let w):
+                var word = ""
+                for c in w {
+                    if c == " " {
+                        if !word.isEmpty { out.append(.word(word)); word = "" }
+                        out.append(.gap)
+                    } else {
+                        word.append(c)
+                    }
+                }
+                if !word.isEmpty { out.append(.word(word)) }
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        FlowLine(lineSpacing: 1) {
+            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                switch piece {
+                case .word(let w): Text(w)
+                case .gap: FlowLine.Gap()
+                case .ref(let label, let url, let nth):
+                    if let stop {
+                        RefLink(label, url).settingRef(nth == 0 ? stop : "\(stop).\(nth + 1)", url)
+                    } else {
+                        RefLink(label, url)
+                    }
+                }
+            }
+        }
+        // one sentence to VoiceOver, each thing it names one of its actions
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.text(parts))
+        .accessibilityActions {
+            ForEach(Self.unique(Self.targets(parts)), id: \.url) { target in
+                Button("Open \(target.title)") { open(target.url) }
+            }
+        }
+    }
+
+    /// each thing once, where it's first named
+    static func unique(_ targets: [RefTarget]) -> [RefTarget] {
+        var seen = Set<URL>()
+        return targets.filter { seen.insert($0.url).inserted }
+    }
+
+    @Environment(\.openURL) private var openURL
+    @Environment(\.closeCardSheet) private var closeCardSheet
+
+    private func open(_ url: URL) {
+        closeCardSheet?()
+        openURL(url)
     }
 }

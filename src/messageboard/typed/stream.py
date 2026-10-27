@@ -590,6 +590,9 @@ _IN = {
     "pane_ctl": _pane_ctl,
     "panes_held": lambda d: Frame(panes_held=S.PanesHeldFrame(
         ids=[ids_pb2.PaneId(value=_str(i, "ids")) for i in _list(d.get("ids"), "ids")])),
+    "traces_held": lambda d: Frame(traces_held=S.TracesHeldFrame(
+        runs=[ids_pb2.RunId(value=_str(i, "runs")) for i in _list(d.get("runs"), "runs")],
+        threads=[ids_pb2.ThreadId(value=_str(i, "threads")) for i in _list(d.get("threads"), "threads")])),
     "call_relay": _call_relay,
 }
 
@@ -881,6 +884,8 @@ _OUT = {
     "pane": _pane_out,
     "pane_ctl": _pane_ctl_out,
     "panes_held": lambda p: {"t": "panes_held", "ids": [i.value for i in p.ids]},
+    "traces_held": lambda p: {"t": "traces_held", "runs": [i.value for i in p.runs],
+                              "threads": [i.value for i in p.threads]},
     "call_relay": _call_relay_out,
 }
 

@@ -15,6 +15,8 @@ struct JumpItem: Identifiable, Hashable {
         case profile(String)
         case action(JumpAction)
         case search(String)
+        /// a board object with its own address (MB-660): a project's board, a machine
+        case link(URL)
     }
     /// A matching post's words, under a thread from the search.
     struct Excerpt: Hashable {
@@ -122,6 +124,30 @@ enum Jump {
             .map(\.element.1).prefix(8).map { $0 }
     }
 
+    /// The projects and machines whose names match what's typed (MB-660: Jump To found none of them), each opening as
+    /// its link does, with its state.
+    @MainActor
+    static func objects(_ query: String, model: AppModel) -> [JumpItem] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        var out: [(Int, JumpItem)] = []
+        for p in model.connectedProjects.list {
+            if let s = [score(p.name, q), score(p.key, q)].compactMap({ $0 }).max() {
+                out.append((s, JumpItem(id: "project-\(p.key)", title: p.name, detail: "\(p.key) · project", icon: "folder",
+                                        target: .link(Ref.project(p.key)))))
+            }
+        }
+        for m in model.machines {
+            if let s = score(m.machine, q) {
+                let look = model.look(machine: m.machine)
+                out.append((s, JumpItem(id: "machine-\(m.machine)", title: m.machine,
+                                        detail: ["machine", look.says ? look.state : nil].compactMap { $0 }.joined(separator: " · "),
+                                        icon: "desktopcomputer", target: .link(Ref.machine(m.machine)))))
+            }
+        }
+        return out.enumerated().sorted { ($0.element.0, -$0.offset) > ($1.element.0, -$1.offset) }.map(\.element.1).prefix(4).map { $0 }
+    }
+
     /// The board's search for what's typed: the tasks that matched, in core's order, each opening its card, then the
     /// threads, best first, each with the words of its best post and opening there.
     static func remote(_ results: SearchResults, query: String, channels: [Channel], me: Int?) -> [JumpItem] {
@@ -178,7 +204,7 @@ struct JumpSheet: View {
     private var items: [JumpItem] {
         // with a filter it's a search: the board's results only
         let local = BoardSearch.filters(query).isEmpty
-            ? Jump.local(query, channels: model.channels, members: model.members, me: model.me?.id) : []
+            ? Jump.local(query, channels: model.channels, members: model.members, me: model.me?.id) + Jump.objects(query, model: model) : []
         return Jump.merged(local, remote, query: query) + (Self.searchable(query) ? [Jump.everything(query)] : [])
     }
 
@@ -276,6 +302,8 @@ struct JumpSheet: View {
             nav.detailPath.append(.profile(handle))
         case .search(let query):
             nav.search = query
+        case .link(let url):                         // once this sheet has gone, as a link to it opens (MB-660)
+            DispatchQueue.main.async { _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) }
         case .action(let action):
             DispatchQueue.main.async {                // once this sheet has gone
                 switch action {

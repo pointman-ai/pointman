@@ -240,3 +240,19 @@ class Approval(_message.Message):
     upgrade: Approval.Upgrade
     plan: _containers.RepeatedCompositeFieldContainer[Approval.PlannedCall]
     def __init__(self, id: _Optional[_Union[_ids_pb2.ApprovalId, _Mapping]] = ..., kind: _Optional[_Union[Approval.Kind, str]] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[str] = ..., asked_by: _Optional[str] = ..., command: _Optional[str] = ..., summary: _Optional[str] = ..., routes: _Optional[_Iterable[_Union[Approval.Route, _Mapping]]] = ..., limit: _Optional[int] = ..., request_sha256: _Optional[str] = ..., state: _Optional[_Union[Approval.State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ends_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., decided_by_device: _Optional[str] = ..., calls: _Optional[_Iterable[_Union[Approval.Call, _Mapping]]] = ..., lasts: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., asker: _Optional[_Union[Approval.Asker, _Mapping]] = ..., setup: _Optional[_Union[Approval.Setup, _Mapping]] = ..., upgrade: _Optional[_Union[Approval.Upgrade, _Mapping]] = ..., plan: _Optional[_Iterable[_Union[Approval.PlannedCall, _Mapping]]] = ...) -> None: ...
+
+class ApprovalSummary(_message.Message):
+    __slots__ = ("id", "kind", "state", "summary", "person", "expires_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.ApprovalId
+    kind: Approval.Kind
+    state: Approval.State
+    summary: str
+    person: _ids_pb2.MemberId
+    expires_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.ApprovalId, _Mapping]] = ..., kind: _Optional[_Union[Approval.Kind, str]] = ..., state: _Optional[_Union[Approval.State, str]] = ..., summary: _Optional[str] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...

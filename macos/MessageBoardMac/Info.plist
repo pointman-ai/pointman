@@ -55,7 +55,7 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Agents and terminals on this Mac run in Pointman, so another app one of them scripts is asked for here.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Agents and terminals on this Mac run in Pointman, so a camera one of them uses is asked for here.</string>
+	<string>Pointman uses the camera when you share it in a call, and for agents and terminals on this Mac that use one.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Aurelio AI</string>
 	<key>NSLocalNetworkUsageDescription</key>

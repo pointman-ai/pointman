@@ -482,9 +482,8 @@ struct DocumentViewer: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(text.enumerated()), id: \.offset) { _, piece in
-                            if file.fileExtension == "md", let md = try? AttributedString(
-                                markdown: piece, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                                Text(md).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                            if file.fileExtension == "md" {          // as a post's words: its refs, @names and links open (MB-660)
+                                Text(MessageText.attributed(piece)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                             } else {
                                 Text(piece).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)

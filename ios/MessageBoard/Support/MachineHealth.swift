@@ -17,7 +17,10 @@ struct MachineProblem: Identifiable, Hashable {
     var at: Double? = nil
     /// where tapping it goes
     var route: Route? = nil
-    /// tapping it opens the machine (failed files, a full disk)
+    /// the machine it's about: tapping it opens that machine (one offline, failed files, a full disk)
+    var machine: String? = nil
+    /// what else it names, for its menu (MB-660): the failed run and its agent
+    var refs: [RefTarget] = []
     var machineLink: Bool { kind == .failedFiles || kind == .lowDisk || kind == .offline }
 
     var icon: String {
@@ -44,7 +47,8 @@ enum MachineHealth {
             let name = a.info.hostname ?? a.name
             if !a.online {
                 out.append(MachineProblem(kind: .offline, id: "offline-\(a.name)", title: "\(name) is offline",
-                                          detail: "Last seen \(Fmt.ago(a.lastSeen)). Its agents won't wake, and its files won't publish, until it's back."))
+                                          detail: "Last seen \(Fmt.ago(a.lastSeen)). Its agents won't wake, and its files won't publish, until it's back.",
+                                          machine: name))
             }
             let failed = max(a.info.queue?.failed ?? 0, a.info.failures?.count ?? 0)
             if failed > 0 {
@@ -52,11 +56,11 @@ enum MachineHealth {
                 let file = first.map { ($0.path as NSString).lastPathComponent }
                 out.append(MachineProblem(kind: .failedFiles, id: "files-\(a.name)",
                                           title: "\(failed) file\(failed == 1 ? "" : "s") didn't publish on \(name)",
-                                          detail: [file, first?.error].compactMap { $0 }.joined(separator: ": ")))
+                                          detail: [file, first?.error].compactMap { $0 }.joined(separator: ": "), machine: name))
             }
             if let gb = a.info.diskFreeGb, gb < lowDiskGb {
                 out.append(MachineProblem(kind: .lowDisk, id: "disk-\(a.name)", title: "\(name) has \(Int(gb)) GB free",
-                                          detail: "Publishing stops when the disk fills up."))
+                                          detail: "Publishing stops when the disk fills up.", machine: name))
             }
         }
         // a machine with no Python node (every Rust one) is offline when none of its nodes is: its row's dot was red
@@ -64,7 +68,8 @@ enum MachineHealth {
         for m in Nodes.machines(status: status, nodes: status?.nodes) where m.agent == nil && !m.online {
             let seen = m.nodes.compactMap(\.lastSeen).max()
             out.append(MachineProblem(kind: .offline, id: "offline-\(m.machine)", title: "\(m.machine) is offline",
-                                      detail: "\(seen.map { "Last seen \(Fmt.ago($0))." } ?? "It hasn't checked in yet.") Its agents won't wake until it's back."))
+                                      detail: "\(seen.map { "Last seen \(Fmt.ago($0))." } ?? "It hasn't checked in yet.") Its agents won't wake until it's back.",
+                                      machine: m.machine))
         }
         let failedRuns = runs.filter { $0.status == "failed" && ($0.finishedAt ?? $0.startedAt) > now - runWindow }
         if let last = failedRuns.max(by: { ($0.finishedAt ?? $0.startedAt) < ($1.finishedAt ?? $1.startedAt) }) {
@@ -73,7 +78,9 @@ enum MachineHealth {
                                       title: n == 1 ? "\(last.name)'s run failed" : "\(n) agent runs failed today",
                                       detail: "\(n == 1 ? "" : "\(last.name): ")\(last.error ?? "it stopped") · \(Fmt.ago(last.finishedAt ?? last.startedAt))",
                                       at: last.finishedAt ?? last.startedAt,
-                                      route: last.threadId.map { .thread($0, focus: last.triggerMessageId) }))     // at the post that started it (MB-610)
+                                      route: last.threadId.map { .thread($0, focus: last.triggerMessageId) },      // at the post that started it (MB-610)
+                                      refs: [RefTarget(RefLook(.run, "\(last.name)'s run", state: "failed"), Ref.run(String(last.id))),
+                                             .member(last.handle)]))
         }
         let waiting = keys.filter { $0.status != "approved" }
         if !waiting.isEmpty {

@@ -25,7 +25,7 @@ from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
                             status_out, threads_out)
 from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion, TodayUpdated
-from .needs import record_out
+from .needs import records_out
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
@@ -37,6 +37,10 @@ MEMBERS = ("member.created", "member.updated")
 CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
 THREADS = ("thread.archived", "thread.restored")
 CALLS = ("call.started", "call.updated", "call.ended")       # a call in a thread (VOICE-16): its subject the call
+# a run's node sent more of its events (MB-669): its subject the run, the events those run_event_batches names. Each
+# running agent's node sends about one a second, so they don't count towards GAP_AFTER: an app that was away isn't
+# made to reload for live traces it wasn't showing (one that never shows them skips run_events)
+RUN_EVENTS = "run.events"
 PROJECTS = ("project.updated", "project.archived", "project.restored")
 TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8, "pinned": 16}   # a today.updated's subject
 
@@ -56,23 +60,30 @@ def newest(c: sqlite3.Connection) -> int:
 
 
 def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], after: int | None,
-         limit: int = 100, token_id: int | None = None, skip: frozenset[str] = frozenset()
-         ) -> tuple[list[EventOut], int, bool]:
+         limit: int = 100, token_id: int | None = None, skip: frozenset[str] = frozenset(),
+         traces: tuple[list[int], list[int]] | None = None) -> tuple[list[EventOut], int, bool]:
     """(events, next cursor, gap) after `after`, as `member_id` may see them through `token_id`, in one
     snapshot. A layout.updated is only for the apps whose device uses that layout (its subject: the device's
-    id, or 0 for the shared one, which a token with no device reads). Kinds in `skip` are left out, and the
-    cursor moves past them as past those the reader can't see."""
+    id, or 0 for the shared one, which a token with no device reads). A run.events only for a stream holding its
+    trace: `traces`, the (runs, threads) its traces_held names (MB-669), and never a long poll's. Kinds in `skip`
+    are left out, and the cursor moves past them as past those the reader can't see."""
     with core_db.snapshot(c):
         last = newest(c)
         if after is None:
             return [], last, False
         oldest = c.execute("SELECT MIN(id) FROM events").fetchone()[0]
         pruned = after < last and (oldest is None or after < oldest - 1)
-        behind = c.execute("SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE id > ? LIMIT ?) AS e",
-                           (after, GAP_AFTER + 1)).fetchone()[0]
+        behind = c.execute("SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE id > ? AND kind <> ? LIMIT ?) AS e",
+                           (after, RUN_EVENTS, GAP_AFTER + 1)).fetchone()[0]
         if after > last or pruned or behind > GAP_AFTER:
             return [], last, True
         marks = ",".join("?" * len(workspace_ids))
+        runs, threads = traces or ([], [])
+        held = " OR ".join(
+            ([f"e.subject IN ({','.join('?' * len(runs))})"] if runs else [])
+            + ([f"""e.subject IN (SELECT id FROM agent_runs WHERE thread_id IN ({','.join('?' * len(threads))}))
+                   OR e.subject IN (SELECT run_id FROM run_events WHERE thread_id IN ({','.join('?' * len(threads))}))"""]
+               if threads else [])) or "false"
         # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's. A deleted
         # channel's are no one's but its going and coming back: core's own posts still land in it (board.post)
         rows = c.execute(f"""SELECT e.* FROM events e LEFT JOIN channels ch ON ch.id = e.channel_id
@@ -85,10 +96,11 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
                                AND (e.kind <> 'layout.updated' OR e.subject = COALESCE(
                                     (SELECT CASE WHEN d.share_panes THEN 0 ELSE d.id END FROM devices d
                                      WHERE d.member_id = ? AND d.token_id = ? ORDER BY d.id DESC LIMIT 1), 0))
+                               AND (e.kind <> ? OR {held})
                                {f"AND e.kind NOT IN ({','.join('?' * len(skip))})" if skip else ""}
                              ORDER BY e.id LIMIT ?""",
-                         (after, *workspace_ids, member_id, member_id, member_id, token_id, *sorted(skip),
-                          limit)).fetchall()
+                         (after, *workspace_ids, member_id, member_id, member_id, token_id, RUN_EVENTS, *runs,
+                          *threads, *threads, *sorted(skip), limit)).fetchall()
         events = render(c, ctx, member_id, rows, token_id)
         return events, rows[-1]["id"] if len(rows) == limit else last, False
 
@@ -124,6 +136,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     calls = list({r["subject"] for r in rows if r["kind"] in CALLS})     # each call's thread
     call_threads = {r[0]: r[1] for r in c.execute(
         f"SELECT id, thread_id FROM calls WHERE id IN ({','.join('?' * len(calls))})", calls)} if calls else {}
+    traced = list({r["subject"] for r in rows if r["kind"] == RUN_EVENTS})     # each run's thread
+    run_threads = {r[0]: r[1] for r in c.execute(
+        f"SELECT id, thread_id FROM agent_runs WHERE id IN ({','.join('?' * len(traced))})", traced)} if traced else {}
     from .items import items_by_id, moves_by_id
 
     moves = moves_by_id(c, list({r["subject"] for r in rows if r["kind"] == "item.moved"}))
@@ -196,7 +211,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
     needs = {ws: needs_you_items(c, ctx, member_id, ws)      # the reader's, for a needs_you.changed (only theirs reach them)
              for ws in {r["workspace_id"] for r in rows if r["kind"] == "needs_you.changed"}}
-    records = {ws: [record_out(n) for n in needs_records.for_member(c, member_id, ws)] for ws in needs}
+    records = {ws: records_out(c, ws, needs_records.for_member(c, member_id, ws)) for ws in needs}
     extensions = {}     # each extension.updated's extension and how it changed (extension_changes)
     if changes := list({r["subject"] for r in rows if r["kind"] == "extension.updated"}):
         from .models import ExtensionChange
@@ -234,6 +249,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
             thread = r["subject"]
         elif r["kind"] in CALLS:
             thread = call_threads.get(r["subject"])
+        elif r["kind"] == RUN_EVENTS:
+            thread = run_threads.get(r["subject"])
         elif r["kind"] == "run.updated":
             thread = decode("thread", run.thread) if run and run.thread else None
         elif post is not None:
@@ -248,7 +265,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS, *CALLS,
-                                                          "run.updated", "agent.updated", "job.updated",
+                                                          "run.updated", RUN_EVENTS, "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", *PROJECTS, *CHANNELS,
                                                           "node.updated", "needs_you.changed", "device.updated",

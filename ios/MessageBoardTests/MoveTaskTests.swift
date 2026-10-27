@@ -166,6 +166,73 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(model.taskAsked?.id, ask.id)
     }
 
+    // MARK: a board's filter, and links in the pickers (MB-660)
+
+    /// A link's milestone, sprint or label (ProjectFilter.asked, by key): the Board, the Timeline and the Schedule show only
+    /// what's in it, a task under one aiming at the milestone too (as the Timeline aims it); the chip names each as it's
+    /// called, its id until that's loaded; a project link carries it.
+    func testABoardsFilterShowsOnlyWhatsInIt() async throws {
+        ProjectFilter.asked = [:]
+        defer { ProjectFilter.asked = [:] }
+        let (model, _) = try await board("filter")
+        let projects = model.projects
+        let api = try XCTUnwrap(model.api)
+        let beta = ProjectFilter(milestone: "milestone_2"), sprint = ProjectFilter(sprint: "sprint_4")
+        XCTAssertEqual(beta.parts(in: projects).map(\.name), ["milestone_2"], "its id until the milestones are loaded")
+        await projects.loadPlans(api, ws: "ws_1")
+
+        func cards(_ f: ProjectFilter?) -> [String] {
+            let shown = CoreBoard(projects: projects, key: "MB", opens: { _ in }, drops: { _, _, _ in false }, filter: f)
+            return shown.columns.flatMap { shown.cards(in: $0) }.compactMap(\.ref)
+        }
+        XCTAssertEqual(Set(cards(nil)), ["MB-1", "MB-2", "MB-5", "MB-6"])
+        XCTAssertEqual(Set(cards(beta)), ["MB-1", "MB-5"], "MB-5 is under MB-1, which aims at Beta; MB-6 is a level further")
+        XCTAssertEqual(Set(cards(sprint)), ["MB-1"])
+        XCTAssertEqual(cards(ProjectFilter(milestone: "milestone_2", sprint: "sprint_9")), [], "each it names")
+        XCTAssertEqual(cards(ProjectFilter(label: "ios")), [])
+        var labelled = try XCTUnwrap(projects.items["item_2"])
+        labelled.labelRefs = [ItemRef("iOS")]
+        XCTAssertTrue(projects.holds(labelled, ProjectFilter(label: "ios")), "a label by its name, in any case")
+        XCTAssertFalse(projects.holds(labelled, ProjectFilter(label: "mac")))
+
+        let today = GanttDay.today
+        XCTAssertEqual(GanttRows.timeline("MB", in: projects, today: today, unscheduled: true, filter: beta).compactMap(\.ref), ["MB-1", "MB-5"])
+        XCTAssertEqual(GanttRows.timeline("MB", in: projects, today: today, unscheduled: true).compactMap(\.ref).count, 4)
+        XCTAssertEqual(ScheduleGroup.of("MB", projects, today: today, filter: sprint).flatMap(\.rows).compactMap(\.item.ref), ["MB-1"])
+
+        XCTAssertEqual(ProjectFilter(milestone: "milestone_2", sprint: "sprint_4", label: "ios").parts(in: projects).map(\.name),
+                       ["Beta", "Sprint 4", "ios"])
+        XCTAssertEqual(Ref.project("MB", milestone: "milestone_2").absoluteString, "pointman://project/MB?milestone=milestone_2")
+        XCTAssertEqual(Ref.project("MB", sprint: "sprint_4").absoluteString, "pointman://project/MB?sprint=sprint_4")
+        XCTAssertEqual(Ref.project("MB").absoluteString, "pointman://project/MB")
+    }
+
+    /// The Roadmap's initiative heading opens its initiative from its menu, by core's id as a post's link to it has it;
+    /// Other projects isn't one, so it has none (loupe, thread 22629 [23054]).
+    func testTheRoadmapsInitiativeHeadingHasItsLink() {
+        let growth = GanttRow(id: "initiative:item_7", kind: .initiative, title: "Growth")
+        XCTAssertEqual(GanttNameRow.initiative(growth), "init_7")
+        XCTAssertEqual(ProjectLinkItems(initiative: "init_7", name: "Growth").url, Ref.item("init_7"))
+        XCTAssertEqual(ProjectLinkItems(initiative: "init_7", name: "Growth").title, "Open Growth")
+        XCTAssertNil(GanttNameRow.initiative(GanttRow(id: "initiative:", kind: .initiative, title: "Other projects")))
+        XCTAssertNil(GanttNameRow.initiative(GanttRow(id: "MB", kind: .project, title: "Message Board")))
+        XCTAssertEqual(ProjectLinkItems(key: "MB").url, Ref.project("MB"))
+    }
+
+    /// The pickers' rows name what they'd pick, so each has its link for its menu (Open, Copy Link): Duplicate of…'s tasks,
+    /// Move to Project's projects and epics (None has none), and the project chooser's projects.
+    func testThePickersRowsHaveTheirLinks() async throws {
+        let (model, _) = try await board("links")
+        let projects = model.projects
+        XCTAssertEqual(projects.moveProjects(for: "item_1").map(\.link), [Ref.project("VOICE"), Ref.project("GTM")])
+        XCTAssertEqual(projects.moveEpics(in: "VOICE").map(\.link), [nil, Ref.item("VOICE-3")])
+        let duplicates = projects.duplicateRows(for: "item_1")
+        XCTAssertFalse(duplicates.isEmpty)
+        XCTAssertEqual(duplicates.map(\.link), duplicates.map { Ref.item($0.id) })
+        let chooser = ProjectChooser.rows([ConnectedProject(key: "MB", name: "Message Board", source: .native)])
+        XCTAssertEqual(chooser.map(\.link), [Ref.project("MB"), nil], "Add a project board is an action, with nothing to open")
+    }
+
     /// Its card's activity: "james moved it to VOICE", "MB-1 is now VOICE-7", and no Undo (core moves it back instead).
     func testTheMoveInItsActivity() throws {
         let typed = Typed.move(8, task: 1, from: ("In progress", "active"), to: ("In progress", "active"), by: 1, at: "2026-10-23T11:00:00Z",

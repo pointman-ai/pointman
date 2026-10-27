@@ -890,11 +890,17 @@ def edit_post(post: str, body: EditPost, w: Workspace = Depends(workspace), p=De
 
 
 @router.delete("/workspaces/{ws}/posts/{post}", status_code=204, tags=["conversations"])
-def delete_post(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Delete your own post (a workspace's owner and admins may delete any)."""
+def delete_post(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+                x=Depends(core)):
+    """Delete your own post (a workspace's owner and admins may delete any). A thread's first post takes the thread's
+    runs' records with it (MB-669), their logs' bytes too."""
     row = post_row(c, w, p, post)
     with core_db.transaction(c):
         board.delete(c, row["id"], p.member_id, admin=w.role in ("owner", "admin"))
+    if row["thread_id"] is None:
+        from ...typed.traces import collect_logs
+
+        collect_logs(c, getattr(x, "collect_garbage", None))
     return Response(status_code=204)
 
 

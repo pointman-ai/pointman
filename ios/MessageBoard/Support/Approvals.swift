@@ -660,14 +660,17 @@ struct ApprovalCard: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Label {
                 if let setup = a.setup {
-                    (Text("Set up ") + Text("@\(setup.agent)").fontWeight(.semibold)
-                        + Text(" from \(setup.profile) \(setup.version) on \(setup.machine)"))
+                    // the agent and its machine open their pages (MB-660); a profile has no page of its own
+                    (Text("Set up ") + Text(RefLinks.words("@\(setup.agent)", Ref.member(setup.agent))).fontWeight(.semibold)
+                        + Text(" from \(setup.profile) \(setup.version) on ")
+                        + Text(RefLinks.words(setup.machine, Ref.machine(model.machine(ofNode: setup.machine)))))
                         .font(.headline)
                 } else if let upgrade = a.upgrade {
                     (Text("Upgrade ") + Text(upgrade.profile).fontWeight(.semibold) + Text(" \(upgrade.from) → \(upgrade.to)"))
                         .font(.headline)
                 } else {
-                    (Text(a.machine).fontWeight(.semibold) + Text(a.isRead ? " asks to read as you" : " asks to act as you"))
+                    (Text(RefLinks.words(a.machine, Ref.machine(model.machine(ofNode: a.machine)))).fontWeight(.semibold)
+                        + Text(a.isRead ? " asks to read as you" : " asks to act as you"))
                         .font(.headline)
                 }
             } icon: {
@@ -721,7 +724,8 @@ struct ApprovalCard: View {
                     ForEach(Array(a.routes.enumerated()), id: \.offset) { _, r in route(r.method, r.path) }
                 }
                 if a.askedBy != a.machine {
-                    Text("Asked by \(a.askedBy)").font(.caption).foregroundStyle(.secondary)
+                    Text(RefLinks.linked("Asked by \(a.askedBy)", [(a.askedBy, Ref.machine(model.machine(ofNode: a.askedBy)))]))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.top, Space.xs)
@@ -924,6 +928,12 @@ struct ApprovalCard: View {
 /// persona's and skills' changes as a diff. All of it, never cut short: it's what the device signs.
 struct UpgradeAdds: View {
     let upgrade: Approval.Upgrade
+
+    /// A line naming the machines, each opening its page (MB-660).
+    private func machineLinks(_ line: String) -> AttributedString {
+        RefLinks.linked(line, UpgradeWords.machineList(machines).map { ($0, Ref.machine($0)) })
+    }
+
     /// the machines that have the profile, as the card names them ("studio, nixos"; none yet: "")
     let machines: String
     /// the card's plan: its catalogue adds say which dependencies come from an unverified publisher
@@ -942,11 +952,11 @@ struct UpgradeAdds: View {
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                                    Text(id).font(.subheadline.weight(.semibold))
+                                    RefLink(id, Ref.ext(id)).font(.subheadline.weight(.semibold))   // its page (MB-660)
                                     RequiredBadge(required: true)
                                     if unverified.contains(id) { CommunityBadge() }
                                 }
-                                Text(UpgradeWords.dependency(machines: machines)).font(.caption).foregroundStyle(.secondary)
+                                Text(machineLinks(UpgradeWords.dependency(machines: machines))).font(.caption).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -981,7 +991,7 @@ struct UpgradeAdds: View {
                     PersonaDiff(text: diff)
                 }
             }
-            Text(UpgradeWords.where(machines: machines)).font(.caption).foregroundStyle(.secondary)
+            Text(machineLinks(UpgradeWords.where(machines: machines))).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .contain)
@@ -1146,7 +1156,11 @@ struct SetupNeeds: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                    Text(need.name ?? need.id).font(.subheadline.weight(.semibold))
+                    if need.kind == "node" || need.kind == "mcp" {     // an extension: its page (MB-660)
+                        RefLink(need.name ?? need.id, Ref.ext(need.id)).font(.subheadline.weight(.semibold))
+                    } else {
+                        Text(need.name ?? need.id).font(.subheadline.weight(.semibold))
+                    }
                     if let version = need.version {
                         Text(version).font(.caption.monospaced()).foregroundStyle(.tertiary)
                     }
@@ -1157,7 +1171,7 @@ struct SetupNeeds: View {
                         TierBadge(tier: tier)
                     }
                 }
-                Text(SetupWords.state(need, in: setup))
+                Text(RefLinks.linked(SetupWords.state(need, in: setup), [(setup.machine, Ref.machine(setup.machine))]))
                     .font(.caption.weight(ready ? .regular : .medium))
                     .foregroundStyle(ready ? AnyShapeStyle(.secondary) : AnyShapeStyle(need.required ? Tone.needsYou : Tone.warm))
                     .fixedSize(horizontal: false, vertical: true)

@@ -285,9 +285,9 @@ def owner_handle() -> str:
 
 
 def blob_in_use(conn, sha: str) -> bool:
-    """Whether anything still points at a stored blob: a published file or someone's profile picture."""
+    """Whether anything still points at a stored blob: a published file, someone's profile picture or a run's log."""
     return conn.execute("SELECT 1 FROM files WHERE sha256 = ? UNION ALL SELECT 1 FROM members WHERE avatar_sha = ? "
-                        "LIMIT 1", (sha, sha)).fetchone() is not None
+                        "UNION ALL SELECT 1 FROM run_logs WHERE blob = ? LIMIT 1", (sha, sha, sha)).fetchone() is not None
 
 
 WORKSPACE_ROLES = ("owner", "admin", "member", "guest", "agent")

@@ -360,7 +360,7 @@
     },
     {
       "name": "calls",
-      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> --agents <list of member id or handle> · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
+      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> --agents <list of member id or handle> [flags] · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
       "summary": "calls: start, join, leave, invite, show, end, get, list, report, caption, close",
       "verbs": [
         "start",
@@ -985,11 +985,12 @@
     },
     {
       "name": "workspaces",
-      "usage": "/workspaces list [flags] · /workspaces get",
-      "summary": "workspaces: list, get",
+      "usage": "/workspaces list [flags] · /workspaces get · /workspaces update [flags]",
+      "summary": "workspaces: list, get, update",
       "verbs": [
         "list",
-        "get"
+        "get",
+        "update"
       ],
       "thread": false,
       "typed": true
@@ -1300,6 +1301,39 @@
         "create",
         "list",
         "delete"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "run-events",
+      "usage": "/run-events list --run <run id> [flags] · /run-events append --run <run id> --events <list of RunEvent>",
+      "summary": "run-events: list, append",
+      "verbs": [
+        "list",
+        "append"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "run-logs",
+      "usage": "/run-logs attach --run <run id> [flags]",
+      "summary": "run-logs: attach",
+      "verbs": [
+        "attach"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "traces",
+      "usage": "/traces get [flags] · /traces list [flags] · /traces search --query <text> [flags]",
+      "summary": "traces: get, list, search",
+      "verbs": [
+        "get",
+        "list",
+        "search"
       ],
       "thread": false,
       "typed": true

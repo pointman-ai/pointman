@@ -88,7 +88,10 @@ struct MessageText: View {
                            tasks: Set<String> = TaskRefs.keys,
                            channel: (Int) -> String? = BoardLinks.channelName,
                            person: (String) -> Bool = MentionLinks.known) -> AttributedString {
-        let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
+        // core's references first (MB-660): the apps' own passes link what core didn't mark
+        let core = PostRefs.linkify(text, PostRefs.refs(for: text))
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here, channel: channel),
+                                         run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked, known: person)     // @names bold, opening their profiles (MB-610)
@@ -142,6 +145,8 @@ enum TextMemo {
         let text: AttributedString
         /// it links to GitHub or an extension's service (PillText draws it)
         let pills: Bool
+        /// core's references in it when it was made (PostRefs): it's made again when they come or change
+        let refs: [PostRef]
     }
 
     private static var made: [String: Made] = [:]
@@ -150,7 +155,8 @@ enum TextMemo {
 
     static func attributed(_ text: String, _ context: Context,
                            thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
-        if let m = made[text], m.context == context, m.threads.allSatisfy({ thread($0.key) == $0.value }),
+        let refs = PostRefs.refs(for: text)
+        if let m = made[text], m.context == context, m.refs == refs, m.threads.allSatisfy({ thread($0.key) == $0.value }),
            m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }),
            m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
             return (m.text, m.pills)
@@ -165,7 +171,7 @@ enum TextMemo {
                                          person: { h in let known = MentionLinks.known(h); people[h] = known; return known })
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
-        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills)
+        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills, refs: refs)
         return (out, pills)
     }
 
@@ -238,9 +244,11 @@ struct MessageRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
         layout {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
+            profileLink {                                    // the name and a robot's mark (EXT-83): its profile (MB-660)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                    if let robot = message.author, robot.isRobot { RobotMark(member: robot) }
+                }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
@@ -438,8 +446,11 @@ struct MessageRow: View {
                 Button(role: .destructive) { onDelete() } label: { Label("Delete…", systemImage: "trash") }
             }
         }
-        if let machine = message.machine {
-            Button {} label: { Label("Posted from \(machine)", systemImage: "desktopcomputer") }.disabled(true)
+        if let machine = message.machine {                  // the machine it came from, and whether it's online (MB-660)
+            let look = model.look(machine: machine)
+            Button { openURL(Ref.machine(machine)) } label: {
+                Label("Posted from \(machine)" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
+            }
         }
     }
 
@@ -509,6 +520,8 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(r.emoji) \(r.count): \(r.handles.joined(separator: ", "))")
+                .help(r.handles.map { "@" + $0 }.joined(separator: ", "))
+                .contextMenu { RefMenuItems(r.handles.map { RefTarget.member($0) }) }   // who reacted (MB-660)
             }
         }
     }
@@ -1126,6 +1139,7 @@ struct PendingChip: View {
 struct WorkingRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
     let run: AgentRun
     /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
     var end: Double? = nil
@@ -1142,7 +1156,9 @@ struct WorkingRow: View {
             let warm = status?.warm == true
             layout {
                 HStack(alignment: .top, spacing: 10) {
-                    Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
+                    RefLink(Ref.member(run.handle)) {                    // the agent (MB-660)
+                        Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(run.headline)
                             .font(.subheadline.weight(.medium))
@@ -1169,15 +1185,24 @@ struct WorkingRow: View {
             .contentShape(Rectangle())
             .onTapGesture { history = true }
             .statusCard(warm ? Tone.warm : Tone.working)
+            .contextMenu { RefMenuItems(Self.refs(run)) }       // the agent and its run (MB-660)
             .padding(.horizontal, 12)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Stop") { if run.status == "running" { onStop() } }
         .accessibilityAction(named: "What it's been doing") { history = true }
+        .accessibilityAction(named: "Open @\(run.handle)") { openURL(Ref.member(run.handle)) }
         .accessibilityAction(named: "Open session") {
             if model.canOpenTerminals { Task { await model.openSession(run.handle) } }
         }
         .popover(isPresented: $history) { RunHistory(run: run.id, name: run.name) }
+    }
+
+    /// What the row names (MB-660): the agent, and its run.
+    static func refs(_ run: AgentRun) -> [RefTarget] {
+        var mine = RefTarget.run(run.id)
+        mine.state = RefLook.word(run.status)                   // running, cancelling, done
+        return [.member(run.handle, name: run.name), mine]
     }
 
     /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".

@@ -25,7 +25,7 @@ struct PaneView: View {
                 .opacity(dim && pane.format != .blocks ? 0.6 : 1)
                 .allowsHitTesting(live || pane.format == .blocks)
             if let note {
-                Text(note)
+                Text(RefLinks.linked(note, pane.machine.map { [($0, Ref.machine($0))] } ?? []))   // its machine opens (MB-660)
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -74,7 +74,8 @@ struct PaneView: View {
     private var opening: some View {
         VStack(spacing: 8) {
             MarkLoader()
-            Text(pane.title ?? "Opening \(pane.ext)…").font(.callout).foregroundStyle(.secondary)
+            Text(pane.title.map(AttributedString.init) ?? RefLinks.linked("Opening \(pane.ext)…", [(pane.ext, Ref.ext(pane.ext))]))
+                .font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity)
@@ -109,6 +110,7 @@ extension PaneSession {
 /// its name. Each machine's edits keep its part current, and an input goes back to the pane it came from, with that
 /// pane's own ids (loupe [18774]). Shared with the Mac.
 struct PaneGroupView: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let lead: PaneSession
     /// the lead's node is here and the stream is up
     let enabled: Bool
@@ -171,8 +173,12 @@ struct PaneGroupView: View {
                         ForEach(read.indices, id: \.self) { i in                // an away machine's pane has no id
                             let r = read[i]
                             VStack(alignment: .leading, spacing: Space.s) {
-                                Label(r.pane.machine ?? "A machine", systemImage: "desktopcomputer")
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                if let machine = r.pane.machine {                   // its machine, online or not (MB-660)
+                                    RefChip(model?.look(machine: machine) ?? RefLook(.machine, machine), url: Ref.machine(machine), small: true)
+                                } else {
+                                    Label("A machine", systemImage: "desktopcomputer")
+                                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                }
                                 PaneBlocksView(blocks: r.blocks, enabled: enabled && r.pane.phase.takesInput, revision: r.pane.revision,
                                                refusal: r.pane.refusal) { [pane = r.pane] in pane.send($0) }
                                     .environment(\.paneScrolls, false)
@@ -185,6 +191,8 @@ struct PaneGroupView: View {
         }
         .saturation(enabled ? 1 : 0)
         .opacity(enabled ? 1 : 0.6)
+        .refTargets("This pane's machines", panes.compactMap(\.machine).map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) },
+                    level: .header)                     // ⌥⌘L on the Mac (MB-660)
         .accessibilityIdentifier("pane-group")
     }
 

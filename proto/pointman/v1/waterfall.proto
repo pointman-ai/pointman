@@ -69,6 +69,10 @@ message WaterfallView {
     // Only once asked for (an `open` input on the span).
     optional string input = 16 [(buf.validate.field).string.max_len = 300];
     optional string output = 17 [(buf.validate.field).string.max_len = 300];
+    // Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or
+    // detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and
+    // sub-agents' too; never on a span the reader may read.
+    bool withheld = 18;
 
     enum Kind {
       KIND_UNSPECIFIED = 0;

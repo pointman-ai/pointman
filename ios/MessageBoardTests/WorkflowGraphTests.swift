@@ -475,6 +475,21 @@ final class WorkflowGraphTests: XCTestCase {
         addTeardownBlock { @MainActor in WorkflowCalls.wire = was }
         return (api, GraphCore.self)
     }
+
+    /// A node's details link what they name (MB-660): ids by their kind, @handles, and a handle field's value as written;
+    /// a channel's name or plain words stay words.
+    func testDetailsLinkWhatTheyName() {
+        XCTAssertEqual(WorkflowValueLinks.url("run_813"), Ref.run("run_813"))
+        XCTAssertEqual(WorkflowValueLinks.url("post_21401")?.absoluteString, "pointman://message/21401")
+        XCTAssertEqual(WorkflowValueLinks.url("thr_17856"), Ref.thread(17856))
+        XCTAssertNil(WorkflowValueLinks.url("flow_3"))                  // refflow's workflow chips have those
+        XCTAssertNil(WorkflowValueLinks.url("run_x"))
+        let joined = WorkflowValueLinks.linked("← j.merged: run_813 · @loupe asked run_814")
+        XCTAssertEqual(joined.runs.compactMap { $0.link }, [Ref.run("run_813"), Ref.member("loupe"), Ref.run("run_814")])
+        XCTAssertEqual(WorkflowValueLinks.linked("= james", handle: true).runs.compactMap { $0.link }, [Ref.member("james")])
+        XCTAssertTrue(WorkflowValueLinks.linked("= #eng", handle: true).runs.allSatisfy { $0.link == nil })
+        XCTAssertTrue(WorkflowValueLinks.linked("= james").runs.allSatisfy { $0.link == nil })   // not a handle field
+    }
 }
 
 /// The tests' core: the stand-in's graph workflows, `pr-review` (a chain file, and no graph: an older core), and

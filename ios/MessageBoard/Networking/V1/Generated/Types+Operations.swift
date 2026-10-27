@@ -4565,6 +4565,143 @@ internal enum Operations {
             }
         }
     }
+    /// Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)`.
+    internal enum UpdateWorkspace {
+        internal static let id: Swift.String = "updateWorkspace"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.UpdateWorkspace.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateWorkspace.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateWorkspace.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UpdateWorkspace.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.UpdateWorkspaceRequest)
+            }
+            internal var body: Operations.UpdateWorkspace.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UpdateWorkspace.Input.Path,
+                headers: Operations.UpdateWorkspace.Input.Headers = .init(),
+                body: Operations.UpdateWorkspace.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UpdateWorkspaceResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.UpdateWorkspaceResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UpdateWorkspace.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UpdateWorkspace.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// UpdateWorkspaceResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.UpdateWorkspace.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.UpdateWorkspace.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// The workspace's agents and their settings, by handle.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents`.
@@ -31004,6 +31141,463 @@ internal enum Operations {
             }
         }
     }
+    /// A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/runs/{run}/events`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events/get(listRunEvents)`.
+    internal enum ListRunEvents {
+        internal static let id: Swift.String = "listRunEvents"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/path/run`.
+                internal var run: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - run:
+                internal init(
+                    workspace: Swift.String,
+                    run: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.run = run
+                }
+            }
+            internal var path: Operations.ListRunEvents.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// Only these kinds.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/query/kinds`.
+                internal var kinds: [Components.Schemas.RunEventKind]?
+                /// The page after this one: the `next` of the last.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/query/after`.
+                internal var after: Swift.String?
+                /// How many at most.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/query/limit`.
+                internal var limit: Swift.Int32?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - kinds: Only these kinds.
+                ///   - after: The page after this one: the `next` of the last.
+                ///   - limit: How many at most.
+                internal init(
+                    kinds: [Components.Schemas.RunEventKind]? = nil,
+                    after: Swift.String? = nil,
+                    limit: Swift.Int32? = nil
+                ) {
+                    self.kinds = kinds
+                    self.after = after
+                    self.limit = limit
+                }
+            }
+            internal var query: Operations.ListRunEvents.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListRunEvents.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListRunEvents.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListRunEvents.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.ListRunEvents.Input.Path,
+                query: Operations.ListRunEvents.Input.Query = .init(),
+                headers: Operations.ListRunEvents.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListRunEventsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListRunEventsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListRunEvents.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListRunEvents.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListRunEventsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events/get(listRunEvents)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListRunEvents.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListRunEvents.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again keeps the first: a retry is safe.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/events:append`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events:append/post(appendRunEvents)`.
+    internal enum AppendRunEvents {
+        internal static let id: Swift.String = "appendRunEvents"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/path/run`.
+                internal var run: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - run:
+                internal init(
+                    workspace: Swift.String,
+                    run: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.run = run
+                }
+            }
+            internal var path: Operations.AppendRunEvents.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AppendRunEvents.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AppendRunEvents.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.AppendRunEvents.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.AppendRunEventsRequest)
+            }
+            internal var body: Operations.AppendRunEvents.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.AppendRunEvents.Input.Path,
+                headers: Operations.AppendRunEvents.Input.Headers = .init(),
+                body: Operations.AppendRunEvents.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/events:append/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AppendRunEventsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.AppendRunEventsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AppendRunEvents.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AppendRunEvents.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// AppendRunEventsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/events:append/post(appendRunEvents)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.AppendRunEvents.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.AppendRunEvents.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The run's whole log, gzipped, once it ends: what the events' cut text leaves out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}/log:attach`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/log:attach/post(attachRunLog)`.
+    internal enum AttachRunLog {
+        internal static let id: Swift.String = "attachRunLog"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/path/run`.
+                internal var run: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - run:
+                internal init(
+                    workspace: Swift.String,
+                    run: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.run = run
+                }
+            }
+            internal var path: Operations.AttachRunLog.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AttachRunLog.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AttachRunLog.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.AttachRunLog.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.AttachRunLogRequest)
+            }
+            internal var body: Operations.AttachRunLog.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.AttachRunLog.Input.Path,
+                headers: Operations.AttachRunLog.Input.Headers = .init(),
+                body: Operations.AttachRunLog.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/runs/{run}/log:attach/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AttachRunLogResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.AttachRunLogResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AttachRunLog.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AttachRunLog.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// AttachRunLogResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/runs/{run}/log:attach/post(attachRunLog)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.AttachRunLog.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.AttachRunLog.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Stop a run: its node ends the session. A person, not a guest.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/runs/{run}:stop`.
@@ -38444,6 +39038,488 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.InputTodaySection.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/trace`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/trace/get(getTrace)`.
+    internal enum GetTrace {
+        internal static let id: Swift.String = "getTrace"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.GetTrace.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// A thread's agent work: each run woken in it, and the helpers they spawned.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/query/thread`.
+                internal var thread: Swift.String?
+                /// One run.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/query/run`.
+                internal var run: Swift.String?
+                /// A thread's: only work from then on, and until then. Unset: its last day of agent work.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/query/since`.
+                internal var since: Foundation.Date?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/query/until`.
+                internal var until: Foundation.Date?
+                /// The Live pane's short form: no stat tiles, folded to agents.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/query/compact`.
+                internal var compact: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - thread: A thread's agent work: each run woken in it, and the helpers they spawned.
+                ///   - run: One run.
+                ///   - since: A thread's: only work from then on, and until then. Unset: its last day of agent work.
+                ///   - until:
+                ///   - compact: The Live pane's short form: no stat tiles, folded to agents.
+                internal init(
+                    thread: Swift.String? = nil,
+                    run: Swift.String? = nil,
+                    since: Foundation.Date? = nil,
+                    until: Foundation.Date? = nil,
+                    compact: Swift.Bool? = nil
+                ) {
+                    self.thread = thread
+                    self.run = run
+                    self.since = since
+                    self.until = until
+                    self.compact = compact
+                }
+            }
+            internal var query: Operations.GetTrace.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetTrace.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetTrace.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GetTrace.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.GetTrace.Input.Path,
+                query: Operations.GetTrace.Input.Query = .init(),
+                headers: Operations.GetTrace.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/trace/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.GetTraceResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.GetTraceResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetTrace.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetTrace.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// GetTraceResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/trace/get(getTrace)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GetTrace.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GetTrace.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The traces list: a row per thread agents worked in, running ones first, then the last days'.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/traces`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces/get(listTraces)`.
+    internal enum ListTraces {
+        internal static let id: Swift.String = "listTraces"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.ListTraces.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// How far back: 7 days unless you say.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/query/days`.
+                internal var days: Swift.Int32?
+                /// Only threads this agent worked in.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/query/agent`.
+                internal var agent: Swift.String?
+                /// The page after this one: the `next` of the last.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/query/after`.
+                internal var after: Swift.String?
+                /// How many at most.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/query/limit`.
+                internal var limit: Swift.Int32?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - days: How far back: 7 days unless you say.
+                ///   - agent: Only threads this agent worked in.
+                ///   - after: The page after this one: the `next` of the last.
+                ///   - limit: How many at most.
+                internal init(
+                    days: Swift.Int32? = nil,
+                    agent: Swift.String? = nil,
+                    after: Swift.String? = nil,
+                    limit: Swift.Int32? = nil
+                ) {
+                    self.days = days
+                    self.agent = agent
+                    self.after = after
+                    self.limit = limit
+                }
+            }
+            internal var query: Operations.ListTraces.Input.Query
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListTraces.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListTraces.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListTraces.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.ListTraces.Input.Path,
+                query: Operations.ListTraces.Input.Query = .init(),
+                headers: Operations.ListTraces.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ListTracesResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ListTracesResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListTraces.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListTraces.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ListTracesResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces/get(listTraces)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListTraces.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListTraces.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/traces:search`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces:search/post(searchTraces)`.
+    internal enum SearchTraces {
+        internal static let id: Swift.String = "searchTraces"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.SearchTraces.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SearchTraces.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SearchTraces.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SearchTraces.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SearchTracesRequest)
+            }
+            internal var body: Operations.SearchTraces.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SearchTraces.Input.Path,
+                headers: Operations.SearchTraces.Input.Headers = .init(),
+                body: Operations.SearchTraces.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/traces:search/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SearchTracesResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SearchTracesResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SearchTraces.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SearchTraces.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// SearchTracesResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/traces:search/post(searchTraces)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SearchTraces.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SearchTraces.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):

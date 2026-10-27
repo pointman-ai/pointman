@@ -796,6 +796,38 @@
     },
     "type": "object"
    },
+   "AppendRunEventsRequest": {
+    "properties": {
+     "events": {
+      "description": "In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.",
+      "items": {
+       "$ref": "#/components/schemas/RunEvent"
+      },
+      "type": "array"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "run",
+     "events"
+    ],
+    "type": "object"
+   },
+   "AppendRunEventsResponse": {
+    "properties": {
+     "last": {
+      "description": "The run's last seq core has now.",
+      "format": "int64",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Approval": {
     "description": "A card asking to act as you, and the calls it made once approved. Everything its hash covers is here as served: a device recomputes `request_sha256` from it before it signs.",
     "properties": {
@@ -1107,6 +1139,31 @@
    "ApprovalState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_PENDING, STATE_APPROVED, STATE_DENIED, STATE_EXPIRED, STATE_DONE",
     "type": "string"
+   },
+   "ApprovalSummary": {
+    "description": "What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its person sees it.",
+    "properties": {
+     "expiresAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/ApprovalId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/ApprovalKind"
+     },
+     "person": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/ApprovalState"
+     },
+     "summary": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    },
    "ApprovalTier": {
     "description": "Known values: TIER_UNSPECIFIED, TIER_OFFICIAL, TIER_VERIFIED, TIER_COMMUNITY",
@@ -1636,6 +1693,32 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_WORKING, STATE_WAITING, STATE_IDLE",
     "type": "string"
    },
+   "AttachRunLogRequest": {
+    "properties": {
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "sha256": {
+      "description": "The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "run"
+    ],
+    "type": "object"
+   },
+   "AttachRunLogResponse": {
+    "properties": {
+     "log": {
+      "$ref": "#/components/schemas/RunLog"
+     }
+    },
+    "type": "object"
+   },
    "Attention": {
     "description": "Known values: ATTENTION_UNSPECIFIED, ATTENTION_HELD, ATTENTION_BLOCKED, ATTENTION_WAITING, ATTENTION_STALE, ATTENTION_WORKING",
     "type": "string"
@@ -1895,6 +1978,13 @@
      "thread": {
       "$ref": "#/components/schemas/ThreadId",
       "description": "Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15)."
+     },
+     "waiting": {
+      "description": "Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.",
+      "items": {
+       "$ref": "#/components/schemas/CallWait"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -2481,6 +2571,39 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_LIVE, STATE_ENDED",
     "type": "string"
    },
+   "CallSummary": {
+    "description": "What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.",
+    "properties": {
+     "endReason": {
+      "$ref": "#/components/schemas/CallEndReason"
+     },
+     "endedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "members": {
+      "description": "Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).",
+      "items": {
+       "$ref": "#/components/schemas/MemberId"
+      },
+      "type": "array"
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/CallState"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
+    "type": "object"
+   },
    "CallUnshareParams": {
     "description": "call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.",
     "properties": {
@@ -2495,6 +2618,26 @@
      "call",
      "share"
     ],
+    "type": "object"
+   },
+   "CallWait": {
+    "description": "An agent asked into a call while it has a run going (VOICE-39, VOICE-40): it's busy until that run ends.",
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId",
+      "description": "The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way."
+     },
+     "since": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
     "type": "object"
    },
    "CancelFrame": {
@@ -6052,6 +6195,9 @@
      "reactionChanged": {
       "$ref": "#/components/schemas/EventReactionChanged"
      },
+     "runEvents": {
+      "$ref": "#/components/schemas/EventRunEvents"
+     },
      "runUpdated": {
       "$ref": "#/components/schemas/EventRunUpdated"
      },
@@ -6576,6 +6722,21 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventRunEvents": {
+    "description": "A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.",
+    "properties": {
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/RunEvent"
+      },
+      "type": "array"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
      }
     },
     "type": "object"
@@ -7161,6 +7322,28 @@
    "ExtensionState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_READY, STATE_AVAILABLE, STATE_NEEDS_SIGN_IN",
     "type": "string"
+   },
+   "ExtensionSummary": {
+    "description": "What an extension's chip draws (MB-659): its name, its state in the reader's workspace (ready: on; available: not added), its version, and a newer one waiting.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/ExtensionId"
+     },
+     "name": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/ExtensionState"
+     },
+     "update": {
+      "description": "A newer version waiting to be installed; unset when it has the newest.",
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    },
    "File": {
     "properties": {
@@ -7999,6 +8182,10 @@
       "$ref": "#/components/schemas/ThemesFrame",
       "description": "core → node: a person's themes changed; read them again."
      },
+     "tracesHeld": {
+      "$ref": "#/components/schemas/TracesHeldFrame",
+      "description": "app → core: the traces it shows now, which Event.run_events then follows."
+     },
      "update": {
       "$ref": "#/components/schemas/UpdateFrame",
       "description": "node → core: what it takes changed."
@@ -8475,6 +8662,14 @@
      },
      "today": {
       "$ref": "#/components/schemas/Today"
+     }
+    },
+    "type": "object"
+   },
+   "GetTraceResponse": {
+    "properties": {
+     "trace": {
+      "$ref": "#/components/schemas/Trace"
      }
     },
     "type": "object"
@@ -9180,6 +9375,24 @@
     },
     "type": "object"
    },
+   "InitiativeSummary": {
+    "description": "What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/InitiativeId"
+     },
+     "ref": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/State"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Input": {
     "properties": {
      "actions": {
@@ -9425,6 +9638,10 @@
      },
      "call": {
       "$ref": "#/components/schemas/CallId"
+     },
+     "force": {
+      "description": "Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.",
+      "type": "boolean"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceId"
@@ -9778,6 +9995,34 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
    },
+   "JobSummary": {
+    "description": "What a job's chip draws (MB-659): its kind, state and progress, and where it runs.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/JobId"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "message": {
+      "type": "string"
+     },
+     "progress": {
+      "type": "number"
+     },
+     "state": {
+      "$ref": "#/components/schemas/JobState"
+     },
+     "updatedAt": {
+      "format": "date-time",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "JoinCallRequest": {
     "properties": {
      "call": {
@@ -10052,6 +10297,18 @@
    "Linked": {
     "description": "The summaries of everything a response's messages link, once each (James, 5918 [19400]): the app draws pills from these with no second request, and keeps them by id.",
     "properties": {
+     "approvals": {
+      "items": {
+       "$ref": "#/components/schemas/ApprovalSummary"
+      },
+      "type": "array"
+     },
+     "calls": {
+      "items": {
+       "$ref": "#/components/schemas/CallSummary"
+      },
+      "type": "array"
+     },
      "channels": {
       "items": {
        "$ref": "#/components/schemas/ChannelSummary"
@@ -10064,15 +10321,58 @@
       },
       "type": "array"
      },
+     "extensions": {
+      "items": {
+       "$ref": "#/components/schemas/ExtensionSummary"
+      },
+      "type": "array"
+     },
      "files": {
       "items": {
        "$ref": "#/components/schemas/FileSummary"
       },
       "type": "array"
      },
+     "initiatives": {
+      "description": "MB-659: every other kind a person can open, each with its resource's own state.",
+      "items": {
+       "$ref": "#/components/schemas/InitiativeSummary"
+      },
+      "type": "array"
+     },
+     "jobs": {
+      "items": {
+       "$ref": "#/components/schemas/JobSummary"
+      },
+      "type": "array"
+     },
+     "machines": {
+      "items": {
+       "$ref": "#/components/schemas/MachineSummary"
+      },
+      "type": "array"
+     },
      "members": {
       "items": {
        "$ref": "#/components/schemas/MemberSummary"
+      },
+      "type": "array"
+     },
+     "milestones": {
+      "items": {
+       "$ref": "#/components/schemas/MilestoneSummary"
+      },
+      "type": "array"
+     },
+     "needRecords": {
+      "items": {
+       "$ref": "#/components/schemas/NeedRecordSummary"
+      },
+      "type": "array"
+     },
+     "panes": {
+      "items": {
+       "$ref": "#/components/schemas/PaneSummary"
       },
       "type": "array"
      },
@@ -10088,15 +10388,51 @@
       },
       "type": "array"
      },
+     "runs": {
+      "items": {
+       "$ref": "#/components/schemas/RunSummary"
+      },
+      "type": "array"
+     },
+     "secrets": {
+      "items": {
+       "$ref": "#/components/schemas/SecretSummary"
+      },
+      "type": "array"
+     },
+     "sprints": {
+      "items": {
+       "$ref": "#/components/schemas/SprintSummary"
+      },
+      "type": "array"
+     },
      "tasks": {
       "items": {
        "$ref": "#/components/schemas/TaskSummary"
       },
       "type": "array"
      },
+     "terminals": {
+      "items": {
+       "$ref": "#/components/schemas/TerminalSummary"
+      },
+      "type": "array"
+     },
      "threads": {
       "items": {
        "$ref": "#/components/schemas/ThreadSummary"
+      },
+      "type": "array"
+     },
+     "workflowRuns": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowRunSummary"
+      },
+      "type": "array"
+     },
+     "workflows": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowSummary"
       },
       "type": "array"
      }
@@ -10923,6 +11259,20 @@
     },
     "type": "object"
    },
+   "ListRunEventsResponse": {
+    "properties": {
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/RunEvent"
+      },
+      "type": "array"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
    "ListRunsResponse": {
     "properties": {
      "linked": {
@@ -11167,6 +11517,17 @@
     },
     "type": "object"
    },
+   "ListTracesResponse": {
+    "properties": {
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     },
+     "traces": {
+      "$ref": "#/components/schemas/TracesView"
+     }
+    },
+    "type": "object"
+   },
    "ListUnreadMentionsResponse": {
     "properties": {
      "page": {
@@ -11305,6 +11666,28 @@
    "MachineState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_APPROVED, STATE_PENDING, STATE_CHANGED, STATE_REJECTED",
     "type": "string"
+   },
+   "MachineSummary": {
+    "description": "What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.",
+    "properties": {
+     "lastSeenAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "name": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "online": {
+      "type": "boolean"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/MachineState"
+     }
+    },
+    "type": "object"
    },
    "McpChangedParams": {
     "description": "mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.",
@@ -11767,6 +12150,27 @@
     },
     "type": "object"
    },
+   "MilestoneSummary": {
+    "description": "What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.",
+    "properties": {
+     "deadline": {
+      "$ref": "#/components/schemas/Date"
+     },
+     "id": {
+      "$ref": "#/components/schemas/MilestoneId"
+     },
+     "project": {
+      "$ref": "#/components/schemas/ProjectId"
+     },
+     "target": {
+      "$ref": "#/components/schemas/Date"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "MissingDependency": {
     "description": "An extension an agent's profile needs that isn't on its machine.",
     "properties": {
@@ -12146,6 +12550,10 @@
       "description": "Goes up each time it changes: give it when you acknowledge or dismiss it.",
       "format": "int64",
       "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowId",
+      "description": "The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657)."
      }
     },
     "type": "object"
@@ -12201,6 +12609,27 @@
    "NeedRecordState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_IDLE, STATE_WORKING, STATE_DONE, STATE_BLOCKED, STATE_ERROR",
     "type": "string"
+   },
+   "NeedRecordSummary": {
+    "description": "What a Needs you record's chip draws (MB-659): its title, state and app, and whether the reader took it off their Needs you (dismissed at this version, or a done one seen). Only those it's for see it.",
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "dismissed": {
+      "type": "boolean"
+     },
+     "id": {
+      "$ref": "#/components/schemas/NeedRecordId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/NeedRecordState"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    },
    "NeedsYouItem": {
     "description": "What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.",
@@ -12839,17 +13268,33 @@
    "ObjectId": {
     "description": "A link to any object: in text, \"waiting on\", search results. Replaces today's Ref kind and id strings.",
     "properties": {
+     "approval": {
+      "$ref": "#/components/schemas/ApprovalId",
+      "description": "An approval: pointman://approval/apr_N."
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId",
+      "description": "A call: pointman://call/call_N."
+     },
      "channel": {
       "$ref": "#/components/schemas/ChannelId"
      },
      "epic": {
       "$ref": "#/components/schemas/EpicId"
      },
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId",
+      "description": "An extension, by its bare id (youtube): pointman://extension/ID (MB-659)."
+     },
      "file": {
       "$ref": "#/components/schemas/FileId"
      },
      "initiative": {
       "$ref": "#/components/schemas/InitiativeId"
+     },
+     "job": {
+      "$ref": "#/components/schemas/JobId",
+      "description": "A job: pointman://job/job_N."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineId"
@@ -12860,6 +13305,14 @@
      "milestone": {
       "$ref": "#/components/schemas/MilestoneId"
      },
+     "needRecord": {
+      "$ref": "#/components/schemas/NeedRecordId",
+      "description": "A record in Needs you: pointman://needs/PATH."
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId",
+      "description": "A pane open on a device: pointman://pane/pane_N."
+     },
      "post": {
       "$ref": "#/components/schemas/PostId"
      },
@@ -12869,11 +13322,19 @@
      "run": {
       "$ref": "#/components/schemas/RunId"
      },
+     "secret": {
+      "$ref": "#/components/schemas/SecretName",
+      "description": "A vault item, by its name: pointman://secret/NAME (never its value)."
+     },
      "sprint": {
       "$ref": "#/components/schemas/SprintId"
      },
      "task": {
       "$ref": "#/components/schemas/TaskId"
+     },
+     "terminal": {
+      "$ref": "#/components/schemas/TerminalId",
+      "description": "A terminal: pointman://terminal/term_N."
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId"
@@ -12881,6 +13342,14 @@
      "url": {
       "description": "a link outside Pointman",
       "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowId",
+      "description": "A workflow: pointman://workflow/flow_N (MB-657)."
+     },
+     "workflowRun": {
+      "$ref": "#/components/schemas/WorkflowRunId",
+      "description": "One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657)."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceId"
@@ -13217,6 +13686,19 @@
      "next": {
       "description": "unset: this was the last page",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "PageRequest": {
+    "description": "Every list is paged the same way: pass `next` back as `after`.",
+    "properties": {
+     "after": {
+      "type": "string"
+     },
+     "limit": {
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -14167,6 +14649,31 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_OPENING, STATE_OPEN, STATE_AWAY, STATE_CLOSED",
     "type": "string"
    },
+   "PaneSummary": {
+    "description": "What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.",
+    "properties": {
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId"
+     },
+     "id": {
+      "$ref": "#/components/schemas/PaneId"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "open": {
+      "description": "Which of its panes.",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/PaneState"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "PanelPlace": {
     "description": "A panel's place on the telemetry board.",
     "properties": {
@@ -14783,6 +15290,10 @@
    },
    "ProjectSummary": {
     "properties": {
+     "archived": {
+      "description": "Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).",
+      "type": "boolean"
+     },
      "id": {
       "$ref": "#/components/schemas/ProjectId"
      },
@@ -16235,6 +16746,87 @@
     },
     "type": "object"
    },
+   "RunEvent": {
+    "description": "One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.",
+    "properties": {
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "call": {
+      "type": "string"
+     },
+     "costUsd": {
+      "type": "number"
+     },
+     "cut": {
+      "description": "The words were longer and were cut.",
+      "type": "boolean"
+     },
+     "error": {
+      "description": "A tool result or a turn that failed.",
+      "type": "boolean"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/RunEventKind"
+     },
+     "model": {
+      "description": "The model that wrote it: text, thinking, a tool call and a turn's end.",
+      "type": "string"
+     },
+     "ms": {
+      "description": "How long it took: a tool call's, from call to result; a turn's, from its prompt.",
+      "format": "int64",
+      "type": "string"
+     },
+     "parentCall": {
+      "description": "A sub-agent's events: the tool call that started it.",
+      "type": "string"
+     },
+     "request": {
+      "description": "Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.",
+      "type": "string"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "seq": {
+      "description": "Its place in the run, from 0 with no gaps.",
+      "format": "int64",
+      "type": "string"
+     },
+     "text": {
+      "description": "The words: the prompt, the text or thinking, a tool call's input (JSON) or its result. At most 16 KB here; the run's log (AttachRunLog) keeps the whole of it.",
+      "type": "string"
+     },
+     "tokensCached": {
+      "format": "int64",
+      "type": "string"
+     },
+     "tokensIn": {
+      "description": "Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.",
+      "format": "int64",
+      "type": "string"
+     },
+     "tokensOut": {
+      "format": "int64",
+      "type": "string"
+     },
+     "tool": {
+      "description": "A tool call's and its result's: the tool's name, and the id that pairs them.",
+      "type": "string"
+     },
+     "withheld": {
+      "description": "Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "RunEventKind": {
+    "description": "Known values: KIND_UNSPECIFIED, KIND_PROMPT, KIND_TEXT, KIND_THINKING, KIND_TOOL_CALL, KIND_TOOL_RESULT, KIND_TURN_END, KIND_SYSTEM",
+    "type": "string"
+   },
    "RunId": {
     "properties": {
      "value": {
@@ -16259,9 +16851,60 @@
     "description": "Known values: HOW_UNSPECIFIED, HOW_THREAD, HOW_CHANGED, HOW_MENTIONED",
     "type": "string"
    },
+   "RunLog": {
+    "description": "A run's whole log, gzipped, kept in the workspace's bytes (MB-669): what its events' cut text leaves out.",
+    "properties": {
+     "attachedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "bytes": {
+      "description": "Its size, gzipped.",
+      "format": "int64",
+      "type": "string"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "sha256": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "RunState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_CANCELLING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
+   },
+   "RunSummary": {
+    "description": "What an agent run's chip draws (MB-659): whose it is, its state, what it's doing, and when.",
+    "properties": {
+     "activity": {
+      "description": "What it's doing now, while it runs.",
+      "type": "string"
+     },
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "finishedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/RunState"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
+    "type": "object"
    },
    "SaveWorkflowRequest": {
     "properties": {
@@ -16506,6 +17149,69 @@
     },
     "type": "object"
    },
+   "SearchTracesRequest": {
+    "properties": {
+     "page": {
+      "$ref": "#/components/schemas/PageRequest",
+      "description": "At most 100 a page; 20 unless you say."
+     },
+     "query": {
+      "description": "Words, with filters.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "type": "object"
+   },
+   "SearchTracesResponse": {
+    "properties": {
+     "hits": {
+      "items": {
+       "$ref": "#/components/schemas/SearchTracesResponseHit"
+      },
+      "type": "array"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
+   "SearchTracesResponseHit": {
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Its run's agent, thread and when."
+     },
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/RunEventKind"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "seq": {
+      "format": "int64",
+      "type": "string"
+     },
+     "snippet": {
+      "description": "The matching words, with a little either side.",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     },
+     "tool": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Secret": {
     "description": "An item in the vault, by its name: its versions, who may use it, the machines that hold it, and its uses.",
     "properties": {
@@ -16590,6 +17296,15 @@
    "SecretKind": {
     "description": "Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE",
     "type": "string"
+   },
+   "SecretName": {
+    "description": "A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).",
+    "properties": {
+     "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    },
    "SecretReadParams": {
     "description": "secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.",
@@ -16726,6 +17441,30 @@
      "path": {
       "description": "Where it went, absolute.",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "SecretSummary": {
+    "description": "What a secret's chip draws (MB-659): its name (never a value), its current version's status, whether the reader may use it, and whether it's expired.",
+    "properties": {
+     "expired": {
+      "type": "boolean"
+     },
+     "name": {
+      "$ref": "#/components/schemas/SecretName"
+     },
+     "shared": {
+      "description": "Yours, or shared with you.",
+      "type": "boolean"
+     },
+     "status": {
+      "$ref": "#/components/schemas/SecretVersionStatus"
+     },
+     "version": {
+      "description": "Its current version; unset before one is ready.",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -17159,6 +17898,24 @@
     "properties": {
      "value": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "SprintSummary": {
+    "description": "What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned, active or closed is its dates against today, as the board says it.",
+    "properties": {
+     "finish": {
+      "$ref": "#/components/schemas/Date"
+     },
+     "id": {
+      "$ref": "#/components/schemas/SprintId"
+     },
+     "name": {
+      "type": "string"
+     },
+     "start": {
+      "$ref": "#/components/schemas/Date"
      }
     },
     "type": "object"
@@ -18132,6 +18889,33 @@
     },
     "type": "object"
    },
+   "TerminalSummary": {
+    "description": "What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.",
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "device": {
+      "$ref": "#/components/schemas/TerminalDevice"
+     },
+     "folder": {
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/TerminalId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/TerminalKind"
+     },
+     "live": {
+      "type": "boolean"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     }
+    },
+    "type": "object"
+   },
    "TestWorkflowRequest": {
     "properties": {
      "event": {
@@ -18244,7 +19028,7 @@
      },
      "object": {
       "$ref": "#/components/schemas/ObjectId",
-      "description": "What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows."
+      "description": "What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659)."
      },
      "start": {
       "description": "Where it starts, in UTF-16 code units, as NSRange and JavaScript count.",
@@ -18759,6 +19543,33 @@
     "description": "Known values: TONE_UNSPECIFIED, TONE_NEUTRAL, TONE_GOOD, TONE_WARN, TONE_BAD, TONE_INFO",
     "type": "string"
    },
+   "Trace": {
+    "description": "A thread's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.",
+    "properties": {
+     "view": {
+      "$ref": "#/components/schemas/WaterfallView"
+     }
+    },
+    "type": "object"
+   },
+   "TracesHeldFrame": {
+    "description": "The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.",
+    "properties": {
+     "runs": {
+      "items": {
+       "$ref": "#/components/schemas/RunId"
+      },
+      "type": "array"
+     },
+     "threads": {
+      "items": {
+       "$ref": "#/components/schemas/ThreadId"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "TracesView": {
     "properties": {
      "days": {
@@ -18785,6 +19596,7 @@
     "type": "object"
    },
    "TracesViewRow": {
+    "description": "A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).",
     "properties": {
      "agents": {
       "description": "Every agent that worked in it, the first to start first.",
@@ -20530,6 +21342,31 @@
     },
     "type": "object"
    },
+   "UpdateWorkspaceRequest": {
+    "description": "Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.",
+    "properties": {
+     "changes": {
+      "$ref": "#/components/schemas/Workspace",
+      "description": "Its new values: trace_days."
+     },
+     "updateMask": {
+      "description": "Which of them to change: the fields given.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "type": "object"
+   },
+   "UpdateWorkspaceResponse": {
+    "properties": {
+     "workspace": {
+      "$ref": "#/components/schemas/Workspace"
+     }
+    },
+    "type": "object"
+   },
    "Upload": {
     "description": "Bytes on their way in. Done: the workspace has them, and files may use them.",
     "properties": {
@@ -21053,6 +21890,10 @@
      "tokensOut": {
       "format": "int64",
       "type": "string"
+     },
+     "withheld": {
+      "description": "Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and sub-agents' too; never on a span the reader may read.",
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -21750,6 +22591,29 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_WAITING, STATE_DONE, STATE_FAILED",
     "type": "string"
    },
+   "WorkflowRunSummary": {
+    "description": "What a workflow run's chip draws (MB-657): its workflow, its state, and when it last moved.",
+    "properties": {
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/WorkflowRunId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/WorkflowRunState"
+     },
+     "title": {
+      "description": "Its workflow's title.",
+      "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowId"
+     }
+    },
+    "type": "object"
+   },
    "WorkflowRunWait": {
     "description": "What a waiting run waits on: an answer to its ask, a reply, or a time.",
     "properties": {
@@ -21991,6 +22855,36 @@
     },
     "type": "object"
    },
+   "WorkflowSummary": {
+    "description": "What a workflow's chip draws (MB-657; James, 22216 [22626]: \"linkable with their current state visualised like github links with their state\"): its title, on or off, a draft waiting, and its last run.",
+    "properties": {
+     "draft": {
+      "description": "An agent's draft waits for a person to save it on or turn it down.",
+      "type": "boolean"
+     },
+     "id": {
+      "$ref": "#/components/schemas/WorkflowId"
+     },
+     "lastRun": {
+      "$ref": "#/components/schemas/WorkflowRunState",
+      "description": "Its last run's state; unset before its first."
+     },
+     "lastRunAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "on": {
+      "type": "boolean"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "WorkflowTriggerKind": {
     "description": "Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT",
     "type": "string"
@@ -22011,6 +22905,11 @@
      "slug": {
       "description": "Its name in addresses.",
       "type": "string"
+     },
+     "traceDays": {
+      "description": "How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -23327,6 +24226,45 @@
      }
     },
     "summary": "One workspace you're in, with your role.",
+    "tags": [
+     "WorkspaceService"
+    ]
+   },
+   "patch": {
+    "operationId": "updateWorkspace",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateWorkspaceRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateWorkspaceResponse"
+        }
+       }
+      },
+      "description": "UpdateWorkspaceResponse"
+     }
+    },
+    "summary": "Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.",
     "tags": [
      "WorkspaceService"
     ]
@@ -31966,6 +32904,174 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace}/runs/{run}/events": {
+   "get": {
+    "operationId": "listRunEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only these kinds.",
+      "in": "query",
+      "name": "kinds",
+      "required": false,
+      "schema": {
+       "items": {
+        "$ref": "#/components/schemas/RunEventKind"
+       },
+       "type": "array"
+      }
+     },
+     {
+      "description": "The page after this one: the `next` of the last.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListRunEventsResponse"
+        }
+       }
+      },
+      "description": "ListRunEventsResponse"
+     }
+    },
+    "summary": "A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/runs/{run}/events:append": {
+   "post": {
+    "operationId": "appendRunEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppendRunEventsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppendRunEventsResponse"
+        }
+       }
+      },
+      "description": "AppendRunEventsResponse"
+     }
+    },
+    "summary": "The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again keeps the first: a retry is safe.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/runs/{run}/log:attach": {
+   "post": {
+    "operationId": "attachRunLog",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AttachRunLogRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AttachRunLogResponse"
+        }
+       }
+      },
+      "description": "AttachRunLogResponse"
+     }
+    },
+    "summary": "The run's whole log, gzipped, once it ends: what the events' cut text leaves out.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace}/runs/{run}:stop": {
    "post": {
     "operationId": "stopRun",
@@ -34501,6 +35607,194 @@
     "summary": "What you did on one of core's sections, as a block's input: on todos check, uncheck, add, edit, move and delete; on needs_you swipe (done); on pinned swipe (unpin) or delete. Answers that section again, or 422 `refused` with why, and the app puts back what it showed.",
     "tags": [
      "TodayService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/trace": {
+   "get": {
+    "operationId": "getTrace",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "A thread's agent work: each run woken in it, and the helpers they spawned.",
+      "in": "query",
+      "name": "thread",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "One run.",
+      "in": "query",
+      "name": "run",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "A thread's: only work from then on, and until then. Unset: its last day of agent work.",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     {
+      "description": "",
+      "in": "query",
+      "name": "until",
+      "required": false,
+      "schema": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     {
+      "description": "The Live pane's short form: no stat tiles, folded to agents.",
+      "in": "query",
+      "name": "compact",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GetTraceResponse"
+        }
+       }
+      },
+      "description": "GetTraceResponse"
+     }
+    },
+    "summary": "A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/traces": {
+   "get": {
+    "operationId": "listTraces",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How far back: 7 days unless you say.",
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Only threads this agent worked in.",
+      "in": "query",
+      "name": "agent",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The page after this one: the `next` of the last.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListTracesResponse"
+        }
+       }
+      },
+      "description": "ListTracesResponse"
+     }
+    },
+    "summary": "The traces list: a row per thread agents worked in, running ones first, then the last days'.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/traces:search": {
+   "post": {
+    "operationId": "searchTraces",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SearchTracesRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SearchTracesResponse"
+        }
+       }
+      },
+      "description": "SearchTracesResponse"
+     }
+    },
+    "summary": "Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).",
+    "tags": [
+     "TraceService"
     ]
    }
   },

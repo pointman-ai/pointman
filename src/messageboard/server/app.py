@@ -733,6 +733,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 except Exception:
                     log.exception("event log pruning failed")
                 try:
+                    await asyncio.to_thread(prune_traces)
+                except Exception:
+                    log.exception("traces pruning failed")
+                try:
                     await asyncio.to_thread(sweep_engagement)
                 except Exception:
                     log.exception("engagement sweep failed")
@@ -1850,6 +1854,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.close()
 
     app.state.clean_stale_uploads = clean_stale_uploads
+
+    def prune_traces() -> None:
+        """Runs' words and logs past their workspace's trace_days (MB-669, typed/traces.prune): hourly."""
+        from ..typed import traces
+
+        conn = db.connect(db_path)
+        try:
+            traces.collect_logs(conn, collect_garbage)      # deleted threads' runs' logs a route didn't drop
+            events, logs = traces.prune(conn, collect_garbage)
+            if events or logs:
+                log.info("traces: took the words of %d run events and %d logs past their workspaces' days",
+                         events, logs)
+        finally:
+            conn.close()
 
     def prune_events() -> int:
         """The event log keeps a week (db.EVENT_DAYS): an app away longer reloads. Hourly, with what else
@@ -3492,6 +3510,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         with db.transaction(conn):
             board.delete(conn, mid, p.member_id, admin=p.admin)
+        from ..typed.traces import collect_logs
+
+        collect_logs(conn, collect_garbage)      # a thread's runs' logs (MB-669), if it was a thread's first post
         return {"deleted": mid}
 
     @app.post("/api/messages/{mid}/reactions")

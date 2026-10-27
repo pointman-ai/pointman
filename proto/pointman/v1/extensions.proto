@@ -263,6 +263,17 @@ message Extension {
   }
 }
 
+// What an extension's chip draws (MB-659): its name, its state in the reader's workspace (ready: on; available:
+// not added), its version, and a newer one waiting.
+message ExtensionSummary {
+  ExtensionId id = 1;
+  string name = 2;
+  Extension.State state = 3;
+  optional string version = 4;
+  // A newer version waiting to be installed; unset when it has the newest.
+  optional string update = 5;
+}
+
 // One of the workspace's MCP servers, for its agents. Its headers and env name vault secrets (secret:NAME), never
 // values.
 message McpServer {

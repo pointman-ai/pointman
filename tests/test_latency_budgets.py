@@ -130,7 +130,8 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     few = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
     store(10, 2)
     many = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
-    assert many == few and max(many.values()) <= 11, many      # 10 before Linked's members (TYPES-15)
+    assert many == few and max(many.values()) <= 12, many      # 10 before Linked's members (TYPES-15), 11 before
+    # its machines' summaries (MB-659: one statement for all of them)
     got = c.get(f"{W}/secrets", headers=james).json()
     listed, who = got["secrets"], handles(got)
     assert len(listed) == 12 and [s["name"] for s in c.get(f"{W}/secrets", headers=scene).json()["secrets"]

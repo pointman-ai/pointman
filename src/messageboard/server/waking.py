@@ -166,27 +166,30 @@ def wakeable(conn) -> tuple[set[str], set[str]]:
     return {a["handle"] for a in agents}, woken
 
 
-def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:
-    """A run, and what it was given taken from its inbox. Its 👀 comes once its node says the session has the post
-    (took), not now: a queued run that failed or hit a limit left one on posts nobody answered (James, 649 [14207])."""
+def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None,
+               machine: str | None = None) -> int:
+    """A run on `machine`, and what it was given taken from its inbox. Its 👀 comes once its node says the session has
+    the post (took), not now: a queued run that failed or hit a limit left one on posts nobody answered (James, 649
+    [14207])."""
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                          session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id""",
+                          session_id, started_at, machine) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
-                        trigger["id"], session_id, db.now())).fetchone()[0]
+                        trigger["id"], session_id, db.now(), machine)).fetchone()[0]
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
 
 
 def create_live_run(conn, member_id: int, channel_id: int, thread: int, session_id: str, activity: str, pane: str,
-                    person: int) -> int:
-    """A live session's run, in a voice call (VOICE-6): no post woke it, so none is taken from its inbox. While it
-    runs, the agent's new posts wait (tick), and its node ends it as any run (PATCH …/runs/{id})."""
+                    person: int, machine: str | None = None) -> int:
+    """A live session's run, in a voice call (VOICE-6), on its node's `machine`: no post woke it, so none is taken
+    from its inbox. While it runs, the agent's new posts wait (tick), and its node ends it as any run (PATCH
+    …/runs/{id})."""
     return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, session_id, started_at,
-                                                   activity, activity_at, call_pane, asked_by)
-                           VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                                   activity, activity_at, call_pane, asked_by, machine)
+                           VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (member_id, channel_id, thread, session_id, db.now(), activity, db.now(), pane,
-                         person)).fetchone()[0]
+                         person, machine)).fetchone()[0]
 
 
 def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str, str]:
@@ -552,11 +555,11 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 # its session's open: the posts go in as a new run of it
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
                 keep_session(conn, handle, session_id)
-                run = create_run(conn, m["id"], trigger, session_id, through)
+                run = create_run(conn, m["id"], trigger, session_id, through, a.get("machine"))
                 kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items)}
             else:
                 session = start_session(conn, handle, known, now)
-                run = create_run(conn, m["id"], trigger, session[0], through)
+                run = create_run(conn, m["id"], trigger, session[0], through, a.get("machine"))
                 kind, params = "agent.wake", {
                     **wake_params(conn, m["id"], handle, a, run, root, session),
                     "prompt": prompt_v4(handle, items),

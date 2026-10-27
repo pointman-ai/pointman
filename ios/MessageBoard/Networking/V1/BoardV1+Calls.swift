@@ -28,6 +28,8 @@ extension CallState.Member {
 /// CallsAPI on core: the typed client, in the signed-in workspace.
 struct BoardCalls: CallsAPI {
     let v1: BoardV1
+    /// the board's address and token, for the share calls the typed client doesn't have yet (CallShares.swift)
+    var api: API? = nil
 
     private func ws() async throws -> String { try await v1.workspace().id }
 

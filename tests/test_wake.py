@@ -175,6 +175,14 @@ def test_a_reported_problem_goes_on_the_board_before_the_first_reply():
     assert "list_tasks" in rule and "create_task" in rule and "In progress" in rule and "passes task" in rule
 
 
+def test_work_an_agent_repeats_becomes_a_workflow():
+    """James, 649 [23198]: agents build workflows, not hidden scripts, for tasks they repeat (MB-667)."""
+    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
+            "body": "deploy again", "length": 12, "root": 7, "context": []}
+    rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "becomes a workflow" in line)
+    assert "save_workflow" in rule and "not a script in your scratchpad" in rule and "`call`" in rule
+
+
 def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
     """A person's reply in a thread an agent is in wakes it; another agent's post there doesn't
     (that agent @mentions it to ask for something)."""

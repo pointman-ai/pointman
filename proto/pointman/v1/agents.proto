@@ -135,6 +135,18 @@ message Run {
   }
 }
 
+// What an agent run's chip draws (MB-659): whose it is, its state, what it's doing, and when.
+message RunSummary {
+  RunId id = 1;
+  MemberId agent = 2;
+  Run.State state = 3;
+  optional ThreadId thread = 4;
+  // What it's doing now, while it runs.
+  optional string activity = 5;
+  google.protobuf.Timestamp started_at = 6;
+  optional google.protobuf.Timestamp finished_at = 7;
+}
+
 // The project item a run or session is on, and how core knows (its summary is in the answer's linked).
 message RunItem {
   ItemRef item = 1;

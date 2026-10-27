@@ -41,7 +41,7 @@ class WaterfallView(_message.Message):
         errors: int
         def __init__(self, ms: _Optional[int] = ..., cost_usd: _Optional[float] = ..., tokens: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., llm_calls: _Optional[int] = ..., tool_calls: _Optional[int] = ..., errors: _Optional[int] = ...) -> None: ...
     class Span(_message.Message):
-        __slots__ = ("id", "parent", "kind", "name", "detail", "agent", "model", "service", "start_ms", "end_ms", "cost_usd", "tokens_in", "tokens_out", "tokens_cached", "state", "input", "output")
+        __slots__ = ("id", "parent", "kind", "name", "detail", "agent", "model", "service", "start_ms", "end_ms", "cost_usd", "tokens_in", "tokens_out", "tokens_cached", "state", "input", "output", "withheld")
         class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
             __slots__ = ()
             KIND_UNSPECIFIED: _ClassVar[WaterfallView.Span.Kind]
@@ -83,6 +83,7 @@ class WaterfallView(_message.Message):
         STATE_FIELD_NUMBER: _ClassVar[int]
         INPUT_FIELD_NUMBER: _ClassVar[int]
         OUTPUT_FIELD_NUMBER: _ClassVar[int]
+        WITHHELD_FIELD_NUMBER: _ClassVar[int]
         id: str
         parent: str
         kind: WaterfallView.Span.Kind
@@ -100,7 +101,8 @@ class WaterfallView(_message.Message):
         state: WaterfallView.Span.State
         input: str
         output: str
-        def __init__(self, id: _Optional[str] = ..., parent: _Optional[str] = ..., kind: _Optional[_Union[WaterfallView.Span.Kind, str]] = ..., name: _Optional[str] = ..., detail: _Optional[str] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., model: _Optional[str] = ..., service: _Optional[str] = ..., start_ms: _Optional[int] = ..., end_ms: _Optional[int] = ..., cost_usd: _Optional[float] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., state: _Optional[_Union[WaterfallView.Span.State, str]] = ..., input: _Optional[str] = ..., output: _Optional[str] = ...) -> None: ...
+        withheld: bool
+        def __init__(self, id: _Optional[str] = ..., parent: _Optional[str] = ..., kind: _Optional[_Union[WaterfallView.Span.Kind, str]] = ..., name: _Optional[str] = ..., detail: _Optional[str] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., model: _Optional[str] = ..., service: _Optional[str] = ..., start_ms: _Optional[int] = ..., end_ms: _Optional[int] = ..., cost_usd: _Optional[float] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., state: _Optional[_Union[WaterfallView.Span.State, str]] = ..., input: _Optional[str] = ..., output: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     STARTED_FIELD_NUMBER: _ClassVar[int]

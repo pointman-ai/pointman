@@ -16,7 +16,9 @@ nav_counters) and by recent activity.
 Core is the source of truth: triggers put every new, edited or deleted post in search_outbox (an
 item in search_outbox_items, an agent's memory in memory_outbox: memory.py), and drain() sends them to
 the service, so a restart of either side loses nothing. rebuild() queues every post, item and memory
-(a new model, an empty index).
+(a new model, an empty index). An agent's own words in its runs (their prompts, text and thinking) go the same way
+(trace_outbox, MB-669), after everything else, as kind trace: their first TRACE_TEXT characters. Tool calls and
+results stay in the words index alone.
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ SEARCH_WEIGHTS = {"words": 1.0, "meaning": 1.0}   # search()'s, for a question (
 QUESTION = re.compile(r"^(why|how|what|when|who|whom|which|where|did|does|do|is|are|was|were|should|can|could|"
                       r"will|has|have)\b", re.I)
 CANDIDATES = 50          # from each side, before fusing
+TRACE_TEXT = 2000        # characters of a run's event the service embeds (its words index has them all)
+MEANT = "text IS NOT NULL AND kind IN ('prompt', 'text', 'thinking')"   # the run events it embeds (pg.SCHEMA's)
 BATCH = 32               # posts a drain sends at once (the service embeds them one at a time on one CPU: seconds)
 REF_QUERY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*$")     # a task's ref, typed whole: AGC-16
 # ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
@@ -433,10 +437,39 @@ def memory_doc(conn, r) -> dict:
             "created_at": r["created_at"], "title": r["kind"], "text": r["body"]}
 
 
+def trace_doc(r) -> dict:
+    """A run's event (MB-669): its agent the author, its run's thread and channel, its kind and tool the title. Core
+    decides who may read it (typed/traces.py: the runs whose words they read)."""
+    return {"id": r["id"], "kind": "trace", "workspace_id": r["workspace_id"], "thread_id": r["thread_id"],
+            "channel_id": r["channel_id"], "author_id": r["member_id"], "created_at": r["at"],
+            "title": r["tool"] or r["kind"], "text": (r["text"] or "")[:TRACE_TEXT]}
+
+
 def drain(conn, service: Service, batch: int = BATCH) -> int:
-    """Send queued posts, items and memories to the service: new and edited ones indexed, deleted or emptied
-    ones taken out. Returns how many were sent; on a failure, they stay queued for the next try."""
-    return drain_posts(conn, service, batch) or drain_items(conn, service, batch) or drain_memories(conn, service, batch)
+    """Send queued posts, items, memories and runs' events to the service: new and edited ones indexed, deleted or
+    emptied ones taken out. Returns how many were sent; on a failure, they stay queued for the next try."""
+    return (drain_posts(conn, service, batch) or drain_items(conn, service, batch)
+            or drain_memories(conn, service, batch) or drain_traces(conn, service, batch))
+
+
+def drain_traces(conn, service: Service, batch: int = BATCH) -> int:
+    queued = [r[0] for r in conn.execute("SELECT run_event_id FROM trace_outbox ORDER BY queued_at, run_event_id DESC "
+                                         "LIMIT ?", (batch,))]
+    if not queued:
+        return 0
+    marks = ",".join("?" * len(queued))
+    keep = [r for r in conn.execute(f"""SELECT e.id, e.at, e.kind, e.tool, e.text, r.member_id, r.thread_id,
+                                               r.channel_id, c.workspace_id
+                                        FROM run_events e JOIN agent_runs r ON r.id = e.run_id
+                                        JOIN channels c ON c.id = r.channel_id
+                                        WHERE e.id IN ({marks}) AND e.text IS NOT NULL""", queued)]
+    gone = [i for i in queued if i not in {r["id"] for r in keep}]
+    if keep:
+        service.upsert([trace_doc(r) for r in keep])
+    if gone:
+        service.delete_memories(gone, "trace")
+    conn.execute(f"DELETE FROM trace_outbox WHERE run_event_id IN ({marks})", queued)
+    return len(queued)
 
 
 def drain_memories(conn, service: Service, batch: int = BATCH) -> int:
@@ -492,11 +525,12 @@ def drain_posts(conn, service: Service, batch: int = BATCH) -> int:
 
 
 def rebuild(conn) -> int:
-    """Queue every post, item and memory, for an empty index or a new model."""
+    """Queue every post, item, memory and run's event, for an empty index or a new model."""
     queued = 0
     for outbox, key, table in (("search_outbox", "message_id", "messages"), ("search_outbox_items", "item_id", "items"),
-                               ("memory_outbox", "memory_id", "memories")):
-        conn.execute(f"INSERT INTO {outbox} ({key}, queued_at) SELECT id, ? FROM {table} WHERE true "
+                               ("memory_outbox", "memory_id", "memories"), ("trace_outbox", "run_event_id", "run_events")):
+        conn.execute(f"INSERT INTO {outbox} ({key}, queued_at) SELECT id, ? FROM {table} "
+                     f"WHERE {MEANT if table == 'run_events' else 'true'} "
                      f"ON CONFLICT ({key}) DO UPDATE SET queued_at = excluded.queued_at", (db.now(),))
         queued += conn.execute(f"SELECT COUNT(*) FROM {outbox}").fetchone()[0]
     return queued

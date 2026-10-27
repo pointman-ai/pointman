@@ -27,6 +27,7 @@ extension Components.Schemas.JobId: TypedId { static let prefix: String? = "job"
 extension Components.Schemas.SyncId: TypedId { static let prefix: String? = "sync" }
 extension Components.Schemas.MemoryId: TypedId { static let prefix: String? = "memo" }
 extension Components.Schemas.SecretId: TypedId { static let prefix: String? = "sec" }
+extension Components.Schemas.SecretName: TypedId { static let prefix: String? = nil }
 extension Components.Schemas.SignInId: TypedId { static let prefix: String? = "sgn" }
 extension Components.Schemas.TimingId: TypedId { static let prefix: String? = "tim" }
 extension Components.Schemas.QuestionId: TypedId { static let prefix: String? = "q" }

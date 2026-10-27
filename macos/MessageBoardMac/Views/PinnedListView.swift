@@ -22,10 +22,12 @@ struct PinnedListView: View {
             ForEach(pins) { pin in
                 PinnedRow(pin: pin)
                     .themedRow(pin.id, selection: selection, click: { open(pin) })
+                    .refTargets("\(pin.authorName)'s post", pin.refs, live: selection == pin.id)   // ⌥⌘L (MB-660)
                     .contextMenu {
                         Button(pin.side ? "Open Side Thread" : "Open Post") { open(pin) }
                         Divider()
                         Button("Unpin") { model.unpin(pin) }
+                        Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                     }
                     .accessibilityIdentifier("pinned-\(pin.post)")
             }

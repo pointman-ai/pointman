@@ -84,7 +84,11 @@ def test_each_step_and_its_fields_are_checked():
     # a post that says only its text saves, as the spec's fixtures do; its run says where it's missing
     assert sent(head + '[[step]]\npost = { text = "x" }')
     for steps, code, at, says in [
-        ('[[step]]\ncall = { machine = "m" }', "E_FIELD", "step1.machine", "call has no field machine"),
+        ('[[step]]\ncall = { machine = "m" }', "E_MISSING_INPUT", "step1.kind", "Required text input kind"),
+        ('[[step]]\ncall = { kind = "scan" }', "E_LITERAL", "step1.kind", "isn't an extension's command"),
+        ('[[step]]\ncall = { kind = "cve.scan", timeout_minutes = 0 }', "E_LITERAL", "step1.timeout_minutes",
+         "0 minutes"),
+        ('[[step]]\ncall = { kind = "cve.scan", host = "m" }', "E_FIELD", "step1.host", "call has no field host"),
         ('[[step]]\npost = { channel = "security", text = "x" }', "E_LITERAL", "step1.channel", "isn't a channel"),
         ('[[step]]\npost = { channel = "#s" }', "E_MISSING_INPUT", "step1.text", "Required text input text"),
         ('[[step]]\npost = { channel = "#s", text = "x", colour = "red" }', "E_FIELD", "step1.colour",

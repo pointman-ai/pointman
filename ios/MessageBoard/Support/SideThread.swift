@@ -280,6 +280,20 @@ struct SideThreadView: View {
     private var threadTitle: String? { model.knownThread(thread)?.title ?? model.threadCache[thread]?.thread.title }
     /// "Side thread · @loupe's post" (Replies.sideTitle), as its panel's strip says it
     private var title: String { rootPost.map { Replies.sideTitle(by: $0.author?.handle) } ?? model.sideTitle(thread: thread, root: root) }
+    /// "Side thread · @loupe's post", the @handle opening their profile (MB-660)
+    private var linkedTitle: AttributedString {
+        var out = AttributedString(title)
+        if let handle = rootPost?.author?.handle, let r = out.range(of: "@" + handle) { out[r].link = Ref.member(handle) }
+        return out
+    }
+
+    /// "in <its thread's title>", the title opening the thread
+    private func linkedThread(_ title: String) -> AttributedString {
+        var name = AttributedString(title)
+        name.link = Ref.thread(thread)
+        return AttributedString("in ") + name
+    }
+
     /// its name over it, but on the iPhone, whose bar has it
     private var showsTitle: Bool {
         #if os(macOS)
@@ -471,10 +485,10 @@ struct SideThreadView: View {
                 Image(systemName: Replies.sideSymbol).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     if showsTitle {
-                        Text(title).font(.headline).lineLimit(1)
+                        Text(linkedTitle).font(.headline).lineLimit(1)
                             .accessibilityIdentifier("side-title")
                     }
-                    if let threadTitle { Text("in \(threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let threadTitle { Text(linkedThread(threadTitle)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: Space.s)
                 followButton
@@ -837,6 +851,9 @@ struct SideThreadView: View {
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.workflow":                           // its first workflow, as its chip opens it (MB-657)
+            if let link = WorkflowRefs.links(in: MessageText.attributed(m.body)).first { openURL(link) }
+            else { model.notice = "That post doesn't link a workflow" }
         case "post.author":                             // its poster's profile, as their name opens it (MB-610)
             if let handle = m.author?.handle { openURL(Ref.member(handle)) } else { model.notice = "That post has no author to open" }
         case "post.replied_to":                         // the reply it answers here, as its quote goes there (MB-610)

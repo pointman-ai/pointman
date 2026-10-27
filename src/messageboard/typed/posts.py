@@ -221,7 +221,7 @@ def GetPost(req: posts_service_pb2.GetPostRequest, x: Call) -> posts_service_pb2
 
 
 def DeletePost(req: posts_service_pb2.DeletePostRequest, x: Call) -> posts_service_pb2.DeletePostResponse:
-    v1_conv.delete_post(req.post.value, w=x.w, p=x.p, c=x.c)
+    v1_conv.delete_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx)
     return posts_service_pb2.DeletePostResponse()
 
 
