@@ -31,7 +31,8 @@ def permissions_out(c: sqlite3.Connection, message_ids: list[int]) -> dict[int, 
     """The requests these posts are cards of, by post: one query, however many."""
     if not message_ids:
         return {}
-    rows = c.execute(f"""SELECT r.*, a.handle AS asker, d.handle AS decider FROM permission_requests r
+    rows = c.execute(f"""SELECT r.*, mc.name AS machine, a.handle AS asker, d.handle AS decider FROM permission_requests r
+                         JOIN machines mc ON mc.id = r.machine_id
                          JOIN members a ON a.id = r.asked_by LEFT JOIN members d ON d.id = r.decided_by
                          WHERE r.message_id IN ({','.join('?' * len(message_ids))})""", message_ids).fetchall()
     return {r["message_id"]: permission_out(r, r["asker"], r["decider"]) for r in rows}
@@ -44,8 +45,8 @@ def one(c: sqlite3.Connection, pid: int) -> Permission:
 
 def row(c: sqlite3.Connection, w: Workspace, p, perm: str):
     """A request in this workspace, in a channel the caller sees."""
-    r = c.execute("SELECT * FROM permission_requests WHERE id = ? AND workspace_id = ?",
-                  (decode("permission", perm), w.id)).fetchone()
+    r = c.execute("""SELECT r.*, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id
+                     WHERE r.id = ? AND r.workspace_id = ?""", (decode("permission", perm), w.id)).fetchone()
     if r is None:
         raise not_found("permission request")
     try:

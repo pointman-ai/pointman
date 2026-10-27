@@ -345,7 +345,7 @@ def test_v1_routes(env):
     m = r.json()["memory"]
     mid = m["id"]
     assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"id": post}
-    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]] == ["Memory"]
+    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]["id"]] == ["Memory"]
     assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 400
     # yours alone
     none = c.get(f"{ws}/memories", headers=editor).json()
@@ -368,9 +368,9 @@ def test_v1_routes(env):
     hits = got["hits"]
     assert [[k for k in ("post", "memory") if k in h] for h in hits] == [["post"]]
     p = hits[0]["post"]
-    assert p["id"] == {"id": post}
-    assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]] == ["Memory"]
-    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]] == ["scene"]
+    assert p["id"] == post
+    assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]["id"]] == ["Memory"]
+    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]["id"]] == ["scene"]
     assert p["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
     assert hits[0]["lanes"]["memory_words"] == 0
     # a memory without posts comes back itself

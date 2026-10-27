@@ -16,7 +16,7 @@ from messageboard.typed import calls
 from tests.fake_waker import general, on_node, post, world  # noqa: F401  (world is a fixture)
 from tests.test_calls import WS, core, jobs, member, ok, report, sql, start, thread  # noqa: F401  (core is a fixture)
 from tests.test_terminals import eventually, next_of, stream
-from tests.test_typed_jobs import machine
+from tests.test_v1 import machine_ref as machine
 
 HOST = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open", "call.start", "call.relay"]}
@@ -37,7 +37,7 @@ def far_call(core, agents=("cairn",)) -> str:  # noqa: F811
     """A live call on studio, its agents on nixos (cairn's registry machine)."""
     on_node(core["data"], "cairn", "nixos", "~/cairn")
     cid = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"),
-                agents=[{"handle": f"@{a}"} for a in agents])["id"]
+                agents=[{"name": a} for a in agents])["id"]
     report(core, cid, [])
     return cid
 
@@ -95,7 +95,8 @@ def test_core_refuses_the_wrong_side_an_agent_not_asked_and_a_call_not_live(core
         far.send_json(relay(cid, "cairn", "say", text="hello"))       # and what it hears the host's
         assert received(far)["reason"] == "refused"
         # a call that's starting isn't live yet
-        waiting = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"), agents=[{"name": "cairn"}])["id"]
+        waiting = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"),
+                        agents=[{"name": "cairn"}])["id"]
         host.send_json(relay(waiting, "cairn", "join"))
         assert "isn't live" in received(host)["error"]
 
@@ -234,7 +235,7 @@ def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # 
     root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["id"][4:])
     r = live(c, core["nixos"], "cairn", "nixos", call=cid, thread=root)
     assert r.status_code == 201, r.text
-    run = sql(core, "SELECT * FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
+    run = sql(core, "SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
     assert run["call_pane"] == cid and run["asked_by"] == int(member(core, "james")[4:])     # the starter's
     assert run["status"] == "running" and run["activity"].startswith("In a call in #")
     sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (run["id"],))
@@ -259,7 +260,7 @@ def test_the_agents_node_names_only_the_call_and_core_takes_its_thread(core):  #
     r = live(c, core["nixos"], "cairn", "nixos", call=cid)           # a join frame has no thread: the call's own
     assert r.status_code == 201, r.text
     assert r.json()["thread"] == root
-    run = sql(core, "SELECT * FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
+    run = sql(core, "SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
     assert run["thread_id"] == root and run["call_pane"] == cid
     sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (run["id"],))
     elsewhere = int(thread(core)[4:])
@@ -282,7 +283,7 @@ def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # n
     assert call["machine"]["name"] == "nixos"               # its own machine, as the first agent's
     [job] = jobs(core, "call.start")
     assert "agents" not in job["params"] and job["params"]["wait_for_people"] == 600   # it waits; 10 min for people
-    card = ok(c.get(f"{WS}/posts/{call['post']['value']}", headers=core["james"]))["post"]
+    card = ok(c.get(f"{WS}/posts/{call['post']['id']}", headers=core["james"]))["post"]
     assert "Cairn started a call" in card["blocks"][0]["text"]["markdown"]
     # one call of its own at a time
     r = c.post(f"{WS}/calls:start", headers=core["cairn"], json={"thread": {"id": thread(core)}})
@@ -290,7 +291,7 @@ def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # n
     # on the thread's people's Needs you, with Join
     [rec] = sql(core, "SELECT * FROM needs_records WHERE id = ?", (f"core/calls/{cid}",))
     assert rec["state"] == "blocked" and "Join" in rec["action"]
-    assert f"pointman://thread/{thr[4:]}?post={call['post']['value'][5:]}" in rec["action"]     # on its card
+    assert f"pointman://thread/{thr[4:]}?post={call['post']['id'][5:]}" in rec["action"]     # on its card
     assert int(member(core, "james")[4:]) in json.loads(rec["members"])
     [audited] = sql(core, "SELECT * FROM audit WHERE action = 'call.start'")
     assert audited["member_id"] == int(member(core, "cairn")[4:])

@@ -1,20 +1,10 @@
 """Jobs' calls from jobs_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes: asked for
 by people and agents, cancelled by whoever asked or a person, read by a node only when it asked."""
 
-from messageboard.server import db, names
 from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_v1 import machine_ref as machine
 
 NEXT = "/v1/workspaces/ws_1"
-
-
-def machine(env, name: str) -> dict:
-    """A machine core has heard of (TYPES-19's machines table), as an answer names it: {id, name}."""
-    conn = db.connect(env["data"] / "board.db")
-    try:
-        with db.transaction(conn):
-            return {"id": f"machine_{names.machine_number(conn, name)}", "name": name}
-    finally:
-        conn.close()
 
 
 def ask(c, who, **more):

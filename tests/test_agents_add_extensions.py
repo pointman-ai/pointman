@@ -10,6 +10,7 @@ from tests.test_extension_releases import catalogue, gh, other_workspace  # noqa
 from tests.test_node_adds_extensions import audited, node_token, stream_on  # noqa: F401
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
+from tests.test_v1 import machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 
@@ -34,11 +35,13 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     scene = board["scene"]
     node_token(data, "studio")
+    studio = machine(gh["env"], "studio")           # as core has heard of it (TYPES-19), so a request can name it
+    said_studio = f"studio ({studio['id']})"        # a Ref in a tool's words: its name, its id beside it
     cursor = c.get(f"{WS}/events", headers=james).json()["next"]["id"]
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=james).status_code == 201
 
     text, err = call(c, scene, "install_extension", extension="rota", nodes=["studio"])
-    assert not err and line(text, "machines") == "studio" and "- machine: studio" in text, text
+    assert not err and line(text, "machines") == said_studio and f"- machine: {said_studio}" in text, text
     job = line(text, "job")
     said = slash(c, scene, "/add rota --nodes studio")
     assert said.status_code == 200
@@ -49,7 +52,7 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     assert said.startswith("Adding **Rota** 0.6.0 on every node, and on any that joins later."), said
 
     text, err = call(c, scene, "uninstall_extension", extension="rota", nodes=["studio"])
-    assert not err and "- machine: studio" in text and re.fullmatch(r"job_\d+", line(text, "job")), text
+    assert not err and f"- machine: {said_studio}" in text and re.fullmatch(r"job_\d+", line(text, "job")), text
     assert slash(c, scene, "/remove rota --nodes studio").json()["reply"].startswith("Removing **rota** from studio.")
     text, err = call(c, scene, "uninstall_extension", extension="rota")
     assert not err and line(text, "extension") == "rota" and "all:" not in text and "machines:" not in text, text

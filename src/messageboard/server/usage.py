@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from . import charts as chart_specs
-from . import db, notes, prices
+from . import db, names, notes, prices
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
 QUARTER = 900       # machines report usage per quarter hour, and Today is drawn in them
@@ -25,16 +25,17 @@ def record(conn, machine: str, rows: list[dict]) -> int:
     (totals, not increments, so a report that's sent twice counts once)."""
     t = db.now()
     with db.transaction(conn):
+        number = names.machine_number(conn, machine)
         for r in rows:
-            conn.execute("""INSERT INTO usage (machine, session_id, hour, model, tool, cwd, input, output,
+            conn.execute("""INSERT INTO usage (machine_id, session_id, hour, model, tool, cwd, input, output,
                                               cache_read, cache_write, turns, active_seconds, updated_at)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT (machine, session_id, hour, model) DO UPDATE SET tool = excluded.tool,
+                            ON CONFLICT (machine_id, session_id, hour, model) DO UPDATE SET tool = excluded.tool,
                                 cwd = excluded.cwd, input = excluded.input, output = excluded.output,
                                 cache_read = excluded.cache_read, cache_write = excluded.cache_write,
                                 turns = excluded.turns, active_seconds = excluded.active_seconds,
                                 updated_at = excluded.updated_at""",
-                         (machine, r["session_id"], float(r["hour"]), r.get("model") or "?", r.get("tool") or "claude",
+                         (number, r["session_id"], float(r["hour"]), r.get("model") or "?", r.get("tool") or "claude",
                           r.get("cwd"), *(int(r.get(k) or 0) for k in TOKENS), int(r.get("turns") or 0),
                           float(r.get("active_seconds") or 0), t))
     return len(rows)
@@ -82,7 +83,8 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
     total = blank()
     unpriced: set[str] = set()
     # a row is a quarter hour (an hour from agents before quarters, which reported on the hour)
-    for r in conn.execute("SELECT * FROM usage WHERE hour > ?", (since - QUARTER,)):
+    for r in conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM usage WHERE hour > ?",
+                          (since - QUARTER,)):
         keys = {"agent": who(r["session_id"], r["cwd"]), "model": r["model"], "machine": r["machine"],
                 "day": day(max(r["hour"], since)), "time": slot(r["hour"]), "tool": r["tool"]}
         # what these tokens would cost at API list prices (prices.py): not what's paid

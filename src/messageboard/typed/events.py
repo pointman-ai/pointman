@@ -9,6 +9,7 @@ event_pb."""
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 
 from pointman.v1 import attention_pb2, events_pb2, events_service_pb2 as es, refs_pb2
@@ -43,6 +44,26 @@ def counts_pb(o) -> Event.Counts | None:
     if o is None:
         return None
     return Event.Counts(unread=o.unread, mentions=o.mentions, inbox=o.inbox, needs_you=o.needs_you or 0)
+
+
+DEVICE_ID = re.compile(r"dev_[1-9][0-9]*")
+
+
+def device_ref(c, member_id: int | None, word: str | None) -> refs_pb2.DeviceRef | None:
+    """A stored word for a person's device (its label, as "iPhone", or its id) as its DeviceRef by id (refs.fill adds
+    its short name): an id as it is, else their device by its short name, then by its label; None for one that's
+    gone since (refsmain, [24864])."""
+    if not word:
+        return None
+    if DEVICE_ID.fullmatch(word):
+        return refs_pb2.DeviceRef(id=word)
+    if member_id is None:
+        return None
+    from ..server import pane_agents
+
+    devices = pane_agents.devices_of(c, member_id)
+    d = next((d for d in devices if d["slug"] == word), None) or next((d for d in devices if d["name"] == word), None)
+    return refs_pb2.DeviceRef(id=encode("device", d["id"])) if d is not None else None
 
 
 def side_pb(s, by_handle: dict[str, int]):
@@ -318,9 +339,11 @@ class Events:
             return
         body.machine.name, body.extension.id = q.machine, q.extension
         if q.by is not None:
-            if q.by.person in self.by_handle:
-                body.by.CopyFrom(convert.member(self.by_handle[q.by.person]))
-            body.device = q.by.device
+            who = self.by_handle.get(q.by.person)
+            if who is not None:
+                body.by.CopyFrom(convert.member(who))
+            if (device := device_ref(self.c, who, q.by.device)) is not None:
+                body.device.CopyFrom(device)
         if q.until is not None:
             body.until.CopyFrom(stamp(float(q.until)))
         if q.reason:

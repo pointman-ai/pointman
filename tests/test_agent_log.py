@@ -57,7 +57,7 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
     assert (session["by"], session["machine"], session["folder"]) == ("scene", {"name": "studio"},
                                                                      "/Users/j/Documents/message-board")
     spawned = next(e for e in got if e["what"] == "WHAT_SPAWNED")
-    assert spawned["by"] == "james" and spawned["thread"] == t["id"] and spawned["how"] == "/spawn"
+    assert spawned["by"] == "james" and spawned["thread"] == {"id": t["id"]} and spawned["how"] == "/spawn"
     renamed = next(e for e in got if e["what"] == "WHAT_RENAMED")
     assert renamed["old"] == "message-board-ab"
     assert got == sorted(got, key=lambda e: e["at"], reverse=True)

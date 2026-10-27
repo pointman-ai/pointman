@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from . import db, decisions, needs, settings
+from . import db, decisions, names, needs, settings
 from ..env import env
 
 log = logging.getLogger(__name__)
@@ -63,12 +63,13 @@ def register(conn, endpoint_id: str, workspace_id: int, *, machine: str | None =
         raise Refused(400, "an endpoint is a machine's or a device's")
     t = db.now()
     with db.transaction(conn):
-        conn.execute("""INSERT INTO iroh_endpoints (endpoint_id, workspace_id, machine, device_id, seen_at)
+        n = names.machine_number(conn, machine) if machine is not None else None
+        conn.execute("""INSERT INTO iroh_endpoints (endpoint_id, workspace_id, machine_id, device_id, seen_at)
                         VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT (endpoint_id) DO UPDATE SET workspace_id = excluded.workspace_id,
-                            machine = excluded.machine, device_id = excluded.device_id, seen_at = excluded.seen_at""",
-                     (endpoint_id, workspace_id, machine, device_id, t))
-        whose, value = ("machine", machine) if machine is not None else ("device_id", device_id)
+                            machine_id = excluded.machine_id, device_id = excluded.device_id, seen_at = excluded.seen_at""",
+                     (endpoint_id, workspace_id, n, device_id, t))
+        whose, value = ("machine_id", n) if machine is not None else ("device_id", device_id)
         conn.execute(f"""DELETE FROM iroh_endpoints WHERE endpoint_id IN (
                              SELECT endpoint_id FROM iroh_endpoints WHERE workspace_id = ? AND {whose} = ?
                              ORDER BY seen_at DESC OFFSET ?)""", (workspace_id, value, MOST_EACH))

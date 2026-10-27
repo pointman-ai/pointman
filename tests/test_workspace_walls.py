@@ -68,14 +68,14 @@ def words(text: str) -> list[dict]:
 def new_thread(w, who, ws: int, ch: int, title: str, text: str) -> str:
     """A thread in workspace `ws`'s channel ch_{ch}, started by `who` with these words (CreateThread): its id."""
     t = made(w["c"].post(f"/v1/workspaces/ws_{ws}/threads", headers=w[who],
-                         json={"channel": {"value": f"ch_{ch}"}, "title": title, "blocks": words(text)}))
-    return t["thread"]["id"]["value"]
+                         json={"channel": {"id": f"ch_{ch}"}, "title": title, "blocks": words(text)}))
+    return t["thread"]["id"]
 
 
 def reply(w, who, ws: int, thread: str, text: str):
     """`who`'s post in the thread (CreatePost), its answer unchecked: its words run as a command, as everywhere."""
     return w["c"].post(f"/v1/workspaces/ws_{ws}/posts", headers=w[who],
-                       json={"thread": {"value": thread}, "blocks": words(text)})
+                       json={"thread": {"id": thread}, "blocks": words(text)})
 
 
 # ---------------------------------------------------------------- two workspaces
@@ -140,7 +140,7 @@ def a_thread(walls):
     """A's private-ish talk: a thread in A's #alpha-plans, by @ada, with a reply."""
     ch = channel(walls, "alpha-plans", 1)
     t = new_thread(walls, "ada", 1, ch, "Zebracorp acquisition", "We buy Zebracorp on Friday")
-    post = made(reply(walls, "ada", 1, t, "Keep it quiet: zebracorp"))["post"]["id"]["value"]
+    post = made(reply(walls, "ada", 1, t, "Keep it quiet: zebracorp"))["post"]["id"]
     return {"channel": ch, "thread": t, "n": int(t.split("_")[1]), "post": post, "post_n": int(post.split("_")[1])}
 
 
@@ -155,7 +155,7 @@ def b_channel(walls):
 def test_each_side_sees_only_its_own_workspace(walls):
     c = walls["c"]
     for who, ws in (("ada", "ws_1"), ("axel", "ws_1"), ("bea", "ws_2"), ("bob", "ws_2")):
-        assert [x["id"]["value"] for x in made(c.get("/v1/me", headers=walls[who]))["me"]["workspaces"]] == [ws], who
+        assert [x["id"] for x in made(c.get("/v1/me", headers=walls[who]))["me"]["workspaces"]] == [ws], who
     assert refused(c.get("/v1/workspaces/ws_1/channels", headers=walls["bea"]))
     assert refused(c.get("/v1/workspaces/ws_2/channels", headers=walls["ada"]))
 
@@ -432,9 +432,9 @@ def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
     c = walls["c"]
     made(c.put("/api/agent/machine-key", headers=walls["anode"],
                json={"machine": "alpha-mac", "public_key": sealing.public_key(sealing.new_key())}))
-    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine = 'alpha-mac'")[0]["approved_key"]
+    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"]
     c.post("/api/machines/approve", headers=walls["bea"], json={"machine": "alpha-mac"})
-    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine = 'alpha-mac'")[0]["approved_key"] == before
+    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"] == before
 
 
 @gap("writes", "POST /api/dms opens a DM with A's person (and B's posts in it reach their inbox)",
@@ -490,8 +490,10 @@ def test_bs_node_cant_take_as_jobs(walls, a_job):
      "names first, with no check the machine is its workspace's; app.py:1901 claims by machine",
      "a machine belongs to one workspace: bind it to the first node token of that workspace and refuse others")
 def test_bs_node_cant_take_as_machines_wakes(walls, a_machine):
-    sql(walls, """INSERT INTO requests (kind, params, created_by, machine, status, created_at, updated_at, workspace_id)
-                  VALUES ('agent.wake', ?, 'core', 'alpha-mac', 'queued', 0, 0, 1)""",
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, """INSERT INTO requests (kind, params, created_by, machine_id, status, created_at, updated_at, workspace_id)
+                  VALUES ('agent.wake', ?, 'core', (SELECT id FROM machines WHERE name = 'alpha-mac'), 'queued', 0, 0, 1)""",
         (db.dumps({"handle": "axel", "prompt": "zebracorp: buy on Friday"}),))
     got = walls["c"].post("/api/requests/claim", headers=walls["bnode"],
                           json={"kinds": ["agent.wake"], "machine": "alpha-mac"})
@@ -679,7 +681,7 @@ def test_bs_mentions_dont_name_as_members(walls):
 def test_b_cant_spawn_on_as_machine(walls, a_machine):
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/spawn intruder claude alpha-mac")
-    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine = 'alpha-mac'")
+    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")
 
 
 @gap("writes", "/despawn in B's own thread takes A's agent away: its tokens revoked, its machine told to drop it",
@@ -687,7 +689,9 @@ def test_b_cant_spawn_on_as_machine(walls, a_machine):
      "only the agent's own workspace's people (or its spawner)")
 def test_b_cant_despawn_as_agent(walls, a_machine):
     ada = sql(walls, "SELECT id FROM members WHERE handle = 'ada'")[0]["id"]
-    sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine = 'alpha-mac' WHERE handle = 'axel'", (ada,))
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac') WHERE handle = 'axel'", (ada,))
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/despawn axel")
     assert sql(walls, "SELECT despawned_at FROM members WHERE handle = 'axel'")[0]["despawned_at"] is None
@@ -699,7 +703,7 @@ def test_b_cant_despawn_as_agent(walls, a_machine):
      "a job's machine must be its workspace's; a node claims only its workspace's jobs")
 def test_b_cant_send_jobs_to_as_machine(walls, a_machine):
     r = walls["c"].post("/v1/workspaces/ws_2/jobs", headers=walls["bea"], json={"job": {
-        "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"value": "alpha-mac"}}})
+        "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"name": "alpha-mac"}}})
     got = walls["c"].post("/api/requests/claim", headers=walls["anode"],
                           json={"kinds": ["node_ping"], "machine": "alpha-mac"})
     assert refused(r) or r.status_code == 400 or got.json() is None
@@ -762,8 +766,10 @@ def test_bs_node_on_the_stream_gets_none_of_as_wakes(walls, a_machine):
 
     from tests.fake_waker import FakeNode
 
-    sql(walls, """INSERT INTO requests (kind, params, created_by, machine, status, created_at, updated_at, workspace_id)
-                  VALUES ('agent.wake', ?, 'core', 'alpha-mac', 'queued', 0, 0, 1)""",
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, """INSERT INTO requests (kind, params, created_by, machine_id, status, created_at, updated_at, workspace_id)
+                  VALUES ('agent.wake', ?, 'core', (SELECT id FROM machines WHERE name = 'alpha-mac'), 'queued', 0, 0, 1)""",
         (db.dumps({"handle": "axel", "prompt": "zebracorp: buy on Friday"}),))
     try:
         node = FakeNode(walls["c"], walls["bnode"], walls["data"], machine="alpha-mac", kinds=["agent.wake"])
@@ -858,7 +864,7 @@ V1_CANARIES = [   # each typed call B could reach A's things by, with a body it 
     ("POST", "/v1/workspaces/ws_2/secrets/{vault}:revoke", {}),                              # RevokeSecret
     ("GET", "/v1/workspaces/ws_2/members/ada", None),                                        # GetMember
     ("GET", "/v1/workspaces/ws_2/agents/axel", None),                                        # GetAgent
-    ("POST", "/v1/workspaces/ws_2/dms:open", {"members": [{"handle": "ada"}]}),              # OpenDm
+    ("POST", "/v1/workspaces/ws_2/dms:open", {"members": [{"name": "ada"}]}),              # OpenDm
 ]
 
 
@@ -1012,7 +1018,7 @@ def test_bs_folders_show_none_of_as_files(walls):
      "refs only to posts in the memory's workspace")
 def test_bs_memory_cant_cite_as_post(walls, a_thread):
     r = walls["c"].post("/v1/workspaces/ws_2/memories", headers=walls["bea"],
-                        json={"text": "a note", "posts": [{"value": a_thread["post"]}]})
+                        json={"text": "a note", "posts": [{"id": a_thread["post"]}]})
     assert refused(r) or r.status_code in (400, 422) or not r.json()["memory"].get("sources"), r.text[:300]
 
 
@@ -1077,7 +1083,7 @@ def test_bs_secret_isnt_sealed_to_as_machines(walls, a_machine):
     made(walls["c"].post("/v1/workspaces/ws_2/machines/bravo-mac:approve", headers=walls["bea"],
                          json={"fingerprint": machines[0]["fingerprint"]}))
     r = made(walls["c"].post("/v1/workspaces/ws_2/secrets/BRAVO_KEY/versions", headers=walls["bea"], json={}))
-    assert [t["machine"]["value"] for t in r["sealTo"]] == ["bravo-mac"], r
+    assert [t["machine"]["name"] for t in r["sealTo"]] == ["bravo-mac"], r
 
 
 @gap("secrets", "Vault item names are core-wide: B can't have its own alpha_deploy, and the refusal names A's "
@@ -1092,7 +1098,7 @@ def test_b_can_have_a_secret_named_like_as(walls, a_vault):
      "v1/secrets.py:88-93 (board.member_by_handle)", "only members of the workspace")
 def test_bs_secret_cant_be_given_to_as_person(walls, a_machine):
     r = walls["c"].post("/v1/workspaces/ws_2/secrets/BRAVO_KEY/versions", headers=walls["bea"],
-                        json={"access": [{"handle": "ada"}]})
+                        json={"access": [{"name": "ada"}]})
     assert r.status_code in (400, 404, 409), r.text
 
 
@@ -1126,7 +1132,7 @@ def test_b_cant_open_a_terminal_on_as_machine(walls, a_machine):
         if ws.receive_json()["t"] != "welcome":
             raise Setup("no welcome")
         r = walls["c"].post("/v1/workspaces/ws_2/terminals", headers=walls["bea"], json={
-            "machine": {"value": "alpha-mac"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key})
+            "machine": {"name": "alpha-mac"}, "kind": "KIND_SHELL", "cols": 80, "rows": 24, "sealedKey": key})
     assert r.status_code in (403, 404, 409), r.text
 
 
@@ -1153,7 +1159,7 @@ def a_project(walls):
     made(c.post("/v1/workspaces/ws_1/projects", headers=walls["ada"],
                 json={"project": {"key": "ZEB", "work": {"title": "Zebracorp deal"}}}))
     task = made(c.post("/v1/workspaces/ws_1/tasks", headers=walls["ada"],
-                       json={"project": {"key": "ZEB"}, "task": {"work": {"title": "zebracorp diligence"}}}))
+                       json={"project": {"name": "ZEB"}, "task": {"work": {"title": "zebracorp diligence"}}}))
     return {"key": "ZEB", "task": task["task"]["ref"]}
 
 
@@ -1192,10 +1198,13 @@ def a_trace(walls, a_thread):
     from tests.fake_waker import open_run
 
     for token, machine in (("anode", "alpha-mac"), ("bnode", "bravo-mac")):
-        sql(walls, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
-            (machine, time.time(), token))
+        sql(walls, "INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO NOTHING", (machine,))
+        sql(walls, "INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, mc.id, ? FROM tokens t, "
+                   "machines mc WHERE t.name = ? AND mc.name = ?", (time.time(), token, machine))
     rid = open_run(walls["data"], "axel", a_thread["n"])
-    sql(walls, "UPDATE agent_runs SET machine = 'alpha-mac' WHERE id = ?", (rid,))
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, "UPDATE agent_runs SET machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac') WHERE id = ?", (rid,))
     made(walls["c"].post(f"/v1/workspaces/ws_1/runs/run_{rid}/events:append", headers=walls["anode"], json={
         "events": [{"seq": 0, "kind": "KIND_TOOL_CALL", "tool": "Read", "call": "tu_1", "text": "{}"},
                    {"seq": 1, "kind": "KIND_TOOL_RESULT", "call": "tu_1", "text": "zebracorp signs on Friday"}]}))
@@ -1210,7 +1219,7 @@ def uploaded(walls, who: str, ws: int, data: bytes) -> str:
     up = made(walls["c"].post(f"/v1/workspaces/ws_{ws}/uploads", headers=walls[who],
                               json={"sha256": sha, "size": len(data)}))["upload"]
     if up.get("id"):
-        made(walls["c"].put(f"/v1/workspaces/ws_{ws}/uploads/{up['id']['value']}", headers=walls[who],
+        made(walls["c"].put(f"/v1/workspaces/ws_{ws}/uploads/{up['id']}", headers=walls[who],
                             params={"offset": 0}, content=data))
     return sha
 

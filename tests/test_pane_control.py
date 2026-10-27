@@ -57,7 +57,7 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         assert next_of(node, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": pointer}
         eventually(lambda: controls(c, james, since)[-1:] == [
             {"pane": {"id": pid}, "machine": core["studio"], "extension": {"id": "cam"},
-             "by": member(core, "james"), "device": "iPhone",
+             "by": member(core, "james"), "device": core["iphone"],         # the node's word: its label
              "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until))}])
 
         # stopped, from any of their apps: the node hears it, and says nobody controls it now

@@ -76,7 +76,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
 def test_an_agent_names_and_describes_itself(core):  # noqa: F811
     # update_me: board.rename (unique, once a day) and board.set_description
     c, scene, james = core["c"], core["scene"], core["james"]
-    sql(core, "UPDATE members SET wake_machine = 'studio', name = 'scene' WHERE handle = 'scene'")   # an automatic name
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc), name = 'scene' WHERE handle = 'scene'")   # an automatic name
     r = c.patch(ME, headers=scene, json={"changes": {"handle": "loft-lighting",
                                                      "description": "Lights the loft in Blender, on studio's GPU"}})
     assert r.status_code == 200, r.text
@@ -215,7 +215,7 @@ def test_devices_join_and_leave(core):  # noqa: F811
     listed = {d["label"]: d for d in c.get(f"{ME}/devices", headers=james).json()["devices"]}
     assert listed["James's Mac"]["state"] == "STATE_ROOT" and listed["James's Mac"]["rootsOn"] == [{"name": "studio"}]
     # its name is its short name in pane addresses, from its label
-    assert (listed["James's Mac"]["name"], listed["James's iPhone"]["name"]) == ("james-s-mac", "james-s-iphone")
+    assert (listed["James's Mac"]["name"], listed["James's iPhone"]["name"]) == ("mac", "iphone")
     _, phone_key, phone = made["James's iPhone"]
     signed = sign(k, mac["fingerprint"], op="device.join", ws="ws_1", device=phone["fingerprint"], key=phone_key,
                   name=phone["label"])
@@ -275,6 +275,7 @@ def test_machines_you_add(core):  # noqa: F811
     plain = make_token(core["data"], "olive", "member", "human")
     assert c.post(f"{ME}/machines", headers=plain, json={"myMachine": {"machine": {"name": "olives"}}}).status_code == 403
     assert c.get(f"{ME}/machines", headers=core["scene"]).status_code == 403
-    assert c.delete(f"{ME}/machines/Studio_2", headers=james).status_code == 200
+    r = c.delete(f"{ME}/machines/Studio_2", headers=james)
+    assert r.status_code == 200, r.text
     assert c.get("/v1/me", headers={"Authorization": f"Bearer {got['token']}"}).status_code == 401
     assert c.delete(f"{ME}/machines/Studio_2", headers=james).status_code == 404

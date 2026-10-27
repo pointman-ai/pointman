@@ -4,7 +4,7 @@ clock makes thread.status events and reminds an agent once its promised time has
 
 import pytest
 
-from messageboard.server import board, db, thread_status
+from messageboard.server import board, db, names, thread_status
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -23,7 +23,7 @@ def thread(c, james, root):
     got = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()
     handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
     return [{**line, "member": handles[line["member"]["id"]],
-             "waitingOn": [handles[w["value"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
+             "waitingOn": [handles[w["id"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
 
 
 def run(conn, member, root, *, activity="running UI tests", ago=0):
@@ -126,7 +126,7 @@ def test_a_run_going_or_a_helper_at_work_isnt_overdue(env):
 def test_offline_when_the_agents_node_is_gone(env):
     c, james, conn, ids, root = setup(env)
     run(conn, ids["scene"], root)
-    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE id = ?", (ids["scene"],))
+    conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE id = ?", (ids["scene"],))
     conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
     line = thread(c, james, root)[0]
     assert line["state"] == "STATE_OFFLINE"
@@ -211,7 +211,7 @@ def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
     assert needs() == [("KIND_STUCK", f"post_{root}")]
     conn.execute("UPDATE agent_runs SET activity_at = ? WHERE id = ?", (db.now(), rid))    # it moved again
     assert needs() == []
-    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE id = ?", (ids["scene"],))
+    conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE id = ?", (ids["scene"],))
     conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
     assert needs() == [("KIND_OFFLINE", f"post_{root}")]
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))

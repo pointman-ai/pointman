@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import spawning
+from messageboard.server import names, spawning
 from messageboard.server.app import create_app
 from tests.fake_waker import FakeNode, open_run
 from tests.test_board import call, channel_id, mcp
@@ -117,8 +117,8 @@ def test_a_spawn_names_its_model(world):
 def spawn_card(text: str, handle: str, label: str) -> bool:
     """A /spawn post as an agent reads it: its spawn card, for that agent's folder, spawning on studio."""
     card = json.loads(next(x for x in text.splitlines() if "] spawn: " in x).split("] spawn: ", 1)[1])
-    return (card["folder"], card["label"], card["machine"], card["state"]) == \
-        (f"~/agents/{handle}", label, {"name": "studio"}, "STATE_SPAWNING")
+    return (card["folder"], card["label"], card["machine"]["name"], card["state"]) == \
+        (f"~/agents/{handle}", label, "studio", "STATE_SPAWNING")
 
 
 def test_spawn_over_mcp(world):
@@ -191,7 +191,7 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, tid, mid)["meta"]["spawn"]["status"] == "ready"
     # done with it: /despawn, as the agent that spawned it
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert not err and re.search(r'\] spawn: \{"agent":\{"value":"mem_\d+"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
+    assert not err and re.search(r'\] spawn: \{"agent":\{"id":"mem_\d+","name":"helper"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
     card = _post(c, james, tid, post_id(text))
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
     assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
@@ -447,8 +447,8 @@ def test_spawn_offers_machines_online_first_and_not_ones_long_gone(world, monkey
     conn = db.connect(world["data"] / "board.db")
     now = db.now()
     for machine, ago in (("Old-Laptop", 13 * 86400), ("nixbox", 86400)):
-        conn.execute("INSERT INTO machine_sessions (machine, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
-                     (machine, f"S-{machine}", now - ago))
+        conn.execute("INSERT INTO machine_sessions (machine_id, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
+                     (names.machine_number(conn, machine), f"S-{machine}", now - ago))
     online = spawning.needs.online_machines
     monkeypatch.setattr(spawning.needs, "online_machines", lambda conn: online(conn) | {"air"})
     known = spawning.machines(conn)
@@ -654,16 +654,16 @@ def test_v1_posts_carry_the_spawn_card(world):
     spawn = card(post)
     helper = c.get(f"{BASE}/members/@helper", headers=james).json()["member"]["id"]
     james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
-    assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": {"name": "studio"},
+    assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": spawn["machine"],
                      "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
-    assert spawn["label"] and post["author"] == james_id
+    assert spawn["label"] and post["author"] == {"id": james_id, "name": "james"}
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
     node.take("spawn")                                 # studio's node sets it up
     assert card(posts()[f"post_{mid}"])["state"] == "STATE_READY"
     gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
     despawned = posts()[f"post_{gone}"]
     assert (card(despawned)["agent"], card(despawned)["state"], despawned["author"]) == (
-        helper, "STATE_DESPAWNED", james_id)
+        {"id": helper, "name": "helper"}, "STATE_DESPAWNED", {"id": james_id, "name": "james"})
     # a failed one says why
     bad = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
     node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")

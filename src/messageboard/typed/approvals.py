@@ -14,7 +14,7 @@ from ..server.v1 import approvals as v1_approvals
 from ..server.v1.common import encode
 from ..server.v1.models import ApprovalSigned, Signed
 from .attention import enum, with_linked, word
-from .convert import seconds, stamp
+from .convert import members_by_handle, seconds, stamp
 from .routes import Call
 
 A = approvals_pb2.Approval
@@ -55,13 +55,18 @@ def approval_pb(a, x: Call) -> approvals_pb2.Approval:
         out.asker.CopyFrom(A.Asker(command=a.asker.command, tty=a.asker.tty, pid=a.asker.pid, at=a.asker.at))
     if a.setup is not None:
         s = a.setup
-        out.setup.CopyFrom(A.Setup(profile=s["profile"], version=s["version"], agent=s["agent"],
+        # its agent by id (the spawn made it), so its summary is linked; by its handle should it be gone
+        handle = s["agent"].lstrip("@")
+        made = members_by_handle(x.c, [handle]).get(handle.lower())
+        agent = refs_pb2.MemberRef(id=encode("member", made)) if made is not None else refs_pb2.MemberRef(name=handle)
+        out.setup.CopyFrom(A.Setup(profile=refs_pb2.ExtensionRef(id=s["profile"]), version=s["version"], agent=agent,
+                                   machine=refs_pb2.MachineRef(name=s["machine"]),
                                    needs=[need_pb(n) for n in s.get("needs") or []], rules=s.get("rules") or [],
                                    capabilities=s.get("capabilities") or []))
-        out.setup.machine.name = s["machine"]
     if a.upgrade is not None:
         u, added = a.upgrade, a.upgrade.get("added") or {}
-        out.upgrade.CopyFrom(A.Upgrade(profile=u["profile"], from_version=u["from"], to_version=u["to"],
+        out.upgrade.CopyFrom(A.Upgrade(profile=refs_pb2.ExtensionRef(id=u["profile"]), from_version=u["from"],
+                                       to_version=u["to"],
                                        added=A.Added(dependencies=added.get("dependencies") or [],
                                                      rules=added.get("rules") or [],
                                                      capabilities=added.get("capabilities") or [])))

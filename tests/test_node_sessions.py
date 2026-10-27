@@ -251,7 +251,8 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     a = r.json()["agent"]
     assert (a["handle"], a["machine"], a["folder"], a["client"], a["resident"]) == \
         ("spark-triage", STUDIO_M, "/Users/j/spark", "CLIENT_CLAUDE", True)
-    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'spark-triage'").fetchone()[0] == "S-spark"
+    assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
+                           WHERE m.handle = 'spark-triage'""").fetchone()[0] == "S-spark"
     detail = conn.execute("SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"
                           ).fetchone()[0]
     assert "S-spark" in detail
@@ -259,7 +260,8 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     # an agent with a token of its own is no session's member: its session is kept
     r = register(c, james, "scene", **{**body, "folder": "/Users/j/scene"}, sessionId="S-scene")
     assert r.status_code == 200, r.text
-    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'scene'").fetchone()[0] == "S-scene"
+    assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
+                           WHERE m.handle = 'scene'""").fetchone()[0] == "S-scene"
     # with none, as before
     assert register(c, james, "spark-triage", **body).status_code == 200
 
@@ -391,7 +393,8 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
         if registered_with_session:
             body["sessionId"] = "S-move"
         assert register(c, james, "movetest", **body).status_code == 200
-        kept = lambda: [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")]  # noqa: E731
+        kept = lambda: [tuple(r) for r in conn.execute("""SELECT m.handle, s.session_id FROM agent_sessions s
+                                                          JOIN members m ON m.id = s.member_id""")]  # noqa: E731
         assert kept() == ([("movetest", "S-move")] if registered_with_session else [])
         general = channel_id(c, james, "general")
         with opened(c, mac) as ws:
@@ -562,7 +565,8 @@ def test_an_agents_session_says_which_conversation_it_is_and_where(core):
         post = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"@scene {n}"}).json()
         open_run(core["data"], "scene", post["id"], sid)
     assert session("scene")["session_id"] == "R-new"
-    conn.execute("INSERT INTO agent_sessions (handle, session_id, created_at) VALUES ('scene', 'S-kept', 0)")
+    conn.execute("""INSERT INTO agent_sessions (member_id, session_id, created_at)
+                    SELECT id, 'S-kept', 0 FROM members WHERE handle = 'scene'""")
     # where it runs, as its machine reports that session; open as its node's resident session too
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
         {"session_id": "S-kept", "name": "scene", "cwd": "/Users/j/scene", "status": "closed"}]})
@@ -622,7 +626,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         cmd = command(ws)
         assert (cmd["id"], cmd["kind"], cmd["params"]["handle"]) == (jid, "agents.move", "spark-triage")
         # the CLI follows it: the node on the stream took it
-        got = c.get(f"{W}/jobs/{job['id']['value']}", headers=james).json()["job"]
+        got = c.get(f"{W}/jobs/{job['id']}", headers=james).json()["job"]
         assert (got["kind"], got["state"]) == ("agents.move", "STATE_RUNNING")
         taker = next(n for n in c.get(f"{W}/nodes", headers=james).json()["nodes"] if n["id"] == got["takenBy"])
         assert taker["machine"] == STUDIO_M and taker["via"] == "VIA_STREAM"
@@ -668,9 +672,9 @@ def test_a_node_registers_only_the_agent_its_move_job_names(core):
 
     def job(by: int, status: str = "running", handle: str = "spark-triage", dry_run: bool = False) -> int:
         t = time.time()
-        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine,
+        return conn.execute(f"""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine_id,
                                workspace_id, created_at, updated_at)
-                               VALUES ('agents.move', ?, ?, 'x', 'mac', ?, 'studio', 1, ?, ?) RETURNING id""",
+                               VALUES ('agents.move', ?, ?, 'x', 'mac', ?, {names.machine_number(conn, 'studio')}, 1, ?, ?) RETURNING id""",
                             (db.dumps({"handle": handle, "session_id": "S-spark", "folder": "/Users/j/spark",
                                        "dry_run": dry_run}), status, by, t, t)).fetchone()[0]
 
@@ -696,13 +700,13 @@ NIXOS_KEY = "bml4b3Mtc2VhbGluZy1rZXktMzItYnl0ZXMtbG9uZyE="    # 32 bytes, base64
 
 
 def approved_key(conn, machine="nixos", key=NIXOS_KEY):
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
-                    VALUES (?, ?, ?, 0, ?)""", (machine, key, machine, key))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key)
+                    VALUES (?, ?, ?, 0, ?)""", (names.machine_number(conn, machine), key, machine, key))
 
 
 def jobs(conn) -> list[dict]:
     return [{**dict(r), "params": db.loads(r["params"], {}), "result": db.loads(r["result"])}
-            for r in conn.execute("SELECT * FROM requests WHERE kind = 'agents.move' ORDER BY id")]
+            for r in conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'agents.move' ORDER BY id")]
 
 
 # where studio's node offers a sealed conversation: its iroh endpoint (node/src/moveoffer.rs)
@@ -774,7 +778,7 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
                 "model": None, "mcp": "board", "mcp_servers": [], "mcp_records": [], "permissions": [],
                 "signed": None, "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
             # the CLI follows both
-            got = c.get(f"{W}/jobs/{one['id']['value']}", headers=james).json()["job"]
+            got = c.get(f"{W}/jobs/{one['id']}", headers=james).json()["job"]
             assert got["result"]["agentsMove"]["next"] == {"id": f"job_{second['id']}"}
             assert c.get(f"{W}/jobs/job_{second['id']}", headers=james).json()["job"]["machine"] == NIXOS_M
             assert command(there)["id"] == second["id"]
@@ -870,7 +874,7 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
         ("spark-triage", "S-spark", "/Users/j/spark", j2, False)
     assert "to" not in p and "conversation" not in p                   # a move within studio
     finish(c, nixos, j2, "failed")                                      # told again: no second job 3
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (j2,)).fetchone()
+    job = conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE id = ?", (j2,)).fetchone()
     agent_moves._back(conn, job, db.loads(job["params"], {}))           # nor when it's asked for again
     assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
 

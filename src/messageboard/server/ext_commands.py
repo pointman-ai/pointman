@@ -32,7 +32,7 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
-from . import board, charts, db, extension_releases
+from . import board, charts, db, extension_releases, names
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
@@ -57,8 +57,8 @@ def kinds(registry, conn, workspace_id: int) -> set[str]:
 
 def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
     """The machines whose node last reported the extension installed (node health)."""
-    rows = conn.execute("SELECT machine, parts FROM node_health WHERE workspace_id = ? ORDER BY machine",
-                        (workspace_id,)).fetchall()
+    rows = conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                           WHERE h.workspace_id = ? ORDER BY mc.name""", (workspace_id,)).fetchall()
     return [r["machine"] for r in rows
             if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
 
@@ -105,8 +105,8 @@ def first_online(conn, machines: list[str]) -> str:
 def machine_member(conn, machine: str) -> int | None:
     """The member a machine's node posts as (@mac): its node token's, as bound (node_binding)."""
     row = conn.execute("""SELECT t.member_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                          WHERE n.machine = ? AND t.member_id IS NOT NULL ORDER BY n.bound_at DESC LIMIT 1""",
-                       (machine,)).fetchone()
+                          WHERE n.machine_id = ? AND t.member_id IS NOT NULL ORDER BY n.bound_at DESC LIMIT 1""",
+                       (names.machine_number(conn, machine, make=False),)).fetchone()
     return row[0] if row else None
 
 
@@ -212,10 +212,11 @@ def _params(ext_id: str, cmd, words: list[str]) -> dict:
 
 def _request(conn, kind: str, params: dict, p, machine: str, workspace_id: int, post_id: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at, post_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t,
+                        (kind, db.dumps(params), p.handle, p.member_id, names.machine_number(conn, machine),
+                         workspace_id, t, t,
                          post_id)).fetchone()[0]
 
 

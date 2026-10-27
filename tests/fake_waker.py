@@ -12,7 +12,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import agent_registry, board, db, waking
+from messageboard.server import agent_registry, board, db, names, waking
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 from tests.stream_wire import Typed
@@ -126,7 +126,7 @@ class FakeNode:
         conn = db.connect(self.data / "board.db")
         try:
             jobs = [(r["id"], r["kind"], r["status"], r["machine"]) for r in conn.execute(
-                "SELECT id, kind, status, machine FROM requests ORDER BY id")]
+                f"SELECT id, kind, status, {names.machine_named('machine_id')} FROM requests ORDER BY id")]
             wakes = [dict(r) for r in conn.execute("SELECT * FROM core_wakes")]
         finally:
             conn.close()
@@ -142,7 +142,7 @@ def on_node(data, handle: str, machine: str = "studio", folder: str | None = Non
     try:
         with db.transaction(conn):
             mid = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
-            conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (machine, mid))
+            conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?", (names.machine_number(conn, machine), mid))
             agent_registry.from_spawn(conn, mid, machine, folder or f"~/{handle}", client, model)
             if settings:
                 row = agent_registry.check(settings)

@@ -4,11 +4,11 @@ agent raises and clears its own, a person reads what waits on them and sees a do
 import itertools
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref
 
 R = "/v1/workspaces/ws_1/needRecords"
 E = "/v1/workspaces/ws_1/events"
@@ -22,10 +22,21 @@ def sql(env, statement: str, args=()) -> None:
         conn.close()
 
 
+def studio(env) -> int:
+    """The machine's number, which a terminal's row keeps (TYPES-19)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return names.machine_number(conn, "studio")
+    finally:
+        conn.close()
+
+
 def bind(env, machine="studio"):
     """The Mac's node token speaks for `machine`, as its first report would make it."""
-    sql(env, """INSERT INTO node_machines (token_id, machine, bound_at)
-                SELECT id, ?, 0 FROM tokens WHERE name = 'mac' ON CONFLICT DO NOTHING""", (machine,))
+    sql(env, """WITH mc AS (INSERT INTO machines (name, created_at) VALUES (?, 0)
+                            ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id)
+                INSERT INTO node_machines (token_id, machine_id, bound_at)
+                SELECT t.id, mc.id, 0 FROM tokens t, mc WHERE t.name = 'mac' ON CONFLICT DO NOTHING""", (machine,))
 
 
 REVS = itertools.count(1)
@@ -126,10 +137,10 @@ def test_a_later_nodes_record_keeps_what_core_knows(env):  # noqa: F811
 def test_a_terminals_records_are_for_whoever_opened_it(env):  # noqa: F811
     bind(env)
     ana = make_token(env["data"], "ana", "member", "human")
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
-                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at, closed_at)
-                SELECT 8, 1, id, 'studio', 'shell', 0, 1 FROM members WHERE handle = 'ana'""")
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at)
+                SELECT 7, 1, id, ?, 'shell', 0 FROM members WHERE handle = 'james'""", (studio(env),))
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at, closed_at)
+                SELECT 8, 1, id, ?, 'shell', 0, 1 FROM members WHERE handle = 'ana'""", (studio(env),))
     # the node says Ana; the terminal is James's. term_8 is closed and term_9 core never opened: gone already
     said = [{**BUILD, "id": f"studio/terminals/{t}/build", "for": ["ana"]} for t in ("term_7", "term_8", "term_9")]
     assert report(env, *said).status_code == 200
@@ -163,8 +174,8 @@ def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
     assert ids(env) == [check["id"]]
     assert mine({**env, "ana": ana}, "ana") == []
     # Ana approved it: hers
-    sql(env, """INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by)
-                VALUES ('studio', 'k', 'mac', 0, 'k', 'ana')""")
+    sql(env, """INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key, approved_by)
+                VALUES ((SELECT id FROM machines WHERE name = 'studio'), 'k', 'mac', 0, 'k', 'ana')""")
     assert report(env, check).json()["refused"] == []
     assert ids({**env, "ana": ana}, "ana") == [check["id"]]
     assert mine(env) == []
@@ -175,8 +186,8 @@ def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
 
 def test_a_terminal_core_closed_hides_its_records_at_once(env):  # noqa: F811
     bind(env)
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
-                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at)
+                SELECT 7, 1, id, ?, 'shell', 0 FROM members WHERE handle = 'james'""", (studio(env),))
     rec = {**BUILD, "id": "studio/terminals/term_7/root"}
     assert report(env, rec).json()["refused"] == [] and ids(env) == [rec["id"]]
     # core closes it; the node hasn't said anything since (it's away, or slow)
@@ -319,8 +330,8 @@ def test_a_late_set_is_ignored_and_an_offline_nodes_records_hidden(env):  # noqa
 
 def test_a_full_size_program_id_fits_under_a_terminal(env):  # noqa: F811
     bind(env)
-    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
-                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine_id, kind, opened_at)
+                SELECT 7, 1, id, ?, 'shell', 0 FROM members WHERE handle = 'james'""", (studio(env),))
     program = "/".join(["a" * 15] * 8)                                       # OSC 7501's most: 8 levels, 127 bytes
     full = {**BUILD, "id": f"studio/terminals/term_7/id/{program}"}
     r = report(env, full)
@@ -340,7 +351,7 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
         [("agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman")]
     assert got[0]["action"] == {"label": "Open the thread", "open": "pointman://thread/1"}
 
-    for args, why in (({"state": "done", "kind": "auth"}, "kind"), ({"people": ["nobody"]}, "@nobody"),
+    for args, why in (({"state": "done", "kind": "auth"}, "kind"), ({"people": ["nobody"]}, "no member nobody"),
                       ({"link": "file:///etc/passwd"}, "https://"), ({"label": "Go"}, "label goes with link")):
         text, err = call(c, scene, "raise_need_record", id="deploy", title="x", **args)
         assert err and why in text, (args, text)
@@ -361,7 +372,7 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
 def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     """MB-611 (refposts, thread 2141 [18755]): the apps open what a record is about without parsing its id. A record
     names a node, not a machine (loupe, [18785])."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from messageboard.server.v1.needs import about
 
     bind(env)
@@ -376,7 +387,7 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     finally:
         conn.close()
     assert (got["agent"], got["node"], got["thread"], got["post"]) == \
-        ({"id": f"mem_{scene}", "name": "scene"}, machine(env), {"id": "thr_40"}, {"id": "post_1170"})
+        ({"id": f"mem_{scene}", "name": "scene"}, machine_ref(env), {"id": "thr_40"}, {"id": "post_1170"})
     none = {"agent": None, "node": None, "thread": None, "post": None}
     assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
     mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})

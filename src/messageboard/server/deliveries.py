@@ -32,7 +32,7 @@ import re
 from pathlib import PurePosixPath
 
 from ..typed import jobparams
-from . import board, db, sessions
+from . import board, db, names, sessions
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ def resolve_to(conn, to: str, workspace_id: int) -> tuple[str, str | None]:
     to = (to or "").strip()
     if to.startswith("@"):
         handle = to[1:].lower()
-        row = conn.execute(f"""SELECT m.handle, s.machine FROM members m JOIN agent_settings s ON s.member_id = m.id
+        row = conn.execute(f"""SELECT m.handle, {names.machine_named('s.machine_id')} FROM members m JOIN agent_settings s ON s.member_id = m.id
                                WHERE m.handle = ? AND m.kind = 'agent' AND m.despawned_at IS NULL AND {IN_REGISTRY}
                                AND s.workspace_id = ?""", (handle, workspace_id)).fetchone()
         if row is None:
@@ -113,9 +113,10 @@ def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace
     delivery = {"to": f"@{agent}" if agent else dest, "to_machine": dest, "into": into, "post": post,
                 "caption": (text or "").strip() or None, "by": (by or "").strip() or None, "path": path}
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (OFFER, db.dumps(jobparams.params(OFFER, {"path": path, "delivery": delivery})), handle, member_id, machine,
+                       (OFFER, db.dumps(jobparams.params(OFFER, {"path": path, "delivery": delivery})), handle,
+                        member_id, names.machine_number(conn, machine),
                         workspace_id, t, t)).fetchone()[0]
     return {"id": rid, "from": machine, "to_machine": dest, "to_agent": agent}
 
@@ -146,7 +147,7 @@ def where(conn, member_id: int, thread_id: int | None, channel_id: int | None, t
 def ended(conn, job_id: int, ctx) -> None:
     """A delivery's job just ended (inside the transaction that took its status and result): the next job, the
     record, or the line saying it failed. `ctx`: core's (media_url, insert_version)."""
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (job_id,)).fetchone()
+    job = conn.execute(f"{names.JOBS} WHERE id = ?", (job_id,)).fetchone()
     params = db.loads(job["params"], {}) or {}
     result = db.loads(job["result"], {}) or {}
     result = result if isinstance(result, dict) else {}
@@ -175,7 +176,8 @@ def ended(conn, job_id: int, ctx) -> None:
             return _landed(conn, job, params, delivery, result, ctx)
         if relayed or job["status"] == "cancelled" or result.get("relay") is False:
             return _failed(conn, job, delivery, why)
-        first = conn.execute("SELECT machine FROM requests WHERE id = ?", (delivery.get("id"),)).fetchone()
+        first = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE id = ?",
+                             (delivery.get("id"),)).fetchone()
         if first is None:
             return _failed(conn, job, delivery, why)
         nxt = {"path": _sent(delivery), "sha256": params.get("sha256"), "delivery": delivery}
@@ -200,9 +202,10 @@ def _queue(conn, job, kind: str, machine: str | None, params: dict, result: dict
     from .v1.common import encode      # (v1's routers import this module)
 
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(jobparams.params(kind, params)), job["created_by"], job["member_id"], machine, job["workspace_id"],
+                       (kind, db.dumps(jobparams.params(kind, params)), job["created_by"], job["member_id"],
+                        names.machine_number(conn, machine), job["workspace_id"],
                         t, t)).fetchone()[0]
     conn.execute("UPDATE requests SET result = ? WHERE id = ?", (db.dumps({**result, "next": encode("job", rid)}),
                                                                 job["id"]))
@@ -325,7 +328,8 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
     via = result.get("via") if result.get("via") in VIAS else "relay" if relayed else "direct"
     dest, path = job["machine"], result.get("path") if isinstance(result.get("path"), str) else None
     size = file.get("size") if isinstance(file.get("size"), int) else params.get("size")
-    first = conn.execute("SELECT machine FROM requests WHERE id = ?", (delivery.get("id"),)).fetchone()
+    first = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE id = ?",
+                         (delivery.get("id"),)).fetchone()
     source = first["machine"] if first else None
     if not relayed:         # the board never had the bytes: they're on D, and still on S
         hold(conn, sha, size, file.get("mime"), [{"machine": dest, "path": path},
@@ -418,7 +422,7 @@ def chain(conn, first_id: int) -> list:
 
     jobs, rid = [], first_id
     while rid is not None and len(jobs) < 8:
-        row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        row = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
         if row is None or row["kind"] not in KINDS:
             break
         jobs.append(row)

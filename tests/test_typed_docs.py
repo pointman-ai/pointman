@@ -12,7 +12,7 @@ SHA = "4f7c1d0e9b2a8c3f5e6d7a8b9c0d1e2f3a4b5c6d"
 def test_docs_through_the_typed_routes(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     assert "docs" not in ok(c.get(f"{NEXT}/docs", headers=james))
-    job = ok(c.post(f"{NEXT}/docs:publish", headers=james))["job"]["value"]
+    job = ok(c.post(f"{NEXT}/docs:publish", headers=james))["job"]["id"]
     claimed = c.post("/api/requests/claim", json={"kinds": ["docs.publish"], "machine": "studio"}, headers=mac).json()
     assert f"job_{claimed['id']}" == job and claimed["params"]["commit"] == "main"
     pages = [{"name": "extensions", "title": "Pointman · Extensions and integrations", "sha": "2",

@@ -65,16 +65,16 @@ def test_its_starters_start_it_with_its_inputs_and_its_run_names_them(env, conn)
     assert [(i["name"], i["type"], i.get("required", False), i.get("help")) for i in m["inputs"]] == [
         ("sha", "TYPE_TEXT", True, "the commit"), ("ask", "TYPE_BOOL", False, "wait for a go"),
         ("count", "TYPE_NUMBER", False, None)]
-    assert m["starters"] == [{"value": member_id(conn, "scene")}] and m["canStart"] is True     # rose isn't here yet
+    assert m["starters"] == [{"id": member_id(conn, "scene"), "name": "scene"}] and m["canStart"] is True     # rose isn't here yet
     assert ok(c.get(f"{FLOWS}/release", headers=env["editor"]))["workflow"]["manual"].get("canStart", False) is False
     run = ok(start(c, scene, inputs={"sha": "abc1234", "ask": True}))["run"]
     assert run["state"] == "STATE_QUEUED" and run["event"] == {"sha": "abc1234", "ask": True, "by": "scene"}
-    rid = int(run["id"]["value"].removeprefix("flowrun_"))
+    rid = int(run["id"].removeprefix("flowrun_"))
     workflow_runs.run_ready(conn)
     said = conn.execute("SELECT body FROM messages WHERE body LIKE '%started it at%'").fetchone()[0]
     assert said.startswith("scene started it at abc1234, ask True")
     row = conn.execute("SELECT member_id, target, detail FROM audit WHERE action = 'workflow.start'").fetchone()
-    assert (f"mem_{row['member_id']}", row["target"]) == (member_id(conn, "scene"), got["id"]["value"])
+    assert (f"mem_{row['member_id']}", row["target"]) == (member_id(conn, "scene"), got["id"])
     assert json.loads(row["detail"]) == {"run": f"flowrun_{rid}", "inputs": {"sha": "abc1234", "ask": True}}
     assert conn.execute("SELECT started_by FROM workflow_runs WHERE id = ?", (rid,)).fetchone()[0] == \
         int(member_id(conn, "scene").removeprefix("mem_"))

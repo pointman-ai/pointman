@@ -26,29 +26,30 @@ def plant(env) -> dict:
             def one(sql, args):
                 return conn.execute(sql + " RETURNING id", args).fetchone()[0]
             got = {
-                "call": one("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by, started_at,
-                                                  updated_at) VALUES (1, ?, ?, 'mac-m4', 'live', ?, ?, ?)""",
+                "call": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by, started_at,
+                                                  updated_at) VALUES (1, ?, ?, (SELECT id FROM mc), 'live', ?, ?, ?)""",
                             (thread, general, james, now, now)),
                 "run": one("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, started_at, activity)
                               VALUES (?, ?, ?, 'running', ?, 'reading')""", (scene, general, thread, now)),
-                "job": one("""INSERT INTO requests (kind, status, progress, machine, created_at, updated_at, workspace_id)
-                              VALUES ('blender.render', 'running', 0.5, 'mac-m4', ?, ?, 1)""", (now, now)),
-                "approval": one("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary,
+                "job": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO requests (kind, status, progress, machine_id, created_at, updated_at, workspace_id)
+                              VALUES ('blender.render', 'running', 0.5, (SELECT id FROM mc), ?, ?, 1)""", (now, now)),
+                "approval": one("""INSERT INTO approvals (workspace_id, person_id, machine_id, asked_by, command, summary,
                                                           routes, lim, state, created_at, expires_at)
-                                   VALUES (1, ?, 'mac-m4', 'scene', 'pm', 'read your inbox', '[]', 1, 'pending', ?, ?)""",
-                                (james, now, now + 600)),
-                "pane": one("""INSERT INTO panes (workspace_id, member_id, machine, extension, pane, target, key, title,
-                                                  opened_at) VALUES (1, ?, 'mac-m4', 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
+                                   VALUES (1, ?, ?, 'scene', 'pm', 'read your inbox', '[]', 1, 'pending', ?, ?)""",
+                                (james, names.machine_number(conn, "mac-m4"), now, now + 600)),
+                "pane": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO panes (workspace_id, member_id, machine_id, extension, pane, target, key, title,
+                                                  opened_at) VALUES (1, ?, (SELECT id FROM mc), 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
                             (james, now)),
-                "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine, kind, handle, opened_at)
-                                   VALUES (1, ?, 'mac-m4', 'session', 'scene', ?)""", (james, now)),
+                "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine_id, kind, agent_id,
+                                                          opened_at) VALUES (1, ?, ?, 'session', ?, ?)""",
+                                (james, names.machine_number(conn, "mac-m4"), scene, now)),
                 "milestone": one("""INSERT INTO milestones (workspace_id, project_id, slug, title, target, created_at)
                                     VALUES (1, ?, 'beta', 'Beta', '2026-11-01', ?)""", (proj, now)),
                 "sprint": one("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)
                                  VALUES (1, 'core', 'Week 44', '2026-10-26', '2026-11-01', ?)""", (now, )),
             }
-            conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at)
-                            VALUES ('mac-m4', 'pk', 'nobody', ?)""", (now, ))
+            conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at)
+                            VALUES (?, 'pk', 'nobody', ?)""", (names.machine_number(conn, "mac-m4"), now))
             got["secret"] = one("""INSERT INTO vault_items (name, created_by, created_at, workspace_id)
                                    VALUES ('GRAFANA_KEY', ?, ?, 1)""", (james, now))
             got["machine"] = names.machine_number(conn, "mac-m4")   # as a node's report makes it (TYPES-19)

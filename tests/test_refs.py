@@ -96,7 +96,7 @@ def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F8
     threads = got["threads"]
     # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
     assert [t["id"] for t in threads] == [first, carried, named, second, own] and other not in str(got)
-    assert (threads[0]["title"], threads[0]["channel"]) == ("First", {"id": mb})
+    assert (threads[0]["title"], threads[0]["channel"]) == ("First", {"id": mb, "name": "mb"})
     # an item's thread in a DM the reader isn't in: not theirs to see
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
     secret = thread(dm, "Salary talk")
