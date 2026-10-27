@@ -100,7 +100,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         pid = out["id"]
-        assert pid.startswith("pane_") and out["state"] == "STATE_OPENING" and out["machine"] == {"name": "studio"}
+        assert pid.startswith("pane_") and out["state"] == "STATE_OPENING" and out["machine"]["name"] == "studio"
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["machine"] == "studio"
@@ -451,7 +451,7 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
         saved = c.patch(L, headers=james, json={"version": 0, "windows": layout})
         assert saved.status_code == 200, saved.text
         out, [by] = saved.json()["layout"], saved.json()["linked"]["members"]
-        assert out["version"] == 1 and out["windows"] == layout and out["updatedBy"] == by["id"] and by["handle"] == "james"
+        assert out["version"] == 1 and out["windows"] == layout and out["updatedBy"] == {"id": by["id"], "name": "james"} and by["handle"] == "james"
         e = next_of(app, "event")
         sent = e["event"]["layoutUpdated"]["layout"]                   # the stream's EventFrame, as /v1 has it
         assert e["type"] == "layout.updated" and sent["version"] == 1 and sent["windows"] == layout

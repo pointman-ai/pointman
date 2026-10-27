@@ -136,7 +136,7 @@ def test_where_the_viewer_cant_see_only_who_is_shown(env):  # noqa: F811
     setup(env)
     conn = db.connect(env["data"] / "board.db")
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
-    c.post("/api/dms", json={"name": "scene"}, headers=james)
+    c.post("/api/dms", json={"handle": "scene"}, headers=james)
     dm = next(ch for ch in ok(c.get(f"{BASE}/channels", headers=james))["channels"] if ch["kind"] == "KIND_DM")
     private = int(dm["id"][3:])
     root = thread_in(c, james, f"ch_{private}", "Secret", "@scene shh")
