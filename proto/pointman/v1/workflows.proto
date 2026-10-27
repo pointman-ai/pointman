@@ -20,6 +20,7 @@ enum WorkflowTriggerKind {
   WORKFLOW_TRIGGER_KIND_CANARY = 2;    // a canary token that fired (a webhook from canarytokens.org)
   WORKFLOW_TRIGGER_KIND_SCHEDULE = 3;  // a cron schedule
   WORKFLOW_TRIGGER_KIND_EVENT = 4;     // one of the board's events
+  WORKFLOW_TRIGGER_KIND_MANUAL = 5;    // started by hand (StartWorkflow), by its starters, with its inputs (FLOW-22)
 }
 
 // A kind of step: its key in the file (`needs_you = { … }`).
@@ -72,6 +73,33 @@ message Workflow {
   // A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits.
   // A draft waits while `revision` isn't `live_revision` and isn't this.
   optional int32 rejected_revision = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its live revision's manual trigger (FLOW-22): the form StartWorkflow takes, and whether you may start it.
+  optional WorkflowManualStart manual = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A manual trigger as StartWorkflow reads it (FLOW-22; James, #general 17856 [23670]): its inputs, its starters, and
+// whether the caller is one. The workspace's owners and admins may start it too.
+message WorkflowManualStart {
+  repeated Input inputs = 1;
+  // Who may start it besides the workspace's owners and admins.
+  repeated MemberId starters = 2;
+  // You may.
+  bool can_start = 3;
+
+  message Input {
+    string name = 1;
+    Type type = 2;
+    // StartWorkflow is refused without it.
+    bool required = 3;
+    optional string help = 4;
+
+    enum Type {
+      TYPE_UNSPECIFIED = 0;
+      TYPE_TEXT = 1;    // at most 1,000 characters
+      TYPE_NUMBER = 2;
+      TYPE_BOOL = 3;
+    }
+  }
 }
 
 // What a workflow's chip draws (MB-657; James, 22216 [22626]: "linkable with their current state visualised like

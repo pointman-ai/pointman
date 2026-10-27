@@ -1476,6 +1476,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:save/post(saveWorkflow)`.
     func saveWorkflow(_ input: Operations.SaveWorkflow.Input) async throws -> Operations.SaveWorkflow.Output
+    /// Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:start/post(startWorkflow)`.
+    func startWorkflow(_ input: Operations.StartWorkflow.Input) async throws -> Operations.StartWorkflow.Output
     /// A dry run: what each step would do with an event, doing none of it.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.
@@ -5708,6 +5713,21 @@ extension APIProtocol {
         body: Operations.SaveWorkflow.Input.Body
     ) async throws -> Operations.SaveWorkflow.Output {
         try await saveWorkflow(Operations.SaveWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:start/post(startWorkflow)`.
+    internal func startWorkflow(
+        path: Operations.StartWorkflow.Input.Path,
+        headers: Operations.StartWorkflow.Input.Headers = .init(),
+        body: Operations.StartWorkflow.Input.Body
+    ) async throws -> Operations.StartWorkflow.Output {
+        try await startWorkflow(Operations.StartWorkflow.Input(
             path: path,
             headers: headers,
             body: body

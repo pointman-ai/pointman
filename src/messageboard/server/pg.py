@@ -2023,6 +2023,11 @@ ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS machine text;
 ALTER TABLE workflows ADD COLUMN IF NOT EXISTS rejected_revision bigint;
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS wires text NOT NULL DEFAULT '[]';
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS nodes text NOT NULL DEFAULT '[]';
+-- a run started by hand (StartWorkflow, FLOW-22): who started it, and the request_id a retry sends again
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS started_by bigint;
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS request_id text;
+CREATE INDEX IF NOT EXISTS workflow_runs_request ON workflow_runs(workflow_id, started_by, request_id)
+    WHERE request_id IS NOT NULL;
 -- a workflow is referenced by its id alone, pointman://workflow/flow_N (MB-657; shipwright, 22629 [23006]): what text
 -- named before, once. One stored as written (flow_12) becomes its number, one stored by name (an older link's) its
 -- workflow's number in the text's own workspace; a name no workflow has keeps it, and reads as missing

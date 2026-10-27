@@ -32758,6 +32758,62 @@ extension Components {
                 case share
             }
         }
+        /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest`.
+        internal struct StartWorkflowRequest: Codable, Hashable, Sendable {
+            /// Its trigger's inputs, by name: text, a number, or true or false, as each says.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest/inputs`.
+            internal var inputs: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// A retry with the same one answers the run the first made, for a day.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest/requestId`.
+            internal var requestId: Swift.String?
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StartWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - inputs: Its trigger's inputs, by name: text, a number, or true or false, as each says.
+            ///   - requestId: A retry with the same one answers the run the first made, for a day.
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                inputs: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                requestId: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.inputs = inputs
+                self.requestId = requestId
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case inputs
+                case requestId
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartWorkflowResponse`.
+        internal struct StartWorkflowResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartWorkflowResponse/run`.
+            internal var run: Components.Schemas.WorkflowRun?
+            /// Creates a new `StartWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - run:
+            internal init(run: Components.Schemas.WorkflowRun? = nil) {
+                self.run = run
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case run
+            }
+        }
         /// An item's state: one of its kind's.
         ///
         /// - Remark: Generated from `#/components/schemas/State`.
@@ -40036,6 +40092,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/liveRevision`.
             internal var liveRevision: Swift.Int32?
+            /// Its live revision's manual trigger (FLOW-22): the form StartWorkflow takes, and whether you may start it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Workflow/manual`.
+            internal var manual: Components.Schemas.WorkflowManualStart?
             /// Its name, given when it's first saved: how people, links and routes name it.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/name`.
@@ -40070,6 +40130,7 @@ extension Components {
             ///   - lastRun: Its last run's state; unset before its first.
             ///   - lastRunAt:
             ///   - liveRevision: The revision that runs, saved on by a person; unset when it's off.
+            ///   - manual: Its live revision's manual trigger (FLOW-22): the form StartWorkflow takes, and whether you may start it.
             ///   - name: Its name, given when it's first saved: how people, links and routes name it.
             ///   - on: A person switched it on, and it runs as them. Off: a draft, or switched off.
             ///   - rejectedRevision: A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits. A draft waits while `revision` isn't `live_revision` and isn't this.
@@ -40083,6 +40144,7 @@ extension Components {
                 lastRun: Components.Schemas.WorkflowRunState? = nil,
                 lastRunAt: Foundation.Date? = nil,
                 liveRevision: Swift.Int32? = nil,
+                manual: Components.Schemas.WorkflowManualStart? = nil,
                 name: Swift.String? = nil,
                 on: Swift.Bool? = nil,
                 rejectedRevision: Swift.Int32? = nil,
@@ -40096,6 +40158,7 @@ extension Components {
                 self.lastRun = lastRun
                 self.lastRunAt = lastRunAt
                 self.liveRevision = liveRevision
+                self.manual = manual
                 self.name = name
                 self.on = on
                 self.rejectedRevision = rejectedRevision
@@ -40110,6 +40173,7 @@ extension Components {
                 case lastRun
                 case lastRunAt
                 case liveRevision
+                case manual
                 case name
                 case on
                 case rejectedRevision
@@ -40580,6 +40644,82 @@ extension Components {
                 case y
             }
         }
+        /// A manual trigger as StartWorkflow reads it (FLOW-22; James, #general 17856 [23670]): its inputs, its starters, and whether the caller is one. The workspace's owners and admins may start it too.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowManualStart`.
+        internal struct WorkflowManualStart: Codable, Hashable, Sendable {
+            /// You may.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStart/canStart`.
+            internal var canStart: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStart/inputs`.
+            internal var inputs: [Components.Schemas.WorkflowManualStartInput]?
+            /// Who may start it besides the workspace's owners and admins.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStart/starters`.
+            internal var starters: [Components.Schemas.MemberId]?
+            /// Creates a new `WorkflowManualStart`.
+            ///
+            /// - Parameters:
+            ///   - canStart: You may.
+            ///   - inputs:
+            ///   - starters: Who may start it besides the workspace's owners and admins.
+            internal init(
+                canStart: Swift.Bool? = nil,
+                inputs: [Components.Schemas.WorkflowManualStartInput]? = nil,
+                starters: [Components.Schemas.MemberId]? = nil
+            ) {
+                self.canStart = canStart
+                self.inputs = inputs
+                self.starters = starters
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case canStart
+                case inputs
+                case starters
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowManualStartInput`.
+        internal struct WorkflowManualStartInput: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStartInput/help`.
+            internal var help: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStartInput/name`.
+            internal var name: Swift.String?
+            /// StartWorkflow is refused without it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStartInput/required`.
+            internal var required: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowManualStartInput/type`.
+            internal var _type: Components.Schemas.WorkflowManualStartInputType?
+            /// Creates a new `WorkflowManualStartInput`.
+            ///
+            /// - Parameters:
+            ///   - help:
+            ///   - name:
+            ///   - required: StartWorkflow is refused without it.
+            ///   - _type:
+            internal init(
+                help: Swift.String? = nil,
+                name: Swift.String? = nil,
+                required: Swift.Bool? = nil,
+                _type: Components.Schemas.WorkflowManualStartInputType? = nil
+            ) {
+                self.help = help
+                self.name = name
+                self.required = required
+                self._type = _type
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case help
+                case name
+                case required
+                case _type = "type"
+            }
+        }
+        /// Known values: TYPE_UNSPECIFIED, TYPE_TEXT, TYPE_NUMBER, TYPE_BOOL
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowManualStartInputType`.
+        internal typealias WorkflowManualStartInputType = Swift.String
         /// One port of a node kind: a data input (a field in the file's `with`), a data output, or a run-order input or output.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowPort`.
@@ -41414,7 +41554,7 @@ extension Components {
                 case title
             }
         }
-        /// Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT
+        /// Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT, WORKFLOW_TRIGGER_KIND_MANUAL
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowTriggerKind`.
         internal typealias WorkflowTriggerKind = Swift.String

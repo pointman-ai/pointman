@@ -21198,6 +21198,78 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:start/post(startWorkflow)`.
+    internal func startWorkflow(_ input: Operations.StartWorkflow.Input) async throws -> Operations.StartWorkflow.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.StartWorkflow.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows/{}:start",
+                    parameters: [
+                        input.path.workspace,
+                        input.path.workflow
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.StartWorkflow.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.StartWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// A dry run: what each step would do with an event, doing none of it.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.

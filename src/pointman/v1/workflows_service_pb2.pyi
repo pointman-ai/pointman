@@ -295,3 +295,21 @@ class RejectWorkflowResponse(_message.Message):
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     workflow: _workflows_pb2.Workflow
     def __init__(self, workflow: _Optional[_Union[_workflows_pb2.Workflow, _Mapping]] = ...) -> None: ...
+
+class StartWorkflowRequest(_message.Message):
+    __slots__ = ("workspace", "workflow", "inputs", "request_id")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    INPUTS_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    workflow: _workflows_pb2.WorkflowRef
+    inputs: _struct_pb2.Struct
+    request_id: str
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., inputs: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., request_id: _Optional[str] = ...) -> None: ...
+
+class StartWorkflowResponse(_message.Message):
+    __slots__ = ("run",)
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    run: _workflows_pb2.WorkflowRun
+    def __init__(self, run: _Optional[_Union[_workflows_pb2.WorkflowRun, _Mapping]] = ...) -> None: ...

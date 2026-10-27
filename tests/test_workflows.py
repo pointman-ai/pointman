@@ -156,5 +156,5 @@ def test_cron_fields():
 
 def test_the_schema_names_what_each_step_gives():
     assert wf.SCHEMA["steps"]["ask"]["gives"] == ["choice", "answer", "by", "post"]
-    assert set(wf.SCHEMA["triggers"]) == {"webhook", "canary", "schedule", "event"}
+    assert set(wf.SCHEMA["triggers"]) == {"webhook", "canary", "schedule", "event", "manual"}
     assert "item.moved" in wf.SCHEMA["board_events"]

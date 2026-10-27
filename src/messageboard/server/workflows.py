@@ -51,6 +51,9 @@ TRIGGERS: dict[str, dict] = {
     "schedule": {"fields": {"cron": "five fields: minute hour day month weekday", "zone": "an IANA time zone"},
                  "gives": ["event.at"]},
     "event": {"fields": {"event": "one of the board's events"}, "gives": ["event (the event, as the apps get it)"]},
+    "manual": {"fields": {"inputs": "what it's started with: [{name, type = text | number | bool, required, help}]",
+                          "starters": "who may start it (handles), besides the workspace's owners and admins"},
+               "gives": ["by (who started it)", "each input by its name", "event (the inputs, and by)"]},
 }
 VERIFY = graph.VERIFY
 BOARD_EVENTS = graph.BOARD_EVENTS
@@ -498,6 +501,70 @@ def as_data(value) -> str:
     """`value` as JSON to fence in a post: `@` and backticks written as JSON escapes, so nothing in it mentions anyone
     or closes the fence (the same data, read back with json.loads)."""
     return json.dumps(value, indent=1, sort_keys=True).replace("@", "\\u0040").replace("`", "\\u0060")
+
+
+# ------------------------------------------------------------------------------------------- started by hand
+
+
+class Busy(Exception):
+    """RUNS_PER_MINUTE have started this minute: a start by hand is refused, not counted as skipped."""
+
+
+def manual(flow: Workflow) -> dict | None:
+    """Its manual trigger (FLOW-22): {inputs, starters} as StartWorkflow reads them, starters as bare lowercase
+    handles; None for another trigger."""
+    if flow.trigger.get("kind") != "manual":
+        return None
+    return {"inputs": graph.manual_inputs(flow.trigger),
+            "starters": [h.lstrip("@").lower() for h in flow.trigger.get("starters") or [] if isinstance(h, str)]}
+
+
+def inputs_checked(m: dict, given: dict) -> dict:
+    """`given` (a start's inputs, whole numbers as ints) against a manual trigger's: each one of its inputs of its
+    type, every required one there, text at most INPUT_TEXT. What it's run with; ValueError(field, why) else."""
+    declared = {x["name"]: x for x in m["inputs"]}
+    for name in given:
+        if name not in declared:
+            raise ValueError(f"inputs.{name}", f"it takes no input {name}: its inputs are "
+                                               f"{', '.join(declared) or 'none'}")
+    out = {}
+    for name, x in declared.items():
+        v, t = given.get(name), x.get("type", "text")
+        if v is None:
+            if x.get("required"):
+                raise ValueError(f"inputs.{name}", f"{name} is required")
+            continue
+        if t == "text":
+            ok = isinstance(v, str) and len(v) <= graph.INPUT_TEXT
+        elif t == "number":
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool)
+        else:
+            ok = isinstance(v, bool)
+        if not ok:
+            raise ValueError(f"inputs.{name}", f"{name} is a {t}" + (f" of at most {graph.INPUT_TEXT} characters"
+                                                                       if t == "text" else ""))
+        out[name] = v
+    return out
+
+
+def start(conn, row, event: dict, *, member_id: int, request_id: str | None, now: float | None = None) -> tuple[int, bool]:
+    """Inside the caller's transaction: workflow `row` (on) started by hand by `member_id` with `event` (its inputs and
+    `by`), as its trigger seeing it. (The run's id, whether it's new): the run a `request_id` already started in the
+    last day, else a new one. Busy past RUNS_PER_MINUTE this minute."""
+    now = db.now() if now is None else now
+    if request_id:
+        got = conn.execute("""SELECT id FROM workflow_runs WHERE workflow_id = ? AND started_by = ? AND request_id = ?
+                              AND started_at > ? ORDER BY id LIMIT 1""",
+                           (row["id"], member_id, request_id, now - 86400)).fetchone()
+        if got is not None:
+            return got[0], False
+    recent = conn.execute("SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = ? AND started_at > ?",
+                          (row["id"], now - 60)).fetchone()[0]
+    if recent >= RUNS_PER_MINUTE:
+        raise Busy()
+    run_id = saw(conn, row, event)
+    conn.execute("UPDATE workflow_runs SET started_by = ?, request_id = ? WHERE id = ?", (member_id, request_id, run_id))
+    return run_id, True
 
 
 # ------------------------------------------------------------------------------------------- what a trigger saw

@@ -40,6 +40,14 @@ VERIFY = ("secret-url", "hmac-sha256", "github", "stripe")
 BOARD_EVENTS = ("post.created", "thread.created", "item.created", "item.updated", "item.moved", "run.updated",
                 "job.updated", "node.updated", "needs_you.changed")
 LATER = {"trigger.extension": "an extension's events start workflows in version 2"}
+# a manual trigger's inputs (FLOW-22): what StartWorkflow is given, each a text, number or bool output of the trigger
+INPUT = re.compile(r"[a-z][a-z0-9_]{0,31}")
+INPUT_TYPES = ("text", "number", "bool")
+MAX_INPUTS = 20
+INPUT_TEXT = 1000                # an input's text, at most
+MAX_STARTERS = 50
+STARTER = re.compile(r"@?[a-z0-9][a-z0-9_-]{0,63}")
+RESERVED = ("fire", "event", "by")      # the manual trigger's own outputs
 
 
 @dataclass(frozen=True)
@@ -124,6 +132,15 @@ CATALOG: dict[str, Kind] = {
         i("event", "text", "one of the board's events: " + ", ".join(BOARD_EVENTS), req=True), WHERE,
         o("fire", ORDER, "the event happened"), o("event", "record", "the event, as the apps get it")),
         "Something on the board", {"event": "item.moved"}, trigger=True),
+    "trigger.manual": Kind((
+        i("inputs", "any", "what it's started with: [{name, type = text | number | bool, required, help}], each an "
+                           "output of its name", lit=True),
+        i("starters", "list", "who may start it (handles), besides the workspace's owners and admins", lit=True),
+        o("fire", ORDER, "someone started it"), o("by", "handle", "who started it"),
+        o("event", "record", "its inputs, and `by`")),
+        "Started by hand (StartWorkflow, /workflows start), by its starters, with its inputs",
+        {"inputs": [{"name": "sha", "type": "text", "required": True, "help": "the commit"}],
+         "starters": ["james"]}, trigger=True),
     "post": action((
         i("channel", "text", "#name"), i("thread", "text", "a thread's title in it, made if missing"),
         i("reply_to", "post", "a reply to this post"), i("text", "text", "the post, Markdown", req=True)),
@@ -231,9 +248,27 @@ def ports_of(node: dict, catalog: dict[str, Kind] = CATALOG) -> Kind | None:
         t = w.get("type", "text")
         return Kind((*k.ins, o("value", t if t in TYPES else "any", "the value, as its type")), k.help, k.example,
                     pure=True)
+    if node["kind"] == "trigger.manual":
+        extra = tuple(o(x["name"], x.get("type", "text"), x.get("help") or "an input") for x in manual_inputs(w))
+        return Kind((*k.ins, *k.outs, *extra), k.help, k.example, trigger=True)
     if node["kind"] == "field" and w.get("as") in TYPES:
         return Kind((*k.ins, o("value", w["as"], "what's there, as `as` says")), k.help, k.example, pure=True)
     return k
+
+
+def manual_inputs(w: dict) -> list[dict]:
+    """A manual trigger's well-formed inputs (each a dict with a usable name and type), as StartWorkflow reads them:
+    values() says what's wrong with the rest."""
+    raw = w.get("inputs")
+    if not isinstance(raw, list):
+        return []
+    out, seen = [], set()
+    for x in raw:
+        if (isinstance(x, dict) and isinstance(x.get("name"), str) and INPUT.fullmatch(x["name"])
+                and x["name"] not in RESERVED and x["name"] not in seen and x.get("type", "text") in INPUT_TYPES):
+            seen.add(x["name"])
+            out.append(x)
+    return out
 
 
 def compat(a: str, b: str) -> str:
@@ -637,6 +672,42 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
             if verify == "hmac-sha256" and not given("header"):
                 out.append(problem("E_MISSING_INPUT", f"{nid}.header", "hmac-sha256 names the header its signature "
                                                                      "comes in.", "Fill header."))
+        elif kind == "trigger.manual":
+            inputs, names = w.get("inputs", []), set()
+            if not isinstance(inputs, list) or len(inputs) > MAX_INPUTS:
+                bad("inputs", f"inputs is a list of at most {MAX_INPUTS}.",
+                    'Like [{name = "sha", type = "text", required = true}].')
+                inputs = []
+            for n_, x in enumerate(inputs):
+                if not isinstance(x, dict):
+                    bad("inputs", f"inputs[{n_}] isn't a table.", 'Like {name = "sha", type = "text"}.')
+                    continue
+                if extra := set(x) - {"name", "type", "required", "help"}:
+                    bad("inputs", f"inputs[{n_}] has no field {sorted(extra)[0]}.", "Its fields: name, type, "
+                                                                                    "required, help.")
+                name = x.get("name")
+                if not (isinstance(name, str) and INPUT.fullmatch(name)):
+                    bad("inputs", f"inputs[{n_}]'s name {name!r} isn't one.",
+                        "Lowercase letters, digits and _, starting with a letter, up to 32.")
+                elif name in RESERVED:
+                    bad("inputs", f"{name} is the trigger's own output.", "Call it something else.")
+                elif name in names:
+                    bad("inputs", f"Two inputs are called {name}.", "Rename one.")
+                else:
+                    names.add(name)
+                if x.get("type", "text") not in INPUT_TYPES:
+                    bad("inputs", f"inputs[{n_}]'s type {x.get('type')!r} isn't one.", "text, number or bool.")
+                if not isinstance(x.get("required", False), bool):
+                    bad("inputs", f"inputs[{n_}]'s required isn't true or false.", "true or false.")
+                if not (x.get("help") is None or (isinstance(x["help"], str) and len(x["help"]) <= 200)):
+                    bad("inputs", f"inputs[{n_}]'s help isn't a line of text.", "Up to 200 characters.")
+            starters = w.get("starters", [])
+            if not isinstance(starters, list) or len(starters) > MAX_STARTERS:
+                bad("starters", f"starters is a list of at most {MAX_STARTERS} handles.", 'Like ["shipwright"].')
+            else:
+                for h in starters:
+                    if not (isinstance(h, str) and STARTER.fullmatch(h)):
+                        bad("starters", f"{h!r} isn't a handle.", "Write it as shipwright or @shipwright.")
         elif kind == "trigger.schedule":
             if (cron := lit("cron")) is not None and (why := cron_problem(cron)) is not None:
                 bad("cron", why, "Five fields: minute hour day month weekday, like 0 8 * * 1-5.")
@@ -1265,6 +1336,9 @@ def _example(kind: str, catalog: dict[str, Kind]) -> dict:
             return g([("t", kind, w), say], [["t.fire", "say.in"]])
         if kind == "trigger.schedule":
             return g([("t", kind, w), ("say", "post", {"channel": "#eng", "text": "Morning: {{ t.at }}"})],
+                     [["t.fire", "say.in"]])
+        if kind == "trigger.manual":
+            return g([("t", kind, w), ("say", "post", {"channel": "#eng", "text": "{{ t.by }} started it: {{ t.sha }}"})],
                      [["t.fire", "say.in"]])
         return g([("t", kind, w), ("title", "field", {"path": "title"}),
                   ("say", "post", {"channel": "#eng", "text": "Came: {{ title.value }}"})],

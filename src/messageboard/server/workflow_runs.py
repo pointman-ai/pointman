@@ -328,7 +328,7 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
                             "switched on", "fix": "Save it with on = true first."}])
     me = board_member(conn)
     kind = flow.trigger.get("kind")
-    steps = dry_run(flow, SAMPLES.get(kind, {"at": "now"}))
+    steps = dry_run(flow, sample(flow))
     cut = lambda t: t if len(t) <= STEP_SHOWN else t[:STEP_SHOWN - 1] + "… (cut short)"   # noqa: E731
     lines = "\n".join(f"{n}. {cut(s['would'])}" for n, s in enumerate(steps, 1))
     title = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", " ".join(flow.name.split()))      # one line, no Markdown
@@ -528,6 +528,14 @@ SAMPLES = {"canary": {"memo": "aws keys on mac-m4", "src_ip": "203.0.113.7", "ti
                       "channel": "AWS API Key Canarytoken", "token_type": "aws_keys",
                       "manage_url": "https://canarytokens.org/manage?…", "additional_data": {}},
            "webhook": {}, "event": {}}
+
+
+def sample(flow: wf.Workflow, at: str = "now") -> dict:
+    """A made-up event for its trigger, for a dry run with none kept: a manual trigger's inputs filled in by type."""
+    if (m := wf.manual(flow)) is not None:
+        made = {"text": "sample", "number": 1, "bool": True}
+        return {**{x["name"]: made[x.get("type", "text")] for x in m["inputs"]}, "by": "james"}
+    return SAMPLES.get(flow.trigger.get("kind"), {"at": at})
 
 
 def dry_run(flow: wf.Workflow, event: dict) -> list[dict]:

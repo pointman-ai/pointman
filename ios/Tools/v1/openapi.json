@@ -17997,6 +17997,37 @@
     },
     "type": "object"
    },
+   "StartWorkflowRequest": {
+    "properties": {
+     "inputs": {
+      "description": "Its trigger's inputs, by name: text, a number, or true or false, as each says.",
+      "type": "object"
+     },
+     "requestId": {
+      "description": "A retry with the same one answers the run the first made, for a day.",
+      "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowRef",
+      "description": "The workflow: its id or name."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "workflow"
+    ],
+    "type": "object"
+   },
+   "StartWorkflowResponse": {
+    "properties": {
+     "run": {
+      "$ref": "#/components/schemas/WorkflowRun"
+     }
+    },
+    "type": "object"
+   },
    "State": {
     "description": "An item's state: one of its kind's.",
     "properties": {
@@ -22136,6 +22167,10 @@
       "format": "int32",
       "type": "integer"
      },
+     "manual": {
+      "$ref": "#/components/schemas/WorkflowManualStart",
+      "description": "Its live revision's manual trigger (FLOW-22): the form StartWorkflow takes, and whether you may start it."
+     },
      "name": {
       "description": "Its name, given when it's first saved: how people, links and routes name it.",
       "type": "string"
@@ -22413,6 +22448,51 @@
      }
     },
     "type": "object"
+   },
+   "WorkflowManualStart": {
+    "description": "A manual trigger as StartWorkflow reads it (FLOW-22; James, #general 17856 [23670]): its inputs, its starters, and whether the caller is one. The workspace's owners and admins may start it too.",
+    "properties": {
+     "canStart": {
+      "description": "You may.",
+      "type": "boolean"
+     },
+     "inputs": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowManualStartInput"
+      },
+      "type": "array"
+     },
+     "starters": {
+      "description": "Who may start it besides the workspace's owners and admins.",
+      "items": {
+       "$ref": "#/components/schemas/MemberId"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowManualStartInput": {
+    "properties": {
+     "help": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "required": {
+      "description": "StartWorkflow is refused without it.",
+      "type": "boolean"
+     },
+     "type": {
+      "$ref": "#/components/schemas/WorkflowManualStartInputType"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowManualStartInputType": {
+    "description": "Known values: TYPE_UNSPECIFIED, TYPE_TEXT, TYPE_NUMBER, TYPE_BOOL",
+    "type": "string"
    },
    "WorkflowPort": {
     "description": "One port of a node kind: a data input (a field in the file's `with`), a data output, or a run-order input or output.",
@@ -22886,7 +22966,7 @@
     "type": "object"
    },
    "WorkflowTriggerKind": {
-    "description": "Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT",
+    "description": "Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT, WORKFLOW_TRIGGER_KIND_MANUAL",
     "type": "string"
    },
    "Workspace": {
@@ -36579,6 +36659,55 @@
      }
     },
     "summary": "Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/workflows/{workflow}:start": {
+   "post": {
+    "operationId": "startWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartWorkflowRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StartWorkflowResponse"
+        }
+       }
+      },
+      "description": "StartWorkflowResponse"
+     }
+    },
+    "summary": "Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.",
     "tags": [
      "WorkflowService"
     ]

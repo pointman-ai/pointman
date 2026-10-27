@@ -209,7 +209,7 @@ def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(worksp
                          (row["id"],)).fetchone()
         event = core_db.loads(last[0], None) if last else None
     if event is None:
-        event = workflow_runs.SAMPLES.get(flow.trigger.get("kind"), {"at": iso(core_db.now())})
+        event = workflow_runs.sample(flow, iso(core_db.now()))
     from .. import workflow_engine
 
     ran = workflow_engine.dry_run(flow, event)    # each wire and node, as the canvas draws them

@@ -69,8 +69,9 @@ A text literal may contain `{{ id.port }}`. Core derives a wire from each ref (f
 | `trigger.canary` | none | `fire` | `memo`, `src_ip`: text; `time`; `event: record` (and the rest of core's canary fields) |
 | `trigger.schedule` | `cron*`, `zone` | `fire` | `at: time` |
 | `trigger.event` | `event*` | `fire` | `event: record` |
+| `trigger.manual` | `inputs`, `starters` (both literal) | `fire` | one per input, of its type; `by: handle`; `event: record` |
 
-Every trigger also has `where: any` (literal only): the v1 conditions on the event, as a list of tests. `trigger.canary` gives `channel`, `token_type`, `manage_url` and `additional_data: record` besides the outputs shown. `const.value`, `const.type` and `template.text` are literal only.
+Every trigger but `trigger.manual` also has `where: any` (literal only): the v1 conditions on the event, as a list of tests. `trigger.canary` gives `channel`, `token_type`, `manage_url` and `additional_data: record` besides the outputs shown. `trigger.manual` (FLOW-22) is started by hand, below. `const.value`, `const.type` and `template.text` are literal only.
 
 ### Actions
 

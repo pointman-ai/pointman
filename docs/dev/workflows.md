@@ -68,8 +68,9 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 | `schedule` | Core's clock | `cron` (five fields) and `zone` (an IANA name; default the owner's) |
 | `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a thread's first post too; `thread.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one in a thread its own runs posted in |
 | `extension` | An extension's event on a machine | `event` (its `[[events]]` name), `machine` (or any). Each event in a manifest gains a `sample`, for the editor and dry runs |
+| `manual` | A member starts it (`StartWorkflow`, below): one of its `starters` or the workspace's owners and admins (FLOW-22) | Graph files only (`trigger.manual`): `inputs`, at most 20 `{name, type, required, help}` with `type` one of `text` (at most 1,000 characters), `number`, `bool`; `starters`, at most 50 handles. Each input is an output of the trigger by its name, beside `by` (who started it); there's no `where`, and no secret to leak: each start is audited with who and with what |
 
-Every trigger takes `where`, conditions on `event` (below): a run starts only when all hold.
+Every trigger but `manual` takes `where`, conditions on `event` (below): a run starts only when all hold.
 
 ## Steps
 
@@ -139,7 +140,8 @@ show the last 50 per workflow, and a run's log step by step.
   `PUT …/workflows/{id}/sender-key {key}` (the sender's own signing key, kept encrypted; `null` takes it away),
   `POST …/workflows/{id}/ask-on {person}` (a card asking them to switch the newest revision on; the file must say
   `on = true`, and a revision that's changed by the time they tap isn't switched on),
-  `POST /v1/hooks/w/{id}/{secret}` (webhooks). A file's `live_revision` is the one that runs; when it isn't
+  `POST /v1/hooks/w/{id}/{secret}` (webhooks). A workflow whose live trigger isn't a webhook or canary answers its old address 404,
+  so a secret from before it moved to `manual` starts nothing. A file's `live_revision` is the one that runs; when it isn't
   `revision`, the newest is an agent's draft.
 - `GET …/workflows/schema`: the triggers, the steps, and the fields each gives, as data, so the editor's `{{ }}`
   picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
@@ -148,6 +150,13 @@ show the last 50 per workflow, and a run's log step by step.
   `SaveWorkflow` (`:save`, `revision` in the body rather than If-Match), `:test`, `:propose` (ask-on), `:rekey` (a
   new secret), `…/senderKey`, `…/events` and `…/runs` paged newest first (`flowevt_`, `flowrun_` ids), and
   `…/workflowSchema` as messages. A run's wait and log are typed; an event stays free JSON (whatever its sender posted).
+- `StartWorkflow` (FLOW-22; `POST …/workflows/{workflow}:start {inputs, request_id?}`, MCP `start_workflow`,
+  `pointman workflows start`, `/workflows start`): starts a workflow that's on and whose live trigger is `manual`,
+  as the caller, a person or an agent. Refused 403 unless the caller is one of its `starters` or an owner or admin;
+  422 naming the input when one is unknown, missing or of the wrong type; 429 past 5 runs a minute (refused, not
+  skipped); 409 when it's off or not manual. The run's `event` is the inputs plus `by`; `request_id` makes a retry
+  within a day answer the first run. Each new run is audited (`workflow.start`, with the inputs). `GetWorkflow`'s
+  `manual` gives the inputs, the starters and `can_start` for the caller, so the apps can show a Start form.
 - MCP: `list_workflows`, `get_workflow`, `save_workflow` (an agent's is a draft), `propose_workflow` (sends the card
   to a person), `test_workflow`.
 - `pointman workflows edit` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows-edit)) edits a file here; the rest

@@ -23,6 +23,7 @@ class WorkflowTriggerKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORKFLOW_TRIGGER_KIND_CANARY: _ClassVar[WorkflowTriggerKind]
     WORKFLOW_TRIGGER_KIND_SCHEDULE: _ClassVar[WorkflowTriggerKind]
     WORKFLOW_TRIGGER_KIND_EVENT: _ClassVar[WorkflowTriggerKind]
+    WORKFLOW_TRIGGER_KIND_MANUAL: _ClassVar[WorkflowTriggerKind]
 
 class WorkflowStepKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -39,6 +40,7 @@ WORKFLOW_TRIGGER_KIND_WEBHOOK: WorkflowTriggerKind
 WORKFLOW_TRIGGER_KIND_CANARY: WorkflowTriggerKind
 WORKFLOW_TRIGGER_KIND_SCHEDULE: WorkflowTriggerKind
 WORKFLOW_TRIGGER_KIND_EVENT: WorkflowTriggerKind
+WORKFLOW_TRIGGER_KIND_MANUAL: WorkflowTriggerKind
 WORKFLOW_STEP_KIND_UNSPECIFIED: WorkflowStepKind
 WORKFLOW_STEP_KIND_POST: WorkflowStepKind
 WORKFLOW_STEP_KIND_WAKE: WorkflowStepKind
@@ -57,7 +59,7 @@ class WorkflowRef(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class Workflow(_message.Message):
-    __slots__ = ("id", "name", "title", "on", "trigger", "revision", "live_revision", "has_secret", "updated_at", "last_run", "last_run_at", "rejected_revision")
+    __slots__ = ("id", "name", "title", "on", "trigger", "revision", "live_revision", "has_secret", "updated_at", "last_run", "last_run_at", "rejected_revision", "manual")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -70,6 +72,7 @@ class Workflow(_message.Message):
     LAST_RUN_FIELD_NUMBER: _ClassVar[int]
     LAST_RUN_AT_FIELD_NUMBER: _ClassVar[int]
     REJECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
+    MANUAL_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.WorkflowId
     name: str
     title: str
@@ -82,7 +85,39 @@ class Workflow(_message.Message):
     last_run: WorkflowRun.State
     last_run_at: _timestamp_pb2.Timestamp
     rejected_revision: int
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., rejected_revision: _Optional[int] = ...) -> None: ...
+    manual: WorkflowManualStart
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., rejected_revision: _Optional[int] = ..., manual: _Optional[_Union[WorkflowManualStart, _Mapping]] = ...) -> None: ...
+
+class WorkflowManualStart(_message.Message):
+    __slots__ = ("inputs", "starters", "can_start")
+    class Input(_message.Message):
+        __slots__ = ("name", "type", "required", "help")
+        class Type(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+            __slots__ = ()
+            TYPE_UNSPECIFIED: _ClassVar[WorkflowManualStart.Input.Type]
+            TYPE_TEXT: _ClassVar[WorkflowManualStart.Input.Type]
+            TYPE_NUMBER: _ClassVar[WorkflowManualStart.Input.Type]
+            TYPE_BOOL: _ClassVar[WorkflowManualStart.Input.Type]
+        TYPE_UNSPECIFIED: WorkflowManualStart.Input.Type
+        TYPE_TEXT: WorkflowManualStart.Input.Type
+        TYPE_NUMBER: WorkflowManualStart.Input.Type
+        TYPE_BOOL: WorkflowManualStart.Input.Type
+        NAME_FIELD_NUMBER: _ClassVar[int]
+        TYPE_FIELD_NUMBER: _ClassVar[int]
+        REQUIRED_FIELD_NUMBER: _ClassVar[int]
+        HELP_FIELD_NUMBER: _ClassVar[int]
+        name: str
+        type: WorkflowManualStart.Input.Type
+        required: bool
+        help: str
+        def __init__(self, name: _Optional[str] = ..., type: _Optional[_Union[WorkflowManualStart.Input.Type, str]] = ..., required: _Optional[bool] = ..., help: _Optional[str] = ...) -> None: ...
+    INPUTS_FIELD_NUMBER: _ClassVar[int]
+    STARTERS_FIELD_NUMBER: _ClassVar[int]
+    CAN_START_FIELD_NUMBER: _ClassVar[int]
+    inputs: _containers.RepeatedCompositeFieldContainer[WorkflowManualStart.Input]
+    starters: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    can_start: bool
+    def __init__(self, inputs: _Optional[_Iterable[_Union[WorkflowManualStart.Input, _Mapping]]] = ..., starters: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., can_start: _Optional[bool] = ...) -> None: ...
 
 class WorkflowSummary(_message.Message):
     __slots__ = ("id", "name", "title", "on", "draft", "last_run", "last_run_at")

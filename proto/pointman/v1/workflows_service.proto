@@ -16,6 +16,7 @@
 //   GetWorkflowLayout        GET    /v1/workspaces/{workspace}/workflows/{workflow}/layout
 //   UpdateWorkflowLayout     PATCH  /v1/workspaces/{workspace}/workflows/{workflow}/layout
 //   RejectWorkflow           POST   /v1/workspaces/{workspace}/workflows/{workflow}:reject  (a person's)
+//   StartWorkflow            POST   /v1/workspaces/{workspace}/workflows/{workflow}:start
 //
 // Webhooks still deliver to /v1/hooks/w/…, the address RekeyWorkflow gives: a sender's body is its own.
 syntax = "proto3";
@@ -122,6 +123,11 @@ service WorkflowService {
   rpc RejectWorkflow(RejectWorkflowRequest) returns (RejectWorkflowResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
+
+  // Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the
+  // workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its
+  // event names who started it. The same request_id again answers the run the first made.
+  rpc StartWorkflow(StartWorkflowRequest) returns (StartWorkflowResponse);
 }
 
 message ListWorkflowsRequest {
@@ -348,4 +354,18 @@ message RejectWorkflowRequest {
 
 message RejectWorkflowResponse {
   Workflow workflow = 1;
+}
+
+message StartWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // Its trigger's inputs, by name: text, a number, or true or false, as each says.
+  google.protobuf.Struct inputs = 3;
+  // A retry with the same one answers the run the first made, for a day.
+  optional string request_id = 4 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+}
+
+message StartWorkflowResponse {
+  WorkflowRun run = 1;
 }

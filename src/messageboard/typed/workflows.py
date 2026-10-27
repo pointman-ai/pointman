@@ -13,13 +13,14 @@ from google.protobuf import json_format, struct_pb2
 
 from pointman.v1 import ids_pb2, workflows_pb2, workflows_service_pb2 as svc
 
+from ..server import audit
 from ..server import db as core_db
 from ..server import workflow_graph as graph
 from ..server import workflows as wf
 from ..server.v1 import workflows as v1
 from ..server.v1.common import ApiError, encode, iso, not_found
 from ..server.v1.models import WorkflowAskOnIn, WorkflowFileIn, WorkflowOut, WorkflowSenderKeyIn, WorkflowTestIn
-from .convert import linked as summaries
+from .convert import linked as summaries, members_by_handle
 from .jsonout import ints
 from .posts import stamp
 from .routes import Call
@@ -81,8 +82,39 @@ def name_of(x: Call, ref) -> str:
     return row[0]
 
 
-def workflow_pb(out: WorkflowOut, row=None) -> workflows_pb2.Workflow:
-    """/v1's WorkflowOut as a Workflow, with its id and secret from its row (none for a dry run's new one)."""
+def live_manual(c, row) -> dict | None:
+    """Its live revision's manual trigger (FLOW-22, workflows.manual), while it's on; None otherwise."""
+    if not (row["enabled"] and row["live_revision"]):
+        return None
+    text = wf.live_text(c, row)
+    if "trigger.manual" not in text:
+        return None
+    try:
+        return wf.manual(wf.parse(text))
+    except wf.Problems:
+        return None
+
+
+def may_start(x: Call, m: dict) -> bool:
+    """One of its starters, or the workspace's owner or admin."""
+    return getattr(x.w, "role", None) in ("owner", "admin") or (x.p.handle or "").lower() in m["starters"]
+
+
+def manual_pb(x: Call, m: dict) -> workflows_pb2.WorkflowManualStart:
+    Input = workflows_pb2.WorkflowManualStart.Input
+    ids = members_by_handle(x.c, m["starters"])
+    out = workflows_pb2.WorkflowManualStart(can_start=may_start(x, m),
+                                            starters=[ids_pb2.MemberId(value=encode("member", ids[h]))
+                                                      for h in m["starters"] if h in ids])
+    for i in m["inputs"]:
+        out.inputs.add(name=i["name"], type=word(Input.Type, "TYPE_", i.get("type", "text")),
+                       required=bool(i.get("required")), **({"help": i["help"]} if i.get("help") else {}))
+    return out
+
+
+def workflow_pb(out: WorkflowOut, row=None, x: Call | None = None) -> workflows_pb2.Workflow:
+    """/v1's WorkflowOut as a Workflow, with its id and secret from its row (none for a dry run's new one), and with
+    `x` (the caller) its live manual trigger's form."""
     w = Workflow(name=out.name, title=out.title, on=out.on, trigger=trigger(out.trigger), revision=out.revision)
     if row is not None:
         w.id.value = f"flow_{row['id']}"
@@ -96,6 +128,8 @@ def workflow_pb(out: WorkflowOut, row=None) -> workflows_pb2.Workflow:
         w.last_run_at.CopyFrom(stamp(out.last_run_at))
     if row is not None and row["rejected_revision"] is not None:
         w.rejected_revision = row["rejected_revision"]
+    if row is not None and x is not None and (m := live_manual(x.c, row)) is not None:
+        w.manual.CopyFrom(manual_pb(x, m))
     return w
 
 
@@ -169,7 +203,7 @@ def page_of(page, prefix: str, default: int, most: int) -> tuple[int, int | None
 
 def ListWorkflows(req: svc.ListWorkflowsRequest, x: Call) -> svc.ListWorkflowsResponse:
     # (v1.list_workflows is this, without the rows' ids)
-    return svc.ListWorkflowsResponse(workflows=[workflow_pb(v1.workflow_out(x.c, r), r)
+    return svc.ListWorkflowsResponse(workflows=[workflow_pb(v1.workflow_out(x.c, r), r, x)
                                                 for r in wf.listed(x.c, x.w.id)])
 
 
@@ -202,7 +236,7 @@ def GetWorkflow(req: svc.GetWorkflowRequest, x: Call) -> svc.GetWorkflowResponse
     f = v1.get_workflow_file(name, Response(), req.revision if req.HasField("revision") else None,
                              w=x.w, p=x.p, c=x.c)
     row = v1.named(x.c, x.w, name)
-    out = svc.GetWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row),
+    out = svc.GetWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row, x),
                                   file=workflows_pb2.WorkflowFile(revision=f.revision, text=f.text),
                                   graph=graph_pb(graph.read(f.text).graph))
     saver = x.c.execute("SELECT saved_by FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
@@ -232,7 +266,7 @@ def SaveWorkflow(req: svc.SaveWorkflowRequest, x: Call) -> svc.SaveWorkflowRespo
                                  if_match=str(req.revision) if req.HasField("revision") else None, dry_run=req.dry_run,
                                  w=x.w, p=x.p, c=x.c)
     row = wf.get(x.c, x.w.id, name)
-    w = workflow_pb(v1.workflow_out(x.c, row), row) if row is not None else Workflow(name=name)
+    w = workflow_pb(v1.workflow_out(x.c, row), row, x) if row is not None else Workflow(name=name)
     if not saved.saved:   # a dry run: as the save would leave it, its title and trigger from the file it checked
         flow = wf.parse(text, sent=True)
         w.title, w.trigger, w.revision, w.on = flow.name, trigger(flow.trigger.get("kind")), saved.revision, saved.on
@@ -258,7 +292,7 @@ def RejectWorkflow(req: svc.RejectWorkflowRequest, x: Call) -> svc.RejectWorkflo
     except wf.Rejected as e:
         raise ApiError(409, "conflict", str(e)) from None
     row = wf.get(x.c, x.w.id, name)
-    return svc.RejectWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row))
+    return svc.RejectWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row, x))
 
 
 def DeleteWorkflow(req: svc.DeleteWorkflowRequest, x: Call) -> svc.DeleteWorkflowResponse:
@@ -355,6 +389,39 @@ def ListWorkflowRuns(req: svc.ListWorkflowRunsRequest, x: Call) -> svc.ListWorkf
     return out
 
 
+def StartWorkflow(req: svc.StartWorkflowRequest, x: Call) -> svc.StartWorkflowResponse:
+    """By hand (FLOW-22): a workflow that's on with a manual trigger, by one of its starters or the workspace's owners
+    and admins, with its inputs checked; audited, and its run's event names who started it."""
+    name = name_of(x, req.workflow)
+    row = v1.named(x.c, x.w, name)
+    m = live_manual(x.c, row)
+    if m is None:
+        raise ApiError(409, "conflict", f"{name} isn't started by hand: "
+                                        + ("it's off" if not row["enabled"] else "its trigger isn't manual"))
+    if not may_start(x, m):
+        who = ", ".join(f"@{h}" for h in m["starters"]) or "no one listed"
+        raise ApiError(403, "forbidden", f"@{x.p.handle} can't start {name}: its starters are {who}, and the "
+                                         "workspace's owners and admins")
+    given = plain(json_format.MessageToDict(req.inputs)) if req.HasField("inputs") else {}
+    try:
+        inputs = wf.inputs_checked(m, given)
+    except ValueError as e:
+        field, why = e.args
+        raise ApiError(422, "invalid_request", f"{field}: {why}") from None
+    try:
+        with core_db.transaction(x.c):
+            run_id, new = wf.start(x.c, row, {**inputs, "by": x.p.handle}, member_id=x.p.member_id,
+                                   request_id=req.request_id if req.HasField("request_id") else None)
+            if new:
+                audit.by(x.c, x.p, "workflow.start", f"flow_{row['id']}",
+                         {"run": f"flowrun_{run_id}", "inputs": inputs}, workspace_id=x.w.id)
+    except wf.Busy:
+        raise ApiError(429, "rate_limited", f"{name} has started {wf.RUNS_PER_MINUTE} runs this minute: try again in "
+                                            "a minute") from None
+    run = x.c.execute("SELECT * FROM workflow_runs WHERE id = ?", (run_id,)).fetchone()
+    return svc.StartWorkflowResponse(run=run_pb(run, x.c))
+
+
 def node_kinds() -> list:
     """Every kind of node in workflow_graph's catalog, with its ports (inputs, then outputs) and an example."""
     NodeKind = workflows_pb2.WorkflowSchema.NodeKind
@@ -433,4 +500,4 @@ def UpdateWorkflowLayout(req: svc.UpdateWorkflowLayoutRequest, x: Call) -> svc.U
 IMPLS = {f"WorkflowService.{fn.__name__}": fn for fn in (
     ListWorkflows, GetWorkflow, SaveWorkflow, DeleteWorkflow, TestWorkflow, ProposeWorkflow, RekeyWorkflow,
     UpdateWorkflowSenderKey, ListWorkflowEvents, ListWorkflowRuns, GetWorkflowSchema, ValidateWorkflow,
-    GetWorkflowLayout, UpdateWorkflowLayout, RejectWorkflow)}
+    GetWorkflowLayout, UpdateWorkflowLayout, RejectWorkflow, StartWorkflow)}
