@@ -17,7 +17,7 @@ def test_a_sessions_usage_is_kept_and_listed_per_agent_biggest_first(world):  # 
         {"session_id": "S3", "name": "old-node", "pid": 13}]})                 # a node from before: no usage
     assert r.status_code == 200, r.text
     node = next(n for n in c.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"]
-                if n.get("machine") == {"value": "studio"})
+                if n.get("machine") == {"id": "studio"})
     assert [(u["who"], u.get("agent", False), u["ramMb"], u["procs"]) for u in node["usage"]] == [
         ("main-17", False, 8678.2, 7), ("scene", True, 812.5, 9)]
     scene = node["usage"][1]

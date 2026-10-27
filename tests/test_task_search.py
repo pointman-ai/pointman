@@ -39,7 +39,7 @@ def test_tasks_are_found_by_number_as_typed_and_by_words(env):
             made = ok(c.post(f"{BASE}/tasks", json={"project": {"key": key}, "task": {"work": {"title": title, **extra}}},
                              headers=james), 201)["task"]
             # refs as typed: no ref on CreateTask, and the project file refuses one MB never gave (shipwright, [20823])
-            conn.execute("UPDATE items SET ref = ? WHERE id = ?", (ref, int(made["id"]["value"].split("_")[1])))
+            conn.execute("UPDATE items SET ref = ? WHERE id = ?", (ref, int(made["id"].split("_")[1])))
     finally:
         conn.close()
 
@@ -72,8 +72,8 @@ def test_agents_find_tasks_without_reading_a_whole_project(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james, "MB", "Message Board")
     for title in ("Spawn cards in threads", "Despawn keeps posts"):
-        ok(c.post(f"{BASE}/tasks", json={"project": {"key": "MB"}, "task": {"work": {
-            "title": title, "owner": {"value": member(env, "scene")}}}}, headers=james), 201)
+        ok(c.post(f"{BASE}/tasks", json={"project": {"name": "MB"}, "task": {"work": {
+            "title": title, "owner": {"id": member(env, "scene")}}}}, headers=james), 201)
     ok(c.post(f"{BASE}/tasks/MB-1:transition", json={"to": "Done"}, headers=james))
 
     text, err = call(c, scene, "list_tasks", query="spawn")

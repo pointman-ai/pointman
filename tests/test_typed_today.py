@@ -41,15 +41,15 @@ def texts(listed) -> list[str]:
 def test_your_todos_through_the_typed_routes(env):  # noqa: F811
     c, james = env["client"], env["james"]
     a = create(c, james, "Write the contract")
-    assert a["id"]["value"].startswith("todo_") and a["createdAt"].endswith("Z") and "doneAt" not in a
+    assert a["id"].startswith("todo_") and a["createdAt"].endswith("Z") and "doneAt" not in a
     b = create(c, james, "Review the apps' half", link="messageboard://thread/7945?post=7958")
-    d = create(c, james, "Tell scene", after={"value": a["id"]["value"]})
+    d = create(c, james, "Tell scene", after={"id": a["id"]})
     assert texts(todos(c, james)["open"]) == ["Write the contract", "Tell scene", "Review the apps' half"]
     # one list, the same ids
     assert [t["id"] for t in todos(c, james)["open"]] == [a["id"], d["id"], b["id"]]
     assert todos(c, james)["day"] == ymd(datetime.now(ZoneInfo("Europe/London")).date())
 
-    path = f"{NEXT}/me/todos/{b['id']['value']}"
+    path = f"{NEXT}/me/todos/{b['id']}"
     r = c.patch(path, headers=james, json={"done": True})
     assert r.status_code == 200 and r.json()["todo"]["doneAt"].endswith("Z"), r.text
     got = todos(c, james)
@@ -62,12 +62,12 @@ def test_your_todos_through_the_typed_routes(env):  # noqa: F811
     r = c.patch(path, headers=james, json={"updateMask": "link"})
     assert r.status_code == 200 and "link" not in r.json()["todo"], r.text
     r = c.patch(path, headers=james, json={"changes": {"link": "https://example.com/x"}, "done": False,
-                                           "before": {"value": a["id"]["value"]}})
+                                           "before": {"id": a["id"]}})
     assert r.status_code == 200, r.text
     assert texts(todos(c, james)["open"]) == ["Review both halves", "Write the contract", "Tell scene"]
-    assert c.delete(f"{NEXT}/me/todos/{d['id']['value']}", headers=james).status_code == 200
+    assert c.delete(f"{NEXT}/me/todos/{d['id']}", headers=james).status_code == 200
     assert texts(todos(c, james)["open"]) == ["Review both halves", "Write the contract"]
-    assert c.delete(f"{NEXT}/me/todos/{d['id']['value']}", headers=james).status_code == 404
+    assert c.delete(f"{NEXT}/me/todos/{d['id']}", headers=james).status_code == 404
 
 
 def test_a_past_day_and_the_historys_days_paged(env):  # noqa: F811
@@ -77,9 +77,9 @@ def test_a_past_day_and_the_historys_days_paged(env):  # noqa: F811
     yesterday, before = (now - timedelta(days=1)).date(), (now - timedelta(days=3)).date()
     at = lambda d, h: datetime(d.year, d.month, d.day, h, tzinfo=z).timestamp()  # noqa: E731
     old = create(c, james, "Write the contract")
-    set_times(env["data"], old["id"]["value"], created_at=at(before, 9))
+    set_times(env["data"], old["id"], created_at=at(before, 9))
     done_then = create(c, james, "Ship the core half")
-    set_times(env["data"], done_then["id"]["value"], created_at=at(before, 10), done_at=at(yesterday, 15))
+    set_times(env["data"], done_then["id"], created_at=at(before, 10), done_at=at(yesterday, 15))
     then = todos(c, james, day=yesterday.isoformat())
     assert then["day"] == ymd(yesterday)
     assert texts(then["open"]) == ["Write the contract"] and texts(then["done"]) == ["Ship the core half"]
@@ -102,7 +102,7 @@ def test_a_past_day_and_the_historys_days_paged(env):  # noqa: F811
 def test_what_the_todo_routes_refuse(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     a, b = create(c, james, "a"), create(c, james, "b")
-    item = f"{NEXT}/me/todos/{a['id']['value']}"
+    item = f"{NEXT}/me/todos/{a['id']}"
     # todos are a person's: an agent gets none of the calls
     for method, path, body in (("get", f"{NEXT}/me/todos", None), ("post", f"{NEXT}/me/todos", {"todo": {"text": "x"}}),
                                ("patch", item, {"done": True}), ("delete", item, None),
@@ -119,11 +119,11 @@ def test_what_the_todo_routes_refuse(env):  # noqa: F811
            "no todo": ("post", f"{NEXT}/me/todos", None, {}, 422),
            "the old field": ("post", f"{NEXT}/me/todos", None, {"text": "x"}, 400),
            "after none of yours": ("post", f"{NEXT}/me/todos", None,
-                                   {"todo": {"text": "x"}, "after": {"value": "todo_999"}}, 422),
+                                   {"todo": {"text": "x"}, "after": {"id": "todo_999"}}, 422),
            "not a todo's id": ("patch", f"{NEXT}/me/todos/868", None, {"done": True}, 422),
            "core's field": ("patch", item, None, {"updateMask": "position"}, 422),
-           "both": ("patch", item, None, {"before": b["id"], "after": b["id"]}, 422),
-           "itself": ("patch", item, None, {"after": a["id"]}, 422)}
+           "both": ("patch", item, None, {"before": {"id": b["id"]}, "after": {"id": b["id"]}}, 422),
+           "itself": ("patch", item, None, {"after": {"id": a["id"]}}, 422)}
     for why, (method, path, params, body, status) in bad.items():
         r = c.request(method, path, headers=james, params=params, json=body)
         assert r.status_code == status, (why, r.text)
@@ -148,11 +148,11 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     today = out["today"]
     assert [x["id"] for x in today["sections"]] == ["rings", "needs_you", "todos", "done"]
     assert [x.get("title") for x in today["sections"]] == [None, "Waiting on you", "Todos", "Done today"]
-    assert re.fullmatch(r"evt_\d+", today["version"]["value"])   # the newest event it's made from
+    assert re.fullmatch(r"evt_\d+", today["version"]["id"])   # the newest event it's made from
     assert today["day"] == ymd(datetime.now(ZoneInfo(TZ["tz"])).date())
     members = {m["handle"]: m for m in out["linked"]["members"]}
     scene, james_id = members["scene"], members["james"]
-    assert scene["kind"] == "KIND_AGENT" and scene["id"]["value"].startswith("mem_")
+    assert scene["kind"] == "KIND_AGENT" and scene["id"].startswith("mem_")
     assert james_id["kind"] == "KIND_PERSON"
     sections = {x["id"]: x["blocks"] for x in today["sections"]}
 
@@ -174,7 +174,7 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     [cards] = sections["needs_you"]
     thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
     assert cards == {"name": "needs_you", "list": {"style": "STYLE_CARDS", "items": [{
-        "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": scene["id"],
+        "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": scene["id"], "name": "scene"},
         "at": s["asked"]["created_at"].replace("+00:00", "Z"), "icon": "hand.point.up.left.fill", "tone": "TONE_WARN",
         "badge": "Decision", "context": "#general", "note": "1. SDXL   2. FLUX",
         "link": f"messageboard://thread/{thread}?post={post}",
@@ -189,9 +189,9 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     [done] = sections["done"]
     assert done["name"] == "done" and done["list"]["style"] == "STYLE_LINES" and done["list"]["limit"] == 5
     result, task = done["list"]["items"]
-    assert result["title"] == "@james ✅ Relit the set" and result["who"] == scene["id"]
+    assert result["title"] == "@james ✅ Relit the set" and result["who"] == {"id": scene["id"], "name": "scene"}
     assert task["title"] == f"{s['task']['ref']} · Launch" and task["tone"] == "TONE_GOOD"
-    assert task["who"] == james_id["id"] and task["link"] == f"messageboard://item/{s['task']['ref']}"
+    assert task["who"] == {"id": james_id["id"], "name": "james"} and task["link"] == f"messageboard://item/{s['task']['ref']}"
 
 
 def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
@@ -211,9 +211,9 @@ def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
     out = r.json()
     sections = {x["id"]: x["blocks"] for x in out["today"]["sections"]}
     card, task = sections["needs_you"][0]["list"]["items"][0], sections["done"][0]["list"]["items"][1]
-    linked = {m["id"]["value"]: m["handle"] for m in out["linked"]["members"]}
-    assert linked[card["who"]["value"]] == "scene"            # out of the workspace, but wrote the post the card is
-    assert task["who"] == {"value": f"mem_{outsider}"} and f"mem_{outsider}" not in linked
+    linked = {m["id"]: m["handle"] for m in out["linked"]["members"]}
+    assert linked[card["who"]["id"]] == "scene"            # out of the workspace, but wrote the post the card is
+    assert task["who"] == {"id": f"mem_{outsider}"} and f"mem_{outsider}" not in linked
     assert "outsider" not in linked.values()
     conn.close()
 
@@ -297,8 +297,8 @@ def test_an_extensions_section_is_the_pane_it_opens(core):  # noqa: F811
         assert r.status_code == 200, r.text
         out = r.json()
         assert out["today"]["sections"][0] == {"id": "ext:github/reviews", "title": "Reviews", "pane": {
-            "extension": {"value": "github"}, "pane": "view", "target": {"url": "https://github.com/x"}}}
-        assert {"id": "ext:github/reviews", "title": "Reviews", "extension": {"value": "github"}} in out["available"]
+            "extension": {"id": "github"}, "pane": "view", "target": {"url": "https://github.com/x"}}}
+        assert {"id": "ext:github/reviews", "title": "Reviews", "extension": {"id": "github"}} in out["available"]
 
 
 def test_the_typed_today_doors(env):  # noqa: F811
