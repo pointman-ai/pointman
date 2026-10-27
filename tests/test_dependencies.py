@@ -270,9 +270,9 @@ def test_the_calls_that_put_required_ones_in_place():
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions",
          "body": {"repo": "acme/pointman-tickets", "allowUnverified": True}},
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/tickets:install",
-         "body": {"nodes": [{"value": "studio"}]}},
+         "body": {"nodes": [{"name": "studio"}]}},
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign:install",
-         "body": {"nodes": [{"value": "studio"}]}},
+         "body": {"nodes": [{"name": "studio"}]}},
         {"method": "POST", "path": "/v1/workspaces/ws_1/agents/ux2/extensions:grant", "body": {"name": "linear"}}]
     assert dependencies.plan([n for n in needs if n["action"] == "connect"], "ws_1", "studio", "ux2") == []
 
@@ -423,7 +423,7 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
                   {"id": "karpathy", "kind": "NEED_KIND_NODE", "version": ">=0.3",
                    "state": "NEED_STATE_NOT_IN_CATALOGUE", "action": "NEED_ACTION_ADD"}],
         "rules": ["Bash(xcodebuild:*)"]}
-    assert a["plan"] == [{**install, "body": {"nodes": [{"value": "studio"}]}}]
+    assert a["plan"] == [{**install, "body": {"nodes": [{"name": "studio"}]}}]
     # what the device signs covers each of these, the setup as core keeps it
     assert a["requestSha256"] == approvals.canonical_sha256(
         {"command": a["command"], "routes": a["routes"], "limit": a["limit"], "machine": a["machine"],

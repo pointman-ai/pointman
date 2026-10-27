@@ -235,7 +235,7 @@ def test_a_new_required_dependency_is_installed_where_the_profile_is(world):
     assert a["upgrade"]["added"] == {"dependencies": ["penpot"]}
     # both machines have the profile and neither has Pen Pot
     assert a["plan"] == [{"method": "POST", "path": f"{W}/extensions/penpot:install",
-                          "body": {"nodes": [{"value": "linbox"}, {"value": "studio"}]}},
+                          "body": {"nodes": [{"name": "linbox"}, {"name": "studio"}]}},
                          plan_approves("0.4.0")]
     assert a["summary"] == "Upgrade the loupe profile 0.3.0 → 0.4.0: adds penpot"
     got = allow(w, a).json()["approval"]
@@ -261,7 +261,7 @@ def test_a_dependency_the_catalogue_hasnt_got_is_added_first(world):
     assert a["plan"] == [
         {"method": "POST", "path": f"{W}/extensions", "body": {"repo": "someone/pointman-karpathy",
                                                               "allowUnverified": True}},
-        {"method": "POST", "path": f"{W}/extensions/karpathy:install", "body": {"nodes": [{"value": "studio"}]}},
+        {"method": "POST", "path": f"{W}/extensions/karpathy:install", "body": {"nodes": [{"name": "studio"}]}},
         plan_approves("0.4.0")]
     assert a["machine"] == "studio"
 
