@@ -33,12 +33,15 @@ JSON_VALUES = {"google.protobuf.Struct", "google.protobuf.Value", "google.protob
 @cache
 def table() -> dict[tuple[str, str], tuple[dict, type, Callable | None]]:
     """Each door by its words (`("tasks", "list")`): the door, its request's class, and its implementation (None
-    where core doesn't serve it yet)."""
+    where core doesn't serve it yet). Not one that works on the caller's own machine (options.proto `from_machine`):
+    a post has no machine."""
     impls = all_impls()   # (which imports every area's generated messages first)
     services = {svc.name: svc for f in descriptors().file for svc in f.service}
     out = {}
     for s in doors(descriptors())["services"]:
         for d in s["methods"]:
+            if d.get("from_machine"):
+                continue
             _, group, verb = d["cli"].split(" ", 2)
             desc = next(m for m in services[s["service"]].method if m.name == d["method"])
             out[(group, verb)] = (d, message(desc.input_type), impls.get(f"{s['service']}.{d['method']}"))

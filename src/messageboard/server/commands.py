@@ -116,6 +116,8 @@ def typed_commands(services: list[dict] | None = None) -> dict[str, dict]:
     for s in doors(descriptors())["services"] if services is None else services:
         doc = s["doc"].split(". ", 1)[0].rstrip(".")
         for d in s["methods"]:
+            if d.get("from_machine"):   # on the caller's own machine: no command (options.proto `from_machine`)
+                continue
             _, name, verb = d["cli"].split(" ", 2)
             g = groups.setdefault(name, {"name": name, "verbs": [], "usages": [], "doc": "", "apps": []})
             g["verbs"].append(verb)
