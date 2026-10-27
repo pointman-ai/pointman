@@ -357,7 +357,7 @@ def kept_children(old: dict, new: dict) -> dict:
 def find(tree: list[dict], block: str) -> tuple[list, int] | None:
     """Where a block is: the list it's in, and its place there."""
     for i, d in enumerate(tree):
-        if (d.get("id") or {}).get("value") == block:
+        if d.get("id") == block:
             return tree, i
         for children in dict_kids(d):
             if (got := find(children, block)) is not None:
@@ -494,7 +494,7 @@ def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.Extension
         out.machine.name = e["machine"]
     for name, handle in (("asked_by", e.get("asked_by")), ("tapped_by", e.get("tapped_by"))):
         if handle and handle.lower() in by_handle:
-            getattr(out, name).value = f"mem_{by_handle[handle.lower()]}"
+            getattr(out, name).id = f"mem_{by_handle[handle.lower()]}"
     if e.get("error"):
         out.error = str(e["error"])
     if e.get("job"):
@@ -733,11 +733,11 @@ def rewrite(c, mid: int, shown) -> None:
             spare.setdefault(slot(b), b)
     for o, n in zip([b for b in old if slot(b) is None], [b for b in new if slot(b) is None]):
         if not n.id and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
-            n.id.CopyFrom(o.id)
+            n.id = o.id
             used.add(o.id)
     for n in new:
         if slot(n) in spare and not n.id and spare[slot(n)].id not in used:
-            n.id.CopyFrom(spare.pop(slot(n)).id)
+            n.id = spare.pop(slot(n)).id
             used.add(n.id)
     write(c, mid, new)
 
