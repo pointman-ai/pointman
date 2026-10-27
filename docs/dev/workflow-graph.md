@@ -306,8 +306,8 @@ Every problem is `{code, at, message, fix, warning}`. `at` is a node, a port (`a
 
 `validate` is one function of the file and the schema in core. The apps and CLI call it over the API.
 
-A save adds one code `validate` can't give, as it reads the workspace: `E_RUN_AS` at `run_as`, a handle that isn't an
-extension's robot here (name one, or take `run_as` out; FLOW-29). Reading a file gives it too, at a `run` node, in a
+A save adds one code `validate` can't give, as it reads the workspace: `E_RUN_AS` at `run_as`, a handle that isn't a
+robot here, an extension's or the workspace's own (name one, or take `run_as` out; FLOW-29). Reading a file gives it too, at a `run` node, in a
 file without `run_as`: a script runs only as a robot (FLOW-37).
 
 ## 10. API (FLOW-9)

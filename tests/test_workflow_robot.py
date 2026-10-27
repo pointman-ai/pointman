@@ -215,8 +215,10 @@ def test_an_agents_draft_with_a_new_run_as_goes_live_only_by_an_owners_tap(cve):
     assert said.startswith("Not switched on: only the workspace's owners change who release runs as"), said
     assert wf.get(conn, 1, "release")["live_revision"] == 1 and not audited(cve, "workflow.switch_on")
     card = tap("james", james)
+    body = conn.execute("SELECT body FROM messages WHERE id = ?", (card,)).fetchone()[0]
+    assert "It runs as @\u2060cve, the cve extension's robot." in body, body
     said = conn.execute("SELECT body FROM messages WHERE reply_to = ? ORDER BY id DESC", (card,)).fetchone()[0]
-    assert said == "Switched on: release revision 2 runs as @\u2060cve, an extension's robot.", said
+    assert said == "Switched on: release revision 2 runs as @\u2060cve, the cve extension's robot.", said
     flow = wf.get(conn, 1, "release")
     assert (flow["live_revision"], flow["enabled_by"]) == (2, mid(cve, "james"))
     assert run_of(cve, fire(cve, "release", {}))["acts_as"] == bot
