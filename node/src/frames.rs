@@ -255,8 +255,9 @@ fn handle(v: &Value) -> Option<pb::MemberRef> {
     v.as_str().map(handle_of)
 }
 
+/// A handle as a MemberRef's name: the wire has no @.
 fn handle_of(h: &str) -> pb::MemberRef {
-    named!(MemberRef, h.into())
+    named!(MemberRef, h.trim_start_matches('@').into())
 }
 
 /// A MemberRef's handle: its name, "" when it has none.
