@@ -15,6 +15,7 @@ from messageboard.server import db, extension_releases, github_app
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_github_app import CONVERSION, FakeGitHub, connect, signed
 from tests.test_server import make_token
+from tests.test_typed_jobs import machine
 from tests.test_v1 import app_token
 
 SHA = "c0ffee" + "0" * 34
@@ -177,7 +178,8 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
     # machine whose node says it runs the extension (CreateJob checks: typed/jobs.py)
     beat = {"hostname": "studio", "extensions": [{"id": "rota", "version": "0.6.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": beat}, headers=gh["env"]["mac"]).status_code == 200
-    job = c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.status", "machine": {"value": "studio"}}},
+    machine(gh["env"], "studio")                                # as core has heard of it, so a job can name it
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.status", "machine": {"name": "studio"}}},
                  headers=james)
     assert job.status_code == 201, job.text
     assert c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.nope"}}, headers=james).status_code == 400
@@ -457,7 +459,7 @@ def test_install_on_a_machine_with_a_range(gh):
     c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
     c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac)
-    ask = {"nodes": [{"value": "studio"}], "want": ">=0.1,<1"}
+    ask = {"nodes": [machine(gh["env"], "studio")], "want": ">=0.1,<1"}
     r = c.post("/v1/workspaces/ws_1/extensions/rota:install", json={**ask, "want": "soon"}, headers=james)
     assert r.status_code == 400 and "isn't a version range" in r.json()["error"]["message"]
     r = c.post("/v1/workspaces/ws_1/extensions/rota:install", json=ask, headers=james)

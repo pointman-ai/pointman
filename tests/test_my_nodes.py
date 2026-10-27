@@ -53,7 +53,7 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     r = add(c, james, "james-mbp")
     assert r.status_code == 201, r.text
     out = r.json()
-    assert out["myMachine"]["machine"] == {"value": "james-mbp"} and out["token"].startswith("mb_")
+    assert out["myMachine"]["machine"]["name"] == "james-mbp" and out["token"].startswith("mb_")
     assert set(out) == {"token", "myMachine"}
     node = {"Authorization": f"Bearer {out['token']}"}
     # a node's token (role daemon, kind node) of the machine's own member, a robot (EXT-83), bound to it from the start
@@ -67,12 +67,12 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     # the machine is James's: listed with the app that added it
     app = c.get(ME, headers=james).json()["me"]["app"]["id"]
     listed = c.get(f"{ME}/machines", headers=james).json()["myMachines"]
-    assert [(m["machine"], m["app"]) for m in listed] == [({"value": "james-mbp"}, app)] and listed[0]["createdAt"]
+    assert [(m["machine"]["name"], m["app"]) for m in listed] == [("james-mbp", {"id": app})] and listed[0]["createdAt"]
     assert mine(c, core["editor"]) == []
     # audited, with the app that asked
     audit = audited(c, james, "node.token.create")
-    assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["app"] == app
-    assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app["value"]
+    assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["app"] == {"id": app}
+    assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app
     # it does a node's work for its machine
     assert c.post("/v1/node/agent/resident", headers=node, json={"machine": "james-mbp", "sessions": []}).status_code == 200
     assert c.post("/v1/node/agent/heartbeat", headers=node, json={"info": {"hostname": "james-mbp"}}).status_code == 200
@@ -255,7 +255,7 @@ def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
     assert c.put("/v1/node/agent/machine-key", headers=node,
                  json={"machine": "editor-pc", "public_key": sealing.public_key(sealing.new_key())}).status_code == 200
     fp = next(k["fingerprint"] for k in c.get(f"{WS}/machines", headers=james).json()["machines"]
-              if k["name"] == {"value": "editor-pc"})
+              if k["name"] == "editor-pc")
     r = c.post(f"{WS}/machines/editor-pc:approve", headers=james, json={"fingerprint": fp})
     assert r.status_code == 200, r.text
     (approver,) = r.json()["linked"]["members"]

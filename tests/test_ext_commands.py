@@ -242,7 +242,7 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     pid = p["id"]
     assert who[p["author"]["id"]] == "mac" and answer(tally, pid) == []
     assert ran(p)["state"] == "STATE_RUNNING" and who[ran(p)["askedBy"]["id"]] == "james"
-    assert ran(p)["machine"] == {"value": "studio"} and ran(p)["command"] == "tally.bump"
+    assert ran(p)["machine"]["name"] == "studio" and ran(p)["command"] == "tally.bump"
     assert mentioned() == {}
     # wrong verbs and params are said at once; another word is an ordinary post
     assert "usage, bump" in post("/tally frob").json()["error"]["message"]
@@ -434,12 +434,12 @@ def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
 
     r = post("/tally usage")
     assert r.status_code == 201, r.text
-    assert ran(r.json()["post"])["machine"] == {"value": "air"}                 # the first by name
-    assert ran(post("/tally usage studio").json()["post"])["machine"] == {"value": "studio"}
+    assert ran(r.json()["post"])["machine"]["name"] == "air"                 # the first by name
+    assert ran(post("/tally usage studio").json()["post"])["machine"]["name"] == "studio"
     r = post("/tally bump 3")
     assert r.status_code == 400 and "which machine? It's on air, studio" in r.json()["error"]["message"]
     r = post("/tally bump 3 studio")
-    assert r.status_code == 201 and ran(r.json()["post"])["machine"] == {"value": "studio"}
+    assert r.status_code == 201 and ran(r.json()["post"])["machine"]["name"] == "studio"
     jobs = rows_of(tally, "SELECT kind, machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
     assert jobs == [("tally.usage", "air"), ("tally.usage", "studio"), ("tally.bump", "studio")]
 

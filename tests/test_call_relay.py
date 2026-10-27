@@ -16,6 +16,7 @@ from messageboard.typed import calls
 from tests.fake_waker import general, on_node, post, world  # noqa: F401  (world is a fixture)
 from tests.test_calls import WS, core, jobs, member, ok, report, sql, start, thread  # noqa: F401  (core is a fixture)
 from tests.test_terminals import eventually, next_of, stream
+from tests.test_typed_jobs import machine
 
 HOST = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open", "call.start", "call.relay"]}
@@ -35,7 +36,7 @@ def received(ws, limit=100) -> dict:
 def far_call(core, agents=("cairn",)) -> str:  # noqa: F811
     """A live call on studio, its agents on nixos (cairn's registry machine)."""
     on_node(core["data"], "cairn", "nixos", "~/cairn")
-    cid = start(core, thread(core), machine={"value": "studio"},
+    cid = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"),
                 agents=[{"handle": f"@{a}"} for a in agents])["id"]
     report(core, cid, [])
     return cid
@@ -94,7 +95,7 @@ def test_core_refuses_the_wrong_side_an_agent_not_asked_and_a_call_not_live(core
         far.send_json(relay(cid, "cairn", "say", text="hello"))       # and what it hears the host's
         assert received(far)["reason"] == "refused"
         # a call that's starting isn't live yet
-        waiting = start(core, thread(core), machine={"value": "studio"}, agents=[{"handle": "@cairn"}])["id"]
+        waiting = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"), agents=[{"name": "cairn"}])["id"]
         host.send_json(relay(waiting, "cairn", "join"))
         assert "isn't live" in received(host)["error"]
 
@@ -242,7 +243,7 @@ def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # 
     on_node(core["data"], "cairn", "studio", "~/cairn")
     assert live(c, core["mac"], "cairn", "studio", call=cid, thread=root).status_code == 409     # hosted right here
     on_node(core["data"], "cairn", "nixos", "~/cairn")
-    other = start(core, thread(core), machine={"value": "studio"})["id"]
+    other = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"))["id"]
     report(core, other, [])
     r = live(c, core["nixos"], "cairn", "nixos", call=other, thread=root)
     assert r.status_code == 403 and "wasn't asked" in r.text
@@ -307,7 +308,7 @@ def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # n
     [invite] = jobs(core, "call.invite")
     assert invite["params"] == {"call": cid, "agents": ["cairn"]} and invite["machine"] == "nixos"
     # an agent ends only a call it started; ended: off Needs you
-    theirs = start(core, thread(core), machine={"value": "studio"})["id"]
+    theirs = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"))["id"]
     assert c.post(f"{WS}/calls/{theirs}:end", headers=core["cairn"]).status_code == 403
     ended = ok(c.post(f"{WS}/calls/{cid}:end", headers=core["cairn"]))["call"]
     assert ended["endReason"] == "END_REASON_ENDED" and ended["endedBy"]["id"] == member(core, "cairn")

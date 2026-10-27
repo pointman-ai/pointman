@@ -12,6 +12,7 @@ from tests.test_extension_releases import gh  # noqa: F401  (a fixture: GitHub's
 from tests.test_github_app import CONVERSION, fake  # noqa: F401  (a fixture)
 from tests.test_integrations import SHEEP
 from tests.test_mcp_access import linear, setup
+from tests.test_typed_jobs import machine
 from tests.test_v1 import app_token, ok, text_of
 from tests.test_mcp_servers import store
 
@@ -69,7 +70,7 @@ def test_installed_on_nodes_and_taken_out(catalogue):
     r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"want": ">=0.1,<1"})
     assert r.status_code == 200, r.text
     assert r.json() == {"extension": {"id": "sheep"}, "scope": {"all": True}}
-    r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"nodes": [{"value": "studio"}]})
+    r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"nodes": [{"name": "studio"}]})
     assert r.status_code == 404 and "studio" in r.text                  # no node there
     r = c.post(f"{NEXT}/extensions/sheep:install", headers=james, json={"want": "soon"})
     assert r.status_code == 400 and "version range" in r.text
@@ -129,7 +130,8 @@ def test_mcp_servers_are_their_own(catalogue):
                                      "args": ["-y", "linear-mcp"], "scope": {"all": True}}
     # where it is, a scope: every node, these machines, or none of them (on no machine), which a list alone
     # couldn't say, since [] is unset in proto's JSON (v1ext, thread 20439 [20893])
-    for scope in ({"machines": [{"value": "studio"}]}, {}, {"all": True}):
+    studio = machine(catalogue, "studio")                       # as core has heard of it, so a scope can name it
+    for scope in ({"machines": [studio]}, {}, {"all": True}):
         r = c.patch(f"{NEXT}/mcp-servers/linear", headers=james, json={"changes": {"scope": scope},
                                                                         "updateMask": "scope"})
         assert r.status_code == 200 and r.json()["mcpServer"]["scope"] == scope, (scope, r.text)

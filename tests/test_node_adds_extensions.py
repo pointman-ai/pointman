@@ -10,6 +10,7 @@ from tests.fake_ext_node import stream_node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import gh, other_workspace  # noqa: F401  (gh is a fixture)
 from tests.test_node_health import PARTS
+from tests.test_typed_jobs import machine
 from tests.test_v1 import app_token
 
 KINDS = ["extension.install", "extension.remove"]
@@ -20,6 +21,16 @@ W = "/v1/workspaces/ws_1"
 def stream_on(monkeypatch):
     """Jobs reach the node as commands on its stream (set before env makes core)."""
     monkeypatch.setenv("MB_STREAM", "1")
+
+
+MACHINES: dict[str, dict] = {}      # each test's studio and loft, as answers name them: {id, name}
+
+
+@pytest.fixture(autouse=True)
+def machines_made(gh):  # noqa: F811
+    """studio and loft as core has heard of them (TYPES-19's machines), so a request can name each (TYPES-20)."""
+    MACHINES.clear()
+    MACHINES.update({name: machine(gh["env"], name) for name in ("studio", "loft")})
 
 
 def node_token(data, machine: str, workspace_id: int = 1, person: str = "james") -> dict:
@@ -48,7 +59,7 @@ def machines_of(scope: dict) -> list[str] | str:
 
 
 def on(*machines) -> list[dict]:
-    return [{"name": m} for m in machines]
+    return [MACHINES[m] for m in machines]
 
 
 def audited(data, action: str) -> list[str]:
@@ -122,7 +133,7 @@ def test_a_node_sees_only_the_jobs_it_asked_for(gh):  # noqa: F811
     # a render for studio, which now runs Blender (its heartbeat says so), with the file it takes (CreateJob checks both)
     beat = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": beat}, headers=studio).status_code == 200
-    theirs = c.post(f"{W}/jobs", json={"job": {"kind": "blender.render", "machine": {"value": "studio"},
+    theirs = c.post(f"{W}/jobs", json={"job": {"kind": "blender.render", "machine": MACHINES["studio"],
                                                "params": {"extension": {"file": "/loft/shot.blend"}}}}, headers=james)
     assert theirs.status_code == 201, theirs.text
     theirs = theirs.json()["job"]["id"]
@@ -145,7 +156,7 @@ def test_a_node_updates_another_but_never_signs_in_for_a_person(gh):  # noqa: F8
 
     def fix(h, part, action):
         return c.post(f"{W}/health:fix", headers=h, json={"fixes": [
-            {"machine": {"value": "studio"}, "part": part, "action": f"ACTION_{action.upper()}"}]})
+            {"machine": MACHINES["studio"], "part": part, "action": f"ACTION_{action.upper()}"}]})
 
     r = fix(loft, "client/claude", "update")
     assert r.status_code == 200, r.text
@@ -162,17 +173,17 @@ def test_a_node_asks_another_for_a_fresh_report(gh):  # noqa: F811
     c, data = gh["client"], gh["env"]["data"]
     studio, loft = node_token(data, "studio"), node_token(data, "loft")
     assert c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=studio).status_code == 200
-    r = c.post(f"{W}/health:check", json={"machine": {"value": "studio"}}, headers=loft)
+    r = c.post(f"{W}/health:check", json={"machine": MACHINES["studio"]}, headers=loft)
     assert r.status_code == 200, r.text
     [job] = r.json()["jobs"]
-    assert (job["machine"], job["action"]) == ({"value": "studio"}, "ACTION_CHECK")
+    assert (job["machine"], job["action"]) == (MACHINES["studio"], "ACTION_CHECK")
     got = c.get(f"{W}/jobs/{job['job']['value']}", headers=loft).json()["job"]
-    assert (got["kind"], got["machine"]) == ("health.check", {"value": "studio"})
+    assert (got["kind"], got["machine"]) == ("health.check", MACHINES["studio"])
     assert audited(data, "health.check") == []      # a check changes nothing, so nothing to audit
     # another workspace's node asks nothing here
     other_workspace(data)
     acme = node_token(data, "acme-mac", workspace_id=2, person="olive")
-    assert c.post(f"{W}/health:check", json={"machine": {"value": "studio"}}, headers=acme).status_code == 404
+    assert c.post(f"{W}/health:check", json={"machine": MACHINES["studio"]}, headers=acme).status_code == 404
 
 
 def test_guests_agents_and_other_workspaces_nodes_cant(gh):  # noqa: F811
@@ -181,7 +192,7 @@ def test_guests_agents_and_other_workspaces_nodes_cant(gh):  # noqa: F811
     assert c.post(ws, json={"repo": "rota"}, headers=james).status_code == 201
     studio = node_token(data, "studio")
     c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=studio)
-    fix = {"fixes": [{"machine": {"value": "studio"}, "part": "client/claude", "action": "ACTION_UPDATE"}]}
+    fix = {"fixes": [{"machine": MACHINES["studio"], "part": "client/claude", "action": "ACTION_UPDATE"}]}
 
     def refused(h) -> list[int]:
         return [c.post(ws, json={"repo": "rota"}, headers=h).status_code,
