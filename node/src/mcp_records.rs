@@ -128,12 +128,12 @@ impl Record {
         };
         let mut secrets = BTreeMap::new();
         for (name, seal) in &r.secrets {
-            let sealed = match (seal.secret_id.as_option(), &seal.sealed) {
+            let sealed = match (seal.secret_version.as_option(), &seal.sealed) {
                 // not sealed to this machine yet
                 (None, None) => None,
                 (Some(id), Some(sealed)) => {
-                    let secret_id = crate::jobs::id_number(&id.value)
-                        .ok_or_else(|| format!("its secret {name}'s id {:?} isn't core's", id.value))?;
+                    let secret_id = crate::jobs::id_number(&id.id)
+                        .ok_or_else(|| format!("its secret {name}'s id {:?} isn't core's", id.id))?;
                     Some(Sealed { secret_id, sealed: sealed.clone() })
                 }
                 _ => return Err(format!("its secret {name}'s seal isn't whole")),
@@ -397,7 +397,7 @@ pub fn parse_list(body: &Value) -> Result<(Vec<Listed>, Vec<String>), String> {
     problems.extend(more);
     let agents_of = |name: &str| -> Vec<String> {
         let item = typed.iter().find(|r| r.name == name);
-        item.into_iter().flat_map(|r| &r.agents).filter(|h| crate::sessions::valid_handle(h)).cloned().collect()
+        item.into_iter().flat_map(|r| &r.agents).map(|a| a.name.clone()).filter(|h| crate::sessions::valid_handle(h)).collect()
     };
     Ok((records.into_iter().map(|r| Listed { agents: agents_of(&r.name), record: r }).collect(), problems))
 }
@@ -474,7 +474,7 @@ impl McpServers {
     /// An `mcp.changed`'s agents, as it names them.
     fn agents_in(cmd: &Command) -> Result<Vec<String>, String> {
         let p: McpChangedParams = jobparams::params(&cmd.params).map_err(|e| format!("mcp.changed's params: {e}"))?;
-        Ok(p.agents.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect())
+        Ok(p.agents.iter().map(|h| h.name.trim_start_matches('@').to_lowercase()).collect())
     }
 
     /// Holds the posts of an `mcp.changed`'s agents until what's given back is dropped (jobs.rs, as it takes the job).

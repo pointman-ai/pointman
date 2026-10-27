@@ -222,9 +222,10 @@ MAX_WAIT = 120   # seconds a call waits at most for a machine to read, seal or s
 def queue_on(c, machine: str, kind: str, params: dict, p) -> int:
     """A job for one machine's node, as the caller."""
     t = db.now()
-    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
+    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
                                               updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                     (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, t, t)).fetchone()[0]
+                     (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
+                      core_names.machine_number(c, machine), t, t)).fetchone()[0]
 
 
 async def finished(x: Call, rid: int, wait: float):
@@ -233,7 +234,7 @@ async def finished(x: Call, rid: int, wait: float):
     changes = getattr(x.ctx, "changes", None)
     while True:
         seen = changes.jobs if changes else None
-        r = x.c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        r = x.c.execute(f"{core_names.JOBS} WHERE id = ?", (rid,)).fetchone()
         left = deadline - time.monotonic()
         if r["status"] in ("done", "failed") or left <= 0 or (changes and changes.closing):
             return r

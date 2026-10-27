@@ -426,7 +426,20 @@ fn typed_config(c: &Value) -> Value {
         .flatten()
         .map(|d| json!({"name": d["name"], "kind": format!("KIND_{}", d["kind"].as_str().unwrap().to_uppercase())}))
         .collect();
-    let out = json!({"version": c["version"], "values": c["values"], "sources": c["from"], "groups": c["groups"],
+    // a group's devices as DeviceRefs, both halves (TYPES-20)
+    let groups: Vec<Value> = c["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let devices: Vec<Value> = g["devices"].as_array().into_iter().flatten()
+                .enumerate()
+                .map(|(i, d)| json!({"id": format!("dev_{}", i + 1), "name": d}))
+                .collect();
+            json!({"name": g["name"], "devices": devices})
+        })
+        .collect();
+    let out = json!({"version": c["version"], "values": c["values"], "sources": c["from"], "groups": groups,
                      "layers": layers, "devices": devices});
     Value::Object(out.as_object().unwrap().clone().into_iter().filter(|(_, v)| given(v)).collect())
 }

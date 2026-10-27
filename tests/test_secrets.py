@@ -13,7 +13,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, vault
+from messageboard.server import db, names, vault
 from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_vault_node import Node, Pump
@@ -187,7 +187,7 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     c.post("/api/agent/sessions", headers=linux_token, json={"machine": "linux", "sessions": []})
     conn = db.connect(board["data"] / "board.db")
     editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
-    conn.execute("UPDATE members SET machine = 'linux' WHERE id = ?", (editor_id,))
+    conn.execute(f"UPDATE members SET machine_id = {names.machine_number(conn, 'linux')} WHERE id = ?", (editor_id,))
     conn.commit()
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
@@ -228,7 +228,7 @@ def test_core_says_which_sealed_formats_each_machine_opens(board):
                  headers=board["mac"]).json() == {"old": old.public}   # without formats, bare keys
     conn = db.connect(board["data"] / "board.db")
     editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
-    conn.execute("UPDATE members SET machine = 'old' WHERE id = ?", (editor_id,))
+    conn.execute(f"UPDATE members SET machine_id = {names.machine_number(conn, 'old')} WHERE id = ?", (editor_id,))
     conn.commit()
     studio.files["~/a/.env"] = ENV
     timer = threading.Timer(0.5, studio.poll)
@@ -236,7 +236,7 @@ def test_core_says_which_sealed_formats_each_machine_opens(board):
     call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
          thread=board["thr"], wait="15s")
     timer.join()
-    seals = dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = 1").fetchall())
+    seals = dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id WHERE x.secret_id = 1").fetchall())
     assert set(seals) == {"studio", "old"} and json.loads(sealing.unseal(seals["old"], old.key, 1)) == SHARED
 
 
@@ -387,7 +387,7 @@ def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
     c, s, studio, laptop = b["c"], b["s"], b["studio"], b["laptop"]
     studio.files["~/a/.env"] = ENV
     conn = db.connect(b["data"] / "board.db")
-    conn.execute("UPDATE machine_keys SET approved_key = NULL WHERE machine = 'laptop'")
+    conn.execute("UPDATE machine_keys SET approved_key = NULL WHERE machine_id = (SELECT id FROM machines WHERE name = 'laptop')")
     conn.commit()
     with Pump(studio, laptop):
         call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], thread=b["thr"], wait="15s")
@@ -408,7 +408,7 @@ def test_a_session_cant_point_a_share_at_another_machine(board):
     call(c, lying, "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
          thread=board["thr"], wait="0")
     machines = [r[0] for r in db.connect(board["data"] / "board.db").execute(
-        "SELECT machine FROM requests WHERE kind = 'secret_read'")]
+        "SELECT (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'secret_read'")]
     assert machines == ["studio"]
 
 
@@ -420,4 +420,7 @@ def test_a_ticket_never_starts_with_a_hyphen(monkeypatch):
     class Conn:
         def execute(self, sql, params=()):
             return self
+
+        def fetchone(self):           # the machine's number (TYPES-19)
+            return (1,)
     assert vault.ticket(Conn(), 1, 1, "studio") == "OMXY0WayXRcDaqBcnPvXmtA0"

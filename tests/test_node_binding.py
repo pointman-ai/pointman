@@ -4,7 +4,7 @@ however high an app's role (M3), and each node token speaks for one machine (M2,
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db
+from messageboard.server import db, names
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 from tests.stream_wire import opened
@@ -64,6 +64,7 @@ def test_bindings_are_seeded_from_the_keys_machines_sent(core):
     conn = db.connect(core["data"] / "board.db")
     mac = conn.execute("SELECT id FROM tokens WHERE name = 'mac'").fetchone()[0]
     conn.execute("DELETE FROM node_machines")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at) VALUES ('studio', 'k', 'mac', 0)")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at) VALUES (?, 'k', 'mac', 0)",
+                 (names.machine_number(conn, "studio"),))
     node_binding.seed(conn)
     assert node_binding.machine_of(conn, mac) == "studio"

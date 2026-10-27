@@ -56,7 +56,7 @@ def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
 def P(pid):
-    return {"value": pid}
+    return {"id": pid}
 
 def flat(ev):
     o = dict(ev.get("fields") or {})
@@ -91,7 +91,7 @@ for line in sys.stdin:
         state_dir = p["stateDir"]
         ok({"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"})
     elif meth == "pane.open":
-        pid = p["pane"]["value"]
+        pid = p["pane"]["id"]
         log("open %s %s" % (pid, ",".join(sorted(p))))
         targets[pid] = p.get("target") or {}
         rate = targets[pid].get("rate", 48000)
@@ -100,20 +100,20 @@ for line in sys.stdin:
             "up": {"codec": "CODEC_OPUS", "rate": 16000, "channels": 1}}})
         note("pane.event", pane=P(pid), event={"kind": "joined", "handle": "cairn", "role": "agent"})
     elif meth == "pane.viewers":
-        pid = p["pane"]["value"]
+        pid = p["pane"]["id"]
         watched[pid] = p.get("attached", 0)
         log("viewers %s %d" % (pid, p.get("attached", 0)))
         if p.get("attached", 0) > 0 and pid not in started and not targets[pid].get("quiet"):
             started.add(pid)
             threading.Thread(target=speak, args=(pid,), daemon=True).start()
     elif meth == "pane.mic":
-        log("mic %s %d %d %s" % (p["pane"]["value"], int(p.get("seq", 0)), int(p.get("capturedMs", 0)), base64.b64decode(p["opus"]).hex()))
+        log("mic %s %d %d %s" % (p["pane"]["id"], int(p.get("seq", 0)), int(p.get("capturedMs", 0)), base64.b64decode(p["opus"]).hex()))
     elif meth == "pane.input":
-        log("input %s %d %s" % (p["pane"]["value"], int(p.get("seq", 0)), json.dumps(flat(p["event"]), sort_keys=True)))
+        log("input %s %d %s" % (p["pane"]["id"], int(p.get("seq", 0)), json.dumps(flat(p["event"]), sort_keys=True)))
         ok({})
     elif meth == "pane.close":
-        targets.pop(p["pane"]["value"], None)
-        log("close %s %s" % (p["pane"]["value"], p["reason"]))
+        targets.pop(p["pane"]["id"], None)
+        log("close %s %s" % (p["pane"]["id"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break

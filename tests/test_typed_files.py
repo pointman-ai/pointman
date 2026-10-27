@@ -45,7 +45,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     latest = f["latest"]
     assert latest["number"] == 1 and latest["caption"] == "first light" and latest["id"].startswith("ver_")
     me = r.json()["linked"]["members"][0]
-    assert me["handle"] == "james" and latest["by"] == me["id"]
+    assert me["handle"] == "james" and latest["by"] == {"id": me["id"], "name": "james"}
     rend = latest["renditions"][0]
     assert rend["role"] == "image" and rend["mime"] == "image/png" and rend["size"] == str(len(data))
     assert rend["sha256"] == sha and c.get(rend["url"]).content == data
@@ -95,7 +95,7 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     assert r.status_code == 201, r.text
     n = r.json()["note"]
     assert n["file"] == {"id": f["id"]} and n["version"] == {"id": f["latest"]["id"]} and n["x"] == 0.4
-    assert n["author"] == r.json()["linked"]["members"][0]["id"]
+    assert n["author"]["id"] == r.json()["linked"]["members"][0]["id"]
     later = c.post(f"{NEXT}/notes", headers=james, json={"file": {"id": f["id"]}, "text": "at 2s",
                                                          "timecode": "2s"}).json()["note"]
     assert later["timecode"] == "2s"

@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.3.0"     # EXT-83: an extension posts as its own robot, with its tasks and links; Spacesheep 0.7.0 asks for >=0.3
+version = "0.4.0"     # TYPES-20/26: every reference {id, name}, the extension protocol too; extensions on SDK 0.5.0 ask for >=0.4
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from . import agent_registry, audit, board, db, decisions, mcp_servers
+from . import agent_registry, audit, board, db, decisions, mcp_servers, names
 
 ALLOW = "Allow {server}"
 NOT_NOW = "Not now"
@@ -37,8 +37,8 @@ def servers_on(conn, machine: str | None) -> set[str] | None:
     project-scoped `mcp/<name>@<folder>` ones); None if it hasn't reported."""
     if not machine:
         return None
-    row = conn.execute("SELECT parts FROM node_health WHERE machine = ? ORDER BY reported_at DESC LIMIT 1",
-                       (machine,)).fetchone()
+    row = conn.execute("SELECT parts FROM node_health WHERE machine_id = ? ORDER BY reported_at DESC LIMIT 1",
+                       (names.machine_number(conn, machine, make=False),)).fetchone()
     if row is None:
         return None
     ids = [p.get("id", "") for p in db.loads(row["parts"], []) or []]

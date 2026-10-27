@@ -60,7 +60,7 @@ def too_many_buttons(name):
     return {"name": name, "input": {"actions": {"buttons": [{"id": str(n), "title": "x"} for n in range(7)]}}}
 
 def pane(pid):
-    return {"value": pid}
+    return {"id": pid}
 
 state_dir, counts, board = ".", {}, {}
 for line in sys.stdin:
@@ -72,7 +72,7 @@ for line in sys.stdin:
         state_dir = p["stateDir"]
         ok({"protocol": "PROTOCOL_TYPED", "id": "demo", "version": "0.3.0"})
     elif meth == "pane.open":
-        pid, t = p["pane"]["value"], p.get("target") or {}
+        pid, t = p["pane"]["id"], p.get("target") or {}
         if p["open"] == "counter":
             if t.get("fail"):
                 err("no such counter")
@@ -110,7 +110,7 @@ for line in sys.stdin:
                 page["folder"] = state_dir + f[len("state"):] if f.startswith("state") else f
             ok({"format": "PANE_FORMAT_PAGE", "title": "A page", "page": page})
     elif meth == "pane.input":
-        pid, ev = p["pane"]["value"], p["event"]
+        pid, ev = p["pane"]["id"], p["event"]
         fields = ev.get("fields") or {}
         block = fields.get("block")
         if ev.get("kind") == "move":
@@ -153,7 +153,7 @@ for line in sys.stdin:
         note("pane.edit", pane=p["pane"], edits=[{"replace": {"block": text("seen", "Looking at " + str(thread))}}])
     elif meth == "pane.close":
         with open(os.path.join(state_dir, "closes.txt"), "a") as f:
-            f.write("%s %s\n" % (p["pane"]["value"], p["reason"]))
+            f.write("%s %s\n" % (p["pane"]["id"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break
@@ -648,7 +648,7 @@ async fn the_sdk_example_runs_here() {
     let p = "pane_11";
     assert_eq!(next(&mut core, &node, p).await["format"], "blocks");
     let set = next(&mut core, &node, p).await;
-    assert_eq!(set["blocks"][0]["children"][0]["value"], 2, "{set}");
+    assert_eq!(set["blocks"][0]["children"][0]["id"], 2, "{set}");
     assert_eq!(next(&mut core, &node, p).await["title"], "Counter from 2");
     input(&ctl, p, 0, tap("plus"));
     let patch = next(&mut core, &node, p).await;
@@ -659,7 +659,7 @@ async fn the_sdk_example_runs_here() {
     assert_eq!((refused["input"].as_u64(), refused["reason"].as_str()), (Some(1), Some("only + works here")));
     pane_ctl(&ctl, p, "context", json!({"context": {"thread": "thr_4159"}}));
     let patch = next(&mut core, &node, p).await;
-    assert_eq!(patch["patch"][0]["value"], "Looking at thr_4159", "{patch}");
+    assert_eq!(patch["patch"][0]["id"], "Looking at thr_4159", "{patch}");
     input(&ctl, p, 2, tap("broken"));
     quiet(&mut core, p).await;
     assert!(node.log_text().contains("panes's patch dropped: replace /b/missing/value: no block"));

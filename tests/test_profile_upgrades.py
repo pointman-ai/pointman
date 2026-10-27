@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 
 from messageboard.extensions.manifest import parse
-from messageboard.server import approvals, db, extension_releases, upgrades
+from messageboard.server import approvals, db, extension_releases, names, upgrades
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import kept
 from tests.test_agent_profiles import LOUPE, profile_files, say, woke
@@ -61,6 +61,7 @@ def pending(w, ext: str = "loupe") -> list[dict]:
 
 
 def health_of(w, machine: str, **params) -> list[dict]:
+    names.machine_number(db.connect(w.data / "board.db"), machine)       # a machine core knows, by its name
     return w.c.get(f"{W}/health", params={"machine": machine, **params}, headers=w.james).json()["health"]
 
 
@@ -241,7 +242,7 @@ def test_a_new_required_dependency_is_installed_where_the_profile_is(world):
     got = allow(w, a).json()["approval"]
     assert [x["status"] for x in got["calls"]] == [200, 200]
     jobs = [(json.loads(r[0])["id"], r[1]) for r in db.connect(w.data / "board.db").execute(
-        "SELECT params, machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
+        "SELECT params, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
     assert jobs == [("penpot", "linbox"), ("penpot", "studio")]
     assert served(w)[0] == "0.4.0"
 

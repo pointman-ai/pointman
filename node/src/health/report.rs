@@ -536,7 +536,7 @@ impl Health {
             Ok(p) => p,
             Err(e) => return failed(e),
         };
-        let person = p.person.as_deref().or(cmd.created_by.as_deref()).map(str::to_string);
+        let person = p.person.as_option().map(|m| m.name.as_str()).filter(|n| !n.is_empty()).or(cmd.created_by.as_deref()).map(str::to_string);
         let force = p.force.unwrap_or(false);
         let out = self.fix(&p.part, action_word(p.action.as_known()), force, person.as_deref(), Some(cmd.id)).await;
         if p.part != "node" {

@@ -11,7 +11,7 @@ from tests.test_server import make_token
 from tests.test_terminals import device, eventually
 from tests.test_themes import MINE, builtins  # noqa: F401  (builtins is a fixture)
 from tests.test_typed_events import NEXT, cursor, linked_ids, new_thread, of, ok, since
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref
 
 ON_EXIT = "app.panes.terminal.on_exit"
 
@@ -44,7 +44,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     start = cursor(c, james)
     init = ok(c.post(f"{NEXT}/initiatives", headers=james, json={"initiative": {"work": {"title": "Typed"}}}),
               201)["initiative"]
-    mb = project(c, james, "MB", initiative=init["id"])
+    mb = project(c, james, "MB", initiative={"id": init["id"]})
     epic = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"name": "MB"},
                                                             "epic": {"work": {"title": "Events"}}}), 201)["epic"]
     task = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"name": "MB"}, "task": {
@@ -60,12 +60,12 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     [made_init] = about(created, "itemCreated", "initiative", init["id"])
     assert made_init["initiative"]["work"]["title"] == "Typed"
     [made_project] = about(created, "itemCreated", "project", mb["id"])
-    assert made_project["project"]["key"] == "MB" and made_project["project"]["initiative"] == init["id"]
+    assert made_project["project"]["key"] == "MB" and made_project["project"]["initiative"] == {"id": init["id"], "name": "typed"}
     [made_epic] = about(created, "itemCreated", "epic", epic["id"])
-    assert made_epic["epic"]["ref"] == "MB-1" and made_epic["epic"]["project"] == mb["id"]
+    assert made_epic["epic"]["ref"] == "MB-1" and made_epic["epic"]["project"] == {"id": mb["id"], "name": "MB"}
     [made] = about(created, "itemCreated", "task", tid)
     t = made["task"]
-    assert t["ref"] == "MB-2" and t["project"] == mb["id"] and t["epic"] == epic["id"]
+    assert t["ref"] == "MB-2" and t["project"] == {"id": mb["id"], "name": "MB"} and t["epic"] == {"id": epic["id"], "name": "MB-1"}
     assert t["priority"] == "PRIORITY_HIGH" and t["work"]["state"]["category"] == "CATEGORY_ACTIVE"  # (as it is now)
     assert t["work"]["title"] == "Type every event"
     assert t["work"]["owner"] == {"id": james_id, "name": "james"} and t["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
@@ -78,7 +78,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     # moved: the move, and the task as it is now (as the item's own state, it's In progress)
     [moved] = of(page, "itemMoved")
     move, now = moved["itemMoved"]["move"], moved["itemMoved"]["task"]
-    assert move["id"] == tr["move"]["id"] and move["item"] == {"task": {"id": task["id"], "name": task["ref"]}} and move["by"] == {"id": scene_id, "name": "scene"}
+    assert move["id"] == tr["move"]["id"] and move["item"] == {"id": task["id"], "name": task["ref"]} and move["by"] == {"id": scene_id, "name": "scene"}
     assert move["fromState"] == {"kind": "task", "name": "Backlog", "category": "CATEGORY_BACKLOG"}
     assert move["toState"]["category"] == "CATEGORY_ACTIVE" and move["reason"] == "starting"
     assert now["id"] == task["id"] and now["work"]["state"]["category"] == "CATEGORY_ACTIVE"
@@ -133,7 +133,7 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
 
 
 def test_what_needs_you_is_yours_alone(env):  # noqa: F811
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene = env["client"], env["james"], env["scene"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)
@@ -162,7 +162,7 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     got = of(since(c, james, after), "needsYouChanged")
     [record] = got[-1]["needsYouChanged"]["records"]
     assert record["id"] == "studio/checks/build" and record["state"] == "STATE_BLOCKED"
-    assert record["kind"] == "KIND_PERMISSION" and record["alert"] is True and record["node"] == machine(env)
+    assert record["kind"] == "KIND_PERMISSION" and record["alert"] is True and record["node"] == machine_ref(env)
     assert record["thread"] == {"id": thr["id"]} and record["post"] == {"id": root}
     assert record["action"] == {"label": "Open it", "open": f"pointman://thread/{n}?post={n}"}
     assert record["title"] == "terraform apply" and record["updatedAt"].endswith("Z") and int(record["version"]) >= 1
@@ -229,6 +229,6 @@ def test_a_device_registered_is_its_persons_alone(env):  # noqa: F811
     start, theirs = cursor(c, james), cursor(c, editor)
     mac, phone = register(c, james, "Mac", "desktop"), register(c, james, "iPhone")
     got = of(since(c, james, start), "deviceUpdated")
-    assert [e["deviceUpdated"] for e in got] == [{"device": {"id": mac.id}}, {"device": {"id": phone.id}}]
+    assert [e["deviceUpdated"] for e in got] == [{"device": {"id": mac.id, "name": "mac"}}, {"device": {"id": phone.id, "name": "iphone"}}]
     assert all("channel" not in e for e in got)
     assert not of(since(c, editor, theirs), "deviceUpdated")

@@ -589,13 +589,14 @@
     },
     {
       "name": "files",
-      "usage": "/files list [flags] · /files get <file> · /files create <name> --renditions <list of NewRendition> [flags] · /files delete <file>",
-      "summary": "files: list, get, create, delete",
+      "usage": "/files list [flags] · /files get <file> · /files create <name> --renditions <list of NewRendition> [flags] · /files delete <file> · /files share --path <text> [flags]",
+      "summary": "files: list, get, create, delete, share",
       "verbs": [
         "list",
         "get",
         "create",
-        "delete"
+        "delete",
+        "share"
       ],
       "thread": false,
       "typed": true
@@ -768,25 +769,30 @@
     },
     {
       "name": "panes",
-      "usage": "/panes create [flags] · /panes list [flags] · /panes get <pane> · /panes delete <pane> · /panes control <pane> [flags]",
-      "summary": "panes: create, list, get, delete, control",
+      "usage": "/panes create [flags] · /panes list [flags] · /panes get <pane> · /panes delete <pane> · /panes control <pane> [flags] · /panes open [flags] · /panes move --address <text> --to <text> [flags] · /panes close --address <text> · /panes set --address <text> --state <Struct>",
+      "summary": "Your panes: an extension's, a video's or a call's, open on a machine beside your threads",
       "verbs": [
         "create",
         "list",
         "get",
         "delete",
-        "control"
+        "control",
+        "open",
+        "move",
+        "close",
+        "set"
       ],
       "thread": false,
       "typed": true
     },
     {
       "name": "layout",
-      "usage": "/layout get · /layout update --windows <list of Window> [flags]",
-      "summary": "layout: get, update",
+      "usage": "/layout get · /layout update --windows <list of Window> [flags] · /layout read",
+      "summary": "Where your panes sit on each of your devices: its layout, which it keeps or shares",
       "verbs": [
         "get",
-        "update"
+        "update",
+        "read"
       ],
       "thread": false,
       "typed": true
@@ -1295,12 +1301,15 @@
     },
     {
       "name": "terminals",
-      "usage": "/terminals create <sealed_key> (--machine <machine name> | --machine-id <machine id>) [flags] · /terminals list [flags] · /terminals delete <terminal>",
-      "summary": "terminals: create, list, delete",
+      "usage": "/terminals create <sealed_key> (--machine <machine name> | --machine-id <machine id>) [flags] · /terminals list [flags] · /terminals delete <terminal> · /terminals send --address <text> [flags] · /terminals read --address <text> [flags] · /terminals wait --address <text> --pattern <text> [flags]",
+      "summary": "terminals: create, list, delete, send, read, wait",
       "verbs": [
         "create",
         "list",
-        "delete"
+        "delete",
+        "send",
+        "read",
+        "wait"
       ],
       "thread": false,
       "typed": true

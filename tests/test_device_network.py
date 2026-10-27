@@ -332,7 +332,7 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     r = join(c, new.headers, new, old, replaces=old.fp)
     assert r.status_code == 200, r.text
     got = c.get(layout, headers=new.headers).json()["layout"]
-    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == {"id": new.id}
+    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == new.id
     assert {d["id"]: said(d)[0] for d in mine(c, james)} == {old.id: "root", new.id: "joined"}
     assert rows(core, "SELECT kind FROM devices WHERE id = ?", (int(new.id[4:]),))[0]["kind"] == "mobile"
     cx = db.connect(core["data"] / "board.db")
@@ -382,7 +382,7 @@ def test_a_device_changing_is_an_event_for_its_person(core):
     assert leave(c, james, phone, mac).status_code == 200
     pin(c, studio)                                                 # unpinned
     got = seen("j", james)
-    assert len(got) == 6 and all("thread" not in e and e["workspace"] == {"id": "ws_1"} for e in got)
+    assert len(got) == 6 and all("thread" not in e and e["workspace"]["id"] == "ws_1" for e in got)
     assert seen("e", editor) == []                                 # his devices are his alone
 
 
@@ -456,7 +456,7 @@ def test_a_machine_registers_its_key_and_waits_and_its_owner_gets_a_push(core, m
                        "kind": "machine", "state": "waiting", "approved_by": None, "roots_on": []}]
     # on the node's own token, so core knows which node's key it is
     kept = rows(core, "SELECT token_id, kind FROM devices WHERE fingerprint = ?", (m.fp,))[0]
-    bound = rows(core, "SELECT token_id FROM node_machines WHERE machine = 'studio'")[0]["token_id"]
+    bound = rows(core, "SELECT token_id FROM node_machines WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')")[0]["token_id"]
     assert (kept["token_id"], kept["kind"]) == (bound, "machine")
     james_id = rows(core, "SELECT id FROM members WHERE handle = 'james'")[0]["id"]
     assert [(s["title"], s["data"], s["member_id"]) for s in sent] == [("Let studio in?", {"device": m.id}, james_id)]

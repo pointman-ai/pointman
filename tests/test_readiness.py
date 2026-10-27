@@ -5,7 +5,7 @@ wake when nothing would."""
 
 import time
 
-from messageboard.server import agent_registry, board, db, sessions, waking
+from messageboard.server import agent_registry, board, db, names, sessions, waking
 from tests.fake_waker import on_node
 from tests.test_board import available, call, channel_id, env, line  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -119,7 +119,7 @@ def test_an_owner_registers_one_where_it_runs(env):
     assert (out["machine"], out["folder"], out["client"], out["source"], handles(r.json())[out["updatedBy"]["value"]]) == \
         ({"value": "studio"}, "/Users/j/message-board", "CLIENT_CLAUDE", "SOURCE_CORE", "james")
     # it wakes from that machine now, as a /spawn's agent does, and it's in the registry like one
-    m = conn.execute("SELECT wake, wake_machine FROM members WHERE id = ?", (ship,)).fetchone()
+    m = conn.execute(f"SELECT wake, {names.machine_named('wake_machine_id')} FROM members WHERE id = ?", (ship,)).fetchone()
     assert (m["wake"], m["wake_machine"]) == (1, "studio")
     assert waking.resident_agents(conn, every=True)[0]["handle"] == "shipwright"
     assert "shipwright" in {a["handle"] for a in ok(c.get(f"{W}/agents", headers=james))["agents"]}
@@ -145,11 +145,11 @@ def test_a_node_registers_for_the_person_who_tapped(env, monkeypatch):
 
     def job(by: int, status: str = "running", machine: str = "studio", folder: str = "/Users/j/message-board") -> int:
         t = time.time()
-        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine,
+        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine_id,
                                workspace_id, created_at, updated_at)
                                VALUES ('agents.register', ?, ?, 'x', 'mac', ?, ?, 1, ?, ?) RETURNING id""",
                             (db.dumps({"handles": ["shipwright"], "folders": {"shipwright": folder}}), status, by,
-                             machine, t, t)).fetchone()[0]
+                             names.machine_number(conn, machine), t, t)).fetchone()[0]
 
     def put(handle: str, j: int, headers=mac, **over):
         body = {"job": j, "machine": "studio", "folder": "/Users/j/message-board", **over}

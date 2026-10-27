@@ -123,7 +123,7 @@ pub fn start_request(
     label: &str,
 ) -> SocketSessionStartRequest {
     SocketSessionStartRequest {
-        handle: handle.to_string(),
+        agent: crate::types::pointman::v1::MemberRef { name: handle.to_string(), ..Default::default() }.into(),
         folder: folder.to_string(),
         argv,
         env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -598,9 +598,9 @@ impl Sessions {
 
     /// `session.start`: the agent's session, in a terminal of its own.
     pub async fn start_session(&self, req: &SocketSessionStartRequest) -> Answer<SocketSessionStartAnswer> {
-        check_handle(&req.handle)?;
+        check_handle(&req.agent.name)?;
         let launch = check_launch(req)?;
-        self.start(&req.handle, launch).await
+        self.start(&req.agent.name, launch).await
     }
 
     /// `session.status`.
@@ -637,12 +637,13 @@ impl Sessions {
     }
 
     async fn list(&self) -> Answer<SocketSessionListAnswer> {
-        let sessions = self
-            .views()
-            .await?
+        let views = self.views().await?;
+        crate::members::settle(&views.iter().map(|v| v.handle.as_str()).collect::<Vec<_>>()).await;
+        let sessions = views
             .into_iter()
             .map(|v| SocketSessionSummary {
-                handle: v.handle,
+                // (unset for a session no registered agent has: never a reference with half of it)
+                agent: crate::members::member(&v.handle).into(),
                 pane: v.pane,
                 state: v.state.as_str().into(),
                 since: v.since,

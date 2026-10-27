@@ -818,7 +818,7 @@ impl Projects {
             return Ok(w);
         }
         let me = super::typed::call(&self.core, "MeService.GetMe", serde_json::json!({}))?;
-        let Some(id) = me["me"]["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()) else {
+        let Some(id) = me["me"]["workspaces"].get(0).and_then(|w| w["id"].as_str()) else {
             bail!("server: this token's member isn't in a workspace")
         };
         Ok(self.ws.get_or_init(|| id.to_string()))
@@ -827,11 +827,11 @@ impl Projects {
     /// `verb` (Get, Update) on the project's file, or the workspace's: core's status, and its answer (`file`, and an
     /// update's `changes` and `created`) or its error (a file's `problems`, a conflict's `conflicts`).
     fn file(&self, key: &str, verb: &str, mut req: Value) -> Result<(u16, Value)> {
-        req["workspace"] = json!({"value": self.ws()?});
+        req["workspace"] = json!({"id": self.ws()?});
         let method = if key == WORKSPACE {
             format!("WorkspaceFileService.{verb}WorkspaceFile")
         } else {
-            req["project"] = json!({"key": key});
+            req["project"] = json!({"name": key});
             format!("ProjectFileService.{verb}ProjectFile")
         };
         super::typed::send(&self.core, &method, req)

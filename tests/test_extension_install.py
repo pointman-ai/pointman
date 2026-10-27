@@ -10,11 +10,11 @@ import tarfile
 import pytest
 
 from messageboard.extensions.manifest import load
+from messageboard.server import names
 from tests.fake_ext_node import fetch_package, stream_node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_mcp_access import linear
-from tests.test_typed_jobs import machine
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 
@@ -29,7 +29,7 @@ MACHINES: dict[str, dict] = {}      # each test's studio and loft, as answers na
 
 
 @pytest.fixture(autouse=True)
-def machines_made(env):  # noqa: F811
+def machines_made(stream_on, env):  # noqa: F811
     """studio and loft as core has heard of them (TYPES-19's machines), so a request can name each (TYPES-20)."""
     MACHINES.clear()
     MACHINES.update({name: machine(env, name) for name in ("studio", "loft")})
@@ -120,7 +120,7 @@ def test_every_node_unless_it_says_and_one_that_connects_later_gets_it(env):  # 
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
-        "SELECT machine FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+        f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'extension.install' ORDER BY id")]
     # no nodes named: every node, ones that come later too; none is there now, so nothing's sent yet
     r = c.post(f"{WS}/extensions/blender:install", json={}, headers=james)
     assert r.status_code == 200 and (r.json()["scope"], r.json().get("jobs", [])) == ({"all": True}, []), r.text
@@ -178,7 +178,7 @@ def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
-        "SELECT machine FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+        f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'extension.install' ORDER BY id")]
     assert c.post(f"{WS}/extensions/spacesheep:install", json={}, headers=james).status_code == 200
     has = [{"id": "spacesheep", "version": "0.2.1", "state": "installed"}]
     with stream_node(c, mac, node="studio", machine="studio", kinds=["extension.install", "extension.remove"],
@@ -203,7 +203,7 @@ def test_what_any_node_runs_goes_to_every_node_unless_narrowed(env):  # noqa: F8
     studio, loft = node_token(data, "studio"), node_token(data, "loft")
     conn = db.connect(data / "board.db")
     installs = lambda: [(r[0], db.loads(r[1], {})["id"]) for r in conn.execute(  # noqa: E731
-        "SELECT machine, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+        f"SELECT {names.machine_named('machine_id')}, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]
     scope = lambda ext: listed(c, james, ext)["scope"]  # noqa: E731
     kinds = ["extension.install", "extension.remove"]
     # studio runs Spacesheep and Resolve from before they had scopes: both are on every node now

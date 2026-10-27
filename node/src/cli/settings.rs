@@ -136,10 +136,19 @@ impl Store for Me {
 }
 
 /// A Config (ConfigService's) as /v1/node/config gives it, which is what appconfig reads: each key's file (`sources`)
-/// as `from`, a device's kind without its prefix (KIND_MOBILE: mobile), and what standard JSON leaves out (a 0, an
-/// empty list or map) put back.
+/// as `from`, a device's kind without its prefix (KIND_MOBILE: mobile), a group's devices by their names (DeviceRefs:
+/// TYPES-20), and what standard JSON leaves out (a 0, an empty list or map) put back.
 fn as_node(config: &Value) -> Value {
     let or = |k: &str, none: Value| config.get(k).filter(|v| !v.is_null()).cloned().unwrap_or(none);
+    let groups: Vec<Value> = config["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let devices: Vec<&Value> = g["devices"].as_array().into_iter().flatten().map(|d| &d["name"]).collect();
+            json!({"name": g["name"], "devices": devices})
+        })
+        .collect();
     let devices: Vec<Value> = config["devices"]
         .as_array()
         .into_iter()
@@ -150,7 +159,7 @@ fn as_node(config: &Value) -> Value {
         })
         .collect();
     json!({"version": config["version"].as_i64().unwrap_or(0), "values": or("values", json!({})),
-           "from": or("sources", json!({})), "groups": or("groups", json!([])), "layers": or("layers", json!([])), "devices": devices})
+           "from": or("sources", json!({})), "groups": groups, "layers": or("layers", json!([])), "devices": devices})
 }
 
 /// Runs one of [`Store`]'s calls here, where nothing else is waiting (`Me`'s calls block).
@@ -755,7 +764,7 @@ mod tests {
     fn a_typed_config_as_the_node_reads_it() {
         let typed = json!({"version": 4, "values": {"app.panes.bar": "hover"}, "sources": {"app.panes.bar": "app.toml"},
             "layers": [{"values": {"app.panes.bar": "hover"}}, {"on": "mobile", "values": {"app.panes.bar": "always"}}],
-            "groups": [{"name": "work", "devices": ["ipad"]}],
+            "groups": [{"name": "work", "devices": [{"id": "dev_3", "name": "ipad"}]}],
             "devices": [{"name": "ipad", "kind": "KIND_MOBILE"}, {"name": "nixos", "kind": "KIND_DESKTOP"}]});
         let node = as_node(&typed);
         assert_eq!(node["from"], json!({"app.panes.bar": "app.toml"}), "each key's file, as `from`");

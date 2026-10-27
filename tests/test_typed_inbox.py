@@ -114,7 +114,7 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
 
     # what raise_need_record refuses, by needs' own checks
     for more, status, why in (({"state": "STATE_DONE", "kind": "KIND_AUTH"}, 400, "kind"),
-                              ({"people": [{"name": "nobody"}]}, 400, "@nobody"),
+                              ({"people": [{"name": "nobody"}]}, 404, "no member nobody"),
                               ({"people": [{"id": "mem_999999"}]}, 422, "mem_999999"),
                               ({"link": "file:///etc/passwd"}, 400, "https://"),
                               ({"label": "Go"}, 422, "label goes with link"),
@@ -151,7 +151,7 @@ def test_the_new_attention_doors(env):  # noqa: F811
 
     got = {m["method"]: (m["http"], m["path"], m["mcp"], m["cli"], m["callers"]) for s in doors(descriptors())["services"]
            for m in s["methods"] if m["method"] in ("TakeInbox", "RaiseNeedRecord", "ClearNeedRecord")}
-    w = "/v1/workspaces/{workspace}"
+    w = "/v1/workspaces/{workspace.id}"
     assert got == {
         "TakeInbox": ("POST", f"{w}/inbox:take", "take_inbox", "pointman inbox take", ["people", "agents"]),
         "RaiseNeedRecord": ("POST", f"{w}/needRecords:raise", "raise_need_record", "pointman need-records raise",

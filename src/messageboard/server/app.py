@@ -39,7 +39,7 @@ from .. import __version__
 from ..env import env
 from ..typed import jobparams
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -1444,8 +1444,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
                              (asset_id,)).fetchall()
         versions = versions_out(conn, vrows)
-        notes = conn.execute("SELECT * FROM notes WHERE asset_id = ? AND deleted = 0 "
-                             "ORDER BY COALESCE(timecode, 1e18), created_at", (asset_id,)).fetchall()
+        notes = conn.execute("""SELECT n.*, au.handle AS author FROM notes n LEFT JOIN members au ON au.id = n.author_id
+                                WHERE n.asset_id = ? AND n.deleted = 0
+                                ORDER BY COALESCE(n.timecode, 1e18), n.created_at""", (asset_id,)).fetchall()
         out = asset_out(a, versions[0] if versions else None)
         out["versions"] = versions
         out["notes"] = [note_out(n) for n in notes]
@@ -2029,7 +2030,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     return None if deduped else board.sync_post(conn, post["sync_id"], asset_id, version_id,
                                                                   p.member_id)
                 rid = post.get("request_id")
-                req = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone() if rid else None
+                req = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone() if rid else None
                 params = db.loads(req["params"], {}) if req else post
                 author = (req["member_id"] if req else None) or p.member_id
                 # a job an agent asked for: its result, posted as it, is the agent's to wake for (PFE-21)
@@ -2057,10 +2058,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # ------------------------------------------------------------ notes
 
     NOTE_SELECT = """
-        SELECT n.*, a.title asset_title, a.kind asset_kind, a.path asset_path,
+        SELECT n.*, au.handle author, a.title asset_title, a.kind asset_kind, a.path asset_path,
                p.slug project_slug, p.name project_name, v.number version_number
         FROM notes n JOIN assets a ON a.id = n.asset_id JOIN projects p ON p.id = a.project_id
-        LEFT JOIN versions v ON v.id = n.version_id
+        LEFT JOIN versions v ON v.id = n.version_id LEFT JOIN members au ON au.id = n.author_id
     """
     ctx.note_select = NOTE_SELECT
 
@@ -2153,7 +2154,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         n = seen_note(conn, p, note_id)
         if n["role"] == "guest":
             raise HTTPException(403, "guests can't change notes")
-        if body.body is not None and n["author"] != p.handle:
+        if body.body is not None and n["author_id"] != p.member_id:
             raise HTTPException(403, "only whoever wrote a note changes its words")
         conn.execute("UPDATE notes SET body = ?, resolved = ?, updated_at = ? WHERE id = ?",
                      (body.body.strip() if body.body is not None else n["body"],
@@ -2164,7 +2165,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def delete_note(note_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Delete a note: whoever wrote it, or its workspace's owners and admins (MB-650, as /v1)."""
         n = seen_note(conn, p, note_id)
-        if n["author"] != p.handle and n["role"] not in ("owner", "admin"):
+        if n["author_id"] != p.member_id and n["role"] not in ("owner", "admin"):
             raise HTTPException(403, "only whoever wrote a note (or an owner or admin) deletes it")
         with db.transaction(conn):
             board.delete_note(conn, note_id, p.member_id)
@@ -2190,7 +2191,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
                            (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).fetchone()[0]
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p, conn)
+        return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone(), p, conn)
 
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
@@ -2200,13 +2201,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         whole = (f" AND NOT {terminals.CORE_KINDS_SQL}"
                  + ("" if node_binding.is_node(p) else " AND parent_id IS NULL"))
         if status == "open":
-            rows = conn.execute(f"SELECT * FROM requests WHERE status IN ('queued', 'running'){whole} "
+            rows = conn.execute(f"{names.JOBS} WHERE status IN ('queued', 'running'){whole} "
                                 "ORDER BY id DESC LIMIT ?", (limit,))
         elif status:
-            rows = conn.execute(f"SELECT * FROM requests WHERE status = ?{whole} ORDER BY id DESC LIMIT ?",
+            rows = conn.execute(f"{names.JOBS} WHERE status = ?{whole} ORDER BY id DESC LIMIT ?",
                                 (status, limit))
         else:
-            rows = conn.execute(f"SELECT * FROM requests WHERE 1 = 1{whole} ORDER BY id DESC LIMIT ?", (limit,))
+            rows = conn.execute(f"{names.JOBS} WHERE 1 = 1{whole} ORDER BY id DESC LIMIT ?", (limit,))
         return [request_out(r, p, conn) for r in rows]
 
     @app.post("/api/requests/claim")
@@ -2222,17 +2223,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             where += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = list(kinds)
         if body.machine:
-            where += " AND (machine IS NULL OR machine = ?)"
+            where += f" AND (machine_id IS NULL OR {names.machine_is('machine_id')})"
             args.append(body.machine)
         else:
-            where += " AND machine IS NULL"
+            where += " AND machine_id IS NULL"
         with db.transaction(conn):
-            row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
+            row = conn.execute(f"{names.JOBS} WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
             if row is None:
                 return None
             conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
                          (p.name, db.now(), row["id"]))
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p, conn)
+        return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (row["id"],)).fetchone(), p, conn)
 
     def job_kinds(conn, r) -> set[str]:
         """Work an agent asks a machine for (waking.job_ended): core's request kinds but a ping, the extensions'
@@ -2242,7 +2243,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.patch("/api/requests/{rid}")
     def patch_request(rid: int, body: RequestPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        r = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
         if r is None or r["kind"].startswith(terminals.CORE_KINDS) and r["claimed_by"] != p.name:
             # a terminal's job is only the node's that took it: nobody else cancels or fails it
             raise HTTPException(404, "no such request")
@@ -2291,7 +2292,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 sign_ins.started(conn, rid)       # one that waits for its page: its node waits for it now (EXT-69)
         if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
-                docs.on_done(conn, conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
+                docs.on_done(conn, conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone())
         if r["parent_id"] or r["kind"] == splits.JOIN or body.status == "cancelled":
             # a part of a render split across machines, its join, or a render cancelled (splits.py)
             with db.transaction(conn):
@@ -2301,7 +2302,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # wakes it (PFE-21)
             with db.transaction(conn):
                 waking.job_ended(conn, rid, p.member_id, lambda: job_kinds(conn, r))
-        row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        row = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
         if r["post_id"] and body.status in ("done", "failed", "cancelled") and r["status"] != body.status:
             # an extension's answer to a post: its slash command, or a tap on its buttons (ext_commands.py), and the
             # pane it opens, if it opens one (a layout saves in its own transaction)
@@ -2385,7 +2386,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         progress, and once landed `delivered: {asset_id, version_id, message_id, path, via}`. Its nodes', or its
         workspace's members'."""
         number = did.removeprefix("job_")
-        first = conn.execute("SELECT * FROM requests WHERE id = ? AND kind = ?",
+        first = conn.execute(f"{names.JOBS} WHERE id = ? AND kind = ?",
                              (int(number), deliveries.OFFER)).fetchone() \
             if number.isascii() and number.isdigit() and len(number) <= 18 else None
         if first is not None:
@@ -2640,12 +2641,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 oauth.check_extension(extension)
                 t = db.now()
                 with db.transaction(c):
-                    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
+                    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
                                                               updated_at) VALUES ('oauth_start', ?, ?, ?, ?, ?, ?)
                                         RETURNING id""",
                                      (db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
                                                                             "started_by": p.handle})),
-                                      p.handle, p.member_id, body.machine, t, t)).fetchone()[0]
+                                      p.handle, p.member_id, names.machine_number(c, body.machine), t, t)).fetchone()[0]
             finally:
                 c.close()
 
@@ -2661,7 +2662,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         def get():
             c = db.connect(db_path)
             try:
-                return c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+                return c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
             finally:
                 c.close()
 
@@ -2768,10 +2769,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     async def put_index(request: Request, p: Principal = Depends(agent), conn=Depends(get_db)):
         raw = await request.body()
         payload = json.loads(gzip.decompress(raw))
-        conn.execute("""INSERT INTO file_index (agent, updated_at, root, data) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(agent) DO UPDATE SET updated_at = excluded.updated_at,
+        conn.execute("""INSERT INTO file_index (member_id, updated_at, root, data) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(member_id) DO UPDATE SET updated_at = excluded.updated_at,
                         root = excluded.root, data = excluded.data""",
-                     (p.name, db.now(), payload.get("root"), raw))
+                     (p.member_id, db.now(), payload.get("root"), raw))
         return {"ok": True, "files": len(payload.get("files", []))}
 
     @app.get("/api/files")
@@ -2876,7 +2877,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         marks = ",".join("?" * len(ids))
         author_ids = sorted({r["author_id"] for r in rows})
         authors = {m["id"]: member_out(m) for m in conn.execute(
-            f"SELECT * FROM members WHERE id IN ({','.join('?' * len(author_ids))})", author_ids)}
+            f"SELECT *, {names.member_machines()} FROM members WHERE id IN ({','.join('?' * len(author_ids))})",
+            author_ids)}
+        machines = names.machine_names(conn, [r["machine_id"] for r in rows if "machine_id" in r.keys()])
         by_msg: dict[int, list] = {}
         for a in conn.execute(f"SELECT * FROM message_attachments WHERE message_id IN ({marks}) "
                               "ORDER BY message_id, position", ids):
@@ -2918,7 +2921,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     attachments.append({"asset": asset_out(asset, None),
                                         "version": versions.get(a["version_id"] or asset["latest_version_id"])})
             author = authors.get(r["author_id"])
-            machine = (r["machine"] if "machine" in r.keys() else None) \
+            machine = (machines.get(r["machine_id"]) if "machine_id" in r.keys() else None) \
                 or ((author or {}).get("session") or {}).get("machine")
             out.append({
                 "id": r["id"], "channel_id": r["channel_id"], "thread_id": r["thread_id"],
@@ -3767,15 +3770,16 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return {"ok": True}
 
     def one_run(conn, rid: int) -> dict:
-        r = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
-                            WHERE r.id = ?""", (rid,)).fetchone()
+        r = conn.execute(f"""SELECT r.*, {names.machine_named('r.machine_id')}, m.handle, m.name FROM agent_runs r
+                             JOIN members m ON m.id = r.member_id WHERE r.id = ?""", (rid,)).fetchone()
         if r is None:
             raise HTTPException(404, "no such run")
         return run_out(r)
 
     @app.patch("/api/runs/{rid}")
     def update_run(rid: int, body: RunPatch, p: Principal = Depends(agent), conn=Depends(get_db)):
-        r = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone()
+        r = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?",
+                         (rid,)).fetchone()
         if r is None:
             raise HTTPException(404, "no such run")
         fields = body.model_dump(exclude_none=True)
@@ -3801,7 +3805,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
         if fields.get("status") in ("done", "failed", "cancelled"):
             with db.transaction(conn):        # what its node refused while it went: the agent's next wake
-                run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone()
+                run = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?",
+                                   (rid,)).fetchone()
                 waking.run_ended(conn, run)
                 # a 👀 on what it didn't answer comes off, and the thread is told why (James, 649 [14207])
                 unanswered = waking.eyes_back(conn, run) if r["status"] not in ("done", "failed", "cancelled") else []
@@ -3819,8 +3824,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if active:
             rows = board.active_runs(conn, channel_id=channel_id)
         else:
-            rows = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
-                                   ORDER BY r.id DESC LIMIT ?""", (limit,)).fetchall()
+            rows = conn.execute(f"""SELECT r.*, {names.machine_named('r.machine_id')}, m.handle, m.name FROM agent_runs r
+                                    JOIN members m ON m.id = r.member_id ORDER BY r.id DESC LIMIT ?""", (limit,)).fetchall()
         return [run_out(r) for r in rows]
 
     @app.post("/api/runs/{rid}/cancel")
@@ -3901,8 +3906,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         out = streams.list()
         for n in out:                    # a stream node's resident sessions, as it last reported them
             n["sessions"] = [dict(r) for r in conn.execute(
-                """SELECT handle, state, session_id, since, state_since FROM resident_sessions
-                   WHERE machine = ? ORDER BY handle""", (n["machine"] or "",))]
+                """SELECT m.handle, r.state, r.session_id, r.since, r.state_since FROM resident_sessions r
+                   JOIN members m ON m.id = r.member_id
+                   WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?) ORDER BY m.handle""",
+                (n["machine"] or "",))]
         for r in conn.execute("SELECT * FROM agents ORDER BY name"):
             info = db.loads(r["info"], {})
             out.append({"node": r["name"], "machine": info.get("hostname") or r["name"], "version": info.get("version"),

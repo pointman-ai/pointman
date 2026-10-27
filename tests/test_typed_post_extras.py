@@ -50,7 +50,7 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
     said, ask = post["blocks"]
     assert ask["id"].startswith("block_") and ask["id"] != said["id"]
     assert ask["ask"] == {"state": "STATE_OPEN", "asker": {"id": member(env, "scene"), "name": "scene"},
-                          "decides": [{"id": member(env, "james")}], "choice": {"options": ["SDXL", "FLUX"], "pick": 2}}
+                          "decides": [{"id": member(env, "james"), "name": "james"}], "choice": {"options": ["SDXL", "FLUX"], "pick": 2}}
     # the decision as core keeps it, for whom the post @mentions, in Needs you
     assert meta(env, pid)[0]["decision"] == {"options": ["SDXL", "FLUX"], "pick": 2, "for": [number(member(env, "james"))],
                                              "asker": "scene", "status": "open"}
@@ -122,7 +122,7 @@ def test_needs_expect_and_waiting_on(env):  # noqa: F811
                                      for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
     [line] = ok(c.get(f"{NEXT}/threads/{thr}", headers=james))["status"]
     assert (line["member"], line["state"], line["waitingOn"]) == (
-        {"id": member(env, "scene")}, "STATE_WAITING", [{"id": member(env, "editor")}])
+        {"id": member(env, "scene"), "name": "scene"}, "STATE_WAITING", [{"id": member(env, "editor"), "name": "editor"}])
     # people by id too, and an hour and a half in the words core keeps
     by_id = create(c, scene, thr, words("And sign the build."), needs=[{"id": member(env, "james")}],
                    expect="5400s", waiting_on=[{"id": member(env, "editor")}])
@@ -140,14 +140,14 @@ def test_what_needs_and_promises_refuse(env):  # noqa: F811
     thr = new_thread(c, james, "Login", "Can you deploy?")["id"]
     before = posts(c, james, thr)
     say = words("Waiting on you.")
-    for more, why in (({"needs": [{"name": "editor"}]}, "needs is people"),
-                      ({"needs": [{"name": "nobody"}]}, "@nobody isn't one here"),
-                      ({"needs": [{"id": "mem_999999"}]}, "mem_999999 isn't anyone here"),
-                      ({"expect": "30s"}, "expect"),
-                      ({"expect": "86401s"}, "expect"),
-                      ({"waiting_on": [{"name": "scene"}]}, "waiting_on is others"),
-                      ({"waiting_on": [{"name": "nobody"}]}, "@nobody isn't one")):
-        r = create(c, scene, thr, say, status=422, **more)
+    for more, status, why in (({"needs": [{"name": "editor"}]}, 422, "needs is people"),
+                              ({"needs": [{"name": "nobody"}]}, 404, "needs[0]: no member nobody"),
+                              ({"needs": [{"id": "mem_999999"}]}, 422, "mem_999999 isn't anyone here"),
+                              ({"expect": "30s"}, 422, "expect"),
+                              ({"expect": "86401s"}, 422, "expect"),
+                              ({"waiting_on": [{"name": "scene"}]}, 422, "waiting_on is others"),
+                              ({"waiting_on": [{"name": "nobody"}]}, 404, "waiting_on[0]: no member nobody")):
+        r = create(c, scene, thr, say, status=status, **more)
         assert why in r.text, (more, r.text)
     assert posts(c, james, thr) == before
 

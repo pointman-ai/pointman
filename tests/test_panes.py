@@ -39,14 +39,18 @@ def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "admin")
-        # the task a pane's context names (MB-1: a name nothing has is a 404)
-        assert c.post("/v1/workspaces/ws_1/projects", headers=james,
-                      json={"project": {"key": "MB", "work": {"title": "Board"}}}).status_code == 201
-        assert c.post("/v1/workspaces/ws_1/tasks", headers=james,
-                      json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}).status_code == 201
+        mb_1(c, james)
         yield {"c": c, "mac": make_token(tmp_path, "mac", "agent"), "james": james,
                "editor": make_token(tmp_path, "editor", "member", "human"),
                "scene": make_token(tmp_path, "scene", "member", "agent"), "data": tmp_path}
+
+
+def mb_1(c, james) -> None:
+    """The task BODY's context names (MB-1: a name nothing has is a 404)."""
+    assert c.post("/v1/workspaces/ws_1/projects", headers=james,
+                  json={"project": {"key": "MB", "work": {"title": "Board"}}}).status_code == 201
+    assert c.post("/v1/workspaces/ws_1/tasks", headers=james,
+                  json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}).status_code == 201
 
 
 @contextmanager
@@ -96,7 +100,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         pid = out["id"]
-        assert pid.startswith("pane_") and out["state"] == "STATE_OPENING" and out["machine"] == {"name": "studio"}
+        assert pid.startswith("pane_") and out["state"] == "STATE_OPENING" and out["machine"]["name"] == "studio"
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["machine"] == "studio"
@@ -153,7 +157,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
     assert audit["pane.opened"] == {"machine": "studio", "extension": "github", "pane": "view"}
     assert audit["pane.closed"]["reason"] == "done"                                   # never its content
     [req] = rows(core, "SELECT status FROM requests WHERE kind = 'pane.open'")
-    [row] = rows(core, "SELECT * FROM panes")
+    [row] = rows(core, "SELECT *, (SELECT name FROM machines WHERE id = panes.machine_id) AS machine FROM panes")
     assert req["status"] == "done" and row["close_reason"] == "done" and row["format"] == "blocks"
     # what it last showed is kept, its edits applied
     eventually(lambda: rows(core, "SELECT content FROM pane_snapshots"))
@@ -447,7 +451,7 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
         saved = c.patch(L, headers=james, json={"version": 0, "windows": layout})
         assert saved.status_code == 200, saved.text
         out, [by] = saved.json()["layout"], saved.json()["linked"]["members"]
-        assert out["version"] == 1 and out["windows"] == layout and out["updatedBy"] == by["id"] and by["handle"] == "james"
+        assert out["version"] == 1 and out["windows"] == layout and out["updatedBy"] == {"id": by["id"], "name": "james"} and by["handle"] == "james"
         e = next_of(app, "event")
         sent = e["event"]["layoutUpdated"]["layout"]                   # the stream's EventFrame, as /v1 has it
         assert e["type"] == "layout.updated" and sent["version"] == 1 and sent["windows"] == layout
@@ -585,6 +589,7 @@ def test_panes_left_open_by_the_last_core_wait_for_their_nodes(tmp_path, monkeyp
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
         mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "admin")
+        mb_1(c, james)
         with stream(c, mac, NODE) as node, stream(c, james, APP) as app:
             first = {"c": c, "james": james}
             pid = opened(first, node, app)
@@ -633,7 +638,8 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
         for _ in range(5):
             r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
             next_of(node, "command")
-        assert statements(r) <= 13 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659)
+        assert statements(r) <= 14 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659),
+        # 13 before TYPES-19's machine lookup
         saved = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
         assert statements(saved) <= 10                    # 8 before Linked looked its saver up again (TYPES-15)
         assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 7       # 5 (TYPES-15)

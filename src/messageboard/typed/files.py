@@ -13,7 +13,7 @@ from google.protobuf import json_format, struct_pb2
 
 from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_pb2, refs_pb2
 
-from ..server import audit, board, db, deliveries, design
+from ..server import audit, board, db, deliveries, design, names as core_names
 from ..server.v1 import files as v1_files
 from ..server.v1.common import ApiError, encode
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
@@ -297,7 +297,7 @@ async def share(x: Call, *, path: str, thread_id: int | None = None, channel_id:
             await changes.wait(changes.version, min(deadline - time.monotonic(), 5))
         else:
             await anyio.sleep(1.5)
-        r = x.c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        r = x.c.execute(f"{core_names.JOBS} WHERE id = ?", (rid,)).fetchone()
         if r["status"] == "failed":
             raise ApiError(422, "failed", f"The Mac couldn't share it: {r['message']}")
         if r["status"] == "done":
@@ -314,7 +314,8 @@ def sending_machine(x: Call) -> str:
     try:
         return x.machine()[0]
     except ApiError:
-        row = x.c.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (x.p.member_id,)).fetchone()
+        row = x.c.execute(f"SELECT {core_names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                          (x.p.member_id,)).fetchone()
         if row is None:
             raise ApiError(403, "forbidden", "The board can't tell which machine you're on (no session on a node, and "
                                              "you're not registered on one), so there's nowhere to send from.") from None
@@ -347,7 +348,7 @@ async def send(x: Call, *, path: str, to: str, into: str | None = None, thread_i
         seen = changes.jobs if changes else None
         left = deadline - time.monotonic()
         with db.transaction(x.c):
-            d = deliveries.out(x.c, x.c.execute("SELECT * FROM requests WHERE id = ?", (started["id"],)).fetchone())
+            d = deliveries.out(x.c, x.c.execute(f"{core_names.JOBS} WHERE id = ?", (started["id"],)).fetchone())
             if d["status"] not in ("done", "failed") and wait > 0:
                 # a failure while this waits is said here, not posted; once it stops waiting, it's posted
                 deliveries.follow(x.c, started["id"], left > 0 and not (changes and changes.closing))

@@ -365,7 +365,7 @@ def test_a_save_with_errors_is_refused_and_one_with_warnings_saves(env):  # noqa
     on = graph.dump("Joined", True, joined)
     r = c.post(f"{FLOWS}/joined:save", headers=env["scene"], json={"text": on})
     assert r.status_code == 200 and r.json()["draft"] is True and not r.json()["workflow"].get("on")
-    r = c.post(f"{FLOWS}/joined:propose", headers=env["scene"], json={"person": {"handle": "james"}})
+    r = c.post(f"{FLOWS}/joined:propose", headers=env["scene"], json={"person": {"name": "james"}})
     assert r.status_code == 200, r.text
     r = c.post(f"{FLOWS}/joined:save", headers=james, json={"text": on})
     assert r.status_code == 200 and r.json()["workflow"]["on"] is True
@@ -403,7 +403,7 @@ def test_the_layout_is_a_record_of_its_own(env):  # noqa: F811
     r = c.patch(f"{FLOWS}/canary/layout", headers=james, json={"layout": {"nodes": {"ask": {"x": 280, "y": 40}}}})
     layout = r.json()["layout"]
     assert layout["nodes"] == {"say": {"x": 10, "y": 20}, "ask": {"x": 280, "y": 40}}
-    assert layout["updatedBy"]["value"].startswith("mem_") and layout["updatedAt"]
+    assert layout["updatedBy"]["id"].startswith("mem_") and layout["updatedAt"]
     assert [m["handle"] for m in r.json()["linked"]["members"]] == ["james"]
     assert c.get(f"{FLOWS}/canary/layout", headers=env["mac"]).json()["layout"]["nodes"] == layout["nodes"]
     # no revision, no draft: the file is as it was

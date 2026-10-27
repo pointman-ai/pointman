@@ -27,7 +27,7 @@ import json
 import re
 
 from ..extensions.manifest import ManifestError, in_range
-from . import extension_releases, mcp_servers
+from . import extension_releases, mcp_servers, names
 
 KINDS = ("node", "mcp", "client", "core")
 STATES = ("ok", "missing", "outdated", "not_in_catalogue", "unsupported", "unconnected")
@@ -75,8 +75,8 @@ def parts_on(conn, workspace_id: int, machine: str | None) -> dict[str, dict] | 
     """A machine's last health report, by part id; None when its node never reported."""
     if not machine:
         return None
-    row = conn.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine = ?",
-                       (workspace_id, machine)).fetchone()
+    row = conn.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine_id = ?",
+                       (workspace_id, names.machine_number(conn, machine, make=False))).fetchone()
     if row is None:
         return None
     return {p["id"]: p for p in json.loads(row["parts"]) if isinstance(p, dict) and p.get("id")}

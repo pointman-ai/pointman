@@ -14,7 +14,7 @@ machine (machines.py, POST /v1/me/nodes) is bound when it's made, and refused wh
 from __future__ import annotations
 
 from ..env import env
-from . import audit, db, sessions
+from . import audit, db, names, sessions
 
 _reported: set[tuple[int, str]] = set()          # mismatches audited already (once each per process)
 
@@ -32,9 +32,9 @@ def enforcing() -> bool:
 def seed(conn) -> None:
     """At start (schema.create): a node token that sent exactly one machine's key speaks for that
     machine, so tokens made before binding are bound without waiting for their next call."""
-    conn.execute("""INSERT INTO node_machines (token_id, machine, bound_at)
-                    SELECT t.id, MIN(k.machine), ? FROM tokens t JOIN machine_keys k ON k.token_name = t.name
-                    WHERE t.kind = 'node' GROUP BY t.id HAVING COUNT(DISTINCT k.machine) = 1
+    conn.execute("""INSERT INTO node_machines (token_id, machine_id, bound_at)
+                    SELECT t.id, MIN(k.machine_id), ? FROM tokens t JOIN machine_keys k ON k.token_name = t.name
+                    WHERE t.kind = 'node' GROUP BY t.id HAVING COUNT(DISTINCT k.machine_id) = 1
                     ON CONFLICT DO NOTHING""", (db.now(),))
 
 
@@ -46,7 +46,8 @@ def machine_of(conn, token_id: int | None) -> str | None:
     """The machine a node token speaks for, once bound."""
     if token_id is None:
         return None
-    row = conn.execute("SELECT machine FROM node_machines WHERE token_id = ?", (token_id,)).fetchone()
+    row = conn.execute("""SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id
+                          WHERE n.token_id = ?""", (token_id,)).fetchone()
     return row[0] if row else None
 
 
@@ -56,7 +57,8 @@ def origin(conn, principal_for_token, member_id: int, headers) -> tuple[str, str
     and vouches for. A header alone isn't enough: an agent knows its own token and session, and could otherwise point a
     share or save at another machine (security review, 4 October, H4), so the machine is the one the vouching node is
     bound to. None when it can't tell."""
-    m = conn.execute("SELECT session_id, machine, cwd FROM members WHERE id = ?", (member_id,)).fetchone()
+    m = conn.execute(f"SELECT session_id, {names.machine_named('machine_id')}, cwd FROM members WHERE id = ?",
+                     (member_id,)).fetchone()
     if m is not None and m["session_id"] and m["machine"]:
         return m["machine"], m["cwd"]
     headers = headers or {}
@@ -80,8 +82,8 @@ def check(conn, p, machine: str | None) -> None:
     machine = sessions.clean_machine(str(machine))
     bound = machine_of(conn, p.token_id)
     if bound is None:
-        conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                     (p.token_id, machine, db.now()))
+        conn.execute("""INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)
+                        ON CONFLICT DO NOTHING""", (p.token_id, names.machine_number(conn, machine), db.now()))
         return
     if bound == machine:
         return
@@ -96,10 +98,11 @@ def workspace_of_machine(conn, machine: str) -> int:
     """The workspace a machine is in: its node token's (bound to it, else the one that sent its key).
     One no token speaks for counts as the first workspace's, the board from before workspaces (security
     review 2026-10-07, B6)."""
+    n = names.machine_number(conn, machine, make=False)
     row = conn.execute("""SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
                           JOIN workspace_members w ON w.member_id = t.member_id
-                          WHERE n.machine = ? ORDER BY n.bound_at, w.workspace_id LIMIT 1""", (machine,)).fetchone() \
+                          WHERE n.machine_id = ? ORDER BY n.bound_at, w.workspace_id LIMIT 1""", (n,)).fetchone() \
         or conn.execute("""SELECT w.workspace_id FROM machine_keys k JOIN tokens t ON t.name = k.token_name
                            JOIN workspace_members w ON w.member_id = t.member_id
-                           WHERE k.machine = ? ORDER BY w.workspace_id LIMIT 1""", (machine,)).fetchone()
+                           WHERE k.machine_id = ? ORDER BY w.workspace_id LIMIT 1""", (n,)).fetchone()
     return row[0] if row else 1

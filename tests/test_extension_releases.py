@@ -15,8 +15,7 @@ from messageboard.server import db, extension_releases, github_app
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_github_app import CONVERSION, FakeGitHub, connect, signed
 from tests.test_server import make_token
-from tests.test_typed_jobs import machine
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref as machine
 
 SHA = "c0ffee" + "0" * 34
 MANIFEST = """[extension]

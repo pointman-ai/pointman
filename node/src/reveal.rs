@@ -94,14 +94,14 @@ impl Reveals {
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
         }
-        let name = Some(p.name.as_str()).filter(|n| !n.is_empty()).ok_or("the job names no secret")?;
+        let name = Some(p.secret.name.as_str()).filter(|n| !n.is_empty()).ok_or("the job names no secret")?;
         let signed = signed.ok_or_else(|| format!("showing a secret has to be signed by a device {m} trusts"))?;
         let here = Here { machine: m, workspace, devices };
         let v = signed::verify_any_machine(signed, KIND, &here, &self.opts.nonces)?;
         v.matches(&[("name", json!(name))])?;
         let to = v.payload.get("to").and_then(Value::as_str).ok_or("what was signed has no key to seal it to (to)")?;
         let nonce = v.payload.get("nonce").and_then(Value::as_str).unwrap_or_default();
-        let id = secret_id(&p.secret.value).ok_or("the job names no version of the secret (secret)")?;
+        let id = secret_id(&p.secret_version.id).ok_or("the job names no version of the secret (secret)")?;
         let sealed = p.sealed.as_deref().filter(|s| !s.is_empty());
         let sealed = sealed.ok_or("the job has no seal of the secret for this machine")?;
         let key = self.opts.vault.key()?;
@@ -268,7 +268,7 @@ mod tests {
     fn secret_ids_as_core_sends_them() {
         // through the job's message, as perform reads them
         let secret_id = |v: &str| {
-            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secret": {"value": v}})).unwrap().secret.value)
+            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secretVersion": {"id": v}})).unwrap().secret_version.id)
         };
         assert_eq!(secret_id("sec_412"), Some(412));
         assert_eq!(secret_id("sec_0"), None);
@@ -283,7 +283,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/secret.reveal.json");
         let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let p: SecretRevealParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
-        assert_eq!((p.name.as_str(), secret_id(&p.secret.value), p.version), ("openai_key", Some(415), Some(3)));
+        assert_eq!((p.secret.name.as_str(), secret_id(&p.secret_version.id), p.version), ("openai_key", Some(415), Some(3)));
         assert_eq!(jobparams::value(p.signed.as_option().unwrap()), job["params"]["signed"]);
         let (_, d) = device(24);
         let f = fixture("fixture", &[d]);
@@ -310,7 +310,7 @@ mod tests {
         };
         assert_eq!(jobparams::value(&r), job["result"]);
         // params of the wrong type fail the job, saying which
-        let bad = Command { params: json!({"name": 7}), ..cmd };
+        let bad = Command { params: json!({"secret": 7}), ..cmd };
         let out = f.reveals.perform(&bad).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("SecretRevealParams: "), "{}", out.message);

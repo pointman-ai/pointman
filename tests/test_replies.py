@@ -34,7 +34,7 @@ def start(c, h, title="Loft", text="Too blue?", channel=None) -> dict:
 
 
 def post_json(thr, text: str, reply_to=None, side_of=None, side=False, also_in_thread=False) -> dict:
-    """CreatePost's body: ids as strings or {"value": …}."""
+    """CreatePost's body: ids as strings or {"id": …}."""
     return {"thread": {"id": plain(thr)}, "blocks": [{"text": {"markdown": text}}],
             **({"replyTo": {"id": plain(reply_to)}} if reply_to else {}),
             **({"sideOf": {"id": plain(side_of)}} if side_of else {}),
@@ -190,7 +190,7 @@ def test_following_side_threads(env):
         return f.get("unread", 0), f.get("done", False)
 
     mine = follows(scene)
-    assert [(f["post"], f["reason"], *unread_done(f)) for f in mine] == [(q["id"], "REASON_STARTED", 1, False)]
+    assert [(f["post"]["id"], f["reason"], *unread_done(f)) for f in mine] == [(q["id"], "REASON_STARTED", 1, False)]
     assert mine[0]["latest"] == {"id": a["id"]} and mine[0]["thread"] == {"id": t["id"]}
     assert [(f["reason"], unread_done(f)[0]) for f in follows(james)] == [("REASON_REPLIED", 0)]
     assert [(f["reason"], unread_done(f)[0]) for f in follows(editor)] == [("REASON_MENTIONED", 1)]
@@ -206,10 +206,10 @@ def test_following_side_threads(env):
     assert put["reason"] == "REASON_MANUAL" and "latest" not in put
     again = ok(c.post(f"{W}/follows", json={"post": {"id": q2["id"]}}, headers=james), 201)["follow"]
     assert again["reason"] == "REASON_MANUAL"                                                     # twice: once
-    assert [f["post"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
+    assert [f["post"]["id"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
     assert c.post(f"{W}/follows", json={"post": {"id": a["id"]}}, headers=james).status_code == 422
     assert ok(c.delete(f"{W}/follows/{q2['id']}", headers=james)) == {}
-    assert [f["post"] for f in follows(james)] == [q["id"]]
+    assert [f["post"]["id"] for f in follows(james)] == [q["id"]]
     assert c.post(f"{W}/follows:complete", json={"post": {"id": q2["id"]}}, headers=james).status_code == 404   # not followed
     # unfollowed, a reply there follows it again; a started follow keeps its reason when its author replies
     ok(c.delete(f"{W}/follows/{q['id']}", headers=editor))

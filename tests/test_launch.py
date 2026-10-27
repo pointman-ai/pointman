@@ -24,7 +24,7 @@ def ok(r, status: int = 200) -> dict:
 
 def general(c, headers) -> str:
     """#general's id (ch_1)."""
-    return next(ch["id"]["value"] for ch in ok(c.get(f"{BASE}/channels", headers=headers))["channels"]
+    return next(ch["id"] for ch in ok(c.get(f"{BASE}/channels", headers=headers))["channels"]
                 if ch.get("name") == "general")
 
 
@@ -34,13 +34,13 @@ def words(text: str) -> list[dict]:
 
 def new_thread(c, headers, title: str, text: str, channel: str | None = None) -> dict:
     """A thread in `channel` (#general unless given), started with these words: CreateThread's thread."""
-    body = {"channel": {"value": channel or general(c, headers)}, "title": title, "blocks": words(text)}
+    body = {"channel": {"id": channel or general(c, headers)}, "title": title, "blocks": words(text)}
     return ok(c.post(f"{BASE}/threads", json=body, headers=headers), 201)["thread"]
 
 
 def new_post(c, headers, thread: str, text: str) -> dict:
     """A reply in the thread (thr_12): CreatePost's post."""
-    body = {"thread": {"value": thread}, "blocks": words(text)}
+    body = {"thread": {"id": thread}, "blocks": words(text)}
     return ok(c.post(f"{BASE}/posts", json=body, headers=headers), 201)["post"]
 
 
@@ -53,16 +53,16 @@ def seeded(env) -> dict:
     """A thread that mentions james, a decision for him, a run going on and a task done: each by its id (thr_12,
     post_34, task_5), the post with when it was made, the task with its ref (MB-2)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "Relight", "go @scene")["id"]["value"]
+    t = new_thread(c, james, "Relight", "go @scene")["id"]
     asked = new_post(c, scene, t, "@james which model?")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
-    decisions.attach(conn, int(asked["id"]["value"][5:]), ["SDXL", "FLUX"], 2)
+    decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
     run = open_run(env["data"], "scene", int(t[4:]), "s1")
     ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
     task = new_task(c, james, "Launch")
-    return {"thread": {"id": t}, "asked": {"id": asked["id"]["value"], "created_at": asked["createdAt"]}, "run": run,
-            "task": {"id": task["id"]["value"], "ref": task["ref"]}, "conn": conn}
+    return {"thread": {"id": t}, "asked": {"id": asked["id"], "created_at": asked["createdAt"]}, "run": run,
+            "task": {"id": task["id"], "ref": task["ref"]}, "conn": conn}
 
 
 def without(d: dict, *keys) -> dict:
@@ -72,12 +72,12 @@ def without(d: dict, *keys) -> dict:
 def test_each_part_is_its_own_routes_answer(env):
     c, james = env["client"], env["james"]
     s = seeded(env)
-    before = ok(c.get(f"{BASE}/events", headers=james))["next"]["value"]
+    before = ok(c.get(f"{BASE}/events", headers=james))["next"]["id"]
     out = ok(c.get(f"{BASE}/launch", headers=james))["launch"]
     assert "errors" not in out, out.get("errors")
     # the newest event when it was read (core's own, like needs_you.changed, can follow at any moment)
-    after = ok(c.get(f"{BASE}/events", headers=james))["next"]["value"]
-    assert int(before[4:]) <= int(out["cursor"]["value"][4:]) <= int(after[4:])
+    after = ok(c.get(f"{BASE}/events", headers=james))["next"]["id"]
+    assert int(before[4:]) <= int(out["cursor"]["id"][4:]) <= int(after[4:])
     same = {"me": ("/v1/me", {}), "agents": (f"{BASE}/agents", {"limit": 200}), "channels": (f"{BASE}/channels", {}),
             "needsYou": (f"{BASE}/needsYou", {}), "nodes": (f"{BASE}/nodes", {"limit": 200}),
             "machines": (f"{BASE}/machines", {"limit": 200}), "config": ("/v1/me/config", {}),
@@ -97,9 +97,9 @@ def test_each_part_is_its_own_routes_answer(env):
     # what each part holds, so a part answering empty can't pass
     assert out["me"]["me"]["handle"] == "james"
     assert {m["handle"] for m in out["members"]["members"]} >= {"james", "scene"}
-    assert out["needsYou"]["items"][0]["post"]["id"] == {"value": s["asked"]["id"]}
-    assert out["inbox"]["items"][0]["post"]["id"] == {"value": s["asked"]["id"]}
-    assert [x["id"] for x in out["runs"]["runs"]] == [{"value": f"run_{s['run']}"}]
+    assert out["needsYou"]["items"][0]["post"]["id"] == s["asked"]["id"]
+    assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
+    assert [x["id"] for x in out["runs"]["runs"]] == [{"id": f"run_{s['run']}"}]
     assert "general" in {ch.get("name") for ch in out["channels"]["channels"]}
     assert out["projects"]["projects"][0]["key"] == "MB"
 
@@ -109,7 +109,7 @@ def test_only_some_parts(env):
     seeded(env)
     out = ok(c.get(f"{BASE}/launch", params=[("only", "me"), ("only", "channels")], headers=james))["launch"]
     assert out["me"]["me"]["handle"] == "james" and out["channels"]["channels"]
-    assert out["cursor"]["value"].startswith("evt_") and set(out) == {"me", "channels", "cursor"}
+    assert out["cursor"]["id"].startswith("evt_") and set(out) == {"me", "channels", "cursor"}
     r = c.get(f"{BASE}/launch", params=[("only", "me"), ("only", "everything")], headers=james)
     assert r.status_code == 400 and "everything" in r.json()["error"]["message"], r.text
     assert c.get(f"{BASE}/launch", params={"since": "yesterday"}, headers=james).status_code == 400
@@ -129,20 +129,20 @@ def test_since_sets_runs_inbox_and_closed(env):
                  (midnight - 600, midnight + 60, done))
     # a post for james from before midnight and one after
     before = new_post(c, scene, t["id"], "@james last night")["id"]
-    conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", (midnight - 60, int(before["value"][5:])))
+    conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", (midnight - 60, int(before[5:])))
     after = new_post(c, scene, t["id"], "@james this morning")["id"]
     # tasks done before and after midnight, one dropped after it, one still open (seeded)
     tasks = [new_task(c, james, f"Task {n}") for n in range(3)]
     for task, category, at in zip(tasks, ("done", "done", "dropped"), (midnight - 60, midnight + 60, midnight + 90)):
         conn.execute("UPDATE items SET category = ?, closed_at = ? WHERE id = ?",
-                     (category, at, int(task["id"]["value"][5:])))
+                     (category, at, int(task["id"][5:])))
 
     out = ok(c.get(f"{BASE}/launch", params={"since": iso(midnight)}, headers=james))["launch"]
     assert "errors" not in out, out["errors"]
-    assert {x["id"]["value"] for x in out["runs"]["runs"]} == {f"run_{s['run']}", f"run_{done}"}
+    assert {x["id"] for x in out["runs"]["runs"]} == {f"run_{s['run']}", f"run_{done}"}
     assert out["runs"] == ok(c.get(f"{BASE}/runs", params={"since": iso(midnight), "limit": 100}, headers=james))
     inbox = [x["post"]["id"] for x in out["inbox"]["items"]]
-    assert after in inbox and {"value": s["asked"]["id"]} in inbox and before not in inbox
+    assert after in inbox and s["asked"]["id"] in inbox and before not in inbox
     assert out["inbox"] == ok(c.get(f"{BASE}/inbox", params={"since": iso(midnight), "limit": 200}, headers=james))
     assert [x["id"] for x in out["closed"]["tasks"]] == [tasks[1]["id"]]
     assert out["closed"] == ok(c.get(f"{BASE}/tasks", params={"category": "CATEGORY_DONE", "limit": 500,
@@ -186,14 +186,14 @@ def test_it_stays_quick_as_the_board_grows(env):
         for _ in range(n):
             k = conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
             ch = ok(c.post(f"{BASE}/channels", json={"name": f"room-{k}"}, headers=james), 201)
-            t = new_thread(c, james, f"Topic {k}", "@scene look", channel=ch["channel"]["id"]["value"])["id"]["value"]
+            t = new_thread(c, james, f"Topic {k}", "@scene look", channel=ch["channel"]["id"])["id"]
             for _ in range(3):
-                asked = new_post(c, scene, t, "@james which?")["id"]["value"]
+                asked = new_post(c, scene, t, "@james which?")["id"]
             decisions.attach(conn, int(asked[5:]), ["A", "B"], 1)
             open_run(env["data"], "scene", int(t[4:]))
             task = new_task(c, james, f"Task {k}")
             conn.execute("UPDATE items SET category = 'done', closed_at = ? WHERE id = ?",
-                         (time.time(), int(task["id"]["value"][5:])))
+                         (time.time(), int(task["id"][5:])))
 
     grow(1)                                            # one of everything, so no part is empty
     c.get(f"{BASE}/launch", params=since, headers=james)                   # (the token's first call notes it)

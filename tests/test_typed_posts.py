@@ -9,7 +9,7 @@ NEXT = "/v1/workspaces/ws_1"
 
 def thread(c, who) -> str:
     chans = {ch.get("name"): ch for ch in c.get(f"{NEXT}/channels", headers=who).json()["channels"]}
-    r = c.post(f"{NEXT}/threads", json={"channel": chans["general"]["id"], "title": "Types",
+    r = c.post(f"{NEXT}/threads", json={"channel": {"id": chans["general"]["id"]}, "title": "Types",
                                         "blocks": [{"text": {"markdown": "Step 1"}}]}, headers=who)
     assert r.status_code == 201, r.text
     return r.json()["thread"]["id"]
@@ -99,9 +99,9 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert r.status_code == 200
     d = r.json()
     # (every area's calls are here too: TYPES-5)
-    assert {"/v1/workspaces/{workspace}/posts", "/v1/workspaces/{workspace}/posts/{post}"} <= set(d["paths"])
-    assert set(d["paths"]["/v1/workspaces/{workspace}/posts"]) == {"post", "get"}
-    assert set(d["paths"]["/v1/workspaces/{workspace}/posts/{post}"]) == {"get", "patch", "delete"}  # (UpdatePost: TYPES-5)
+    assert {"/v1/workspaces/{workspace.id}/posts", "/v1/workspaces/{workspace.id}/posts/{post.id}"} <= set(d["paths"])
+    assert set(d["paths"]["/v1/workspaces/{workspace.id}/posts"]) == {"post", "get"}
+    assert set(d["paths"]["/v1/workspaces/{workspace.id}/posts/{post.id}"]) == {"get", "patch", "delete"}  # (UpdatePost: TYPES-5)
     schemas = d["components"]["schemas"]
     refs = {m.split("/")[-1] for m in __import__("re").findall(r'"#/components/schemas/(\w+)"', json.dumps(d))}
     assert refs <= set(schemas), refs - set(schemas)
@@ -110,7 +110,7 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert schemas["PostRef"]["properties"]["id"]["type"] == "string"
     assert schemas["Post"]["properties"]["createdAt"] == {"type": "string", "format": "date-time"}
     # a query parameter is its field's type, an Any is protobuf's JSON of one, a Date one schema (typesapps, [20006])
-    query = {q["name"]: q["schema"] for q in d["paths"]["/v1/workspaces/{workspace}/posts"]["get"]["parameters"]}
+    query = {q["name"]: q["schema"] for q in d["paths"]["/v1/workspaces/{workspace.id}/posts"]["get"]["parameters"]}
     assert query["limit"]["type"] == "integer" and query["elsewhere"] == {"type": "boolean"}
     assert query["thread"] == {"type": "string"} and "$ref" in query["order"]
     assert schemas["Custom"]["properties"]["value"]["required"] == ["@type"]

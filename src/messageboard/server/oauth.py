@@ -30,7 +30,7 @@ import re
 import threading
 
 from ..typed import jobparams
-from . import board, db, ext_scope, mcp_servers, vault
+from . import board, db, ext_scope, mcp_servers, names, vault
 
 log = logging.getLogger("messageboard.oauth")
 
@@ -99,19 +99,22 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
         raise OAuthError("a state must be at least 16 characters")
     t = db.now()
     conn.execute("DELETE FROM oauth_states WHERE expires_at < ?", (t - 86400,))
-    conn.execute("""INSERT INTO oauth_states (state_hash, extension, machine, person_id, started_by, created_at,
+    conn.execute("""INSERT INTO oauth_states (state_hash, extension, machine_id, person_id, started_by, created_at,
                                              expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT (state_hash) DO UPDATE SET extension = excluded.extension, machine = excluded.machine,
+                    ON CONFLICT (state_hash) DO UPDATE SET extension = excluded.extension,
+                        machine_id = excluded.machine_id,
                         person_id = excluded.person_id, started_by = excluded.started_by,
                         created_at = excluded.created_at, expires_at = excluded.expires_at, request_id = NULL,
                         used_at = NULL""",
-                 (_hash(state), check_extension(extension), machine, person_id, started_by, t, t + STATE_SECONDS))
+                 (_hash(state), check_extension(extension), names.machine_number(conn, machine), person_id, started_by,
+                  t, t + STATE_SECONDS))
 
 
 def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
     """The provider sent the person back: queue the code for the machine that started it, in
     memory. Returns what the page says (the extension, machine, person and the request to watch)."""
-    row = conn.execute("SELECT * FROM oauth_states WHERE state_hash = ?", (_hash(state or ""),)).fetchone()
+    row = conn.execute("""SELECT o.*, mc.name AS machine FROM oauth_states o JOIN machines mc ON mc.id = o.machine_id
+                          WHERE o.state_hash = ?""", (_hash(state or ""),)).fetchone()
     if row is None:
         raise OAuthError("this sign-in link isn't one of ours, or it was already used")
     if row["used_at"] is not None:
@@ -122,11 +125,11 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
         raise OAuthError("the sign-in came back without a code")
     t = db.now()
     person = board.member(conn, row["person_id"])
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                           VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("oauth_code", {"extension": row["extension"], "state": state,
                                                           "person": person["handle"]})),
-                        person["handle"], person["id"], row["machine"], t, t)).fetchone()[0]
+                        person["handle"], person["id"], names.machine_number(conn, row["machine"]), t, t)).fetchone()[0]
     conn.execute("UPDATE oauth_states SET used_at = ?, request_id = ? WHERE state_hash = ?", (t, rid, row["state_hash"]))
     with _lock:
         for k, v in list(_codes.items()):
@@ -139,7 +142,8 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
 def take_code(conn, state: str, machine: str) -> tuple[str, str | None]:
     """The code, once, for the machine whose sign-in it is (noted as taken: the tokens' save follows)."""
     h = _hash(state or "")
-    row = conn.execute("SELECT machine FROM oauth_states WHERE state_hash = ?", (h,)).fetchone()
+    row = conn.execute("""SELECT mc.name AS machine FROM oauth_states o JOIN machines mc ON mc.id = o.machine_id
+                          WHERE o.state_hash = ?""", (h,)).fetchone()
     if row is None or row["machine"] != machine:
         raise OAuthError("no code is waiting for that sign-in on this machine")
     with _lock:
@@ -164,7 +168,8 @@ def _signing(conn, state: str | None, extension: str, person_id: int, machine: s
     """The state's hash, if this machine took its code, for this person and extension, in the last 15 minutes."""
     if not state:
         return None
-    r = conn.execute("SELECT * FROM oauth_states WHERE state_hash = ?", (_hash(state),)).fetchone()
+    r = conn.execute("""SELECT o.*, mc.name AS machine FROM oauth_states o JOIN machines mc ON mc.id = o.machine_id
+                        WHERE o.state_hash = ?""", (_hash(state),)).fetchone()
     ok = r is not None and r["machine"] == machine and r["extension"] == extension and \
         r["person_id"] == person_id and r["taken_at"] is not None and db.now() - r["taken_at"] <= AWAY_SECONDS
     return r["state_hash"] if ok else None
@@ -181,11 +186,11 @@ def new_tokens(conn, *, extension: str, person_id: int, machine: str, state: str
     if signing is None and had not in (None, machine):
         raise NotRefresher(f"{had} refreshes @{person['handle']}'s {extension} sign-in, not {machine}: this machine "
                            f"uses what {had} stores")
-    if had != machine:
-        _hand_to(conn, name, machine, had)
     sid = vault.store(conn, name=name, member_id=person_id, machine=machine, grant=[], hours=None,
                       note=f"{extension} sign-in for @{person['handle']} (kept by the node; never shown)",
                       channel_id=None, thread_id=None, title=None, text="")
+    if had != machine:            # (after the store: a first sign-in's item has its number from it)
+        _hand_to(conn, name, machine, had)
     if signing is not None:
         conn.execute("UPDATE oauth_states SET secret_id = ? WHERE state_hash = ?", (sid, signing))
     return sid
@@ -201,7 +206,8 @@ def tokens_seal(conn, *, extension: str, person_id: int, machine: str) -> dict |
     if it is None or it["revoked_at"] is not None:
         return None
     got = conn.execute("""SELECT s.id, x.sealed FROM secrets s JOIN secret_seals x ON x.secret_id = s.id
-                          WHERE s.item = ? AND s.status = 'ready' AND x.machine = ?
+                          WHERE s.item_id = (SELECT id FROM vault_items WHERE name = ?) AND s.status = 'ready'
+                            AND x.machine_id = (SELECT id FROM machines WHERE name = ?)
                           ORDER BY s.version DESC NULLS LAST LIMIT 1""", (name, machine)).fetchone()
     cur = vault.current(conn, name)
     if cur is not None and (got is None or got["id"] != cur["id"]) and \
@@ -222,17 +228,19 @@ def signed_in_on(conn, extension: str, person_id: int) -> list[str]:
     it = vault.item(conn, name)
     if it is None or it["revoked_at"] is not None:
         return []
-    return [r["machine"] for r in conn.execute("""SELECT DISTINCT x.machine FROM secret_seals x
+    return [r["machine"] for r in conn.execute("""SELECT DISTINCT mc.name AS machine FROM secret_seals x
                                                   JOIN secrets s ON s.id = x.secret_id
-                                                  WHERE s.item = ? AND s.status = 'ready' ORDER BY x.machine""",
-                                               (name,))]
+                                                  JOIN machines mc ON mc.id = x.machine_id
+                                                  WHERE s.item_id = ? AND s.status = 'ready' ORDER BY mc.name""",
+                                               (it["id"],))]
 
 
 def forget_old_versions(conn, extension: str, person_id: int, keep: int = 2) -> None:
     """A refresh makes a new version each time: only the newest few keep their seals."""
     name = item_name(extension, board.member(conn, person_id)["handle"])
-    old = [r["id"] for r in conn.execute("SELECT id FROM secrets WHERE item = ? AND status = 'ready' "
-                                         "ORDER BY version DESC NULLS LAST", (name,))][keep:]
+    old = [r["id"] for r in conn.execute("SELECT id FROM secrets WHERE item_id = (SELECT id FROM vault_items "
+                                         "WHERE name = ?) AND status = 'ready' ORDER BY version DESC NULLS LAST",
+                                         (name,))][keep:]
     if old:
         conn.execute(f"DELETE FROM secret_seals WHERE secret_id IN ({','.join('?' * len(old))})", old)
 
@@ -273,9 +281,10 @@ def resealed(conn, secret: dict, machines: list[str]) -> None:
     if got is None or not machines:
         return
     marks = ",".join("?" * len(machines))
-    held = {r[0] for r in conn.execute(f"""SELECT x.machine FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
-                                           WHERE s.item = ? AND s.id <> ? AND x.machine IN ({marks})""",
-                                       (secret["item"], secret["id"], *machines))}
+    held = {r[0] for r in conn.execute(f"""SELECT mc.name FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
+                                           JOIN machines mc ON mc.id = x.machine_id
+                                           WHERE s.item_id = ? AND s.id <> ? AND mc.name IN ({marks})""",
+                                       (secret["item_id"], secret["id"], *machines))}
     if set(machines) - held:
         ext_scope.changed(conn, vault.item(conn, secret["item"])["workspace_id"], got[0], "signed_in")
 
@@ -284,14 +293,16 @@ def resealed(conn, secret: dict, machines: list[str]) -> None:
 
 
 def refresher(conn, name: str) -> str | None:
-    r = conn.execute("SELECT machine FROM oauth_refreshers WHERE item = ?", (name,)).fetchone()
+    r = conn.execute("""SELECT mc.name AS machine FROM oauth_refreshers r JOIN machines mc ON mc.id = r.machine_id
+                        WHERE r.item_id = (SELECT id FROM vault_items WHERE name = ?)""", (name,)).fetchone()
     return r["machine"] if r else None
 
 
 def _hand_to(conn, name: str, machine: str, had: str | None) -> None:
-    conn.execute("""INSERT INTO oauth_refreshers (item, machine, since) VALUES (?, ?, ?)
-                    ON CONFLICT (item) DO UPDATE SET machine = excluded.machine, since = excluded.since""",
-                 (name, machine, db.now()))
+    conn.execute("""INSERT INTO oauth_refreshers (item_id, machine_id, since)
+                    VALUES ((SELECT id FROM vault_items WHERE name = ?), ?, ?)
+                    ON CONFLICT (item_id) DO UPDATE SET machine_id = excluded.machine_id, since = excluded.since""",
+                 (name, names.machine_number(conn, machine), db.now()))
     log.info("oauth: %s refreshes %s now (was %s)", machine, name, had or "nobody")
 
 
@@ -324,11 +335,12 @@ def refreshes(conn, name: str, machine: str) -> bool:
 def refreshed_by(conn, workspace_id: int, machine: str) -> list[dict]:
     """`[{extension, person}]`: whose tokens this machine refreshes, taking on any it may now (refreshes)."""
     names = [r[0] for r in conn.execute(
-        """SELECT r.item FROM oauth_refreshers r JOIN vault_items i ON i.name = r.item
-           WHERE r.machine = ? AND i.workspace_id = ? AND i.revoked_at IS NULL
-           UNION SELECT s.item FROM secrets s JOIN secret_seals x ON x.secret_id = s.id
-           JOIN vault_items i ON i.name = s.item
-           WHERE x.machine = ? AND i.workspace_id = ? AND i.revoked_at IS NULL AND s.status = 'ready'
-                 AND s.item LIKE 'oauth.%'""", (machine, workspace_id, machine, workspace_id))]
+        """SELECT i.name FROM oauth_refreshers r JOIN vault_items i ON i.id = r.item_id
+           WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?) AND i.workspace_id = ? AND i.revoked_at IS NULL
+           UNION SELECT i.name FROM secrets s JOIN secret_seals x ON x.secret_id = s.id
+           JOIN vault_items i ON i.id = s.item_id
+           WHERE x.machine_id = (SELECT id FROM machines WHERE name = ?) AND i.workspace_id = ?
+                 AND i.revoked_at IS NULL AND s.status = 'ready' AND i.name LIKE 'oauth.%'""",
+        (machine, workspace_id, machine, workspace_id))]
     return [{"extension": got[0], "person": got[1]} for name in sorted(names)
             if (got := parts(name)) and refreshes(conn, name, machine)]

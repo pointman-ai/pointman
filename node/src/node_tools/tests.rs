@@ -147,8 +147,8 @@ fn grey() -> Picture {
     Picture { w: 1920, h: 1080, rgb: vec![128; 1920 * 1080 * 3] }
 }
 
-/// A node whose sessions sess-1, sess-2 and sess-3 are in calls (live 7, 8 and 9): call_2's store `store`, call_3's
-/// nothing shared. sess-4 is in none.
+/// A node whose sessions sess-1, sess-2, sess-3 and sess-5 are in calls (live 7, 8, 9 and 10): call_2's store `store`
+/// (sess-3's call_3 has nothing shared). sess-4 is in none.
 fn node(store: Arc<Store>) -> Ctx {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -158,12 +158,14 @@ fn node(store: Arc<Store>) -> Ctx {
         "sess-1" => Some(7),
         "sess-2" => Some(8),
         "sess-3" => Some(9),
+        "sess-5" => Some(10),
         _ => None,
     }));
     sight.set_stores(Arc::new(move |call: &str| (call == "call_2").then(|| store.clone() as Arc<dyn Shares>)));
     sight.joined(7, "call_2");
     sight.joined(8, "call_2");
     sight.joined(9, "call_3");
+    sight.joined(10, "call_2");
     Ctx {
         stream: Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default()),
         vault: Vault::new(dir.join("k"), "studio".into(), dir.clone()),
@@ -216,14 +218,17 @@ async fn look_answers_each_caption_then_its_picture() {
         json!({"type": "text", "text": "caption: [loupe's camera, \"FaceTime\" (share_2): no picture yet]"})
     );
 
-    // at most every 2 s: an error
-    let again = call(&ctx, "sess-1", "look", &json!({"share": "share_1"})).await.unwrap();
+    // at most every 2 s: an error. (A share with no picture yet makes the first look quick: a picture's takes over
+    // 2 s in a debug build on a busy Mac, which would let the second through.)
+    let quick = call(&ctx, "sess-2", "look", &json!({"share": "share_2"})).await.unwrap();
+    assert_eq!(texts(&quick), ["caption: [loupe's camera, \"FaceTime\" (share_2): no picture yet]"]);
+    let again = call(&ctx, "sess-2", "look", &json!({"share": "share_1"})).await.unwrap();
     assert_eq!(again, json!({"content": [{"type": "text", "text": call_sight::TOO_SOON}], "isError": true}));
 
     // a part of it up close, for another session in the same call
     let close = call(
         &ctx,
-        "sess-2",
+        "sess-5",
         "look",
         &json!({"share": "share_1", "region": {"x": 0.5, "y": 0.5, "w": 0.25, "h": 0.25}}),
     )

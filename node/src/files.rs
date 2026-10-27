@@ -307,10 +307,10 @@ impl Files {
         let name = file_name(path);
         let (sha, size) = hash_file(path).await?;
         let base = format!("/v1/workspaces/{ws}/uploads");
-        let ask = json!({"workspace": {"value": ws}, "sha256": sha, "size": size, "mime": mime});
+        let ask = json!({"workspace": {"id": ws}, "sha256": sha, "size": size, "mime": mime});
         // an Upload as /v1 gives it: on its own, or in a CreateUploadResponse
         let upload = |v: Value| if v["upload"].is_object() { v["upload"].clone() } else { v };
-        let id_of = |up: &Value| up["id"].as_str().or(up["id"]["value"].as_str()).map(str::to_string);
+        let id_of = |up: &Value| up["id"].as_str().or(up["id"].as_str()).map(str::to_string);
         let number = |v: &Value| v.as_u64().or(v.as_str().and_then(|s| s.parse().ok()));
         for _ in 0..ROUNDS {
             let up = upload(self.core("POST", &base, Some(&ask)).await?);
