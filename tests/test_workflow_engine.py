@@ -586,6 +586,23 @@ def test_refs_nested_in_a_calls_params_are_filled_each_on_its_wire(cve):
     assert run_of(cve, rid)["state"] == "done"
 
 
+def test_a_calls_answer_field_wired_to_an_if_reaches_it(cve):
+    """release-pointman's flowrun_3 skipped every step: a call's answer fields are outputs the validator accepts on an
+    edge, and the engine dropped those edges, so its `if` gates read nothing."""
+    save(cve, "gate", G([T, ("scan", "call", {"kind": "cve.scan"}), ("i", "if", {"test": "is", "b": True}),
+                         ("yes", "post", {"channel": "#security", "text": "it changed"}),
+                         ("no", "post", {"channel": "#security", "text": "it didn't"})],
+                        [["t.fire", "scan.in"], ["scan.done", "i.in"], ["scan.server", "i.a"], ["i.true", "yes.in"],
+                         ["i.false", "no.in"]]))
+    rid = fire(cve, "gate", {})
+    report(cve, job_of(cve, rid)["id"], "done", result={"server": True, "text": "core changed"})
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)
+    run = run_of(cve, rid)
+    assert run["state"] == "done", (run["error"], run["log"])
+    assert ("scan.server -> i.a", 1, True) in took(run)
+    assert [text(b) for b in bodies(cve, "security")] == ["it changed"]
+
+
 def test_switched_off_a_run_waiting_on_its_call_finishes_and_one_not_started_doesnt(cve):
     """FLOW-28 (boardsmith, #general 17856 [23746]): off stops the trigger and new starts, never a run going, whose
     call may be a deploy halfway; it finishes as whoever it acts as, and its log says it was switched off."""

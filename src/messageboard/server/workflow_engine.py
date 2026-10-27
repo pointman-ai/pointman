@@ -101,7 +101,9 @@ class Engine:
         self.data: dict[str, str] = {}                 # a data input -> the output wired to it
         for frm, to in g["edges"]:
             fn, fp = frm.split(".", 1)
-            port = next((p for p in self.kinds[fn].outs if p.name == fp), None) if self.kinds.get(fn) else None
+            # out(), not outs: a call's answer fields are outputs too, as the validator reads them (release-pointman's
+            # flowrun_3: `prepare.server -> core_changed.a` was dropped, so every gate read false)
+            port = self.kinds[fn].out(fp) if self.kinds.get(fn) else None
             if port is not None and port.order:
                 self.order.setdefault(frm, []).append(to)
             elif port is not None:
