@@ -20,11 +20,13 @@ WHOLE = "transport,url,command,args,oauth,headers,env,scope"
 
 
 def connect(world):
-    return db.connect(world["data"] / "board.db")
+    conn = db.connect(world["data"] / "board.db")
+    for machine in ("studio", "laptop"):      # (machines core knows, as their nodes' reports make them: TYPES-19)
+        names.machine_number(conn, machine)
+    return conn
 
 
 def approve(conn, machine: str, token: str = "mac") -> None:
-    names.machine_number(conn, machine)       # (a machine core knows, as its node's report makes it: TYPES-19)
     conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
                     VALUES (?, ?, ?, ?, ?) ON CONFLICT (machine) DO UPDATE SET approved_key = excluded.approved_key""",
                  (machine, f"key-{machine}", token, db.now(), f"key-{machine}"))
@@ -236,7 +238,7 @@ def test_the_grants_from_before_move_into_a_server_made_under_their_name(world):
                     WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""")
     r = add(c, james, "workos", url="https://mcp.workos.com/mcp", oauth=True)
     assert r.status_code == 201, r.text
-    assert r.json()["mcpServer"]["agents"] == [agent(c, james, "scene")["id"]]
+    assert [a["id"] for a in r.json()["mcpServer"]["agents"]] == [agent(c, james, "scene")["id"]]
     assert servers(c, james)[0]["agents"] == ["scene"]
     assert agent(c, james, "scene")["mcpServers"] == ["claude.ai Google Drive"]
     assert next(a for a in audited(c, james) if a["action"] == "mcp_server.add")["detail"]["from_grants"] == ["scene"]
@@ -299,7 +301,7 @@ def test_a_server_keeps_an_agent_taken_away_since(world):
     # scene is taken away: the server still lists it, and an update of the rest goes through
     conn.execute("UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (db.now(),))
     r = replace(c, james, "x", command="npx", args=["-y", "x-mcp"], nodes=["studio"])
-    assert r.status_code == 200 and r.json()["mcpServer"]["agents"] == [scene], r.text
+    assert r.status_code == 200 and [a["id"] for a in r.json()["mcpServer"]["agents"]] == [scene], r.text
     assert grant(c, james, "x", "scene", on=False).status_code == 404       # no agent @scene here now
 
 def test_a_node_that_asks_gets_its_secrets_sealed(world):

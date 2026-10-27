@@ -145,6 +145,8 @@ message NodeWelcomeFrame {
   optional google.protobuf.Duration pane_resume = 5;
   // The same for its terminals.
   optional google.protobuf.Duration term_resume = 6;
+  // This node's machine, both halves (TYPES-20): what it names itself by in its answers. Unset for a node bound to none.
+  MachineRef machine = 7;
 }
 
 message AppWelcomeFrame {

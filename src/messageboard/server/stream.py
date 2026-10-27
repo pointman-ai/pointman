@@ -27,7 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
-from . import audit, board, call_relay, db, ext_scope, node_binding, numbers, otel, panes, terminals
+from . import audit, board, call_relay, db, ext_scope, names, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 from .v1.common import decode
 
@@ -561,9 +561,18 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 log.exception("stream: ending %s's lost calls failed", node.name)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
-        await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
-                    "ping": PING_SECONDS, "pane_resume": panes.RESUME_SECONDS,
-                    "term_resume": terminals.RESUME_SECONDS})
+        welcome = {"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
+                   "ping": PING_SECONDS, "pane_resume": panes.RESUME_SECONDS, "term_resume": terminals.RESUME_SECONDS}
+        if node.machine:    # its machine with both halves, for its answers to name it by (TYPES-20)
+            def machine_number() -> int:
+                conn = db.connect(db_path)
+                try:
+                    return names.machine_number(conn, node.machine)
+                finally:
+                    conn.close()
+            welcome["machine"] = {"id": names.ident("machine", await asyncio.to_thread(machine_number)),
+                                  "name": node.machine}
+        await send(welcome)
         log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
                  node.kinds or "nothing")
 
