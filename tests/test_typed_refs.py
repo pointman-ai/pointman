@@ -72,3 +72,49 @@ def test_the_walk_finds_named_refs_only_where_they_can_be():
     assert found == [("workspace", "workspace"), ("channel", "channel")]
     assert refs.number("task_412") == 412 and refs.number("req-412") is None and refs.number("") is None
     assert "thread" not in refs.named().values() and refs.named()["pointman.v1.MemberRef"] == "member"
+
+
+def stranger(data) -> int:
+    """olive: a member of another workspace only, with a channel there called `acme`."""
+    from messageboard.server import db
+    conn = db.connect(data / "board.db")
+    try:
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        olive = db.ensure_member(conn, "olive", "Olive", "human", None)
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (olive,))
+        conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'owner', 0)", (olive,))
+        conn.execute("INSERT INTO channels (name, kind, workspace_id, created_at) VALUES ('acme', 'channel', 2, 0)")
+        return olive
+    finally:
+        conn.close()
+
+
+def test_a_channel_is_named_in_the_calls_workspace_only(env):  # noqa: F811
+    """A name finds the call's workspace's channel; another workspace's of that name is a 404, as no channel at all."""
+    c, james = env["client"], env["james"]
+    stranger(env["data"])
+    r = c.post(f"{NEXT}/threads", headers=james, json={"channel": {"name": "acme"}, "title": "x",
+                                                       "blocks": [{"text": {"markdown": "x"}}]})
+    assert r.status_code == 404 and "no channel acme" in r.text
+
+
+def test_a_member_the_reader_cant_see_is_their_id_alone(env):  # noqa: F811
+    """refs.fill names whom Linked would sum up (convert.member_seen): a member of the workspace, or one who wrote
+    something the reader can see; anyone else is their id, with no name (TYPES-20, refsc-proj [24823])."""
+    from types import SimpleNamespace
+
+    from pointman.v1 import conversations_pb2
+
+    from messageboard.server import db
+    olive = stranger(env["data"])
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        x = SimpleNamespace(c=conn, w=SimpleNamespace(id=1), p=SimpleNamespace(member_id=james))
+        posts = [conversations_pb2.Post(author=refs_pb2.MemberRef(id=f"mem_{n}")) for n in (scene, olive)]
+        for p in posts:
+            refs.fill(p, x)
+    finally:
+        conn.close()
+    assert [(p.author.id, p.author.name) for p in posts] == [(f"mem_{scene}", "scene"), (f"mem_{olive}", "")]
