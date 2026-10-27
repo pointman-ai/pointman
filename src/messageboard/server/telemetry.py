@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from . import charts as chart_specs
-from . import agent_log, db, usage
+from . import agent_log, db, names, usage
 
 SIZES = ("small", "medium", "full")       # a quarter (a stat card), half, or the whole width
 KEEP_DAYS = 30                            # machine samples older than this are dropped
@@ -80,9 +80,10 @@ latest: dict[str, dict] = {}
 
 def record(conn, machine: str, samples: list[dict]) -> int:
     """A machine's samples (agent/machine.py), keeping KEEP_DAYS of them, and its newest for OTel."""
-    rows = [(machine, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
     with db.transaction(conn):
-        conn.executemany(f"INSERT INTO machine_metrics (machine, t, {', '.join(FIELDS)}) VALUES "
+        number = names.machine_number(conn, machine)
+        rows = [(number, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
+        conn.executemany(f"INSERT INTO machine_metrics (machine_id, t, {', '.join(FIELDS)}) VALUES "
                          f"(?, ?, {', '.join('?' * len(FIELDS))})", rows)
         conn.execute("DELETE FROM machine_metrics WHERE t < ?", (db.now() - KEEP_DAYS * 86400,))
     newest = max((s for s in samples if s.get("t")), key=lambda s: float(s["t"]), default=None)
@@ -92,8 +93,9 @@ def record(conn, machine: str, samples: list[dict]) -> int:
 
 
 def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, dict]:
-    latest = conn.execute("""SELECT m.* FROM machine_metrics m JOIN (SELECT machine, MAX(t) AS t FROM machine_metrics
-                             GROUP BY machine) l ON l.machine = m.machine AND l.t = m.t ORDER BY m.machine""").fetchall()
+    latest = conn.execute("""SELECT m.*, mc.name AS machine FROM machine_metrics m JOIN machines mc ON mc.id = m.machine_id
+                             JOIN (SELECT machine_id, MAX(t) AS t FROM machine_metrics GROUP BY machine_id) l
+                             ON l.machine_id = m.machine_id AND l.t = m.t ORDER BY mc.name""").fetchall()
     if not latest:
         return {}
     now = db.now()
@@ -112,9 +114,10 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
     # about 96 points over the period, on whole minutes
     bucket = max(60, int(days * 86400 / 96) // 60 * 60)
     unit = "minute" if bucket < 3600 else "hour"
-    series = conn.execute(f"""SELECT machine, {db.trunc('t / ?')} * ? AS at, AVG(cpu) AS cpu, AVG(mem_used) AS mem,
-                                    AVG(gpu) AS gpu, AVG(temp) AS temp
-                             FROM machine_metrics WHERE t >= ? GROUP BY machine, at ORDER BY at""",
+    series = conn.execute(f"""SELECT mc.name AS machine, {db.trunc('t / ?')} * ? AS at, AVG(cpu) AS cpu,
+                                    AVG(mem_used) AS mem, AVG(gpu) AS gpu, AVG(temp) AS temp
+                             FROM machine_metrics x JOIN machines mc ON mc.id = x.machine_id
+                             WHERE x.t >= ? GROUP BY mc.name, at ORDER BY at""",
                           (bucket, bucket, since)).fetchall()
 
     def line(title: str, field: str, label: str, fmt: dict, description: str | None = None) -> dict | None:
@@ -145,7 +148,7 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
 # ---------------------------------------------------------------- the layout
 
 def layout(conn) -> list[dict]:
-    row = conn.execute("SELECT panels FROM telemetry_layout WHERE id = 1").fetchone()
+    row = conn.execute("SELECT panels FROM telemetry_layouts WHERE id = 1").fetchone()
     return db.loads(row["panels"], None) if row else [dict(p) for p in DEFAULT_LAYOUT]
 
 
@@ -153,7 +156,7 @@ def set_layout(conn, panels: list[dict] | None, by: str | None, extra: dict | No
     """Replace the layout (None or [] puts the default back). Each entry names a panel and a size.
     `extra`: extensions' panels there are now (ext_panels.available), which may be in it too."""
     if not panels:
-        conn.execute("DELETE FROM telemetry_layout WHERE id = 1")
+        conn.execute("DELETE FROM telemetry_layouts WHERE id = 1")
         return layout(conn)
     clean = []
     for i, p in enumerate(panels):
@@ -163,7 +166,7 @@ def set_layout(conn, panels: list[dict] | None, by: str | None, extra: dict | No
         if size not in SIZES:
             raise LayoutError(f"panel {i} ({pid}): size must be one of {', '.join(SIZES)}, not {size!r}")
         clean.append({"panel": pid, "size": size})
-    conn.execute("""INSERT INTO telemetry_layout (id, panels, updated_at, updated_by) VALUES (1, ?, ?, ?)
+    conn.execute("""INSERT INTO telemetry_layouts (id, panels, updated_at, updated_by) VALUES (1, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET panels = excluded.panels, updated_at = excluded.updated_at,
                     updated_by = excluded.updated_by""", (db.dumps(clean), db.now(), by))
     return clean

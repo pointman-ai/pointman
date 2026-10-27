@@ -127,14 +127,16 @@ def UpdateInboxReadState(req: svc.UpdateInboxReadStateRequest, x: Call) -> svc.U
 
 
 def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc.UpdateThreadReadStateResponse:
-    v1_conv.read_thread(req.thread.id, ReadThrough(through=req.through.id if req.HasField("through") else None),
-                        w=x.w, p=x.p, c=x.c)
+    v1_conv.update_thread_read_state(req.thread.id,
+                                     ReadThrough(through=req.through.id if req.HasField("through") else None),
+                                     w=x.w, p=x.p, c=x.c)
     return svc.UpdateThreadReadStateResponse()
 
 
 def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> svc.UpdateChannelReadStateResponse:
-    v1_conv.read_channel(req.channel.id, ChannelRead(through=req.through.id if req.HasField("through") else None),
-                         w=x.w, p=x.p, c=x.c)
+    v1_conv.update_channel_read_state(req.channel.id,
+                                      ChannelRead(through=req.through.id if req.HasField("through") else None),
+                                      w=x.w, p=x.p, c=x.c)
     return svc.UpdateChannelReadStateResponse()
 
 
@@ -176,7 +178,7 @@ def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
     if r.agent and r.agent in agents:
         out.agent.id = agents[r.agent]
     if r.node:
-        out.node.value = r.node
+        out.node.name = r.node
     if r.thread:
         out.thread.id = r.thread
     if r.post:
@@ -293,8 +295,8 @@ def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEng
     E = attention_pb2.Engagement
     if req.WhichOneof("subject") == "thread":
         subject = req.thread.id
-    elif req.task.WhichOneof("kind") == "ref":
-        subject = req.task.ref
+    elif req.task.name:
+        subject = req.task.name
     else:   # a TaskId's task_412 is today's item_412 (ids get their own prefixes at the switch)
         subject = "item_" + req.task.id.split("_", 1)[1]
     query = req.query if req.HasField("query") else None

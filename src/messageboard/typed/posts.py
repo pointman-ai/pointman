@@ -77,7 +77,7 @@ def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivit
     for ref in activity.refs:
         for block, start, end in spans:
             if start <= ref.start < end:
-                ref.block.CopyFrom(block)
+                ref.block.id = block
                 ref.start, ref.end = ref.start - start, ref.end - start
                 break
 
@@ -85,18 +85,17 @@ def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivit
 def item_key(task) -> str:
     """A TaskRef as /v1 takes an item: its ref, or today's item_412 for task_412 (ids get their prefixes at the
     switch)."""
-    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.split("_", 1)[1]
+    return task.name if task.name else "item_" + task.id.split("_", 1)[1]
 
 
 def handle_of(x: Call, ref, field: str) -> str:
     """A MemberRef as today's tools take a member: its handle (an id's member's)."""
-    kind = ref.WhichOneof("kind")
-    if kind == "handle":
-        return ref.handle.lstrip("@").lower()
+    if ref.name:
+        return ref.name.lower()
     row = x.c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(ref.id),)).fetchone() \
-        if kind == "id" else None
+        if ref.id else None
     if row is None:
-        raise ApiError(422, "invalid_request", f"{field}: {ref.id} isn't anyone here" if kind
+        raise ApiError(422, "invalid_request", f"{field}: {ref.id} isn't anyone here" if ref.id
                        else f"{field}: each is a handle or an id")
     return row["handle"]
 
@@ -239,7 +238,7 @@ def changed(x: Call, post: str, edit):
 
 def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_service_pb2.CreateBlockResponse:
     """A new block after another (in the same list: a stack's children, a post's own), or first in the post."""
-    if req.block.HasField("id"):
+    if req.block.id:
         raise ApiError(422, "invalid_request", "block.id: a new block's id is core's: leave it out")
 
     def edit(tree):
@@ -254,7 +253,7 @@ def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_ser
 def UpdateBlock(req: posts_service_pb2.UpdateBlockRequest, x: Call) -> posts_service_pb2.UpdateBlockResponse:
     """A block replaced, its id saying which: its children sent with their ids keep them, and a layout sent with no
     children keeps the ones it has (cairn, 5918 [19877])."""
-    if not req.block.HasField("id"):
+    if not req.block.id:
         raise ApiError(422, "invalid_request", "block.id: which block: its id")
 
     def edit(tree):

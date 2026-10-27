@@ -15,7 +15,7 @@ from .test_mcp_extension import Vault, make_extension, sign_in
 
 def parts(host, *people) -> dict:
     """health.check for these people (by handle): its parts, each by its id, which is the person's handle."""
-    got = host.call("health.check", pb.HealthCheckRequest(people=[{"handle": p} for p in people]), timeout=120)
+    got = host.call("health.check", pb.HealthCheckRequest(people=[{"name": p} for p in people]), timeout=120)
     return {p.id: p for p in got.parts}
 
 
@@ -32,7 +32,7 @@ def test_an_mcp_extension_says_whose_sign_in_has_lapsed(tmp_path):
             sign_in(host, "ana")
             got = parts(host, "james", "ana", "lee")
             assert (got["james"].state, list(got["james"].needs), got["james"].kind) == (OK, [], "sign-in")
-            assert got["james"].person.handle == "james"            # whose sign-in it is, by handle
+            assert got["james"].person.name == "james"              # whose sign-in it is, by name
             assert list(got["lee"].needs) == [AUTH]                 # never signed in here, or taken out
             # ana's tokens can't be refreshed any more: she needs to sign in again
             upstream.expire_all()

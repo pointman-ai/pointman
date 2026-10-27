@@ -78,13 +78,14 @@ def questions_out(c: sqlite3.Connection, message_ids: list[int]) -> dict[int, Qu
     """The questions these posts are cards of, by post: one query, however many."""
     if not message_ids:
         return {}
-    rows = c.execute(f"""SELECT q.*, m.handle AS by_handle FROM questions q LEFT JOIN members m ON m.id = q.answered_by
+    rows = c.execute(f"""SELECT q.*, mc.name AS machine, m.handle AS by_handle FROM questions q
+                         JOIN machines mc ON mc.id = q.machine_id LEFT JOIN members m ON m.id = q.answered_by
                          WHERE q.message_id IN ({','.join('?' * len(message_ids))})""", message_ids).fetchall()
     return {r["message_id"]: question_out(r, r["by_handle"]) for r in rows}
 
 
 def question_row(c: sqlite3.Connection, workspace_id: int, question: str):
-    row = c.execute("SELECT * FROM questions WHERE id = ? AND workspace_id = ?",
+    row = c.execute(terminals.QUESTION + " WHERE q.id = ? AND q.workspace_id = ?",
                     (decode("question", question), workspace_id)).fetchone()
     if row is None:
         raise not_found("question")
@@ -266,8 +267,10 @@ def list_terminals(open_: bool = Query(False, alias="open", description="1: thos
     owner(c, w, p, "list their terminals")
     if not open_:
         raise ApiError(400, "invalid_request", "open=1: only terminals open now are listed")
-    rows = c.execute("""SELECT id, machine, kind, handle, folder, command, opened_at, token_id FROM terminals
-                        WHERE workspace_id = ? AND member_id = ? AND closed_at IS NULL ORDER BY id""",
+    rows = c.execute("""SELECT t.id, mc.name AS machine, t.kind, a.handle, t.folder, t.command, t.opened_at, t.token_id
+                        FROM terminals t JOIN machines mc ON mc.id = t.machine_id
+                        LEFT JOIN members a ON a.id = t.agent_id
+                        WHERE t.workspace_id = ? AND t.member_id = ? AND t.closed_at IS NULL ORDER BY t.id""",
                      (w.id, p.member_id)).fetchall()
     return [TerminalOut(id=encode("terminal", r["id"]), machine=r["machine"], kind=r["kind"], handle=r["handle"],
                         folder=r["folder"], command=r["command"], opened_at=iso(r["opened_at"]),

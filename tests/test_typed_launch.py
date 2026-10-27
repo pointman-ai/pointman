@@ -14,7 +14,7 @@ def test_the_first_screen_in_one_answer(core):  # noqa: F811
     r = c.get(LAUNCH, headers=james)
     assert r.status_code == 200, r.text
     got = r.json()["launch"]
-    assert got["cursor"]["value"].startswith("evt_") and int(got["cursor"]["value"][4:]) > 0
+    assert got["cursor"]["id"].startswith("evt_") and int(got["cursor"]["id"][4:]) > 0
     assert "errors" not in got, got.get("errors")
     # each part is its own call's answer, as that call gives it
     assert got["me"] == ok(c.get("/v1/me", headers=james))

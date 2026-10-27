@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, names, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -48,6 +48,7 @@ def visible(c: sqlite3.Connection, w: Workspace, p, channel_id: int) -> sqlite3.
         if gone is not None:
             raise ApiError(404, "not_found", f"#{gone['name']} was deleted")
         raise not_found("channel")
+    answer.channels([row])
     return row
 
 
@@ -57,6 +58,7 @@ def thread_row(c: sqlite3.Connection, w: Workspace, p, thr: str) -> sqlite3.Row:
     if row is None:
         raise not_found("thread")
     visible(c, w, p, row["channel_id"])
+    answer.messages([row])
     return row
 
 
@@ -114,8 +116,10 @@ def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
     ids = list(set(ids))
     if not ids:
         return {}
-    return {r["id"]: r for r in c.execute(f"SELECT id, handle, name, kind, session_id, machine, avatar_sha FROM members "
-                                          f"WHERE id IN ({marks(ids)})", ids)}
+    rows = c.execute(f"SELECT id, handle, name, kind, session_id, {names.machine_named('machine_id')}, avatar_sha "
+                     f"FROM members WHERE id IN ({marks(ids)})", ids).fetchall()
+    answer.members(rows)
+    return {r["id"]: r for r in rows}
 
 
 def avatar_url(x, sha: str | None) -> str | None:
@@ -138,6 +142,7 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
     newest reply, the first post's files, and a sync. A fixed number of queries, however many."""
     if not roots:
         return []
+    answer.messages(roots)
     ids = [r["id"] for r in roots]
     reads = {r[0]: r[1] for r in c.execute(f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? "
                                           f"AND thread_id IN ({marks(ids)})", (me, *ids))}
@@ -155,8 +160,9 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
             JOIN mentions x ON x.message_id = m.id AND x.member_id = ? {newer}
             GROUP BY COALESCE(m.thread_id, m.id)""", (me, me, *ids, *ids))}
     last_ids = [r["last_post_id"] for r in roots if r["last_post_id"] and r["last_post_id"] != r["id"]]
-    lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, author_id, body, created_at FROM messages "
-                                          f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
+    lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, channel_id, author_id, deleted, body, created_at "
+                                          f"FROM messages WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
+    answer.messages(lasts.values())
     authors = authors_of(c, [r["author_id"] for r in roots] + [r["author_id"] for r in lasts.values()]
                          + [r["archived_by"] for r in roots if r["archived_by"]])
     files = attached(c, ctx, ids)
@@ -195,9 +201,11 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     query each (files in three), however many posts."""
     if not rows:
         return []
+    answer.messages(rows)
     ids = [r["id"] for r in rows]
     quoted = replies.quotes(c, rows)
     sides = replies.sides(c, me, rows)
+    machines = names.machine_names(c, [r["machine_id"] for r in rows])
     authors = authors_of(c, [r["author_id"] for r in rows] + [q["author_id"] for q in quoted.values()])
     files = attached(c, ctx, ids)
     reactions: dict[int, list[ReactionOut]] = {}
@@ -242,9 +250,12 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     items = projects.linked(c, [i for each in about.values() for i in each])
     pinned = post_pins.pinned(c, me, ids)
     named: dict[int, refs_.Refs] = {}     # by workspace: a page's posts are almost always in one
-    chans = list({r["channel_id"] for r in rows})
-    spaces = {r[0]: r[1] for r in c.execute(f"SELECT id, workspace_id FROM channels WHERE id IN ({marks(chans)})",
-                                            chans)} if found else {}
+    have = answer.rows()     # (a channel the answer read already: answer.py)
+    spaces = {n: have.channels[n]["workspace_id"] for r in rows if have and (n := r["channel_id"]) in have.channels
+              and "workspace_id" in have.channels[n].keys()}
+    chans = list({r["channel_id"] for r in rows} - set(spaces))
+    spaces |= {r[0]: r[1] for r in c.execute(f"SELECT id, workspace_id FROM channels WHERE id IN ({marks(chans)})",
+                                             chans)} if found and chans else {}
     for r in rows:
         for f in found.get(r["id"], []):
             named.setdefault(spaces[r["channel_id"]], refs_.Refs(c, spaces[r["channel_id"]], me)).want(
@@ -265,7 +276,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
-                           machine=r["machine"] or (a["machine"] if a["session_id"] else None),
+                           machine=machines.get(r["machine_id"]) or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), links=links.get(r["id"], []),
                            call=f"call_{calls[r['id']]}" if r["id"] in calls else None,
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
@@ -396,12 +407,16 @@ def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite
     """Channels you can see in the workspace, and your DMs, most recently active first, each with
     what's unread for you and its newest post."""
     rows = [r for r in board.channels_for(c, p.member_id) if r["workspace_id"] == w.id]
-    last_ids = [r["last_message_id"] for r in rows if r["last_message_id"]]
-    lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, author_id, body, created_at FROM messages "
-                                          f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
-    latest = [r["latest_thread_id"] for r in rows if r["latest_thread_id"]]
-    titles = {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(latest)})",
-                                            latest)} if latest else {}
+    answer.channels(rows)
+    last_ids = {r["last_message_id"] for r in rows if r["last_message_id"]}
+    latest = {r["latest_thread_id"] for r in rows if r["latest_thread_id"]}
+    # (with what a typed answer's Linked takes of each: answer.py)
+    wanted = sorted(last_ids | latest)
+    read = c.execute(f"SELECT id, thread_id, channel_id, author_id, deleted, title, body, created_at FROM messages "
+                     f"WHERE id IN ({marks(wanted)})", wanted).fetchall() if wanted else []
+    answer.messages(read)
+    lasts = {r["id"]: r for r in read if r["id"] in last_ids}
+    titles = {r["id"]: r["title"] for r in read if r["id"] in latest}
     dms = [r["id"] for r in rows if r["kind"] == "dm"]
     others: dict[int, list[int]] = {}
     if dms:
@@ -725,14 +740,17 @@ def posts_page(c: sqlite3.Connection, x, p, root, *, after: str | None, limit: i
         where, args = "(id = ? OR side_of = ?)", (side["id"], side["id"])
     else:
         where, args = "(id = ? OR thread_id = ?) AND (side_of IS NULL OR also_in_thread)", (root["id"], root["id"])
+    # each with its blocks' rows, for a typed answer's posts (blockrows.read takes them: answer.py)
+    blocks = """(SELECT json_agg(json_build_array(b.id, b.parent_id, b.slot, b.position, b.body)) FROM post_blocks b
+                 WHERE b.message_id = messages.id) AS block_rows"""
     if order == "newest":
         before = decode("post", after) if after else None
-        rows = c.execute(f"""SELECT * FROM messages WHERE {where} AND deleted = 0
+        rows = c.execute(f"""SELECT *, {blocks} FROM messages WHERE {where} AND deleted = 0
                              {"AND id < ?" if before else ""} ORDER BY id DESC LIMIT ?""",
                          (*args, *([before] if before else []), limit + 1)).fetchall()
     else:
         since = decode("post", after) if after else 0
-        rows = c.execute(f"""SELECT * FROM messages WHERE {where} AND deleted = 0 AND id > ?
+        rows = c.execute(f"""SELECT *, {blocks} FROM messages WHERE {where} AND deleted = 0 AND id > ?
                              ORDER BY id LIMIT ?""", (*args, since, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
@@ -986,8 +1004,11 @@ def list_needs_you(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlit
 
 def needs_you_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int) -> list[NeedsYouItem]:
     """GET …/needs-you's answer, for a needs_you.changed too."""
-    chans = {r["id"] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ? AND deleted_at IS NULL",
-                                        (workspace_id,))}
+    read = c.execute("""SELECT id, kind, name, workspace_id,
+                              kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?) AS seen
+                       FROM channels WHERE workspace_id = ? AND deleted_at IS NULL""", (member_id, workspace_id)).fetchall()
+    chans = {r["id"] for r in read}
+    answer.channels([r for r in read if r["seen"]])    # those the reader may see, for a typed answer's Linked
     items = [(r, kind) for r, kind in decisions.needs_you(c, member_id) if r["channel_id"] in chans]
     posts = posts_out(c, x, member_id, [r for r, _ in items])
     roots = {r["thread_id"] or r["id"] for r, _ in items}
@@ -1012,8 +1033,8 @@ def done_needs_you(post: str, body: NeedDone | None = None, w: Workspace = Depen
 
 
 @router.post("/workspaces/{ws}/threads/{thr}/read", status_code=204, tags=["attention"])
-def read_thread(thr: str, body: ReadThrough | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
-         c: sqlite3.Connection = Depends(conn)):
+def update_thread_read_state(thr: str, body: ReadThrough | None = None, w: Workspace = Depends(workspace),
+                             p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Mark a thread read, up to a post or all of it."""
     root = thread_row(c, w, p, thr)
     upto = decode("post", body.through) if body and body.through else None
@@ -1039,8 +1060,8 @@ def channel_mentions(ch: str, thread: str | None = None, after: str | None = Non
 
 
 @router.post("/workspaces/{ws}/channels/{ch}/read", status_code=204, tags=["attention"])
-def read_channel(ch: str, body: ChannelRead | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
-                 c: sqlite3.Connection = Depends(conn)):
+def update_channel_read_state(ch: str, body: ChannelRead | None = None, w: Workspace = Depends(workspace),
+                              p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Mark a channel read: every thread in it (or every thread started up to `through`), each to its
     newest post."""
     channel = visible(c, w, p, decode("channel", ch))

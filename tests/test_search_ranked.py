@@ -51,8 +51,8 @@ def found(hit):
 
 def task_refs(got):
     """The refs of the tasks a post search (SearchPosts) found, from the summaries it links."""
-    refs = {t["id"]["value"]: t["ref"] for t in got.get("linked", {}).get("tasks", [])}
-    return [refs[i["task"]["value"]] for i in got.get("items", [])]
+    refs = {t["id"]: t["ref"] for t in got.get("linked", {}).get("tasks", [])}
+    return [refs[i["id"]] for i in got.get("items", [])]
 
 
 def test_rank_is_the_shared_helper():
@@ -236,20 +236,21 @@ def test_ranked_on_v1_and_api(env):
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
     general = c.get(f"{base}/channels", headers=james).json()["channels"][0]["id"]
-    t = c.post(f"{base}/threads", json={"channel": general, "title": "Herdr",
+    t = c.post(f"{base}/threads", json={"channel": {"id": general}, "title": "Herdr",
                                         "blocks": [{"text": {"markdown": "where does herdr run"}}]}, headers=james)
     assert t.status_code == 201, t.text
     assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    assert c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
+    assert c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
                   headers=james).status_code == 201
     r = c.post(f"{base}/threads:search", json={"query": "herdr"}, headers=james)
     assert r.status_code == 200, r.text
     got = r.json()["hits"]
     assert {found(h) for h in got} == {"thread", "item"}
     assert next(h for h in got if found(h) == "thread")["thread"]["title"] == "Herdr"
-    task = next(h for h in got if found(h) == "item")["item"]["task"]
-    assert next(x for x in r.json()["linked"]["tasks"] if x["id"] == task)["title"] == "Herdr on Rust"
+    task = next(h for h in got if found(h) == "item")["item"]
+    assert task["id"].startswith("task_") and task["name"] == "MB-1"
+    assert next(x for x in r.json()["linked"]["tasks"] if x["id"] == task["id"])["title"] == "Herdr on Rust"
     only = c.post(f"{base}/threads:search", json={"query": "herdr", "kinds": ["KIND_ITEM"]}, headers=james)
     assert [found(h) for h in only.json()["hits"]] == ["item"]
     assert c.post(f"{base}/threads:search", json={"query": "herdr", "kinds": ["KIND_POST"]},
@@ -332,14 +333,14 @@ def test_the_apps_search_has_the_tasks_a_ref_names(env):
     general = c.get(f"{base}/channels", headers=james).json()["channels"][0]["id"]
     assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    made = c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
+    made = c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
                   headers=james)
     assert made.status_code == 201, made.text
     ref = made.json()["task"]["ref"]
-    other = c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr docs"}}},
+    other = c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr docs"}}},
                    headers=james)
     assert other.status_code == 201, other.text
-    c.post(f"{base}/threads", json={"channel": general, "title": "Talk",
+    c.post(f"{base}/threads", json={"channel": {"id": general}, "title": "Talk",
                                     "blocks": [{"text": {"markdown": f"{ref} is next"}}]}, headers=james)
     find = lambda q: c.post(f"{base}/posts:search", json={"query": q}, headers=james).json()
     got = find(ref)
@@ -347,7 +348,7 @@ def test_the_apps_search_has_the_tasks_a_ref_names(env):
     assert task_refs(got) == [ref] and got["posts"][0]["blocks"][0]["text"]["markdown"] == f"{ref} is next"
     # words: tasks, never a project
     assert set(task_refs(find("herdr"))) == {ref, other.json()["task"]["ref"]}
-    assert [next(iter(i)) for i in find("mb")["items"]] == ["task", "task"]
+    assert [i["id"].split("_")[0] for i in find("mb")["items"]] == ["task", "task"]
     assert find("nothing like it").get("items", []) == []
 
 

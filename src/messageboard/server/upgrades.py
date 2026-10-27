@@ -129,8 +129,8 @@ def landed(conn, workspace_id: int, rel) -> None:
 def having(conn, workspace_id: int, ext: str) -> list[str]:
     """The machines whose health has an extension installed (not turned off there)."""
     out = []
-    for r in conn.execute("SELECT machine, parts FROM node_health WHERE workspace_id = ? ORDER BY machine",
-                          (workspace_id,)):
+    for r in conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                             WHERE h.workspace_id = ? ORDER BY mc.name""", (workspace_id,)):
         part = next((p for p in json.loads(r["parts"]) if isinstance(p, dict) and p.get("id") == f"extension/{ext}"),
                     None)
         if part is not None and part.get("state") != "stopped":
@@ -160,7 +160,7 @@ def plan(conn, workspace_id: int, ext: str, version: str, new, deps: list[str], 
                                                                                                     "upgrade")]
         if on:
             installs.append({"method": "POST", "path": f"{base}/{dep}:install",
-                             "body": {"nodes": [{"value": m} for m in on]}})
+                             "body": {"nodes": [{"name": m} for m in on]}})
     return [*adds, *installs, {"method": "POST", "path": f"{base}/{ext}:approve", "body": {"version": version}}]
 
 

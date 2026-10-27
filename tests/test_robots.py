@@ -6,7 +6,8 @@ as before, and an extension's holds no token."""
 
 import pytest
 
-from messageboard.server import admin, agent_registry, board, db, github, mcp_tools, robots, thread_status, unheard
+from messageboard.server import (admin, agent_registry, board, db, github, mcp_tools, names, robots, thread_status,
+                                  unheard)
 from messageboard.server import waking
 from messageboard.server.admin import AdminError
 from messageboard.server.v1.common import ApiError
@@ -42,8 +43,8 @@ def test_the_start_makes_core_s_own_and_the_machines_nodes_robots(conn):
     admin.create_token(conn, "mac", "daemon", "mac")
     admin.create_token(conn, "james-node", "daemon", "james")         # a person's own node from before: still them
     admin.create_token(conn, "scene-mcp", "member", "scene")          # an agent's own token: still an agent
-    conn.execute("""INSERT INTO owned_machines (machine, workspace_id, member_id, node_id, created_at)
-                    VALUES ('james-mbp', 1, ?, ?, 0)""", (james, ids["james-mbp"]))
+    conn.execute("""INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, created_at)
+                    VALUES (?, 1, ?, ?, 0)""", (names.machine_number(conn, "james-mbp"), james, ids["james-mbp"]))
     db.migrate(conn)
     assert kinds(conn) == {"james": "human", "board": "robot", "github": "robot", "mac": "robot",
                            "james-mbp": "robot", "scene": "agent"}
@@ -151,19 +152,19 @@ def test_members_come_out_as_robots_apart_from_agents(core):  # noqa: F811
     by = {m["handle"]: m for m in members}
     assert by["scene"]["kind"] == "KIND_AGENT" and "extension" not in by["scene"]
     assert by["mac"]["kind"] == "KIND_ROBOT" and "extension" not in by["mac"]
-    assert by["spacesheep"]["kind"] == "KIND_ROBOT" and by["spacesheep"]["extension"] == {"value": "spacesheep"}
+    assert by["spacesheep"]["kind"] == "KIND_ROBOT" and by["spacesheep"]["extension"] == {"id": "spacesheep"}
     robots_only = ok(c.get(f"{WS}/members", headers=james, params={"kind": "robot"}))["members"]
     assert {m["handle"] for m in robots_only} == {"mac", "spacesheep"}
     # the machine's robot is itself a robot to its node, keeps its node token and posts as before
     assert ok(c.get("/v1/me", headers=mac))["me"]["kind"] == "KIND_ROBOT"
     thread = new_thread(c, james, "Renders", "the nightly render?")
     posted = c.post(f"/v1/node/channels/{int(general_id(c, james).split('_')[1])}/messages", headers=mac,
-                    json={"body": "rendered", "thread_id": int(thread["id"]["value"].split("_")[1])})
+                    json={"body": "rendered", "thread_id": int(thread["id"].split("_")[1])})
     assert posted.status_code == 200 and posted.json()["author"]["handle"] == "mac", posted.text
     got = ok(c.get(f"{WS}/posts/post_{posted.json()['id']}", headers=james))
-    author = {m["id"]["value"]: m for m in got["linked"]["members"]}[got["post"]["author"]["value"]]
+    author = {m["id"]: m for m in got["linked"]["members"]}[got["post"]["author"]["id"]]
     assert author["handle"] == "mac" and author["kind"] == "KIND_ROBOT"
     # at work lists agents' runs: scene's (the fixture's), never one a robot was given
     open_run(core["data"], "mac", core["n"])
-    at_work = {a["agent"]["value"] for a in ok(c.get(f"{WS}/at-work", headers=james))["atWork"]}
-    assert by["scene"]["id"]["value"] in at_work and by["mac"]["id"]["value"] not in at_work
+    at_work = {a["agent"]["id"] for a in ok(c.get(f"{WS}/at-work", headers=james))["atWork"]}
+    assert by["scene"]["id"] in at_work and by["mac"]["id"] not in at_work

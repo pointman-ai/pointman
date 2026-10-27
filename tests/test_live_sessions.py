@@ -6,7 +6,7 @@ agent's new posts wait, and wake it as usual once it ends (James, thread 17032 [
 
 import time
 
-from messageboard.server import board, db, spawning
+from messageboard.server import board, db, names, spawning
 from messageboard.typed import jobparams
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  (world is a fixture)
@@ -28,11 +28,11 @@ def call_pane(data, person: str = "james", machine: str = "studio", fmt: str = "
     try:
         with db.transaction(conn):
             mid = conn.execute("SELECT id FROM members WHERE handle = ?", (person,)).fetchone()[0]
-            pid = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+            pid = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                      target, key, format, title, opened_at, closed_at)
                                   VALUES (1, ?, ?, ?, 'voice', 'call', '', 'voice:call', ?, 'Call', ?, ?)
                                   RETURNING id""",
-                               (mid, mid, machine, fmt, time.time(), time.time() if closed else None)).fetchone()[0]
+                               (mid, mid, names.machine_number(conn, machine), fmt, time.time(), time.time() if closed else None)).fetchone()[0]
     finally:
         conn.close()
     return f"pane_{pid}"
@@ -68,12 +68,13 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
     assert (got["voice"], got["voice_speed"]) == ("af_heart", 1.2)
     # a new session, kept as the agent's one session
     assert got["session"]["how"] == "new" and got["session"]["id"]
-    assert kept(data, "SELECT session_id FROM agent_sessions WHERE handle = 'scene'") == got["session"]["id"]
+    assert kept(data, "SELECT session_id FROM agent_sessions WHERE member_id = (SELECT id FROM members "
+                      "WHERE handle = 'scene')") == got["session"]["id"]
     # the run: going, in the thread's channel and root, no post its trigger, in the call for the pane's person
     james_id = kept(data, "SELECT id FROM members WHERE handle = 'james'")
     conn = db.connect(data / "board.db")
     try:
-        run = dict(conn.execute("SELECT * FROM agent_runs WHERE id = ?", (got["run_id"],)).fetchone())
+        run = dict(conn.execute("SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (got["run_id"],)).fetchone())
     finally:
         conn.close()
     assert (run["status"], run["channel_id"], run["thread_id"], run["trigger_message_id"], run["session_id"]) == \
@@ -197,14 +198,14 @@ def test_an_agent_asked_in_mid_run_joins_once_that_run_ends(world):
         with db.transaction(conn):
             mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
                         for h in ("james", "scene"))
-            cid = conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by,
+            cid = conn.execute(f"""INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by,
                                                      started_at, updated_at, agents)
-                                  VALUES (1, ?, ?, 'studio', 'live', ?, ?, ?, ?) RETURNING id""",
+                                  VALUES (1, ?, ?, {names.machine_number(conn, 'studio')}, 'live', ?, ?, ?, ?) RETURNING id""",
                                (msg["id"], int(ch.removeprefix("ch_")) if isinstance(ch, str) else ch, mid,
                                 time.time(), time.time(), f"[{sid}]")).fetchone()[0]
-            pane = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+            pane = conn.execute(f"""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                       target, key, format, title, opened_at)
-                                   VALUES (1, ?, ?, 'studio', '', 'call', ?, 'call', 'call', 'Call', ?)
+                                   VALUES (1, ?, ?, {names.machine_number(conn, 'studio')}, '', 'call', ?, 'call', 'call', 'Call', ?)
                                    RETURNING id""",
                                 (mid, mid, f'{{"call": "call_{cid}"}}', time.time())).fetchone()[0]
         updated = lambda: conn.execute("SELECT count(*) FROM events WHERE kind = 'call.updated' AND subject = ?",
@@ -244,20 +245,20 @@ def test_a_forced_invite_stops_a_busy_agents_run_tells_it_and_brings_it_in(world
         with db.transaction(conn):
             mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
                         for h in ("james", "scene"))
-            cid = conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by,
+            cid = conn.execute(f"""INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by,
                                                      started_at, updated_at, agents)
-                                  VALUES (1, ?, ?, 'studio', 'live', ?, ?, ?, '[]') RETURNING id""",
+                                  VALUES (1, ?, ?, {names.machine_number(conn, 'studio')}, 'live', ?, ?, ?, '[]') RETURNING id""",
                                (msg["id"], int(ch.removeprefix("ch_")) if isinstance(ch, str) else ch, mid,
                                 time.time(), time.time())).fetchone()[0]
             conn.execute("INSERT INTO call_members (call_id, member_id, agent, joined_at, muted, hand) "
                          "VALUES (?, ?, false, ?, false, false)", (cid, mid, time.time()))
         url = f"/v1/workspaces/ws_1/calls/call_{cid}:invite"
-        r = http.post(url, json={"agents": [{"handle": "scene"}]}, headers=james)
+        r = http.post(url, json={"agents": [{"name": "scene"}]}, headers=james)
         assert r.status_code == 200, r.text                 # asked in, busy: it waits for its run
-        r = http.post(url, json={"agents": [{"handle": "scene"}], "force": True}, headers=james)
+        r = http.post(url, json={"agents": [{"name": "scene"}], "force": True}, headers=james)
         assert r.status_code == 200, r.text
         waiting = r.json()["call"]["waiting"]
-        assert [w["agent"]["value"] for w in waiting] == [f"mem_{sid}"] and waiting[0]["run"]["value"] == f"run_{rid}"
+        assert [w["agent"]["id"] for w in waiting] == [f"mem_{sid}"] and waiting[0]["run"]["id"] == f"run_{rid}"
         assert conn.execute("SELECT status FROM agent_runs WHERE id = ?", (rid,)).fetchone()[0] == "cancelling"
         assert node.take("agent.stop")["params"]["handle"] == "scene"
         told = conn.execute("""SELECT body FROM messages WHERE (thread_id = ? OR id = ?) AND body LIKE '@scene %'

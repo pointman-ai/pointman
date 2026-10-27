@@ -27,12 +27,12 @@ from google.protobuf import json_format
 
 from pointman.v1 import blocks_pb2, refs_pb2
 
-from ..server import board, charts, decisions, post_blocks
+from ..server import answer, board, charts, decisions, post_blocks
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.files import file_row
-from . import blocks as typed_blocks, convert
+from . import blocks as typed_blocks, convert, refs
 from .blocks import NoHome, block_dict, block_pb
 from .routes import Call
 
@@ -120,7 +120,7 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         family = b.WhichOneof("family")
         if family is None:
             raise ApiError(422, "invalid_request", f"{where}: a block is one of its families: text, chart, list, …")
-        if b.HasField("id") and b.id in kept:   # one of its own cards, which stays: today's check sees a stand-in
+        if b.id and b.id in kept:   # one of its own cards, which stays: today's check sees a stand-in
             b.empty.CopyFrom(B.Empty(title=kept[b.id]))
             family = "empty"
         if family in NOT_HERE:
@@ -190,7 +190,7 @@ def chart_wrong(shown) -> str:
         try:
             block_dict(b)
         except charts.ChartError as e:
-            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.id}: {e.message}"
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
     return "blocks: a chart doesn't check"
 
 
@@ -202,6 +202,9 @@ def stored(b: blocks_pb2.Block) -> str:
     kept.ClearField("id")
     for _, children, _ in kids(kept):
         del children[:]
+    for _, _, ref in refs.refs_in(kept):   # what it names by its id alone, as core keeps it (TYPES-19): its name is
+        if ref.id:                         # filled in when it's read, so a rename never leaves an old one
+            ref.ClearField("name")
     return json.dumps(json_format.MessageToDict(kept), separators=(",", ":"))
 
 
@@ -214,7 +217,7 @@ def write(c, mid: int, blocks) -> None:
     old = {r[0] for r in c.execute("SELECT id FROM post_blocks WHERE message_id = ?", (mid,))}
     given: set[int] = set()
     for b, where in walk(blocks):
-        if b.HasField("id"):
+        if b.id:
             n = convert.number(b.id)
             if n not in old:
                 raise ApiError(422, "invalid_request", f"{where}.id: {b.id} isn't one of this post's blocks: "
@@ -225,7 +228,7 @@ def write(c, mid: int, blocks) -> None:
 
     def put(b, parent: int | None, slot: str, position: int) -> None:
         family = b.WhichOneof("family")
-        if b.HasField("id"):
+        if b.id:
             n = convert.number(b.id)
             c.execute("UPDATE post_blocks SET parent_id = ?, slot = ?, position = ?, family = ?, body = ? WHERE id = ?",
                       (parent, slot, position, family, stored(b), n))
@@ -244,13 +247,20 @@ def write(c, mid: int, blocks) -> None:
 
 
 def read(c, mids) -> dict[int, list[blocks_pb2.Block]]:
-    """Posts' blocks from their rows, by post: a post with none isn't there."""
+    """Posts' blocks from their rows, by post: a post with none isn't there. A post the answer read with its blocks
+    already (posts_page's `block_rows`, answer.py) isn't read again (TYPES-15)."""
     mids = sorted(set(mids))
     if not mids:
         return {}
+    have = answer.rows()
+    known = {m: have.messages[m]["block_rows"] for m in mids if have and "block_rows" in have.messages.get(m, {})}
+    rows = [{"id": n, "message_id": m, "parent_id": parent, "slot": slot, "position": at, "body": body}
+            for m, got in known.items() for n, parent, slot, at, body in got or []]
+    if rest := [m for m in mids if m not in known]:
+        rows += c.execute(f"SELECT id, message_id, parent_id, slot, position, body FROM post_blocks WHERE message_id "
+                          f"IN ({','.join('?' * len(rest))})", rest).fetchall()
     under = defaultdict(list)
-    for r in c.execute(f"SELECT id, message_id, parent_id, slot, body FROM post_blocks WHERE message_id IN "
-                       f"({','.join('?' * len(mids))}) ORDER BY position, id", mids):
+    for r in sorted(rows, key=lambda r: (r["position"], r["id"])):
         under[(r["message_id"], r["parent_id"], r["slot"])].append(r)
 
     def block(r) -> blocks_pb2.Block:
@@ -274,6 +284,8 @@ def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
         raise ApiError(403, "forbidden", "you can only change your own posts")
     rows = read(x.c, [mid]).get(mid, [])
     draw(rows, q, convert.members_by_handle(x.c, record_handles([q])))
+    for b in rows:   # what they name with both halves, as GetPost gives them and a change sends them back
+        refs.fill(b, x)
     return mid, rows
 
 
@@ -301,7 +313,7 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
     rewritten. The drawn blocks it `was` stay as they were (keep_drawn). A card's post with no words of its own keeps
     its card's words as its body. A chart redrawn, and nothing else changed, isn't an edit (no edited mark, mentions
-    or audit), as board.update_chart's isn't: the post's updated time moves, so open apps reload it."""
+    or audit), as board.redraw_chart's isn't: the post's updated time moves, so open apps reload it."""
     kept = keep_drawn(was, blocks)
     text, attachments = check(x, blocks, kept)
     if redrawn(was, blocks):
@@ -315,7 +327,7 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
 def redrawn(was, blocks) -> bool:
     """A change to chart blocks alone: the same blocks in the same places, and the only ones that differ charts."""
     old = {b.id: (where, stored(b), b.WhichOneof("family")) for b, where in walk(was)}
-    new = {b.id if b.HasField("id") else None: (where, stored(b), b.WhichOneof("family"))
+    new = {b.id if b.id else None: (where, stored(b), b.WhichOneof("family"))
            for b, where in walk(blocks)}
     if set(old) != set(new) or any(old[k][0] != new[k][0] for k in old):
         return False
@@ -357,7 +369,7 @@ def kept_children(old: dict, new: dict) -> dict:
 def find(tree: list[dict], block: str) -> tuple[list, int] | None:
     """Where a block is: the list it's in, and its place there."""
     for i, d in enumerate(tree):
-        if (d.get("id") or {}).get("value") == block:
+        if d.get("id") == block:
             return tree, i
         for children in dict_kids(d):
             if (got := find(children, block)) is not None:
@@ -424,7 +436,7 @@ def keep_drawn(was, blocks) -> dict[str, str]:
     before = {b.id: b for b, _ in walk(was) if drawn(b)}
     kept: dict[str, str] = {}
     for b, where in walk(blocks):
-        if not (b.HasField("id") and b.id in before):
+        if not (b.id and b.id in before):
             continue
         old, kind = before[b.id], drawn(before[b.id])
         sent, read_as = B.Block(), B.Block()
@@ -434,10 +446,10 @@ def keep_drawn(was, blocks) -> dict[str, str]:
         read_as.ClearField("id")
         if sent != read_as and sent != marker(kind):
             raise ApiError(422, "invalid_request", f"{where}: {THROUGH[kind]}")
-        ident = refs_pb2.BlockRef(id=b.id)
+        ident = b.id
         b.CopyFrom(marker(kind))
-        b.id.CopyFrom(ident)
-        kept[ident.value] = kind
+        b.id = ident
+        kept[ident] = kind
     if gone := [i for i in before if i not in kept]:
         raise ApiError(422, "invalid_request", f"blocks: {gone[0]} stays: {THROUGH[drawn(before[gone[0]])]}")
     return kept
@@ -494,7 +506,7 @@ def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.Extension
         out.machine.name = e["machine"]
     for name, handle in (("asked_by", e.get("asked_by")), ("tapped_by", e.get("tapped_by"))):
         if handle and handle.lower() in by_handle:
-            getattr(out, name).value = f"mem_{by_handle[handle.lower()]}"
+            getattr(out, name).id = f"mem_{by_handle[handle.lower()]}"
     if e.get("error"):
         out.error = str(e["error"])
     if e.get("job"):
@@ -722,7 +734,7 @@ def rewrite(c, mid: int, shown) -> None:
         "permission" if c.execute("SELECT 1 FROM permission_requests WHERE message_id = ?", (mid,)).fetchone() else None
     new, _ = composed(r, meta, attached, card, shown)
     old = read(c, [mid]).get(mid, [])
-    used = {b.id for b, _ in walk(new) if b.HasField("id")}
+    used = {b.id for b, _ in walk(new) if b.id}
 
     def slot(b) -> str | None:
         return drawn(b) or ("files" if own_files(b) else None)
@@ -732,12 +744,12 @@ def rewrite(c, mid: int, shown) -> None:
         if slot(b) is not None:
             spare.setdefault(slot(b), b)
     for o, n in zip([b for b in old if slot(b) is None], [b for b in new if slot(b) is None]):
-        if not n.HasField("id") and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
-            n.id.CopyFrom(o.id)
+        if not n.id and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
+            n.id = o.id
             used.add(o.id)
     for n in new:
-        if slot(n) in spare and not n.HasField("id") and spare[slot(n)].id not in used:
-            n.id.CopyFrom(spare.pop(slot(n)).id)
+        if slot(n) in spare and not n.id and spare[slot(n)].id not in used:
+            n.id = spare.pop(slot(n)).id
             used.add(n.id)
     write(c, mid, new)
 

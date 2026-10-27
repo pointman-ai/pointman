@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from google.protobuf import json_format
 
-from pointman.v1 import common_pb2, config_pb2, config_service_pb2
+from pointman.v1 import common_pb2, config_pb2, config_service_pb2, refs_pb2
 
 from ..server.v1 import config as v1_config
 from ..server.v1.common import ApiError
@@ -21,13 +21,14 @@ def config_pb(c, q) -> tuple[config_pb2.Config, common_pb2.Linked]:
     """/v1's ConfigOut as a Config, with who changed it last."""
     ids, summaries = members(c, [q.updated_by])
     out = Config(version=q.version, values={k: json_value(v) for k, v in q.values.items()}, sources=q.from_,
-                 groups=[Config.Group(name=g.name, devices=g.devices) for g in q.groups],
+                 groups=[Config.Group(name=g.name, devices=[refs_pb2.DeviceRef(name=d) for d in g.devices])
+                         for g in q.groups],
                  layers=[Config.Layer(values={k: json_value(v) for k, v in layer.values.items()},
                                       **({"on": layer.on} if layer.on is not None else {}))
                          for layer in q.layers or []],
                  devices=[Config.Device(name=d.name, kind=value(Config.Device.Kind, d.kind)) for d in q.devices or []])
     if q.device is not None:
-        out.device = q.device
+        out.device.name = q.device
     if q.updated_at:
         out.updated_at.CopyFrom(stamp(q.updated_at))
     if q.updated_by in ids:

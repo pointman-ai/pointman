@@ -182,7 +182,7 @@ def test_run_as_names_an_extensions_robot_never_a_person_an_agent_or_cores_own(c
         no = save_as(cve, cve["james"], file(run_as=handle))
         assert no.status_code == 422, (handle, no.text)
         [p] = no.json()["error"]["problems"]
-        assert (p["code"], p["at"]) == ("E_RUN_AS", "run_as") and f"@{handle} isn't an extension's robot" in p["message"]
+        assert (p["code"], p["at"]) == ("E_RUN_AS", "run_as") and f"@{handle} isn't a robot in this workspace" in p["message"]
     bad = save_as(cve, cve["james"], file().replace('run_as = "cve"', 'run_as = ["cve"]'))
     assert bad.status_code == 422 and bad.json()["error"]["problems"][0]["code"] == "E_LITERAL"
     assert cve["conn"].execute("SELECT COUNT(*) FROM workflows").fetchone()[0] == 0
@@ -219,7 +219,7 @@ def test_a_robot_gone_from_the_workspace_fails_the_run_and_whoever_switched_it_o
         rid = wf.saw(conn, wf.get(conn, 1, "release"), {})
     run = run_of(cve, rid)
     assert (run["state"], run["acts_as"], run["error"]) == (
-        "failed", None, "@cve isn't an extension's robot in this workspace now: the run didn't start")
+        "failed", None, "@cve isn't a robot in this workspace now: the run didn't start")
     assert workflow_runs.run_ready(conn) == 0 and waits(cve, rid) == []
     assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'cve.scan'").fetchone()[0] == 0
     [(title, members)] = conn.execute("SELECT title, members FROM needs_records WHERE id = 'workflows/release'")

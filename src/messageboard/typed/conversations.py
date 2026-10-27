@@ -74,8 +74,8 @@ def RestoreChannel(req: cs.RestoreChannelRequest, x: Call) -> cs.RestoreChannelR
 def OpenDm(req: cs.OpenDmRequest, x: Call) -> cs.OpenDmResponse:
     handles = []
     for m in req.members:   # /v1 takes handles: an id is its member's
-        if m.WhichOneof("kind") == "handle":
-            handles.append(m.handle.lstrip("@").lower())
+        if m.name:
+            handles.append(m.name.lower())
             continue
         row = x.c.execute("SELECT handle FROM members WHERE id = ?", (decode("member", m.id),)).fetchone()
         if row is None:
@@ -102,7 +102,7 @@ def ListThreads(req: cs.ListThreadsRequest, x: Call) -> cs.ListThreadsResponse:
         if after is not None:
             raise ApiError(422, "invalid_request", "a project's threads come in one page (at most 500)")
         p = req.project
-        key = p.key if p.WhichOneof("kind") == "key" else "item_" + p.id.split("_", 1)[1]
+        key = p.name if p.name else "item_" + p.id.split("_", 1)[1]
         ids = [number(t.id) for t in project_threads(key, w=x.w, p=x.p, c=x.c).threads]
         rows = {r["id"]: r for r in x.c.execute(f"SELECT * FROM messages WHERE id IN ({convert.marks(ids)})",
                                                 ids)} if ids else {}
@@ -241,7 +241,7 @@ def SearchThreads(req: cs.SearchThreadsRequest, x: Call) -> cs.SearchThreadsResp
 def command_pb(o) -> conversations_pb2.Command:
     out = conversations_pb2.Command(name=o.name, usage=o.usage, summary=o.summary, private=o.private)
     if o.extension:
-        out.extension = o.extension
+        out.extension.id = o.extension
     for v in o.verbs or []:
         verb = out.verbs.add(name=v["name"], summary=v.get("summary") or "")
         if v.get("form"):

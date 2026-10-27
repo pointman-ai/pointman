@@ -8,7 +8,7 @@ import hashlib
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, deliveries, mcp_tools
+from messageboard.server import db, deliveries, mcp_tools, names
 from messageboard.server.app import create_app
 from tests.test_board import call, channel_id
 from tests.test_node_sessions import command, node
@@ -51,14 +51,14 @@ def core(tmp_path, monkeypatch):
 def register(conn, handle: str, machine: str | None) -> None:
     """An agent in the registry, on a machine (agent_settings, as v1/agents.py registers it)."""
     mid = db.ensure_member(conn, handle, handle.title(), "agent", None)
-    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, source, updated_at)
-                    VALUES (?, 1, ?, ?, 'test', 0) ON CONFLICT (member_id) DO UPDATE SET machine = excluded.machine""",
-                 (mid, machine, f"~/agents/{handle}"))
+    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, source, updated_at)
+                    VALUES (?, 1, ?, ?, 'test', 0) ON CONFLICT (member_id) DO UPDATE SET machine_id = excluded.machine_id""",
+                 (mid, names.machine_number(conn, machine), f"~/agents/{handle}"))
 
 
 def jobs(conn) -> list[dict]:
     return [{**dict(r), "params": db.loads(r["params"], {}), "result": db.loads(r["result"])}
-            for r in conn.execute("SELECT * FROM requests WHERE kind LIKE 'file.%' ORDER BY id")]
+            for r in conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind LIKE 'file.%' ORDER BY id")]
 
 
 def finish(c, headers, job_id: int, status: str = "done", message: str | None = None, **result):
@@ -165,8 +165,9 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     assert r.status_code == 200, r.text
     assert int(r.json()["workspaceStatus"]["counts"].get("bytesStored", 0)) == 0       # (proto3 leaves a 0 out)
     text, err = call(c, core["scene"], "get_file", file=landed["asset_id"])
-    assert not err and ("      held_on:\n        - machine: mac-m4\n          path: " + LANDED + "\n"
-                        "        - machine: studio\n          path: " + SENT + "\n") in text, text
+    said = {m: f"{m} (machine_{names.machine_number(core['conn'], m, make=False)})" for m in ("mac-m4", "studio")}
+    assert not err and (f"      held_on:\n        - machine: {said['mac-m4']}\n          path: " + LANDED + "\n"
+                        f"        - machine: {said['studio']}\n          path: " + SENT + "\n") in text, text
 
 
 def test_the_offers_key_is_only_for_its_jobs_own_node(core):

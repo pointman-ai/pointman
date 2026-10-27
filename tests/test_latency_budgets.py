@@ -15,23 +15,19 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # the most statements each may run: today's count and a little room. Raise one only on purpose (available: 14 for
 # the one query of agents out of usage, unheard.limits: thread 11406; needs-you, with asks: 27 for its posts'
 # references, MB-613: one statement reads a page's, one per kind resolves them, however many posts; then 28, and the
-# thread page 31, for PostOut.pinned, MB-624: one statement for whether you pinned a page's posts, however many). The
-# typed calls' Linked reads again the members, threads, channels and posts the call read, one statement a kind however
-# long the thread (TYPES-12, thread 20439 [20703]): each raised by that, until TYPES-15 makes `linked` reuse those rows
-# and puts it back. Then one more where posts are read, for the tasks a post was given and the pages it links
-# (EXT-83's post_tasks and post_links, one statement for both, however many posts).
-BUDGETS = {"me": 6, "inbox": 12, "needs-you": 11,
-           "channels": 9,                  # 8 before Linked (TYPES-15)
-           "threads": 14,                  # 13 (TYPES-15)
-           "posts": 16,                    # 11 (TYPES-15), 15 before EXT-83
-           "available": 17,                # 14 (TYPES-15)
-           "needs-you, with asks": 33,     # 28 (TYPES-15), 32 before EXT-83
-           "thread page": 35}              # 31 (TYPES-15), 34 before EXT-83
+# thread page 31, for PostOut.pinned, MB-624: one statement for whether you pinned a page's posts, however many). Then
+# one more where posts are read, for the tasks a post was given and the pages it links (EXT-83's post_tasks and
+# post_links, one statement for both, however many posts). The typed calls' Linked takes the members, threads, channels
+# and posts the call read already, and a page of posts comes with its blocks' rows (TYPES-15: the switch had raised
+# each by 1 to 4, thread 20439 [20703]).
+BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
+           "needs-you, with asks": 29,
+           "thread page": 32}
 
 
 def handles(got: dict) -> dict[str, str]:
     """Each member id an answer names, as its handle (from its Linked)."""
-    return {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
 
 
 def statements(c, path: str, headers: dict, **params) -> int:
@@ -130,8 +126,8 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     few = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
     store(10, 2)
     many = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
-    assert many == few and max(many.values()) <= 12, many      # 10 before Linked's members (TYPES-15), 11 before
-    # its machines' summaries (MB-659: one statement for all of them)
+    assert many == few and max(many.values()) <= 11, many      # 10 before its machines' summaries in Linked (MB-659:
+    # one statement for all of them); Linked takes the members the list read (TYPES-15)
     got = c.get(f"{W}/secrets", headers=james).json()
     listed, who = got["secrets"], handles(got)
     assert len(listed) == 12 and [s["name"] for s in c.get(f"{W}/secrets", headers=scene).json()["secrets"]
@@ -140,7 +136,7 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     one, who = got["secret"], handles(got)
     assert next(s for s in listed if s["name"] == "KEY_3") == {**one, "log": one["log"][:3]}
     assert [who[a["value"]] for a in one["access"]] == ["james", "scene"] and one["note"] == "key 3"
-    assert who[one["versions"][0]["storedBy"]["value"]] == "james"
+    assert who[one["versions"][0]["storedBy"]["id"]] == "james"
 
 
 def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(env):
@@ -175,5 +171,5 @@ def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(en
     assert statements(c, page, james) == few
     got = c.get(page, headers=james).json()
     who = handles(got)
-    status = {who[s["member"]["value"]]: s for s in got["status"]}
+    status = {who[s["member"]["id"]]: s for s in got["status"]}
     assert status["lead7"]["state"] == "STATE_WAITING" and [who[w["value"]] for w in status["lead7"]["waitingOn"]] == ["help7"]

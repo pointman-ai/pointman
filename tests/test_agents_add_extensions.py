@@ -10,6 +10,7 @@ from tests.test_extension_releases import catalogue, gh, other_workspace  # noqa
 from tests.test_node_adds_extensions import audited, node_token, stream_on  # noqa: F401
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
+from tests.test_v1 import machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 
@@ -34,11 +35,13 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     scene = board["scene"]
     node_token(data, "studio")
-    cursor = c.get(f"{WS}/events", headers=james).json()["next"]["value"]
+    studio = machine(gh["env"], "studio")           # as core has heard of it (TYPES-19), so a request can name it
+    said_studio = f"studio ({studio['id']})"        # a Ref in a tool's words: its name, its id beside it
+    cursor = c.get(f"{WS}/events", headers=james).json()["next"]["id"]
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=james).status_code == 201
 
     text, err = call(c, scene, "install_extension", extension="rota", nodes=["studio"])
-    assert not err and line(text, "machines") == "studio" and "- machine: studio" in text, text
+    assert not err and line(text, "machines") == said_studio and f"- machine: {said_studio}" in text, text
     job = line(text, "job")
     said = slash(c, scene, "/add rota --nodes studio")
     assert said.status_code == 200
@@ -49,7 +52,7 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     assert said.startswith("Adding **Rota** 0.6.0 on every node, and on any that joins later."), said
 
     text, err = call(c, scene, "uninstall_extension", extension="rota", nodes=["studio"])
-    assert not err and "- machine: studio" in text and re.fullmatch(r"job_\d+", line(text, "job")), text
+    assert not err and f"- machine: {said_studio}" in text and re.fullmatch(r"job_\d+", line(text, "job")), text
     assert slash(c, scene, "/remove rota --nodes studio").json()["reply"].startswith("Removing **rota** from studio.")
     text, err = call(c, scene, "uninstall_extension", extension="rota")
     assert not err and line(text, "extension") == "rota" and "all:" not in text and "machines:" not in text, text
@@ -59,8 +62,8 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     assert set(audited(data, "extension.remove")) == {"scene"}
     assert changes(data, "rota")[-1] == ("uninstalled", "scene") and ("installed", "scene") in changes(data, "rota")
     page = c.get(f"{WS}/events", params={"after": cursor}, headers=james).json()
-    ids = {m["handle"]: m["id"]["value"] for m in page.get("linked", {}).get("members", [])}
-    assert {"extension": {"value": "rota"}, "change": "CHANGE_INSTALLED", "by": {"value": ids["scene"]}} in [
+    ids = {m["handle"]: m["id"] for m in page.get("linked", {}).get("members", [])}
+    assert {"extension": {"id": "rota"}, "change": "CHANGE_INSTALLED", "by": {"id": ids["scene"], "name": "scene"}} in [
         e["extensionUpdated"] for e in page.get("events", []) if "extensionUpdated" in e]
     # and a catalogue it can't change
     assert c.delete(f"{WS}/extensions/rota", headers=scene).status_code == 403
@@ -73,7 +76,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     text, err = call(c, scene, "install_extension", extension="rota")
     assert err and "isn't in the workspace's catalogue" in text and "a person's" in text, text
     text, err = call(c, scene, "install_extension", extension="pointman-ai/mb-rota")
-    assert err and "extension.value: does not match" in text, text
+    assert err and "extension.id: does not match" in text, text
     r = slash(c, scene, "/add rota")
     assert r.status_code == 403 and "ask an owner or admin" in r.json()["error"]["message"]
     r = c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=scene)
@@ -83,7 +86,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     assert "rota" not in catalogue(c, james)
     # a name that's an option is refused before anything runs
     text, err = call(c, scene, "install_extension", extension="--url")
-    assert err and "extension.value: does not match" in text, text
+    assert err and "extension.id: does not match" in text, text
 
 
 def test_a_guest_agent_is_refused_and_another_workspaces_agent_finds_nothing(gh):  # noqa: F811

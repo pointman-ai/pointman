@@ -10,10 +10,11 @@ import tarfile
 import pytest
 
 from messageboard.extensions.manifest import load
+from messageboard.server import names
 from tests.fake_ext_node import fetch_package, stream_node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_mcp_access import linear
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref as machine
 
 WS = "/v1/workspaces/ws_1"
 
@@ -24,11 +25,31 @@ def stream_on(monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
 
 
+class Machines(dict):
+    """Each test's machines by name, as answers name them ({id, name}): looked up when a test first names one, so a
+    machine a node token made (machines.add) is that one, and one nothing has made yet is made, as a node's report
+    makes it (TYPES-19), so a request can name it (TYPES-20)."""
+    env: dict | None = None
+
+    def __missing__(self, name: str) -> dict:
+        self[name] = machine(self.env, name)
+        return self[name]
+
+
+MACHINES = Machines()
+
+
+@pytest.fixture(autouse=True)
+def machines_known(stream_on, env):  # noqa: F811
+    MACHINES.clear()
+    MACHINES.env = env
+
+
 def listed(c, who, ext: str) -> dict:
     """One of the workspace's extensions (ListExtensions)."""
     r = c.get(f"{WS}/extensions", headers=who)
     assert r.status_code == 200, r.text
-    return next(e for e in r.json()["extensions"] if e["id"]["value"] == ext)
+    return next(e for e in r.json()["extensions"] if e["id"] == ext)
 
 
 def job(c, who, jid: str) -> dict:
@@ -40,7 +61,7 @@ def job(c, who, jid: str) -> dict:
 
 def on(*machines: str) -> dict:
     """Where an extension is meant to be (Extension.Scope): these machines; none, nowhere."""
-    return {"machines": [{"value": m} for m in machines]} if machines else {}
+    return {"machines": [MACHINES[m] for m in machines]} if machines else {}
 
 
 def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
@@ -57,20 +78,20 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
     assert c.get("/v1/extensions/blender/package", headers=mac).headers["x-mb-sha256"] == r.headers["x-mb-sha256"]
 
     # only owners, through an app, and only for a machine with a node in the workspace
-    ask = {"nodes": [{"value": "studio"}]}
+    ask = {"nodes": [MACHINES["studio"]]}
     r = c.post(f"{WS}/extensions/blender:install", json=ask, headers=scene)    # an agent may (MB-586),
     assert r.status_code == 404 and "no node on studio" in r.text, r.text      # but studio has no node yet
-    r = c.post(f"{WS}/extensions/blender:install", json={"nodes": [{"value": "nowhere"}]}, headers=james)
-    assert r.status_code == 404 and "no node on nowhere" in r.text
+    r = c.post(f"{WS}/extensions/blender:install", json={"nodes": [{"name": "nowhere"}]}, headers=james)
+    assert r.status_code == 404 and "no machine nowhere" in r.text, r.text      # a machine core has never heard of
     hb = {"info": {"hostname": "studio", "detected": ["blender"]}}
     assert c.post("/v1/node/agent/heartbeat", json=hb, headers=mac).status_code == 200
     blender = listed(c, james, "blender")
-    assert blender["couldAdd"] == [{"value": "studio"}] and blender["scope"] == on()
+    assert blender["couldAdd"] == [MACHINES["studio"]] and blender["scope"] == on()
     r = c.post(f"{WS}/extensions/blender:install", json=ask, headers=james)
     assert r.status_code == 200, r.text
     assert (r.json()["extension"], r.json()["scope"], [j["machine"] for j in r.json()["jobs"]]) == \
-        ({"value": "blender"}, on("studio"), [{"value": "studio"}])
-    jid = r.json()["jobs"][0]["job"]["value"]
+        ({"id": "blender"}, on("studio"), [MACHINES["studio"]])
+    jid = r.json()["jobs"][0]["job"]["id"]
     rid = int(jid.removeprefix("job_"))
     assert job(c, james, jid)["kind"] == "extension.install"              # in this workspace's jobs
     assert listed(c, james, "blender")["scope"] == on("studio")
@@ -95,7 +116,7 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
         assert r.status_code == 200 and r.json()["scope"] == on(), r.text
         cmd = n.command()
         assert (cmd["id"], cmd["kind"], cmd["params"]["id"]) == \
-            (int(r.json()["jobs"][0]["job"]["value"].removeprefix("job_")), "extension.remove", "blender")
+            (int(r.json()["jobs"][0]["job"]["id"].removeprefix("job_")), "extension.remove", "blender")
         n.report(cmd["id"], "done", "blender is off on studio")
         got = job(c, james, f"job_{cmd['id']}")
         assert (got["kind"], got["state"], got["message"]) == \
@@ -109,7 +130,7 @@ def test_every_node_unless_it_says_and_one_that_connects_later_gets_it(env):  # 
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
-        "SELECT machine FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+        f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'extension.install' ORDER BY id")]
     # no nodes named: every node, ones that come later too; none is there now, so nothing's sent yet
     r = c.post(f"{WS}/extensions/blender:install", json={}, headers=james)
     assert r.status_code == 200 and (r.json()["scope"], r.json().get("jobs", [])) == ({"all": True}, []), r.text
@@ -153,9 +174,9 @@ def test_a_node_on_the_stream_and_its_heartbeat_list_it_once(env):  # noqa: F811
     hb = {"info": {"hostname": "studio", "extensions": running}}
     assert c.post("/v1/node/agent/heartbeat", json=hb, headers=mac).status_code == 200
     blender = lambda: listed(c, james, "blender")  # noqa: E731
-    assert [(n["machine"]["value"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_HEARTBEAT")]
+    assert [(n["machine"]["name"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_HEARTBEAT")]
     with stream_node(c, mac, node="studio", machine="studio", kinds=["node_ping"], extensions=running):
-        assert [(n["machine"]["value"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_STREAM")]
+        assert [(n["machine"]["name"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_STREAM")]
 
 
 def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
@@ -167,13 +188,13 @@ def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
-        "SELECT machine FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+        f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'extension.install' ORDER BY id")]
     assert c.post(f"{WS}/extensions/spacesheep:install", json={}, headers=james).status_code == 200
     has = [{"id": "spacesheep", "version": "0.2.1", "state": "installed"}]
     with stream_node(c, mac, node="studio", machine="studio", kinds=["extension.install", "extension.remove"],
                      extensions=has):
         spacesheep = listed(c, james, "spacesheep")
-        assert [(n["machine"]["value"], n["version"], n["state"]) for n in spacesheep["nodes"]] == [
+        assert [(n["machine"]["name"], n["version"], n["state"]) for n in spacesheep["nodes"]] == [
             ("studio", "0.2.1", "installed")]
     assert installs() == []
     conn.close()
@@ -192,7 +213,7 @@ def test_what_any_node_runs_goes_to_every_node_unless_narrowed(env):  # noqa: F8
     studio, loft = node_token(data, "studio"), node_token(data, "loft")
     conn = db.connect(data / "board.db")
     installs = lambda: [(r[0], db.loads(r[1], {})["id"]) for r in conn.execute(  # noqa: E731
-        "SELECT machine, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+        f"SELECT {names.machine_named('machine_id')}, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]
     scope = lambda ext: listed(c, james, ext)["scope"]  # noqa: E731
     kinds = ["extension.install", "extension.remove"]
     # studio runs Spacesheep and Resolve from before they had scopes: both are on every node now
@@ -218,7 +239,7 @@ def test_what_any_node_runs_goes_to_every_node_unless_narrowed(env):  # noqa: F8
         pass
     assert installs() == [("loft", "spacesheep"), ("loft", "resolve")]
     # narrowed to studio: a node that joins later isn't sent it
-    r = c.post(f"{WS}/extensions/spacesheep:uninstall", json={"nodes": [{"value": "loft"}]}, headers=james)
+    r = c.post(f"{WS}/extensions/spacesheep:uninstall", json={"nodes": [MACHINES["loft"]]}, headers=james)
     assert r.status_code == 200 and r.json()["scope"] == on("studio"), r.text
     air = node_token(data, "air")
     with stream_node(c, air, node="air", machine="air", kinds=kinds):
@@ -312,7 +333,7 @@ def test_install_provisions_a_non_posting_extensions_robot_before_its_first_comm
     admin.upsert_member(conn, "blender")
     assert c.post("/v1/node/agent/heartbeat", headers=mac,
                   json={"info": {"hostname": "studio", "detected": ["blender"]}}).status_code == 200
-    ask = {"nodes": [{"value": "studio"}]}
+    ask = {"nodes": [MACHINES["studio"]]}
     assert c.post(f"{WS}/extensions/blender:install", json=ask, headers=james).status_code == 200
     robot = conn.execute("SELECT id, handle, kind FROM members WHERE extension = 'blender'").fetchone()
     assert robot is not None and robot["handle"] == "blender-ext" and robot["kind"] == "robot"

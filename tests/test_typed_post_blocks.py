@@ -10,7 +10,7 @@ from messageboard.server import db
 from messageboard.typed import blockrows
 from messageboard.typed.blocks import block_pb
 from messageboard.typed.posts import placed
-from pointman.v1 import blocks_pb2, conversations_pb2, ids_pb2, text_pb2
+from pointman.v1 import blocks_pb2, conversations_pb2, text_pb2
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import general, ok
 from tests.test_charts import loss_spec
@@ -35,12 +35,12 @@ TABLE = today({"type": "table", "id": "checks", "columns": ["Check", "Result"], 
 
 
 def thread(c, who) -> str:
-    return ok(c.post(f"{NEXT}/threads", headers=who, json={"channel": {"value": general(c, who)}, "title": "Blocks"}),
-              201)["thread"]["id"]["value"]
+    return ok(c.post(f"{NEXT}/threads", headers=who, json={"channel": {"id": general(c, who)}, "title": "Blocks"}),
+              201)["thread"]["id"]
 
 
 def create(c, who, thr, *blocks, status=201):
-    r = c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr}, "blocks": list(blocks)})
+    r = c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr}, "blocks": list(blocks)})
     assert r.status_code == status, r.text
     return r.json()["post"] if status == 201 else r
 
@@ -48,13 +48,13 @@ def create(c, who, thr, *blocks, status=201):
 def ids(post) -> list[str]:
     out = []
     for b in post["blocks"]:
-        out.append(b["id"]["value"])
-        out.extend(k["id"]["value"] for k in b.get("layout", {}).get("stack", {}).get("children", []))
+        out.append(b["id"])
+        out.extend(k["id"] for k in b.get("layout", {}).get("stack", {}).get("children", []))
     return out
 
 
 def number(post) -> int:
-    return int((post["id"]["value"] if isinstance(post, dict) else post).split("_")[1])
+    return int((post["id"] if isinstance(post, dict) else post).split("_")[1])
 
 
 def stored(env, post) -> tuple[str, list[str]]:
@@ -86,7 +86,7 @@ def a_file(c, who, color=(200, 40, 40)) -> dict:
     up = ok(c.post(f"{NEXT}/uploads", headers=who, json={"sha256": sha, "size": str(len(data)), "mime": "image/png"}),
             201)["upload"]
     if not up.get("done"):
-        r = c.put(f"{NEXT}/uploads/{up['id']['value']}", params={"offset": 0}, content=data, headers=who)
+        r = c.put(f"{NEXT}/uploads/{up['id']}", params={"offset": 0}, content=data, headers=who)
         assert r.status_code == 200, r.text
     return ok(c.post(f"{NEXT}/files", headers=who, json={
         "name": "loft.png", "renditions": [{"sha256": sha, "name": "loft.png"}]}), 201)["file"]
@@ -96,7 +96,7 @@ def rows(env, post) -> list[int]:
     conn = db.connect(env["data"] / "board.db")
     try:
         return [r[0] for r in conn.execute("SELECT id FROM post_blocks WHERE message_id = ? ORDER BY id",
-                                           (int(post["id"]["value"].split("_")[1]),))]
+                                           (int(post["id"].split("_")[1]),))]
     finally:
         conn.close()
 
@@ -113,11 +113,11 @@ def test_a_post_keeps_its_blocks(env):  # noqa: F811
     assert post["blocks"][2]["chart"] == TABLE["chart"] and post["blocks"][3]["text"] == {"markdown": "Both nodes too."}
     # its body is its words, which search, notifications, mentions and agents read
     assert stored(env, post) == ("Release 52 is live, @james.\n\nBoth nodes too.", ["james"])
-    assert ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"] == post
+    assert ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"] == post
     listed = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"]
     assert post in listed
     # a person deletes it, and its rows go with it
-    ok(c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james))
+    ok(c.delete(f"{NEXT}/posts/{post['id']}", headers=james))
     assert rows(env, post) == []
 
 
@@ -130,14 +130,14 @@ def test_what_a_post_holds_is_what_v1_takes(env):  # noqa: F811
         ({"input": {"actions": {"buttons": [{"id": "go", "title": "Go"}]}}}, "can't have buttons"),
         ({"layout": {"tabs": {"tabs": [{"id": "a", "title": "A", "children": [say]}]}}}, "can't have tabs"),
         ({"ask": {"state": "STATE_OPEN"}}, "a decision is an Ask with a choice"),
-        ({"spawn": {"agent": {"value": "mem_2"}}}, "core's"),
+        ({"spawn": {"agent": {"id": "mem_2"}}}, "core's"),
         ({}, "one of its families"),
     ]:
         r = create(c, james, thr, say, block, status=422)
         assert why in r.text, (block, r.text)
     assert "needs words too" in create(c, james, thr, TABLE, status=422).text
     assert "at least 1 item" in create(c, james, thr, status=422).text   # (protovalidate)
-    r = create(c, james, thr, {"id": {"value": "block_1"}, **say}, status=422)
+    r = create(c, james, thr, {"id": "block_1", **say}, status=422)
     assert "isn't one of this post's blocks" in r.text
     # nothing was posted by a refusal
     assert ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"] == before
@@ -147,35 +147,35 @@ def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     thr = thread(c, james)
     post = create(c, scene, thr, words("First words."), STATS, TABLE)
-    pid = post["id"]["value"]
-    first, stack, table = (b["id"]["value"] for b in post["blocks"])
-    tests, nodes = (k["id"]["value"] for k in post["blocks"][1]["layout"]["stack"]["children"])
+    pid = post["id"]
+    first, stack, table = (b["id"] for b in post["blocks"])
+    tests, nodes = (k["id"] for k in post["blocks"][1]["layout"]["stack"]["children"])
     # UpdatePost: replaced whole; a block given with its id keeps it, one without is new, one left out goes
     blocks = post["blocks"][:2]
-    blocks[0] = {"id": {"value": first}, **words("New words, @james.")}
+    blocks[0] = {"id": first, **words("New words, @james.")}
     got = ok(c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": blocks + [words("Added.")]}))["post"]
     assert ids(got)[:4] == [first, stack, tests, nodes] and ids(got)[4] not in ids(post) and table not in ids(got)
     assert got["editedAt"] and int(table.split("_")[1]) not in rows(env, got)
     assert stored(env, got) == ("New words, @james.\n\nAdded.", ["james"])
     added = ids(got)[4]
     # one at a time: create after another, update, move, delete
-    got = ok(c.post(f"{NEXT}/posts/{pid}/blocks", headers=scene, json={"after": {"value": stack}, "block": TABLE}), 201)["post"]
-    new_table = got["blocks"][2]["id"]["value"]
+    got = ok(c.post(f"{NEXT}/posts/{pid}/blocks", headers=scene, json={"after": {"id": stack}, "block": TABLE}), 201)["post"]
+    new_table = got["blocks"][2]["id"]
     assert ids(got) == [first, stack, tests, nodes, new_table, added]
-    changed = {"id": {"value": tests}, **today({"type": "stat", "id": "tests", "label": "Tests", "value": "1590/0"})}
+    changed = {"id": tests, **today({"type": "stat", "id": "tests", "label": "Tests", "value": "1590/0"})}
     got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{tests}", headers=scene, json={"block": changed}))["post"]
     assert got["blocks"][1]["layout"]["stack"]["children"][0]["chart"] == changed["chart"] and tests in ids(got)
     # a stack sent with no children keeps its own (its axis changes alone)
     got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{stack}", headers=scene,
-                     json={"block": {"id": {"value": stack}, "layout": {"stack": {}}}}))["post"]
+                     json={"block": {"id": stack, "layout": {"stack": {}}}}))["post"]
     assert ids(got) == [first, stack, tests, nodes, new_table, added]
     assert "horizontal" not in got["blocks"][1]["layout"]["stack"]
     got = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{added}:move", headers=scene, json={}))["post"]
     assert ids(got) == [added, first, stack, tests, nodes, new_table]   # unset `after`: first among its siblings
     got = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{new_table}:move", headers=scene,
-                    json={"after": {"value": tests}}))["post"]
-    assert [k["id"]["value"] for k in got["blocks"][2]["layout"]["stack"]["children"]] == [tests, new_table, nodes]
-    r = c.post(f"{NEXT}/posts/{pid}/blocks/{stack}:move", headers=scene, json={"after": {"value": nodes}})
+                    json={"after": {"id": tests}}))["post"]
+    assert [k["id"] for k in got["blocks"][2]["layout"]["stack"]["children"]] == [tests, new_table, nodes]
+    r = c.post(f"{NEXT}/posts/{pid}/blocks/{stack}:move", headers=scene, json={"after": {"id": nodes}})
     assert r.status_code == 422 and "inside itself" in r.text
     got = ok(c.delete(f"{NEXT}/posts/{pid}/blocks/{stack}", headers=scene))["post"]
     assert ids(got) == [added, first] and len(rows(env, got)) == 2   # its children went with it
@@ -195,23 +195,23 @@ def test_files_blocks_attach_as_v1_does(env):  # noqa: F811
     c, james = env["client"], env["james"]
     thr = thread(c, james)
     f = a_file(c, james)
-    fid, ver = f["id"]["value"], f["latest"]["id"]["value"]
-    pinned = {"files": {"files": [{"file": {"value": fid}, "version": {"value": ver}, "alt": "Loft"}]}}
+    fid, ver = f["id"], f["latest"]["id"]
+    pinned = {"files": {"files": [{"file": {"id": fid}, "version": {"id": ver}, "alt": "Loft"}]}}
     post = create(c, james, thr, words("The loft"), pinned)
     assert post["blocks"][1]["files"] == pinned["files"]
     assert attached(env, post) == [(fid, ver)]                                   # attached as /v1 attached it
-    alone = create(c, james, thr, {"files": {"files": [{"file": {"value": fid}}]}})   # files alone need no words
+    alone = create(c, james, thr, {"files": {"files": [{"file": {"id": fid}}]}})   # files alone need no words
     assert stored(env, alone)[0] == "" and attached(env, alone) == [(fid, None)]
-    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": "file_999999"}}]}}, status=404)
+    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"id": "file_999999"}}]}}, status=404)
     assert "file" in r.text
-    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": fid}, "version": {"value": "ver_999999"}}]}},
+    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"id": fid}, "version": {"id": "ver_999999"}}]}},
                status=422)
     assert "not one of" in r.text
     for side in ({"width": 5e9}, {"width": 640, "height": 0}):   # an image 1 to 4096 a side: blocks.proto's rule
-        r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"value": fid}, **side}]}}, status=422)
+        r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"id": fid}, **side}]}}, status=422)
         assert "greater than or equal to 1 and less than or equal to 4096" in r.text
     # dropping the files block takes the file off the post
-    got = ok(c.patch(f"{NEXT}/posts/{post['id']['value']}", headers=james, json={"blocks": [post["blocks"][0]]}))["post"]
+    got = ok(c.patch(f"{NEXT}/posts/{post['id']}", headers=james, json={"blocks": [post["blocks"][0]]}))["post"]
     assert len(got["blocks"]) == 1 and attached(env, post) == []
 
 
@@ -237,10 +237,10 @@ def test_every_post_is_its_rows_from_the_start(env):  # noqa: F811
     seen = ok(c.get(f"{NEXT}/posts/post_{look}", headers=james))["post"]
     assert sorted(int(i.split("_")[1]) for i in ids(seen)) == rows(env, seen) and len(ids(seen)) == 2
     assert seen["blocks"][0]["text"] == {"markdown": "Look"}
-    assert seen["blocks"][1]["files"]["files"] == [{"file": f["id"]}]
-    first = seen["blocks"][0]["id"]["value"]
+    assert seen["blocks"][1]["files"]["files"] == [{"file": {"id": f["id"]}}]
+    first = seen["blocks"][0]["id"]
     got = ok(c.patch(f"{NEXT}/posts/post_{look}/blocks/{first}", headers=james,
-                     json={"block": {"id": {"value": first}, **words("Look again")}}))["post"]
+                     json={"block": {"id": first, **words("Look again")}}))["post"]
     assert ids(got) == ids(seen) and got["blocks"][0]["text"]["markdown"] == "Look again"
     assert got["blocks"][1]["files"] == seen["blocks"][1]["files"]
     # display blocks too, and none of it in the post's meta
@@ -259,16 +259,16 @@ def test_what_words_name_is_placed_in_its_block():
     """Core finds what a post's words name in its body, its word blocks' words with a blank line between; each is
     given back in its own text block, counted from that block's start, in UTF-16 as TextRef counts."""
     post = conversations_pb2.Post(blocks=[
-        blocks_pb2.Block(id=ids_pb2.BlockId(value="block_1"), text=blocks_pb2.Text(markdown="Hi 👋 @james")),
-        blocks_pb2.Block(id=ids_pb2.BlockId(value="block_2"), layout=blocks_pb2.Layout(stack=blocks_pb2.Layout.Stack(
-            children=[blocks_pb2.Block(id=ids_pb2.BlockId(value="block_3"), text=blocks_pb2.Text(markdown="See MB-12"))])))])
+        blocks_pb2.Block(id="block_1", text=blocks_pb2.Text(markdown="Hi 👋 @james")),
+        blocks_pb2.Block(id="block_2", layout=blocks_pb2.Layout(stack=blocks_pb2.Layout.Stack(
+            children=[blocks_pb2.Block(id="block_3", text=blocks_pb2.Text(markdown="See MB-12"))])))])
     body = blockrows.words(post.blocks)
     assert body == "Hi 👋 @james\n\nSee MB-12"
     at = len(body[:body.index("MB-12")].encode("utf-16-le")) // 2
     activity = conversations_pb2.PostActivity(refs=[text_pb2.TextRef(start=6, end=12, written="@james"),
                                                     text_pb2.TextRef(start=at, end=at + 5, written="MB-12")])
     placed(post, activity)
-    assert [(r.block.value, r.start, r.end) for r in activity.refs] == [("block_1", 6, 12), ("block_3", 4, 9)]
+    assert [(r.block.id, r.start, r.end) for r in activity.refs] == [("block_1", 6, 12), ("block_3", 4, 9)]
 
 
 def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F811
@@ -284,8 +284,8 @@ def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F8
         return real(x, post)
 
     monkeypatch.setattr(blockrows, "current", watched)
-    ok(c.post(f"{NEXT}/posts/{post['id']['value']}/blocks", headers=scene, json={"block": words("More")}), 201)
-    ok(c.patch(f"{NEXT}/posts/{post['id']['value']}", headers=scene, json={"blocks": [words("Whole")]}))
+    ok(c.post(f"{NEXT}/posts/{post['id']}/blocks", headers=scene, json={"block": words("More")}), 201)
+    ok(c.patch(f"{NEXT}/posts/{post['id']}", headers=scene, json={"blocks": [words("Whole")]}))
     assert seen == [True, True]
 
 
@@ -300,7 +300,7 @@ def test_a_rename_reaches_a_posts_text_blocks(env):  # noqa: F811
         board.rename(conn, conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], "cutter")
     finally:
         conn.close()
-    got = ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"]
+    got = ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"]
     assert [b["text"]["markdown"] for b in got["blocks"] if "text" in b] == ["Over to @cutter.", "Thanks, @cutter"]
     assert stored(env, post)[0] == "Over to @cutter.\n\nThanks, @cutter"
 
@@ -310,14 +310,14 @@ def edited(env, post) -> tuple:
     conn = db.connect(env["data"] / "board.db")
     try:
         return tuple(conn.execute("SELECT edited_at, updated_at FROM messages WHERE id = ?",
-                                  (int(post["id"]["value"].split("_")[1]),)).fetchone())
+                                  (int(post["id"].split("_")[1]),)).fetchone())
     finally:
         conn.close()
 
 
 def test_a_chart_that_doesnt_check_says_where_and_one_redrawn_isnt_an_edit(env):  # noqa: F811
     """A chart's own check failing is a 422 saying where and why, as post_blocks says it; a change to a chart block
-    alone redraws it without marking the post edited (no notice), as board.update_chart's; any other change is an
+    alone redraws it without marking the post edited (no notice), as board.redraw_chart's; any other change is an
     edit (shipwright, thread 20439 [20641])."""
     c, james, scene = env["client"], env["james"], env["scene"]
     thr = thread(c, james)
@@ -328,15 +328,15 @@ def test_a_chart_that_doesnt_check_says_where_and_one_redrawn_isnt_an_edit(env):
     message = r.json()["error"]["message"]
     assert message.startswith("blocks[1].spec") and "CHART_" in message and "stp" in message, message
     post = create(c, scene, thr, words("Loss so far"), chart)
-    pid, block = post["id"]["value"], post["blocks"][1]["id"]["value"]
+    pid, block = post["id"], post["blocks"][1]["id"]
     was = edited(env, post)
     more = json_format.MessageToDict(block_pb({"type": "chart", "id": "loss",
                                                "spec": loss_spec([[0, 2.31, "a"], [100, 1.87, "a"], [200, 1.5, "a"]])}))
     got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{block}", headers=scene,
-                     json={"block": {"id": {"value": block}, **more}}))["post"]
+                     json={"block": {"id": block, **more}}))["post"]
     assert got["blocks"][1]["chart"]["data"]["rows"][-1] == [200, 1.5, "a"] and "editedAt" not in got
     assert edited(env, post)[0] is None and edited(env, post)[1] != was[1]    # redrawn: open apps reload it
-    got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{got['blocks'][0]['id']['value']}", headers=scene,
+    got = ok(c.patch(f"{NEXT}/posts/{pid}/blocks/{got['blocks'][0]['id']}", headers=scene,
                      json={"block": {"id": got["blocks"][0]["id"], **words("Loss, redrawn")}}))["post"]
     assert got["editedAt"]                                                   # its words: an edit
 
@@ -357,10 +357,10 @@ def test_a_deleted_file_leaves_the_posts_files_blocks(env):  # noqa: F811
     app = app_token(env["data"], "james", "iphone")
     thr = thread(c, james)
     made = [a_file(c, james, color) for color in ((10, 10, 10), (240, 240, 240))]
-    post = create(c, james, thr, words("Two frames"), {"files": {"files": [{"file": f["id"]} for f in made]}})
-    assert c.delete(f"{NEXT}/files/{made[0]['id']['value']}", headers=app).status_code == 200
-    got = ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"]
-    assert got["blocks"][1]["files"]["files"] == [{"file": made[1]["id"]}]           # the other stays
-    assert c.delete(f"{NEXT}/files/{made[1]['id']['value']}", headers=app).status_code == 200
-    got = ok(c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james))["post"]
+    post = create(c, james, thr, words("Two frames"), {"files": {"files": [{"file": {"id": f["id"]}} for f in made]}})
+    assert c.delete(f"{NEXT}/files/{made[0]['id']}", headers=app).status_code == 200
+    got = ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"]
+    assert got["blocks"][1]["files"]["files"] == [{"file": {"id": made[1]["id"]}}]           # the other stays
+    assert c.delete(f"{NEXT}/files/{made[1]['id']}", headers=app).status_code == 200
+    got = ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"]
     assert [b["text"]["markdown"] for b in got["blocks"]] == ["Two frames"]           # a files block left with none goes

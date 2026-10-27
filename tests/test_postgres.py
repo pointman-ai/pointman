@@ -44,7 +44,8 @@ def fill(conn):
     dm = board.dm(conn, [ids["james"], ids["editor"]])
     board.post(conn, dm, ids["editor"], "a private word")
     board.edit(conn, reply, ids["scene"], "Deployed the router to the new server")
-    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', 1.5, '/x', ?)", (b"\x00\x01",))
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) VALUES (?, 1.5, '/x', ?)",
+                 (ids["scene"], b"\x00\x01"))
     engage.close(conn, ids["james"], engage.open_(conn, 1, ids["james"], "thread", root, "search", "postgres"), 30, True)
 
 

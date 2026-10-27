@@ -80,39 +80,39 @@ def no_recency(**more):
 def test_memories_are_their_owners_alone(b):
     conn, i = b
     post = board.post(conn, i["eng"], i["james"], "Qdrant goes on core", title="Memory")
-    m = memory.remember(conn, i["scene"], i["ws"], "  We chose Qdrant for the meaning lane ", "decision", [post])
+    m = memory.create(conn, i["scene"], i["ws"], "  We chose Qdrant for the meaning lane ", "decision", [post])
     row = memory.get(conn, i["scene"], m)
     assert (row["body"], row["kind"], db.loads(row["refs"])) == ("We chose Qdrant for the meaning lane", "decision",
                                                                  [post])
     # nobody else's: not to read, change or forget
-    for fn in (memory.get, memory.forget):
+    for fn in (memory.get, memory.delete):
         with pytest.raises(board.BoardError, match=f"no memory {m} of yours"):
             fn(conn, i["editor"], m)
     assert memory.mine(conn, i["editor"], i["ws"]) == []
     # what a memory must be
     with pytest.raises(board.BoardError, match="kind is one of"):
-        memory.remember(conn, i["scene"], i["ws"], "x", "rumour")
+        memory.create(conn, i["scene"], i["ws"], "x", "rumour")
     with pytest.raises(board.BoardError, match="needs words"):
-        memory.remember(conn, i["scene"], i["ws"], "   ")
+        memory.create(conn, i["scene"], i["ws"], "   ")
     with pytest.raises(board.BoardError, match="at most 4000"):
-        memory.remember(conn, i["scene"], i["ws"], "x" * 4001)
+        memory.create(conn, i["scene"], i["ws"], "x" * 4001)
     # refs: posts the member can see
     dm = board.dm(conn, [i["james"], i["editor"]])
     private = board.post(conn, dm, i["james"], "between us")
     with pytest.raises(board.BoardError, match=f"no post {private} that you can see"):
-        memory.remember(conn, i["scene"], i["ws"], "a secret", refs=[private])
-    assert memory.remember(conn, i["editor"], i["ws"], "a secret", refs=[private])
+        memory.create(conn, i["scene"], i["ws"], "a secret", refs=[private])
+    assert memory.create(conn, i["editor"], i["ws"], "a secret", refs=[private])
     # changed, then forgotten
     later = memory.update(conn, i["scene"], m, kind="fact")
     assert later["kind"] == "fact" and later["body"] == row["body"] and later["updated_at"] >= row["updated_at"]
-    todo = memory.remember(conn, i["scene"], i["ws"], "check the bench numbers", "todo")
+    todo = memory.create(conn, i["scene"], i["ws"], "check the bench numbers", "todo")
     assert [r["id"] for r in memory.mine(conn, i["scene"], i["ws"])] == [todo, m]
     assert [r["id"] for r in memory.mine(conn, i["scene"], i["ws"], kind="todo")] == [todo]
     assert [r["id"] for r in memory.mine(conn, i["scene"], i["ws"], before=todo)] == [m]
-    memory.forget(conn, i["scene"], m)
+    memory.delete(conn, i["scene"], m)
     assert [r["id"] for r in memory.mine(conn, i["scene"], i["ws"])] == [todo]
     with pytest.raises(board.BoardError):
-        memory.forget(conn, i["scene"], m)
+        memory.delete(conn, i["scene"], m)
 
 
 def test_recall_fuses_words_over_posts_and_memories(b):
@@ -122,8 +122,8 @@ def test_recall_fuses_words_over_posts_and_memories(b):
     answer = board.post(conn, i["eng"], i["scene"], "Qdrant runs beside Postgres", thread_id=root)
     after = board.post(conn, i["eng"], i["james"], "good, ship it", thread_id=root)
     board.post(conn, i["spark"], i["editor"], "the loft lights are blue")
-    mine = memory.remember(conn, i["scene"], i["ws"], "Qdrant on core: decided by James", "decision")
-    theirs = memory.remember(conn, i["editor"], i["ws"], "Qdrant is the editor's private note")
+    mine = memory.create(conn, i["scene"], i["ws"], "Qdrant on core: decided by James", "decision")
+    theirs = memory.create(conn, i["editor"], i["ws"], "Qdrant is the editor's private note")
     found = memory.recall(conn, i["scene"], "qdrant", config=no_recency(), workspace_id=i["ws"])
     assert ("memory", mine) in keys(found) and ("post", answer) in keys(found) and ("memory", theirs) not in keys(found)
     hits = found.hits
@@ -140,7 +140,7 @@ def test_recall_fuses_words_over_posts_and_memories(b):
     with pytest.raises(board.BoardError, match="scope is one of"):
         memory.recall(conn, i["scene"], "qdrant", "everything")
     # no words, mine: the newest memories
-    newer = memory.remember(conn, i["scene"], i["ws"], "something else", "todo")
+    newer = memory.create(conn, i["scene"], i["ws"], "something else", "todo")
     assert keys(memory.recall(conn, i["scene"], "", "mine", config=no_recency())) == [("memory", newer),
                                                                                       ("memory", mine)]
     # a lane weighted 0 is left out
@@ -157,8 +157,8 @@ def test_filters_and_kinds(b):
     s = board.post(conn, i["spark"], i["editor"], "the router lights")
     d = board.post(conn, i["eng"], i["james"], "Keep the router?", thread_id=a)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps({"decision": {"options": ["a", "b"]}}), d))
-    fact = memory.remember(conn, i["scene"], i["ws"], "the router used 1.9 GB", "fact")
-    dec = memory.remember(conn, i["scene"], i["ws"], "the router stays off", "decision")
+    fact = memory.create(conn, i["scene"], i["ws"], "the router used 1.9 GB", "fact")
+    dec = memory.create(conn, i["scene"], i["ws"], "the router stays off", "decision")
     got = lambda q, **kw: set(keys(memory.recall(conn, i["scene"], q, config=no_recency(), **kw)))
     # in:/has: are posts' alone; from: someone else is posts'; from: yourself keeps your memories
     assert got("router in:#spark") == {("post", s)}
@@ -177,8 +177,8 @@ def test_filters_and_kinds(b):
 
 def test_recency_is_a_half_life(b):
     conn, i = b
-    old = memory.remember(conn, i["scene"], i["ws"], "deploys go through push.sh")
-    new = memory.remember(conn, i["scene"], i["ws"], "deploys pull an image built in Actions")
+    old = memory.create(conn, i["scene"], i["ws"], "deploys go through push.sh")
+    new = memory.create(conn, i["scene"], i["ws"], "deploys pull an image built in Actions")
     now = db.now()
     conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (now - 28 * DAY, new))
     conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (now, old))
@@ -198,8 +198,8 @@ def test_meaning_lanes_are_checked_again(b):
     meaning = board.post(conn, i["eng"], i["editor"], "pasted screenshots hung before sending")
     dm = board.dm(conn, [i["scene"], i["editor"]])
     private = board.post(conn, dm, i["scene"], "a private note about uploads")
-    mine = memory.remember(conn, i["scene"], i["ws"], "big pastes freeze the iPhone app")
-    theirs = memory.remember(conn, i["editor"], i["ws"], "the editor's own note")
+    mine = memory.create(conn, i["scene"], i["ws"], "big pastes freeze the iPhone app")
+    theirs = memory.create(conn, i["editor"], i["ws"], "the editor's own note")
     svc = FakeService(ranking=[private, meaning], hits=[("memory", theirs, 0.9), ("memory", mine, 0.8)])
     words_first = no_recency(weights=memory.weights("post_words=2,post_meaning=1,memory_words=1,memory_meaning=1"))
     found = memory.recall(conn, i["james"], "why did uploads hang", config=words_first, service=svc,
@@ -231,8 +231,8 @@ def test_a_memory_lifts_the_posts_it_cites(b):
     other = board.post(conn, i["eng"], i["editor"], "decided: the cx23 stays", thread_id=root)
     dm = board.dm(conn, [i["james"], i["editor"]])
     hidden = board.post(conn, dm, i["editor"], "between us: the box is small")
-    note = memory.remember(conn, i["editor"], i["ws"], "decided: Qdrant on core", "decision", [answer, hidden])
-    plain = memory.remember(conn, i["scene"], i["ws"], "prefers short posts about Qdrant", "preference")
+    note = memory.create(conn, i["editor"], i["ws"], "decided: Qdrant on core", "decision", [answer, hidden])
+    plain = memory.create(conn, i["scene"], i["ws"], "prefers short posts about Qdrant", "preference")
     # the note's rank goes to the posts it cites, which come back in its place
     found = memory.recall(conn, i["editor"], "decided qdrant", config=no_recency(), workspace_id=i["ws"])
     assert ("memory", note) not in keys(found) and ("post", answer) in keys(found)
@@ -252,7 +252,7 @@ def test_a_memory_lifts_the_posts_it_cites(b):
     assert keys(memory.recall(conn, i["editor"], "decided qdrant", "mine", config=no_recency())) == [("memory", note)]
     assert keys(memory.recall(conn, i["editor"], "", "mine", config=no_recency())) == [("memory", note)]
     # a memory whose posts are all out of sight comes back itself
-    lone = memory.remember(conn, i["scene"], i["ws"], "the router plan", "note", [other])
+    lone = memory.create(conn, i["scene"], i["ws"], "the router plan", "note", [other])
     board.delete(conn, other, i["editor"])
     assert ("memory", lone) in keys(memory.recall(conn, i["scene"], "router plan", config=no_recency()))
 
@@ -260,19 +260,19 @@ def test_a_memory_lifts_the_posts_it_cites(b):
 def test_the_outbox_sends_memories_to_the_service(b):
     conn, i = b
     conn.execute("DELETE FROM search_outbox")
-    m = memory.remember(conn, i["scene"], i["ws"], "the bench sets the weights", "fact")
+    m = memory.create(conn, i["scene"], i["ws"], "the bench sets the weights", "fact")
     svc = FakeService()
     assert search.drain(conn, svc) == 1
     at = memory.get(conn, i["scene"], m)["created_at"]
     assert svc.upserts == [{"id": m, "kind": "memory", "workspace_id": i["ws"], "author_id": i["scene"],
                             "created_at": at, "title": "fact", "text": "the bench sets the weights"}]
     memory.update(conn, i["scene"], m, text="the bench sets the weights tonight")
-    memory.forget(conn, i["scene"], m)
+    memory.delete(conn, i["scene"], m)
     svc = FakeService()
     search.drain(conn, svc)
     assert svc.upserts == [] and svc.memory_deletes == [m]
     # an empty index (a new model): every memory is queued again with the posts and items
-    keep = memory.remember(conn, i["scene"], i["ws"], "kept")
+    keep = memory.create(conn, i["scene"], i["ws"], "kept")
     search.drain(conn, FakeService())
     assert search.rebuild(conn) >= 2
     svc = FakeService()
@@ -340,12 +340,12 @@ def test_v1_routes(env):
     ws = "/v1/workspaces/ws_1"
     post = a_post(c, scene, "Qdrant on core")
     r = c.post(f"{ws}/memories", headers=scene, json={"text": "Qdrant stays on core", "kind": "KIND_DECISION",
-                                                      "posts": [{"value": post}]})
+                                                      "posts": [{"id": post}]})
     assert r.status_code == 201, r.text
     m = r.json()["memory"]
-    mid = m["id"]["value"]
-    assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"value": post}
-    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]] == ["Memory"]
+    mid = m["id"]
+    assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"id": post}
+    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]["id"]] == ["Memory"]
     assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 400
     # yours alone
     none = c.get(f"{ws}/memories", headers=editor).json()
@@ -355,10 +355,10 @@ def test_v1_routes(env):
     # paged, newest first
     second = c.post(f"{ws}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()["memory"]
     page = c.get(f"{ws}/memories?limit=1", headers=scene).json()
-    assert [x["id"] for x in page["memories"]] == [second["id"]] and page["page"]["next"] == second["id"]["value"]
+    assert [x["id"] for x in page["memories"]] == [second["id"]] and page["page"]["next"] == second["id"]
     after = c.get(f"{ws}/memories?after={page['page']['next']}", headers=scene).json()["memories"]
-    assert [x["id"]["value"] for x in after] == [mid]
-    assert [x["id"]["value"] for x in c.get(f"{ws}/memories?kind=KIND_DECISION", headers=scene).json()["memories"]] \
+    assert [x["id"] for x in after] == [mid]
+    assert [x["id"] for x in c.get(f"{ws}/memories?kind=KIND_DECISION", headers=scene).json()["memories"]] \
         == [mid]
     changed = c.patch(f"{ws}/memories/{mid}", headers=scene, json={"text": "Qdrant stays on core, for now"})
     assert changed.json()["memory"]["text"] == "Qdrant stays on core, for now"
@@ -368,9 +368,9 @@ def test_v1_routes(env):
     hits = got["hits"]
     assert [[k for k in ("post", "memory") if k in h] for h in hits] == [["post"]]
     p = hits[0]["post"]
-    assert p["id"] == {"value": post}
-    assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]] == ["Memory"]
-    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]] == ["scene"]
+    assert p["id"] == post
+    assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]["id"]] == ["Memory"]
+    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]["id"]] == ["scene"]
     assert p["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
     assert hits[0]["lanes"]["memory_words"] == 0
     # a memory without posts comes back itself

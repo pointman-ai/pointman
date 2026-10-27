@@ -27,9 +27,10 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
-from . import audit, board, call_relay, db, ext_scope, node_binding, numbers, otel, panes, terminals
+from . import audit, board, call_relay, db, ext_scope, names, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 from .v1.common import decode
+from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
 
 log = logging.getLogger("messageboard.stream")
 
@@ -173,6 +174,16 @@ def _kinds(value) -> list[str]:
     return [k for k in value or [] if isinstance(k, str) and 0 < len(k) <= MAX_KIND][:MAX_KINDS]
 
 
+RUN_STEP_LOST = "its node restarted; not run again"
+
+
+def _job_number(value) -> int | None:
+    """job_812's 812, as a hello names a job."""
+    if isinstance(value, str) and value.startswith("job_") and value[4:].isdigit():
+        return int(value[4:])
+    return None
+
+
 MAX_EXTENSIONS = 256   # the extensions a node says it runs (it once kept 64, as kinds did: patchbay, 17979 [18594])
 
 
@@ -247,7 +258,7 @@ def held_traces(f) -> tuple[list[int], list[int]]:
     """A traces_held frame's runs and threads, as core's numbers: at most TRACES_HELD of each, ids that aren't
     passed over."""
     def numbers(ids, prefix: str) -> list[int]:
-        got = [int(n) for i in ids if (n := i.value.removeprefix(prefix + "_")) != i.value and n.isdigit()]
+        got = [int(n) for i in ids if (n := i.id.removeprefix(prefix + "_")) != i.id and n.isdigit()]
         return got[:TRACES_HELD]
 
     return numbers(f.runs, "run"), numbers(f.threads, "thr")
@@ -273,21 +284,24 @@ def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None =
     where = f"status = 'queued' AND kind IN ({','.join('?' * len(kinds))})"
     args: list = list(kinds)
     if machine:
-        where += " AND (machine IS NULL OR machine = ?)"
+        where += f" AND (machine_id IS NULL OR {names.machine_is('machine_id')})"
         args.append(machine)
     else:
-        where += " AND machine IS NULL"
+        where += " AND machine_id IS NULL"
     if any(k.startswith(terminals.CORE_KINDS) for k in kinds):
-        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR (machine = ? AND workspace_id = ?))"
+        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR ({names.machine_is('machine_id')} AND workspace_id = ?))"
         args += [machine, workspace_id]
     return where, args
 
 
-def _command(row) -> dict:
-    return {"t": "command", "id": row["id"], "kind": row["kind"], "params": board.for_nodes(db.loads(row["params"]) or {}),
-            "machine": row["machine"], "created_at": row["created_at"],
-            # who asked: a node posts what an agent's share_file publishes as that agent
-            "created_by": row["created_by"]}
+def _command(conn, row) -> tuple[dict, wire.Frame]:
+    """A job as today's command (what core's relays read), and as the Frame its node gets: its params' references with
+    both halves (TYPES-20), as the node reads a member's handle and a machine's name."""
+    cmd = {"t": "command", "id": row["id"], "kind": row["kind"], "params": board.for_nodes(db.loads(row["params"]) or {}),
+           "machine": row["machine"], "created_at": row["created_at"],
+           # who asked: a node posts what an agent's share_file publishes as that agent
+           "created_by": row["created_by"]}
+    return cmd, wire.command_frame(conn, row["workspace_id"], cmd)
 
 
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:
@@ -556,11 +570,42 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     log.info("stream: %s came back without %d call(s): ended", node.name, lost)
             except Exception:  # noqa: BLE001 - the clock ends them once the node is gone 60 s
                 log.exception("stream: ending %s's lost calls failed", node.name)
+        if node.machine:
+            # a run step it doesn't hold now went with a restart (a node keeps what it has taken only in memory): failed,
+            # since a script mustn't run twice; one it holds goes on, and neither is sent again (FLOW-37)
+            held = [n for j in hello.get("run_steps") or [] if (n := _job_number(j)) is not None]
+
+            def steps_lost() -> int:
+                conn = db.connect(db_path)
+                try:
+                    with db.transaction(conn):
+                        return conn.execute(
+                            f"""UPDATE requests SET status = 'failed', message = ?, updated_at = ?
+                                WHERE kind = ? AND status = 'running' AND claimed_by = ?
+                                      AND machine_id = (SELECT id FROM machines WHERE name = ?)
+                                {f"AND id NOT IN ({','.join('?' * len(held))})" if held else ""}""",
+                            (RUN_STEP_LOST, db.now(), RUN_KIND, p.name, node.machine, *held)).rowcount
+                finally:
+                    conn.close()
+            try:
+                if lost := await asyncio.to_thread(steps_lost):
+                    log.info("stream: %s came back without %d run step(s): failed, not run again", node.name, lost)
+            except Exception:  # noqa: BLE001 - they fail at their timeout instead, never sent again
+                log.exception("stream: failing %s's lost run steps failed", node.name)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
-        await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
-                    "ping": PING_SECONDS, "pane_resume": panes.RESUME_SECONDS,
-                    "term_resume": terminals.RESUME_SECONDS})
+        welcome = {"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
+                   "ping": PING_SECONDS, "pane_resume": panes.RESUME_SECONDS, "term_resume": terminals.RESUME_SECONDS}
+        if node.machine:    # its machine with both halves, for its answers to name it by (TYPES-20)
+            def machine_number() -> int:
+                conn = db.connect(db_path)
+                try:
+                    return names.machine_number(conn, node.machine)
+                finally:
+                    conn.close()
+            welcome["machine"] = {"id": names.ident("machine", await asyncio.to_thread(machine_number)),
+                                  "name": node.machine}
+        await send(welcome)
         log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
                  node.kinds or "nothing")
 
@@ -572,22 +617,22 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             takes again), then each new one as it's queued, claimed for it exactly as
             /api/requests/claim does; and a cancel for any of its jobs someone cancels."""
 
-            def mine() -> list[dict]:
+            def mine() -> list[tuple[dict, wire.Frame]]:
                 if not node.kinds:
                     return []
                 conn = db.connect(db_path)
                 try:
-                    rows = conn.execute(f"""SELECT * FROM requests WHERE status = 'running' AND claimed_by = ?
+                    rows = conn.execute(f"""{names.JOBS} WHERE status = 'running' AND claimed_by = ?
                                             AND kind IN ({','.join('?' * len(node.kinds))}) ORDER BY id""",
                                         [p.name, *node.kinds]).fetchall()
                     # a terminal is never opened again on a reconnect: the node closed it when its stream
-                    # dropped, and core did too (terminals.py)
-                    return [_command(r) for r in rows if r["id"] not in sent
-                            and r["kind"] not in (terminals.OPEN_KIND, panes.OPEN_KIND)]
+                    # dropped, and core did too (terminals.py); nor is a run step sent again (steps_lost)
+                    return [_command(conn, r) for r in rows if r["id"] not in sent
+                            and r["kind"] not in (terminals.OPEN_KIND, panes.OPEN_KIND, RUN_KIND)]
                 finally:
                     conn.close()
 
-            def claim() -> dict | None:
+            def claim() -> tuple[dict, wire.Frame] | None:
                 # a terminal's jobs only for a node whose token is bound to its machine (B4)
                 kinds = [k for k in node.kinds if node.bound or not k.startswith(terminals.CORE_KINDS)]
                 if not kinds:
@@ -596,12 +641,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 conn = db.connect(db_path)
                 try:
                     with db.transaction(conn):
-                        row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
+                        row = conn.execute(f"{names.JOBS} WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
                         if row is None:
                             return None
                         conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? "
                                      "WHERE id = ?", (p.name, db.now(), row["id"]))
-                    return _command(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone())
+                    return _command(conn, conn.execute(f"{names.JOBS} WHERE id = ?", (row["id"],)).fetchone())
                 finally:
                     conn.close()
 
@@ -618,23 +663,24 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             while True:
                 seen = jobs.version
                 if replay:
-                    for cmd in await asyncio.to_thread(mine):
+                    for cmd, frame in await asyncio.to_thread(mine):
                         sent.add(cmd["id"])
-                        await send(cmd)
+                        await send(frame)
                     replay = False
                 if sent:
                     for rid, status in await asyncio.to_thread(settled, sorted(sent)):
                         sent.discard(rid)
                         if status == "cancelled":
                             await send({"t": "cancel", "id": rid})
-                cmd = await asyncio.to_thread(claim)
-                if cmd:
+                claimed = await asyncio.to_thread(claim)
+                if claimed:
+                    cmd, frame = claimed
                     sent.add(cmd["id"])
                     if cmd["kind"] == terminals.OPEN_KIND:
                         streams.terminals.took(cmd["params"], conn_id)     # this node holds it now
                     elif cmd["kind"] == panes.OPEN_KIND:
                         streams.panes.took(cmd["params"], conn_id)
-                    await send(cmd)
+                    await send(frame)
                     continue
                 if changes.closing:
                     return

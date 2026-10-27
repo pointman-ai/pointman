@@ -5,7 +5,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board
+from messageboard.server import board, names
 from messageboard.server.app import create_app
 from tests.fake_waker import on_node, open_run, pending
 from tests.test_server import make_token, publish, upload
@@ -360,7 +360,7 @@ def test_notes_with_mentions_go_to_the_board(env):
     assert {m["kind"] for m in where} == {"note"} and where[0]["channel_title"] == "#scene"
     # agents reading the thread see the note's place in the file
     text, _ = call(c, scene, "get_thread", thread=item["message"]["id"], include_posts=True)
-    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"value":"file_{a["asset_id"]}"}},' in text
+    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"id":"file_{a["asset_id"]}"}},' in text
 
 
 def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):
@@ -882,7 +882,7 @@ def test_posts_say_which_machine_they_came_from(env):
     assert admin.list_machines(conn)[0]["name"] == "RTX box"
     assert admin.rename_machine(conn, "RTX box", "PC") == 1
     assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["machine"] == "PC"
-    s9 = conn.execute("SELECT machine, description FROM members WHERE session_id = 'S9'").fetchone()
+    s9 = conn.execute(f"SELECT {names.machine_named('machine_id')}, description FROM members WHERE session_id = 'S9'").fetchone()
     assert s9["machine"] == "PC" and s9["description"].endswith(" on PC")
     with pytest.raises(admin.AdminError):
         admin.rename_machine(conn, "RTX box", "PC")              # nothing's called that any more
@@ -1138,7 +1138,7 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     assert err
     from messageboard.server import db as _db
     conn = _db.connect(env["data"] / "board.db")         # on a wake list from before they named their machine
-    conn.execute("UPDATE members SET wake = 1, wake_machine = NULL WHERE handle = 'editor'")
+    conn.execute("UPDATE members SET wake = 1, wake_machine_id = NULL WHERE handle = 'editor'")
     conn.commit()
     conn.close()
     text, err = call(c, env["editor"], "update_me", handle="cutter")

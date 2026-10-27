@@ -2,35 +2,51 @@
 routes, a person's alone. A pane's snapshot comes back as blocks.proto's blocks; a layout's windows, tabs and splits
 are typed, each pane in it how to open it."""
 
+import time
+
+from messageboard.server import db, names
 from tests.test_panes import APP, BLOCKS, NODE, PR, core, stream  # noqa: F401  (core: a fixture)
 from tests.test_terminals import next_of
 
 NEXT = "/v1/workspaces/ws_1"
-BODY = {"extension": "github", "open": "view", "target": PR,
-        "context": {"thread": {"value": "thr_4815"}, "item": "MB-339", "agent": {"handle": "scene"}}}
+BODY = {"extension": {"id": "github"}, "open": "view", "target": PR,
+        "context": {"thread": {"id": "thr_4815"}, "item": {"name": "MB-1"}, "agent": {"name": "scene"}}}
+
+
+def mb(core) -> dict:  # noqa: F811
+    """The machine its node runs on (studio), as an answer gives it (the task the context names, MB-1, is the
+    fixture's)."""
+    return {"id": f"machine_{names.machine_number(db.connect(core['data'] / 'board.db'), 'studio')}", "name": "studio"}
 
 
 def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa: F811
     c, james = core["c"], core["james"]
+    studio = mb(core)
     assert c.post(f"{NEXT}/panes", headers=james, json=BODY).status_code == 409        # no node runs it
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         assert c.post(f"{NEXT}/panes", headers=core["scene"], json=BODY).status_code == 403   # a person's
         r = c.post(f"{NEXT}/panes", headers=james, json=BODY)
         assert r.status_code == 201, r.text
         pane = r.json()["pane"]
-        pid = pane["id"]["value"]
-        assert pid.startswith("pane_") and pane["state"] == "STATE_OPENING" and pane["machine"] == {"value": "studio"}
+        pid = pane["id"]
+        assert pid.startswith("pane_") and pane["state"] == "STATE_OPENING" and pane["machine"] == studio
         cmd = next_of(node, "command")
         assert cmd["params"]["pane"] == pid and cmd["params"]["target"] == PR
-        assert cmd["params"]["context"] == {"thread": "thr_4815", "item": "MB-339", "agent": "@scene"}
+        assert cmd["params"]["context"] == {"thread": "thr_4815", "item": "MB-1", "agent": "scene"}
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
         assert next_of(app, "pane_ctl")["op"] == "opened"
         node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})
         assert next_of(app, "pane")["op"] == "set"
 
-        got = c.get(f"{NEXT}/panes/{pid}", headers=james)
-        assert got.status_code == 200, got.text
-        shown = got.json()["pane"]
+        # its first content is saved on a thread of its own (panes._save_soon): the snapshot follows shortly
+        deadline = time.monotonic() + 5
+        while True:
+            got = c.get(f"{NEXT}/panes/{pid}", headers=james)
+            assert got.status_code == 200, got.text
+            shown = got.json()["pane"]
+            if "snapshot" in shown or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
         assert shown["state"] == "STATE_OPEN" and shown["format"] == "PANE_FORMAT_BLOCKS" and shown["title"] == "PR 42"
         snap = shown["snapshot"]
         assert snap["format"] == "PANE_FORMAT_BLOCKS" and snap["asOf"].endswith("Z")
@@ -41,7 +57,7 @@ def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa:
         assert snap["blocks"][1]["chart"]["type"] == "TYPE_STAT" and snap["blocks"][1]["chart"]["title"] == "State"
 
         listed = c.get(f"{NEXT}/panes", headers=james)
-        assert listed.status_code == 200 and [p["id"]["value"] for p in listed.json()["panes"]] == [pid], listed.text
+        assert listed.status_code == 200 and [p["id"] for p in listed.json()["panes"]] == [pid], listed.text
         assert c.get(f"{NEXT}/panes", headers=core["scene"]).status_code == 403
         assert c.get(f"{NEXT}/panes/{pid}", headers=core["editor"]).status_code == 404   # another person's: none
 
@@ -57,14 +73,15 @@ def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa:
 
 def test_what_a_typed_pane_open_refuses(core):  # noqa: F811
     c, james = core["c"], core["james"]
-    for over, field in (({"extension": "Not Ok"}, "extension"), ({"open": "Not Ok"}, "open"),
+    mb(core)
+    for over, field in (({"extension": {"id": "Not Ok"}}, "extension.id"), ({"open": "Not Ok"}, "open"),
                         ({"openId": "short"}, "open_id"), ({"context": {"line": 0}}, "context.line"),
-                        ({"context": {"item": "a b"}}, "context.item")):
+                        ({"context": {"item": {"name": "a b"}}}, "context.item.name")):
         r = c.post(f"{NEXT}/panes", headers=james, json={**BODY, **over})
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (over, r.text)
     # an extension's pane names which of its panes; only a call's has none (VOICE-16): /v1's own check
     assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "open": ""}).status_code == 422
-    assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "call": {"value": "call_1"}}).status_code == 422   # both
+    assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "call": {"id": "call_1"}}).status_code == 422   # both
     r = c.post(f"{NEXT}/panes", headers=james, json={**BODY, "context": {"line": 3}})      # /v1's own check
     assert r.status_code == 400 and "path" in r.text
     assert c.post(f"{NEXT}/panes", headers=james, json={**BODY, "sealedKey": "x"}).status_code == 422   # not a call pane
@@ -88,7 +105,7 @@ def test_a_layout_through_the_typed_routes(core):  # noqa: F811
     assert r.status_code == 200, r.text
     layout = r.json()["layout"]
     assert layout["version"] == 1 and layout["windows"] == windows()
-    assert layout["updatedBy"] == r.json()["linked"]["members"][0]["id"]
+    assert layout["updatedBy"] == {"id": r.json()["linked"]["members"][0]["id"], "name": "james"}
     assert c.get(f"{NEXT}/layout", headers=james).json()["layout"]["windows"] == windows()
     # another device's save from version 0: refused, with the newer one as the type says it
     stale = c.patch(f"{NEXT}/layout", headers=james, json={"version": 0, "windows": windows()})

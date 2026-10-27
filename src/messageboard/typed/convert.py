@@ -8,6 +8,8 @@ theirs, an item or workflow of the workspace)."""
 
 from __future__ import annotations
 
+import re
+
 from collections import defaultdict
 
 from google.api import field_behavior_pb2
@@ -17,17 +19,21 @@ from pointman.v1 import (agents_pb2, approvals_pb2, attention_pb2, calls_pb2, co
                          extensions_pb2, files_pb2, jobs_pb2, nodes_pb2, panes_pb2, people_pb2, projects_pb2,
                          refs_pb2, secrets_pb2, terminals_pb2, text_pb2, workflows_pb2)
 
+from ..server import answer
 from ..server.v1.common import encode
 
-ID_KINDS = {"pointman.v1.MemberId": "member", "pointman.v1.ChannelId": "channel", "pointman.v1.ThreadId": "thread",
-            "pointman.v1.PostId": "post", "pointman.v1.FileId": "file", "pointman.v1.TaskId": "item",
-            "pointman.v1.EpicId": "item", "pointman.v1.ProjectId": "item", "pointman.v1.WorkflowId": "workflow",
-            "pointman.v1.WorkflowRunId": "workflow_run", "pointman.v1.InitiativeId": "item",
-            "pointman.v1.MilestoneId": "milestone", "pointman.v1.SprintId": "sprint", "pointman.v1.MachineId": "machine",
-            "pointman.v1.RunId": "run", "pointman.v1.ExtensionId": "extension", "pointman.v1.PaneId": "pane",
-            "pointman.v1.CallId": "call", "pointman.v1.JobId": "job", "pointman.v1.ApprovalId": "approval",
-            "pointman.v1.NeedRecordId": "need_record", "pointman.v1.TerminalId": "terminal",
-            "pointman.v1.SecretName": "secret"}
+# the kind a Ref names, for Linked's summaries: an item's of any level
+ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channel", "pointman.v1.ThreadRef": "thread",
+            "pointman.v1.PostRef": "post", "pointman.v1.FileRef": "file", "pointman.v1.TaskRef": "item",
+            "pointman.v1.EpicRef": "item", "pointman.v1.ProjectRef": "item", "pointman.v1.WorkflowRef": "workflow",
+            "pointman.v1.WorkflowRunRef": "workflow_run", "pointman.v1.InitiativeRef": "item",
+            "pointman.v1.ItemRef": "item", "pointman.v1.MilestoneRef": "milestone", "pointman.v1.SprintRef": "sprint",
+            "pointman.v1.MachineRef": "machine", "pointman.v1.RunRef": "run", "pointman.v1.ExtensionRef": "extension",
+            "pointman.v1.PaneRef": "pane", "pointman.v1.CallRef": "call", "pointman.v1.JobRef": "job",
+            "pointman.v1.ApprovalRef": "approval", "pointman.v1.NeedRecordRef": "need_record",
+            "pointman.v1.TerminalRef": "terminal", "pointman.v1.SecretRef": "secret"}
+# summarised by name, as core keeps them today (TYPES-19 moves them to ids)
+BY_NAME = {"machine", "secret"}
 WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
          "pointman.v1.Member": "member", "pointman.v1.Workflow": "workflow", "pointman.v1.WorkflowRun": "workflow_run"}
 LEVELS = {"task": ("task", refs_pb2.TaskRef, "task"), "epic": ("epic", refs_pb2.EpicRef, "epic"),
@@ -79,20 +85,23 @@ def items(c, ids) -> dict[int, refs_pb2.ObjectRef]:
     out = {}
     for r in c.execute(f"SELECT id, level FROM items WHERE id IN ({marks(ids)})", ids) if ids else []:
         field, cls, prefix = LEVELS.get(r["level"], LEVELS["task"])
-        out[r["id"]] = refs_pb2.ObjectRef(**{field: cls(value=f"{prefix}_{r['id']}")})
+        out[r["id"]] = refs_pb2.ObjectRef(**{field: cls(id=f"{prefix}_{r['id']}")})
     return out
 
 
-def item_ref(o: refs_pb2.ObjectRef) -> projects_pb2.ItemRef:
-    """An item's ObjectId as projects.proto's ItemRef."""
-    kind = o.WhichOneof("kind")
-    return projects_pb2.ItemRef(**{kind: getattr(o, kind)})
+def item_ref(o: refs_pb2.ObjectRef) -> refs_pb2.ItemRef:
+    """An item's ObjectRef as an ItemRef."""
+    got = getattr(o, o.WhichOneof("kind"))
+    return refs_pb2.ItemRef(id=got.id, name=got.name)
 
 
 def members_by_handle(c, handles) -> dict[str, int]:
     handles = sorted({h.lstrip("@").lower() for h in handles if h})
-    return {r["handle"]: r["id"] for r in c.execute(
-        f"SELECT id, handle FROM members WHERE handle IN ({marks(handles)})", handles)} if handles else {}
+    have = answer.rows()     # those the answer read already (answer.py)
+    known = {h: r["id"] for h, r in (have.by_handle(handles) if have else {}).items()}
+    rest = [h for h in handles if h not in known]
+    return known | ({r["handle"]: r["id"] for r in c.execute(
+        f"SELECT id, handle FROM members WHERE handle IN ({marks(rest)})", rest)} if rest else {})
 
 
 def member(n: int | str | None) -> refs_pb2.MemberRef | None:
@@ -221,7 +230,9 @@ def text_ref_pb(r, block: refs_pb2.BlockRef | None, about: dict[int, refs_pb2.Ob
         out.object.url = r.ref.url or ident
     elif kind in OBJECTS and ident:
         field, cls = OBJECTS[kind]
-        getattr(out.object, field).CopyFrom(cls(value=ident))
+        # an id by its prefix (mem_7); a machine's or a vault item's name (mac-m4) as its name
+        named = "name" in cls.DESCRIPTOR.fields_by_name and not re.fullmatch(r"[a-z]+_[0-9]+", ident)
+        getattr(out.object, field).CopyFrom(cls(name=ident) if named else cls(id=ident))
     labelled(out, r.ref.label)
     return out
 
@@ -271,24 +282,23 @@ _OWN: dict = {}
 
 
 def own(d) -> tuple[str, object] | None:
-    """A resource's own id, its IDENTIFIER field (Job.id, Machine.name, Secret.name), as (kind, field): an answer
-    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866]). Only its own id type's (JobId
-    on a Job): a record keyed by another's id (a Follow by its PostId, an agent's settings by its MemberId) isn't
-    that one, and its summary still comes beside it."""
+    """A resource's own id, its IDENTIFIER field (Job.id; Machine's and Secret's name), as (kind, field): an answer
+    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866]). Only its own id, a string: a
+    record keyed by another's Ref (a Follow by its PostRef, an agent's settings by its MemberRef) isn't that one, and
+    its summary still comes beside it."""
     if d.full_name not in _OWN:
         f = next((f for f in d.fields if field_behavior_pb2.IDENTIFIER
                   in f.GetOptions().Extensions[field_behavior_pb2.field_behavior]), None)
-        if f is not None and f.message_type is not None and f.message_type.name != d.name + "Id":
-            f = None
-        kind = None if f is None else ID_KINDS.get(f.message_type.full_name) if f.message_type else \
-            {"pointman.v1.Secret": "secret"}.get(d.full_name)
+        kind = ID_KINDS.get(f"pointman.v1.{d.name}Ref") if f is not None and f.message_type is None else None
+        if kind in BY_NAME:
+            f = d.fields_by_name["name"]
         _OWN[d.full_name] = (kind, f) if kind else None
     return _OWN[d.full_name]
 
 
 def walk(m, found: dict, present: dict) -> None:
     kind = WHOLE.get(m.DESCRIPTOR.full_name)
-    if kind and m.HasField("id"):
+    if kind and m.id:
         present[kind].add(m.id)
     if (mine := own(m.DESCRIPTOR)) and mine[0] != "item":    # (an item's summary is sent beside it, as before)
         value = getattr(m, mine[1].name)
@@ -296,7 +306,7 @@ def walk(m, found: dict, present: dict) -> None:
             present[mine[0]].add(value if isinstance(value, str) else value.value)
     fields = m.DESCRIPTOR.fields_by_name   # a file at a version (a pinned FileRef, a ThreadFile): that version's summary
     if ("file" in fields and "version" in fields and fields["file"].message_type is not None
-            and fields["file"].message_type.full_name == "pointman.v1.FileId" and m.HasField("file")
+            and fields["file"].message_type.full_name == "pointman.v1.FileRef" and m.HasField("file")
             and m.HasField("version")):
         found["file_version"].add((m.file.id, m.version.id))
     for field, value in m.ListFields():
@@ -305,7 +315,9 @@ def walk(m, found: dict, present: dict) -> None:
             continue
         for v in value if field.is_repeated else [value]:
             if t.full_name in ID_KINDS:
-                found[ID_KINDS[t.full_name]].add(v.value)
+                kind = ID_KINDS[t.full_name]
+                if key := (v.name or v.id if kind in BY_NAME else v.id):
+                    found[kind].add(key)
             else:
                 walk(v, found, present)
 
@@ -336,6 +348,15 @@ def seen(w, me: int) -> tuple[str, tuple]:
             (w.id, me))
 
 
+def member_seen(x) -> tuple[str, tuple]:
+    """SQL on `members m` for those `x`'s reader may see named: a member of the workspace, or one who wrote something
+    here the reader can see (Linked's summaries, and refs.fill's names, TYPES-20)."""
+    where, args = seen(x.w, x.p.member_id)
+    return (f"""(m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+                 OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
+                            WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))""", (x.w.id, *args))
+
+
 def linked(x, *messages) -> common_pb2.Linked:
     """The summaries of everything `messages` link, once each, as `x` (a typed Call) may see them."""
     from ..server.v1.conversations import attached_file, preview
@@ -348,26 +369,38 @@ def linked(x, *messages) -> common_pb2.Linked:
             walk(m, found, present)
     out = common_pb2.Linked()
     where, args = seen(w, me)
+    # the posts, threads, channels and members the answer read already, that the reader may see (answer.py): taken as
+    # they are, and only the others read (TYPES-15)
+    have = answer.rows() or answer.Rows()
+
+    def read(ids, take, sql, args_) -> list:
+        """Each of `ids` the answer has (`take`), and the others read with `sql`, by id."""
+        got = {n: r for n in ids if (r := take(n)) is not None}
+        rest = [n for n in ids if n not in got]
+        if rest:
+            got.update((r["id"], r) for r in c.execute(sql.format(marks(rest)), (*rest, *args_)))
+        return [got[n] for n in sorted(got)]
+
     posts = sorted({number(p) for p in found["post"] - present["post"]} - {None})
-    for r in c.execute(f"""SELECT m.id, m.thread_id, m.author_id, m.body, m.created_at FROM messages m
-                           JOIN channels ch ON ch.id = m.channel_id
-                           WHERE m.id IN ({marks(posts)}) AND m.deleted = 0 AND {where} ORDER BY m.id""",
-                       (*posts, *args)) if posts else []:
+    for r in read(posts, lambda n: have.post(n, w.id),
+                  f"""SELECT m.id, m.thread_id, m.author_id, m.body, m.created_at FROM messages m
+                      JOIN channels ch ON ch.id = m.channel_id
+                      WHERE m.id IN ({{}}) AND m.deleted = 0 AND {where}""", args):
         out.posts.add(id=encode("post", r["id"]),
                       thread=refs_pb2.ThreadRef(id=encode("thread", r["thread_id"] or r["id"])),
                       author=member(r["author_id"]), preview=preview(r["body"]), created_at=stamp(r["created_at"]))
         found["member"].add(encode("member", r["author_id"]))
         found["thread"].add(encode("thread", r["thread_id"] or r["id"]))
     threads = sorted({number(t) for t in found["thread"] - present["thread"]} - {None})
-    for r in c.execute(f"""SELECT m.id, m.title, m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
-                           WHERE m.id IN ({marks(threads)}) AND m.thread_id IS NULL AND m.deleted = 0 AND {where}
-                           ORDER BY m.id""", (*threads, *args)) if threads else []:
+    for r in read(threads, lambda n: have.thread(n, w.id),
+                  f"""SELECT m.id, m.title, m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
+                      WHERE m.id IN ({{}}) AND m.thread_id IS NULL AND m.deleted = 0 AND {where}""", args):
         out.threads.add(id=encode("thread", r["id"]), title=r["title"] or "",
                         channel=refs_pb2.ChannelRef(id=encode("channel", r["channel_id"])))
         found["channel"].add(encode("channel", r["channel_id"]))
     channels = sorted({number(ch) for ch in found["channel"] - present["channel"]} - {None})
-    for r in c.execute(f"SELECT ch.id, ch.kind, ch.name FROM channels ch WHERE ch.id IN ({marks(channels)}) AND {where} "
-                       f"ORDER BY ch.id", (*channels, *args)) if channels else []:
+    for r in read(channels, lambda n: have.channel(n, w.id),
+                  f"SELECT ch.id, ch.kind, ch.name FROM channels ch WHERE ch.id IN ({{}}) AND {where}", args):
         s = out.channels.add(id=encode("channel", r["id"]),
                              kind=conversations_pb2.Channel.KIND_DM if r["kind"] == "dm"
                              else conversations_pb2.Channel.KIND_CHANNEL)
@@ -377,13 +410,12 @@ def linked(x, *messages) -> common_pb2.Linked:
     # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
     sign = getattr(getattr(x, "ctx", None), "media_url", None)     # core's signer, for their pictures
-    for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
-                           WHERE m.id IN ({marks(people)})
-                           AND (m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
-                                OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
-                                           WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))
-                           ORDER BY m.id""", (*people, w.id, *args)) if people else []:
-        s = out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
+    wrote = have.authors(w.id)
+    may, may_args = member_seen(x)
+    for r in read(people, lambda n: have.member(n, w.id, wrote),
+                  f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
+                      WHERE m.id IN ({{}}) AND {may}""", may_args):
+        s = out.members.add(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
@@ -408,9 +440,9 @@ def linked(x, *messages) -> common_pb2.Linked:
         for vid in shown:
             out.files.append(file_summary(attached_file(r["id"], r["title"], r["kind"], versions.get(vid))))
     item_ids = sorted({number(i) for i in found["item"]} - {None})
-    for r in c.execute(f"""SELECT id, level, kind, ref, title, state, category, archived_at FROM items
-                           WHERE id IN ({marks(item_ids)}) AND workspace_id = ? ORDER BY id""",
-                       (*item_ids, w.id)) if item_ids else []:
+    for r in read(item_ids, lambda n: have.item(n, w.id, "kind", "ref", "title", "state", "category", "archived_at"),
+                  """SELECT id, level, kind, ref, title, state, category, archived_at FROM items
+                     WHERE id IN ({}) AND workspace_id = ?""", (w.id,)):
         state = projects_pb2.State(kind=r["kind"], name=r["state"],
                                    category=projects_pb2.Category.Value(f"CATEGORY_{r['category'].upper()}"))
         if r["level"] == "task":
@@ -488,7 +520,7 @@ def _machine(x, out, k, r, at):
     from ..server import db as core_db, needs, vault
     since = core_db.now() - needs.OFFLINE
     online = k in needs.streaming() or any(t is not None and t > since for t in (r["last_seen"], r["reported_at"]))
-    s = out.machines.add(name=refs_pb2.MachineRef(name=k), online=online,
+    s = out.machines.add(id=f"machine_{r['number']}", name=k, online=online,
                          state=state_of(nodes_pb2.Machine.State, vault.key_status(r)) if r["public_key"] else 0)
     if r["last_seen"] is not None:
         s.last_seen_at.CopyFrom(at(r["last_seen"]))
@@ -579,7 +611,7 @@ def _terminal(x, out, k, r, at):
 def _secret(x, out, k, r, at):
     from ..server import vault
     cur = r.get("current") or {}
-    s = out.secrets.add(name=refs_pb2.SecretRef(name=k), shared=k in vault.usable(x.c, [k], x.p.member_id),
+    s = out.secrets.add(id=f"secret_{r['number']}", name=k, shared=k in vault.usable(x.c, [k], x.p.member_id),
                         status=state_of(secrets_pb2.SecretVersion.Status, cur.get("status"), "STATUS_"),
                         expired=bool(cur.get("expires_at") and cur["expires_at"] < __import__("time").time()))
     if cur.get("version") is not None:

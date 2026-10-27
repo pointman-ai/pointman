@@ -6,8 +6,10 @@ handed to the call's implementation.
 A command's words become its request's fields as the CLI's do: the door's positionals in order (a list one takes the
 rest), `--kebab value` for the others (each time for a list; `key=value` for a map's entry; a true or false one alone
 is true), each read as its field's text is (routes.from_text; a block's words a text block, as mcp.value has it; a
-free-form value, or any other message, as its JSON) and put at its place in the request (doors.py's `at`). The workspace is the caller's, and a thread the request names is
-the one it's run in unless it says another. The reply is the response's standard JSON, in a code block."""
+free-form value, or any other message, as its JSON) and put at its place in the request (doors.py's `at`). A
+reference is its name (`--task MB-12`, a leading @ or # off) or its id (`--task-id task_412`), each of a list's one
+of the list (TYPES-20). The workspace is the caller's, and a thread the request names is the one it's run in unless
+it says another. The reply is the response's standard JSON, in a code block."""
 
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from google.protobuf import json_format
 
 from ..server import approvals
 from ..server.v1.common import ApiError, encode
+from . import refs
 from .doors import descriptors, doors, kebab
 from .routes import Call, all_impls, from_text, kind_of, message, violations
 
@@ -68,11 +71,11 @@ def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
     body = request_of(d, cls.DESCRIPTOR, given)
     thread = fields.get("thread")
     if root is not None and "thread" not in body and thread is not None and thread.message_type is not None \
-            and thread.message_type.name == "ThreadId":
-        body["thread"] = {"value": encode("thread", root["id"])}
+            and thread.message_type.name == "ThreadRef":
+        body["thread"] = {"id": encode("thread", root["id"])}
     check_given(d, body)
     if "workspace" in fields:
-        body["workspace"] = {"value": encode("workspace", w.id)}
+        body["workspace"] = {"id": encode("workspace", w.id)}
     try:
         req = json_format.ParseDict(body, cls())
     except json_format.ParseError as e:
@@ -82,7 +85,7 @@ def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
     except protovalidate.ValidationError as e:
         raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                        more={"violations": violations(e)}) from None
-    out = impl(req, Call(request, c, w if "workspace" in fields else None, p))
+    out = refs.called(impl, req, Call(request, c, w if "workspace" in fields else None, p))
     if inspect.isawaitable(out):   # an async one (a long poll): on the event loop, as its route is
         out = awaited(out, f"/{group} {verb}")
     return "```json\n" + json.dumps(json_format.MessageToDict(out), indent=2, ensure_ascii=False) + "\n```"
@@ -123,6 +126,7 @@ def request_of(d: dict, desc, given: list[str]) -> dict:
         if f is None:
             raise ApiError(400, "invalid_request", f"--{key} isn't one of its flags: {bad}")
         leaf = field_at(desc, f["at"])
+        ref = field_at(desc, f["at"][:-1]) if "ref" in f else None
         if not eq:
             # a true or false one alone is true; any other takes the word after it
             if leaf.type == leaf.TYPE_BOOL and (i + 1 >= len(given) or given[i + 1].lower() not in ("true", "false")):
@@ -132,14 +136,15 @@ def request_of(d: dict, desc, given: list[str]) -> dict:
             else:
                 i += 1
                 text = given[i]
-        put(out, f["at"], leaf, text, bad)
+        put(out, f["at"], leaf, text, bad, ref)
         i += 1
     for name in d["positional"]:
         f = inputs[name]
         leaf = field_at(desc, f["at"])
-        taken = words if leaf.is_repeated else words[:1]
+        ref = field_at(desc, f["at"][:-1]) if "ref" in f else None
+        taken = words if (ref or leaf).is_repeated else words[:1]
         for text in taken:
-            put(out, f["at"], leaf, text, bad)
+            put(out, f["at"], leaf, text, bad, ref)
         words = words[len(taken):]
     if words:
         raise ApiError(400, "invalid_request", f"{' '.join(words)!r} is more than it takes: {bad}")
@@ -147,11 +152,16 @@ def request_of(d: dict, desc, given: list[str]) -> dict:
 
 
 def check_given(d: dict, body: dict) -> None:
-    """Every input the door says is required is there."""
+    """Every input the door says is required is there, and one of each required reference's two (`either`)."""
+    def what(f: dict) -> str:
+        return f"<{f['name']}>" if f["name"] in d["positional"] else f"--{kebab(f['name'])}"
     for f in d["fields"]:
         if f["required"] and not has(body, f["at"]):
-            what = f"<{f['name']}>" if f["name"] in d["positional"] else f"--{kebab(f['name'])}"
-            raise ApiError(400, "invalid_request", f"{what} is missing: {usage(d)}")
+            raise ApiError(400, "invalid_request", f"{what(f)} is missing: {usage(d)}")
+    for g in dict.fromkeys(f["either"] for f in d["fields"] if "either" in f):
+        pair = [f for f in d["fields"] if f.get("either") == g]
+        if not any(has(body, f["at"]) for f in pair):
+            raise ApiError(400, "invalid_request", f"{' or '.join(what(f) for f in pair)} is missing: {usage(d)}")
 
 
 def field_at(desc, at: list[str]):
@@ -163,16 +173,34 @@ def field_at(desc, at: list[str]):
     return f
 
 
-def has(body: dict, at: list[str]) -> bool:
-    for name in at:
+def has(body, at: list[str]) -> bool:
+    for i, name in enumerate(at):
+        if isinstance(body, list):   # a list of references: any of them
+            return any(has(x, at[i:]) for x in body)
         if not isinstance(body, dict) or name not in body:
             return False
         body = body[name]
     return True
 
 
-def put(body: dict, at: list[str], f, text: str, bad: str) -> None:
-    """One word's value at its place: a list's added to, a map's `key=value` entry set, anything else set once."""
+def put(body: dict, at: list[str], f, text: str, bad: str, ref=None) -> None:
+    """One word's value at its place: a list's added to, a map's `key=value` entry set, anything else set once; a
+    reference's half (`ref`, the reference: at's last is `id` or `name`) its name without a leading @ or #, and each
+    of a list's one of the list."""
+    if ref is not None:
+        which = at[-1]
+        text = text[1:] if which == "name" and text[:1] in ("@", "#") else text
+        for name in at[:-2]:
+            body = body.setdefault(name, {})
+        if ref.is_repeated:
+            body.setdefault(at[-2], []).append({which: text})
+            return
+        body = body.setdefault(at[-2], {})
+        if which in body:
+            named = which == "id" and "name" in ref.message_type.fields_by_name
+            raise ApiError(400, "invalid_request", f"--{kebab(at[-2])}{'-id' if named else ''} is given twice: {bad}")
+        body[which] = text
+        return
     for name in at[:-1]:
         body = body.setdefault(name, {})
     name = at[-1]

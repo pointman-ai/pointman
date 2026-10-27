@@ -32,7 +32,7 @@ from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import workspaces_pb2 as pointman_dot_v1_dot_workspaces__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/people_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a google/protobuf/field_mask.proto\x1a\x18pointman/v1/common.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/people.proto\x1a\x16pointman/v1/refs.proto\x1a\x1cpointman/v1/workspaces.proto\"\xa0\x01\n\x12ListMembersRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12+\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Member.KindH\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_kind\"\x85\x01\n\x13ListMembersResponse\x12$\n\x07members\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Member\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"p\n\x10GetMemberRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06member\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\"]\n\x11GetMemberResponse\x12#\n\x06member\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Member\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xca\x01\n\x13UpdateMemberRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06member\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12$\n\x07\x63hanges\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Member\x12/\n\x0bupdate_mask\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.FieldMask\";\n\x14UpdateMemberResponse\x12#\n\x06member\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Member\"\x99\x01\n\x11GetProfileRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06member\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\xf9\x01\n\x12GetProfileResponse\x12%\n\x07profile\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Profile\x12#\n\x06member\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Member\x12 \n\x05posts\x18\x03 \x03(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x06 \x03(\x0b\x32\x19.pointman.v1.PostActivity\x12#\n\x06linked\x18\x04 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x05 \x01(\x0b\x32\x15.pointman.v1.PageInfo2\x9b\x02\n\rMemberService\x12Y\n\x0bListMembers\x12\x1f.pointman.v1.ListMembersRequest\x1a .pointman.v1.ListMembersResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tGetMember\x12\x1d.pointman.v1.GetMemberRequest\x1a\x1e.pointman.v1.GetMemberResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Z\n\x0cUpdateMember\x12 .pointman.v1.UpdateMemberRequest\x1a!.pointman.v1.UpdateMemberResponse\"\x05\x92\xf4\x18\x01\x01\x32h\n\x0eProfileService\x12V\n\nGetProfile\x12\x1e.pointman.v1.GetProfileRequest\x1a\x1f.pointman.v1.GetProfileResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/people_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a google/protobuf/field_mask.proto\x1a\x18pointman/v1/common.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/people.proto\x1a\x16pointman/v1/refs.proto\x1a\x1cpointman/v1/workspaces.proto\"\xa0\x01\n\x12ListMembersRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12+\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Member.KindH\x00\x88\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_kind\"\x85\x01\n\x13ListMembersResponse\x12$\n\x07members\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Member\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"p\n\x10GetMemberRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06member\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\"]\n\x11GetMemberResponse\x12#\n\x06member\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Member\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xca\x01\n\x13UpdateMemberRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06member\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12$\n\x07\x63hanges\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Member\x12/\n\x0bupdate_mask\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.FieldMask\";\n\x14UpdateMemberResponse\x12#\n\x06member\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Member\"\xc1\x01\n\x13\x43reateMemberRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x31\n\x06handle\x18\x02 \x01(\tB!\xbaH\x1er\x1c\x32\x1a^[a-z0-9][a-z0-9_-]{1,31}$\x12\x17\n\x04name\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18P\x12\x30\n\x04kind\x18\x04 \x01(\x0e\x32\x18.pointman.v1.Member.KindB\x08\xbaH\x05\x82\x01\x02\x18\x03\";\n\x14\x43reateMemberResponse\x12#\n\x06member\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Member\"\x99\x01\n\x11GetProfileRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06member\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\xf9\x01\n\x12GetProfileResponse\x12%\n\x07profile\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Profile\x12#\n\x06member\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Member\x12 \n\x05posts\x18\x03 \x03(\x0b\x32\x11.pointman.v1.Post\x12+\n\x08\x61\x63tivity\x18\x06 \x03(\x0b\x32\x19.pointman.v1.PostActivity\x12#\n\x06linked\x18\x04 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x05 \x01(\x0b\x32\x15.pointman.v1.PageInfo2\xf7\x02\n\rMemberService\x12Y\n\x0bListMembers\x12\x1f.pointman.v1.ListMembersRequest\x1a .pointman.v1.ListMembersResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tGetMember\x12\x1d.pointman.v1.GetMemberRequest\x1a\x1e.pointman.v1.GetMemberResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Z\n\x0cUpdateMember\x12 .pointman.v1.UpdateMemberRequest\x1a!.pointman.v1.UpdateMemberResponse\"\x05\x92\xf4\x18\x01\x01\x12Z\n\x0c\x43reateMember\x12 .pointman.v1.CreateMemberRequest\x1a!.pointman.v1.CreateMemberResponse\"\x05\x92\xf4\x18\x01\x01\x32h\n\x0eProfileService\x12V\n\nGetProfile\x12\x1e.pointman.v1.GetProfileRequest\x1a\x1f.pointman.v1.GetProfileResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -43,6 +43,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETMEMBERREQUEST'].fields_by_name['member']._serialized_options = b'\272H\003\310\001\001'
   _globals['_UPDATEMEMBERREQUEST'].fields_by_name['member']._loaded_options = None
   _globals['_UPDATEMEMBERREQUEST'].fields_by_name['member']._serialized_options = b'\272H\003\310\001\001'
+  _globals['_CREATEMEMBERREQUEST'].fields_by_name['handle']._loaded_options = None
+  _globals['_CREATEMEMBERREQUEST'].fields_by_name['handle']._serialized_options = b'\272H\036r\0342\032^[a-z0-9][a-z0-9_-]{1,31}$'
+  _globals['_CREATEMEMBERREQUEST'].fields_by_name['name']._loaded_options = None
+  _globals['_CREATEMEMBERREQUEST'].fields_by_name['name']._serialized_options = b'\272H\006r\004\020\001\030P'
+  _globals['_CREATEMEMBERREQUEST'].fields_by_name['kind']._loaded_options = None
+  _globals['_CREATEMEMBERREQUEST'].fields_by_name['kind']._serialized_options = b'\272H\005\202\001\002\030\003'
   _globals['_GETPROFILEREQUEST'].fields_by_name['member']._loaded_options = None
   _globals['_GETPROFILEREQUEST'].fields_by_name['member']._serialized_options = b'\272H\003\310\001\001'
   _globals['_MEMBERSERVICE'].methods_by_name['ListMembers']._loaded_options = None
@@ -51,6 +57,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_MEMBERSERVICE'].methods_by_name['GetMember']._serialized_options = b'\222\364\030\003\001\002\003'
   _globals['_MEMBERSERVICE'].methods_by_name['UpdateMember']._loaded_options = None
   _globals['_MEMBERSERVICE'].methods_by_name['UpdateMember']._serialized_options = b'\222\364\030\001\001'
+  _globals['_MEMBERSERVICE'].methods_by_name['CreateMember']._loaded_options = None
+  _globals['_MEMBERSERVICE'].methods_by_name['CreateMember']._serialized_options = b'\222\364\030\001\001'
   _globals['_PROFILESERVICE'].methods_by_name['GetProfile']._loaded_options = None
   _globals['_PROFILESERVICE'].methods_by_name['GetProfile']._serialized_options = b'\222\364\030\003\001\002\003'
   _globals['_LISTMEMBERSREQUEST']._serialized_start=279
@@ -65,12 +73,16 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_UPDATEMEMBERREQUEST']._serialized_end=989
   _globals['_UPDATEMEMBERRESPONSE']._serialized_start=991
   _globals['_UPDATEMEMBERRESPONSE']._serialized_end=1050
-  _globals['_GETPROFILEREQUEST']._serialized_start=1053
-  _globals['_GETPROFILEREQUEST']._serialized_end=1206
-  _globals['_GETPROFILERESPONSE']._serialized_start=1209
-  _globals['_GETPROFILERESPONSE']._serialized_end=1458
-  _globals['_MEMBERSERVICE']._serialized_start=1461
-  _globals['_MEMBERSERVICE']._serialized_end=1744
-  _globals['_PROFILESERVICE']._serialized_start=1746
-  _globals['_PROFILESERVICE']._serialized_end=1850
+  _globals['_CREATEMEMBERREQUEST']._serialized_start=1053
+  _globals['_CREATEMEMBERREQUEST']._serialized_end=1246
+  _globals['_CREATEMEMBERRESPONSE']._serialized_start=1248
+  _globals['_CREATEMEMBERRESPONSE']._serialized_end=1307
+  _globals['_GETPROFILEREQUEST']._serialized_start=1310
+  _globals['_GETPROFILEREQUEST']._serialized_end=1463
+  _globals['_GETPROFILERESPONSE']._serialized_start=1466
+  _globals['_GETPROFILERESPONSE']._serialized_end=1715
+  _globals['_MEMBERSERVICE']._serialized_start=1718
+  _globals['_MEMBERSERVICE']._serialized_end=2093
+  _globals['_PROFILESERVICE']._serialized_start=2095
+  _globals['_PROFILESERVICE']._serialized_end=2199
 # @@protoc_insertion_point(module_scope)

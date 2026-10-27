@@ -24,9 +24,10 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (audit, board, devices, ext_vault, node_binding, secret_access, secret_requests, sessions, sign_ins,
-                terminals, vault)
+from .. import (audit, board, devices, ext_vault, names, node_binding, secret_access, secret_requests, sessions,
+                sign_ins, terminals, vault)
 from .. import db as core_db
+from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
 from .health import node
@@ -256,9 +257,10 @@ async def reveal_secret(name: str, body: SecretReveal, request: Request, w: Work
             cur = vault.current(c, name)
             if cur is None or vault.expired(cur):
                 raise ApiError(409, "conflict", f"{name} has no version to reveal: it expired, or isn't sealed yet")
-            held = c.execute("""SELECT x.machine, x.sealed FROM secret_seals x
-                                JOIN machine_keys k ON k.machine = x.machine AND k.approved_key IS NOT NULL
-                                WHERE x.secret_id = ? ORDER BY x.machine""", (cur["id"],)).fetchall()
+            held = c.execute("""SELECT mc.name AS machine, x.sealed FROM secret_seals x
+                                JOIN machine_keys k ON k.machine_id = x.machine_id AND k.approved_key IS NOT NULL
+                                JOIN machines mc ON mc.id = x.machine_id
+                                WHERE x.secret_id = ? ORDER BY mc.name""", (cur["id"],)).fetchall()
             on = [h for h in held if ctx.streams.takes(h["machine"], REVEAL_KIND, w.id)]
             if not on:
                 raise ApiError(409, "conflict", f"no machine holding {name} is online"
@@ -318,7 +320,8 @@ def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[st
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
     ws = audit.workspace_of(c, p.member_id)
-    row = c.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine = ?", (ws, machine)).fetchone()
+    row = c.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine_id = ?",
+                    (ws, names.machine_number(c, machine, make=False))).fetchone()
     parts = {x.get("id") for x in json.loads(row["parts"])} if row else set()
     if f"extension/{ext}" not in parts:
         raise ApiError(403, "forbidden", f"{ext} isn't installed on {machine} (as its node last reported)")
@@ -337,9 +340,10 @@ def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection
     with core_db.transaction(c):
         ext_vault.follow(c, ws, machine, ext)
     rows = c.execute("""SELECT i.name, MAX(s.version) AS version FROM vault_items i
-                        JOIN secrets s ON s.item = i.name AND s.status = 'ready'
+                        JOIN secrets s ON s.item_id = i.id AND s.status = 'ready'
                              AND (s.expires_at IS NULL OR s.expires_at > ?)
-                        JOIN secret_seals x ON x.secret_id = s.id AND x.machine = ?
+                        JOIN secret_seals x ON x.secret_id = s.id
+                             AND x.machine_id = (SELECT id FROM machines WHERE name = ?)
                         WHERE i.workspace_id = ? AND i.revoked_at IS NULL
                         GROUP BY i.name ORDER BY i.name""", (core_db.now(), machine, ws)).fetchall()
     return [{"name": r["name"], "version": r["version"]} for r in rows if r["name"].startswith(prefix)]
@@ -376,6 +380,49 @@ def node_vault_seal(name: str, machine: str, extension: str | None = None,
         vault.log(c, "run", secret=cur, member_id=robot_id or p.member_id, machine=machine,
                   detail=f"{extension or m.group(1)}, by its node")
     return {"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed}
+
+
+@router.get("/node/jobs/{job}/secrets", include_in_schema=False)
+def node_job_secrets(job: int, machine: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """A workflow's run step's secrets, for its job alone (FLOW-37): this machine's seal of each item the job names,
+    newest version, in the job's order; only the node's key opens them, each with its version's `secret` id. All of it
+    is checked again now, not only when the job was queued: the node's token is bound to `machine`, the job is a
+    workflow.run for this machine, running and taken by this node, a run still open waits on it, and the robot that run
+    acts as may use each item here (workflow_runs.script_seals: a grant revoked since fails it). One refusal is a 403
+    naming it, and the node never starts the script. Each open is in the item's log as the robot's."""
+    from .. import vault, workflow_runs
+
+    machine = sessions.clean_machine(machine)
+    if not machine:
+        raise ApiError(400, "invalid_request", "machine")
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    ws = audit.workspace_of(c, p.member_id)
+    r = c.execute(f"{JOBS} WHERE id = ? AND workspace_id = ?", (job, ws)).fetchone()   # machine by name
+    if r is None or r["kind"] != workflow_runs.RUN_KIND:
+        raise not_found("job")
+    if r["machine"] != machine or node_binding.machine_of(c, p.token_id) != machine:
+        raise ApiError(403, "forbidden", f"job {job} is for {r['machine']}'s node, not this one")
+    if r["status"] != "running" or r["claimed_by"] != p.name:
+        raise ApiError(409, "conflict", f"job {job} isn't running on this node")
+    run = c.execute("""SELECT r.* FROM workflow_waits w JOIN workflow_runs r ON r.id = w.run_id
+                       JOIN workflows f ON f.id = r.workflow_id
+                       WHERE w.job = ? AND f.workspace_id = ? AND r.state IN ('queued', 'running', 'waiting')""",
+                    (job, ws)).fetchone()
+    if run is None or run["acts_as"] != r["member_id"]:
+        raise ApiError(403, "forbidden", f"no run of a workflow is waiting on job {job}")
+    params = core_db.loads(r["params"], {}) or {}
+    names = [n for n in params.get("secrets") or [] if isinstance(n, str)]
+    seals = workflow_runs.script_seals(c, ws, r["member_id"], machine, names)
+    if isinstance(seals, str):
+        raise ApiError(403, "forbidden", seals)
+    with core_db.transaction(c):
+        for s in seals:
+            vault.log(c, "run", secret=vault.get(c, s["secret"]), member_id=r["member_id"], machine=machine,
+                      detail=f"{params.get('workflow')}'s run step {params.get('node')} (job {job}), by its node")
+    return {"secrets": seals}
 
 
 # ---------------------------------------------------------------- an extension's account, signed in (MB-216)

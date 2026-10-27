@@ -556,7 +556,7 @@ pub(crate) const APP_LABEL: &str = "ai.aurelio.pointman.node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 29] = [
+pub(crate) const NODE_KINDS: [&str; 30] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -590,6 +590,8 @@ pub(crate) const NODE_KINDS: [&str; 29] = [
     "file.upload",
     // no job: it tells core this node runs relayed agents' sessions for calls hosted elsewhere (callrelay.rs, VOICE-27)
     "call.relay",
+    // a workflow's `run` step, a script run as its robot (workflow_run.rs, FLOW-37)
+    "workflow.run",
 ];
 
 /// `--kinds` as given, with `all` as every kind this build takes ([`NODE_KINDS`]).

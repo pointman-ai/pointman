@@ -22,7 +22,7 @@ def alerts(c, h) -> dict[str, tuple[str, bool]]:
     """Each inbox post's id (ListInbox's): (why it's there, whether it notifies)."""
     r = c.get(f"{W}/inbox", headers=h)
     assert r.status_code == 200, r.text
-    return {i["post"]["id"]["value"]: (i["why"], i.get("alert", False)) for i in r.json().get("items", [])}
+    return {i["post"]["id"]: (i["why"], i.get("alert", False)) for i in r.json().get("items", [])}
 
 
 def sent_to(env, monkeypatch) -> list[dict]:
@@ -44,8 +44,8 @@ def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
     more = say(c, scene, t["id"], "and the rim light", side_of=q["id"])
     mention = say(c, scene, t["id"], "@james can you check the cut?")
     called = say(c, scene, t["id"], "@james done, see above", reply_to=first(t))   # a reply that mentions him
-    dm = c.post(f"{W}/dms:open", json={"members": [{"handle": "@james"}]}, headers=scene).json()["channel"]
-    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"]["value"])
+    dm = c.post(f"{W}/dms:open", json={"members": [{"name": "james"}]}, headers=scene).json()["channel"]
+    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"])
     text, err = call(c, scene, "create_post", thread=n(first(t)), blocks=["please approve the deploy"], needs=["james"])
     assert not err, text
     needed = line(text, "id")
@@ -55,13 +55,13 @@ def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
     decision = line(text, "id")
 
     assert alerts(c, james) == {
-        reply["id"]["value"]: ("WHY_REPLY", False), side["id"]["value"]: ("WHY_REPLY", False),
-        more["id"]["value"]: ("WHY_SIDE", False), mention["id"]["value"]: ("WHY_MENTION", True),
-        called["id"]["value"]: ("WHY_MENTION", True), first(dm_thread): ("WHY_DM", True),
+        reply["id"]: ("WHY_REPLY", False), side["id"]: ("WHY_REPLY", False),
+        more["id"]: ("WHY_SIDE", False), mention["id"]: ("WHY_MENTION", True),
+        called["id"]: ("WHY_MENTION", True), first(dm_thread): ("WHY_DM", True),
         needed: ("WHY_NEEDS", True), decision: ("WHY_NEEDS", True)}
     # his own posts never notify him, and a plain post in his thread isn't in his inbox at all
     plain = say(c, scene, t["id"], "a plain post in james's thread")
-    assert plain["id"]["value"] not in alerts(c, james) and q["id"]["value"] not in alerts(c, james)
+    assert plain["id"] not in alerts(c, james) and q["id"] not in alerts(c, james)
 
 
 def test_everything_in_needs_you_notifies(env):  # noqa: F811
@@ -79,8 +79,8 @@ def test_everything_in_needs_you_notifies(env):  # noqa: F811
         decisions.attach(conn, n(asked["id"]), ["SDXL", "FLUX"], 2)
     finally:
         conn.close()
-    needs = [x["post"]["id"]["value"] for x in c.get(f"{W}/needsYou", headers=james).json().get("items", [])]
-    assert {asked["id"]["value"], question["id"]["value"], request["id"]["value"]} <= set(needs) and len(needs) == 4
+    needs = [x["post"]["id"] for x in c.get(f"{W}/needsYou", headers=james).json().get("items", [])]
+    assert {asked["id"], question["id"], request["id"]} <= set(needs) and len(needs) == 4
     got = alerts(c, james)
     assert all(got[p][1] for p in needs), {p: got.get(p) for p in needs}
 
@@ -98,14 +98,14 @@ def test_a_record_notifies_while_its_blocked_on_you_or_failed(env):  # noqa: F81
                   {**base, "id": "studio/sessions/editor/error", "state": "error", "title": "it failed"},
                   {**base, "id": "studio/checks/render", "state": "done", "title": "cargo build"},
                   {**base, "id": "studio/checks/shell", "state": "working"}).status_code == 200
-    assert {r["id"]["value"]: r.get("alert", False) for r in mine(env)} == {
+    assert {r["id"]: r.get("alert", False) for r in mine(env)} == {
         "studio/sessions/scene/auth": True, "studio/sessions/scene/permission": True,
         "studio/sessions/editor/error": True, "studio/checks/render": False}
     # the event carries the same
     r = env["client"].get(f"{W}/events", params={"after": since, "limit": 500}, headers=env["james"])
     assert r.status_code == 200, r.text
     [last] = [e["needsYouChanged"] for e in r.json().get("events", []) if "needsYouChanged" in e][-1:]
-    records = {x["id"]["value"]: x.get("alert", False) for x in last.get("records", [])}
+    records = {x["id"]: x.get("alert", False) for x in last.get("records", [])}
     assert records["studio/checks/render"] is False and records["studio/sessions/scene/auth"] is True
 
 

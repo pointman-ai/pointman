@@ -10,7 +10,7 @@ import time
 from fastapi.testclient import TestClient
 from google.protobuf import json_format
 
-from messageboard.server import board, db, decisions, secret_requests, spawning
+from messageboard.server import board, db, decisions, names, secret_requests, spawning
 from messageboard.server.app import create_app
 from messageboard.typed import blockrows, movein
 from messageboard.typed.blocks import block_dict, block_pb
@@ -129,8 +129,8 @@ def handles(data) -> dict[str, str]:
 def ids(post) -> list[str]:
     out = []
     for b in post["blocks"]:
-        out.append(b["id"]["value"])
-        out.extend(k["id"]["value"] for k in b.get("layout", {}).get("stack", {}).get("children", []))
+        out.append(b["id"])
+        out.extend(k["id"] for k in b.get("layout", {}).get("stack", {}).get("children", []))
     return out
 
 
@@ -155,7 +155,7 @@ def kept(data, post) -> dict:
 
 
 def by_core(data, thr, handle, text, chart=None, **more) -> str:
-    """A post core makes in a thread, as its own writers make one: board.post, or with `chart` board.post_chart."""
+    """A post core makes in a thread, as its own writers make one: board.post, or with `chart` board.chart_post."""
     conn = connect(data)
     try:
         root = int(thr.split("_")[1])
@@ -163,7 +163,7 @@ def by_core(data, thr, handle, text, chart=None, **more) -> str:
         who = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
         with db.transaction(conn):
             if chart is not None:
-                return f"post_{board.post_chart(conn, channel, who, chart, text='Loss so far', thread_id=root)[0]}"
+                return f"post_{board.chart_post(conn, channel, who, chart, text='Loss so far', thread_id=root)[0]}"
             return f"post_{board.post(conn, channel, who, text, thread_id=root, **more)}"
     finally:
         conn.close()
@@ -172,11 +172,11 @@ def by_core(data, thr, handle, text, chart=None, **more) -> str:
 def typed_post(c, who, thr, *blocks) -> dict:
     """A post through the typed CreatePost: blocks as their JSON, a plain string as a text block."""
     blocks = [{"text": {"markdown": b}} if isinstance(b, str) else b for b in blocks]
-    return ok(c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr}, "blocks": blocks}), 201)["post"]
+    return ok(c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr}, "blocks": blocks}), 201)["post"]
 
 
 def listed(c, who, thr) -> list[str]:
-    return [p["id"]["value"] for p in ok(c.get(f"{NEXT}/posts", headers=who, params={"thread": thr}))["posts"]]
+    return [p["id"] for p in ok(c.get(f"{NEXT}/posts", headers=who, params={"thread": thr}))["posts"]]
 
 
 def display(asset: str) -> list[dict]:
@@ -209,13 +209,13 @@ def display(asset: str) -> list[dict]:
 
 def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: F811
     c, james, data = env["client"], env["james"], env["data"]
-    thr = new_thread(c, james, "Moving in", "Hi")["id"]["value"]
+    thr = new_thread(c, james, "Moving in", "Hi")["id"]
     f, g = a_file(c, james, (200, 40, 40)), a_file(c, james, (40, 200, 40))
-    fid, gid, gver = f["id"]["value"], g["id"]["value"], g["latest"]["id"]["value"]
-    words = typed_post(c, james, thr, "Plain words for @scene, about MB-1.")["id"]["value"]
+    fid, gid, gver = f["id"], g["id"], g["latest"]["id"]
+    words = typed_post(c, james, thr, "Plain words for @scene, about MB-1.")["id"]
     both = typed_post(c, james, thr, "Two files", {"files": {"files": [                         # one pinned
-        {"file": {"value": fid}}, {"file": {"value": gid}, "version": {"value": gver}}]}})["id"]["value"]
-    alone = typed_post(c, james, thr, {"files": {"files": [{"file": {"value": fid}}]}})["id"]["value"]
+        {"file": {"id": fid}}, {"file": {"id": gid}, "version": {"id": gver}}]}})["id"]
+    alone = typed_post(c, james, thr, {"files": {"files": [{"file": {"id": fid}}]}})["id"]
     blocks = by_core(data, thr, "james", "Release 52 is live.", blocks=display("asset_" + fid.split("_")[1]))
     chart = by_core(data, thr, "scene", None, chart=loss_spec())   # kind chart, its chart a block row
     assert kept(data, chart)["kind"] == "chart"
@@ -232,7 +232,7 @@ def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: 
     assert moved[blocks].kept_whole == [("blocks[9]", "image", "an image by its link")]
     assert [m.words_differ for m in moved.values()] == [False, False, False, True, False]   # its text block's words
     pinned = got(c, james, both)["blocks"][1]["files"]["files"]
-    assert pinned == [{"file": {"value": fid}}, {"file": {"value": gid}, "version": {"value": gver}}]
+    assert pinned == [{"file": {"id": fid}}, {"file": {"id": gid}, "version": {"id": gver}}]
     custom = got(c, james, blocks)["blocks"][10]["custom"]
     assert custom["type"] == "image" and custom["value"]["value"]["file"] == "https://example.com/loft.png"
     # what its words name is found in its text block, which the move kept
@@ -243,7 +243,7 @@ def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: 
 
 def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # noqa: F811
     c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
-    thr = new_thread(c, james, "Which way", "@scene pick a way")["id"]["value"]
+    thr = new_thread(c, james, "Which way", "@scene pick a way")["id"]
     # a decision as core makes one: the post's words, its record in meta, its Ask a row (decisions.attach)
     decision = by_core(data, thr, "scene", "@james which way?")
     conn = connect(data)
@@ -264,11 +264,11 @@ def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # n
         before[decision]["text"], None]
     ask = post["blocks"][1]["ask"]
     scene_id, james_id = (f"mem_{n}" for n in (_member(data, "scene"), _member(data, "james")))
-    assert ask == {"state": "STATE_OPEN", "asker": {"value": scene_id}, "decides": [{"value": james_id}],
+    assert ask == {"state": "STATE_OPEN", "asker": {"id": scene_id, "name": "scene"}, "decides": [{"id": james_id, "name": "james"}],
                    "choice": {"options": ["Left", "Right"], "pick": 1}}
     block = post["blocks"][1]["id"]
     conn = connect(data)
-    row = conn.execute("SELECT body FROM post_blocks WHERE id = ?", (int(block["value"].split("_")[1]),)).fetchone()
+    row = conn.execute("SELECT body FROM post_blocks WHERE id = ?", (int(block.split("_")[1]),)).fetchone()
     assert row[0] == '{"ask":{"choice":{}}}'             # its row keeps which record it follows, not its state
     conn.close()
     # its state changes through its record, and the block follows it, keeping its id
@@ -276,29 +276,29 @@ def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # n
     after = got(c, james, decision)
     assert after["blocks"][1]["id"] == block and after["blocks"][1]["ask"]["state"] == "STATE_ANSWERED"
     answer = after["blocks"][1]["ask"]["answer"]
-    assert answer["by"] == {"value": james_id} and answer["choice"] == 2 and answer["post"]["value"].startswith("post_")
+    assert answer["by"] == {"id": james_id, "name": "james"} and answer["choice"] == 2 and answer["post"]["id"].startswith("post_")
     assert answer["how"] == "HOW_ANSWER"
     linked = ok(c.get(f"{NEXT}/posts/{decision}", headers=james))["linked"]
-    assert {m["id"]["value"] for m in linked["members"]} >= {scene_id, james_id}
+    assert {m["id"] for m in linked["members"]} >= {scene_id, james_id}
 
     card = got(c, james, secret)["blocks"]
     assert card[0]["text"]["markdown"] == before[secret]["text"]
-    assert card[1]["ask"] == {"state": "STATE_OPEN", "asker": {"value": scene_id},
+    assert card[1]["ask"] == {"state": "STATE_OPEN", "asker": {"id": scene_id, "name": "scene"},
                               "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"}}
 
     # a drawn block is core's: moved, never made, changed or deleted
     url = f"{NEXT}/posts/{decision}"
-    r = c.patch(f"{url}/blocks/{block['value']}", headers=scene,
+    r = c.patch(f"{url}/blocks/{block}", headers=scene,
                 json={"block": {"id": block, "ask": {"choice": {"options": ["Up", "Down"]}}}})
     assert r.status_code == 422 and "DecisionService" in r.text
-    r = c.delete(f"{url}/blocks/{block['value']}", headers=scene)
+    r = c.delete(f"{url}/blocks/{block}", headers=scene)
     assert r.status_code == 422 and "DecisionService" in r.text
     r = c.post(f"{url}/blocks", headers=scene, json={"block": {"ask": {"choice": {"options": ["A", "B"]}}}})
     assert r.status_code == 422 and "DecisionService" in r.text
     r = c.patch(url, headers=scene, json={"blocks": [after["blocks"][0]]})
     assert r.status_code == 422 and "stays" in r.text
-    moved = ok(c.post(f"{url}/blocks/{block['value']}:move", headers=scene, json={}))["post"]
-    assert ids(moved) == [block["value"], after["blocks"][0]["id"]["value"]]
+    moved = ok(c.post(f"{url}/blocks/{block}:move", headers=scene, json={}))["post"]
+    assert ids(moved) == [block, after["blocks"][0]["id"]]
     assert moved["blocks"][0] == after["blocks"][1]
     # sent back as it reads, or as its row keeps it, it stays
     words = {"id": after["blocks"][0]["id"], "text": {"markdown": "@james which way, now?"}}
@@ -318,16 +318,25 @@ def _member(data, handle) -> int:
         conn.close()
 
 
+def _machine(data, name) -> dict:
+    """A machine as an answer names it: its id and its name (TYPES-19's machines table)."""
+    conn = connect(data)
+    try:
+        return {"id": f"machine_{names.machine_number(conn, name, make=False)}", "name": name}
+    finally:
+        conn.close()
+
+
 def test_an_extensions_answer_moves_in_as_its_families(tally):  # noqa: F811
     c, james, data = tally["client"], tally["iphone"], tally["data"]
     installed(tally)
-    thr = new_thread(c, james, "Counts", "hi")["id"]["value"]
-    answer = typed_post(c, james, thr, "/tally bump 3")["id"]["value"]   # the command's post, the extension's answer
+    thr = new_thread(c, james, "Counts", "hi")["id"]
+    answer = typed_post(c, james, thr, "/tally bump 3")["id"]   # the command's post, the extension's answer
     claim_and_finish(tally, "tally.bump", status="done", result={"text": "Counted 3.", "blocks": [
         {"type": "text", "markdown": "**3** counted"}, {"type": "chart", "spec": loss_spec()},
         {"type": "actions", "buttons": [{"title": "Again", "command": "tally.bump", "params": {"by": 1}}]}]})
-    running = typed_post(c, james, thr, "/tally usage")["id"]["value"]
-    plain = typed_post(c, james, thr, "/tally bump 1")["id"]["value"]
+    running = typed_post(c, james, thr, "/tally usage")["id"]
+    plain = typed_post(c, james, thr, "/tally bump 1")["id"]
     claim_and_finish(tally, "tally.bump", status="done", result={"blocks": [{"type": "text", "markdown": "Just this"}]})
     before = {p: kept(data, p) for p in (answer, running, plain)}
     assert before[running]["meta"]["extension"]["status"] == "running" and before[plain]["text"] == "Just this"
@@ -357,7 +366,7 @@ def test_an_extensions_answer_moves_in_as_its_families(tally):  # noqa: F811
     tapped = got(c, james, answer)["blocks"][-1]
     assert tapped["id"] == shown[-1]["id"] and tapped["extensionAnswer"]["state"] == "STATE_RUNNING"
     assert tapped["extensionAnswer"]["tapped"] == "Again" and tapped["extensionAnswer"]["tappedBy"] == {
-        "value": f"mem_{_member(data, 'james')}"}
+        "id": f"mem_{_member(data, 'james')}", "name": "james"}
 
 
 def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core):  # noqa: F811
@@ -366,11 +375,11 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
     asked = permission(core).json()["permission"]
     ok(c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [   # studio's node checks in
         {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]}))
-    spawn = typed_post(c, james, core["thread"], "/spawn thumbs claude studio")["id"]["value"]   # its card
+    spawn = typed_post(c, james, core["thread"], "/spawn thumbs claude studio")["id"]   # its card
     conn = connect(data)
     try:
         perm = "post_{}".format(conn.execute("SELECT message_id FROM permission_requests WHERE id = ?",
-                                             (int(asked["id"]["value"].split("_")[1]),)).fetchone()[0])
+                                             (int(asked["id"].split("_")[1]),)).fetchone()[0])
     finally:
         conn.close()
     before = {p: kept(data, p) for p in (made["post"], perm, spawn)}
@@ -381,22 +390,22 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
 
     q = got(c, james, made["post"])
     assert len(q["blocks"]) == 1 and len(rows(data, made["post"])) == 1
-    assert q["blocks"][0]["ask"] == {"state": "STATE_OPEN", "asker": {"value": scene}, "question": {
-        "text": "Which bucket?", "options": OPTIONS, "id": {"value": made["id"]}, "kind": "KIND_QUESTION",
-        "machine": {"value": "studio"}, "pane": "w1:p2"}}
+    assert q["blocks"][0]["ask"] == {"state": "STATE_OPEN", "asker": {"id": scene, "name": "scene"}, "question": {
+        "text": "Which bucket?", "options": OPTIONS, "id": made["id"], "kind": "KIND_QUESTION",
+        "machine": _machine(data, "studio"), "pane": "w1:p2"}}
     p = got(c, james, perm)
-    assert p["blocks"][0]["ask"] == {"state": "STATE_OPEN", "asker": {"value": scene}, "permission": {
-        "rule": asked["rule"], "list": "permissions.allow", "machine": {"value": "studio"},
+    assert p["blocks"][0]["ask"] == {"state": "STATE_OPEN", "asker": {"id": scene, "name": "scene"}, "permission": {
+        "rule": asked["rule"], "list": "permissions.allow", "machine": _machine(data, "studio"),
         "why": "the Mac's key stops asking", "id": asked["id"], "file": "~/.claude/settings.json"}}
     s = got(c, james, spawn)
-    assert s["blocks"][0]["spawn"] == {"agent": {"value": f"mem_{_member(data, 'thumbs')}"}, "client": "claude",
-                                       "label": "Claude Code", "machine": {"value": "studio"},
+    assert s["blocks"][0]["spawn"] == {"agent": {"id": f"mem_{_member(data, 'thumbs')}", "name": "thumbs"}, "client": "claude",
+                                       "label": "Claude Code", "machine": _machine(data, "studio"),
                                        "folder": before[spawn]["meta"]["spawn"]["dir"], "state": "STATE_SPAWNING"}
     assert all(kept(data, x) == before[x] for x in before)       # kept as before: the words are the body
 
     # each follows its record, keeping its id
     ok(c.patch(f"/v1/node/questions/{made['id']}", headers=mac, json={"state": "gone"}))
-    ok(c.post(f"{NEXT}/permissions/{asked['id']['value']}:decline", headers=james))
+    ok(c.post(f"{NEXT}/permissions/{asked['id']}:decline", headers=james))
     conn = connect(data)
     with db.transaction(conn):
         spawning.update_card(conn, int(spawn.split("_")[1]), status="ready", label="Claude Code")
@@ -405,10 +414,10 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
         now = got(c, james, post)
         family = "spawn" if post == spawn else "ask"
         assert now["blocks"][0]["id"] == was["blocks"][0]["id"] and now["blocks"][0][family]["state"] == state
-    assert got(c, james, perm)["blocks"][0]["ask"]["answer"] == {"by": {"value": f"mem_{_member(data, 'james')}"}}
+    assert got(c, james, perm)["blocks"][0]["ask"]["answer"] == {"by": {"id": f"mem_{_member(data, 'james')}", "name": "james"}}
     assert kept(data, spawn)["text"].startswith("✅ **thumbs** is ready")         # its words follow its card
     # a card's post with no words of its own keeps its card's words as its body through a change
-    block = got(c, james, made["post"])["blocks"][0]["id"]["value"]
+    block = got(c, james, made["post"])["blocks"][0]["id"]
     ok(c.post(f"{NEXT}/posts/{made['post']}/blocks/{block}:move", headers=core["scene"], json={}))
     assert kept(data, made["post"])["text"] == before[made["post"]]["text"]
     r = c.post(f"{NEXT}/posts/{made['post']}/blocks", headers=core["scene"], json={"block": {"spawn": {}}})
@@ -417,13 +426,13 @@ def test_question_permission_and_spawn_cards_are_their_drawn_block_alone(core): 
 
 def test_move_all_counts_then_moves_every_post_in_batches(env):  # noqa: F811
     c, james, scene, data = env["client"], env["james"], env["scene"], env["data"]
-    thr = new_thread(c, james, "All", "First")["id"]["value"]
+    thr = new_thread(c, james, "All", "First")["id"]
     web = {"type": "image", "id": "web", "file": "https://x.dev/a.png"}
     typed_post(c, james, thr, "Second")
     third = by_core(data, thr, "james", "Third", blocks=[web])
-    gone = typed_post(c, james, thr, "Gone")["id"]["value"]
+    gone = typed_post(c, james, thr, "Gone")["id"]
     ok(c.delete(f"{NEXT}/posts/{gone}", headers=james))
-    made = typed_post(c, scene, thr, "Made here")["id"]["value"]
+    made = typed_post(c, scene, thr, "Made here")["id"]
     conn = connect(data)
     try:
         old = [f"post_{r[0]}" for r in conn.execute("SELECT id FROM messages WHERE deleted = 0 AND id <> ?",
@@ -465,14 +474,14 @@ def test_a_spawn_waiting_on_setup_and_a_tool_asking_to_run():
 
     s = blockrows.spawn_pb(SpawnOut(handle="thumbs", type="codex", label="Codex CLI", machine="studio", status="setup",
                                     note="Waiting for @james to approve its setup: node 22"), {"thumbs": 9})
-    assert (s.state, s.label, s.agent.value, s.note) == (blocks_pb2.Spawn.STATE_SETUP, "Codex CLI", "mem_9",
+    assert (s.state, s.label, s.agent.id, s.note) == (blocks_pb2.Spawn.STATE_SETUP, "Codex CLI", "mem_9",
                                                         "Waiting for @james to approve its setup: node 22")
     q = blockrows.question_ask(QuestionOut(id="q_4", text="Run rm?", kind="permission", options=OPTIONS,
                                            state="answered", answered_by="james", answer="3",
                                            answered_at="2026-10-24T09:00:00Z", machine="studio", pane="w1:p2"),
                                blocks_pb2.Ask().asker, {"james": 2})
-    assert q.question.kind == blocks_pb2.Ask.Question.KIND_PERMISSION and q.question.id.value == "q_4"
-    assert (q.answer.choice, q.answer.text, q.answer.by.value) == (3, "No", "mem_2")
+    assert q.question.kind == blocks_pb2.Ask.Question.KIND_PERMISSION and q.question.id == "q_4"
+    assert (q.answer.choice, q.answer.text, q.answer.by.id) == (3, "No", "mem_2")
 
 
 def test_the_move_in_runs_with_core_stopped_and_can_run_again(tmp_path, monkeypatch, capsys):
@@ -483,7 +492,7 @@ def test_the_move_in_runs_with_core_stopped_and_can_run_again(tmp_path, monkeypa
     table = {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "member", "human")
-        thr = new_thread(c, james, "Old", "Old words")["id"]["value"]
+        thr = new_thread(c, james, "Old", "Old words")["id"]
         typed_post(c, james, thr, "Counts", json_format.MessageToDict(block_pb(table)))
         assert movein.main(["--db", url, "--dry-run"]) == 1
         assert "core is up (it's listening to the change feed" in capsys.readouterr().err
@@ -522,7 +531,7 @@ def test_a_database_from_before_the_switch_gets_its_schema_first(tmp_path, monke
     table = {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "member", "human")
-        thr = new_thread(c, james, "Old", "Old words")["id"]["value"]
+        thr = new_thread(c, james, "Old", "Old words")["id"]
         typed_post(c, james, thr, "Counts", json_format.MessageToDict(block_pb(table)))
     conn = connect(tmp_path)
     try:

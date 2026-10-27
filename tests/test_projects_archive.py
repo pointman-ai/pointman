@@ -27,12 +27,12 @@ def board(c, who, env, key="MB", owner=None, auto=False) -> list[str]:  # noqa: 
     """A project with two tasks, the first with a post about it in its thread; the tasks' refs."""
     r = c.post(f"{BASE}/projects", headers=who, json={"project": {
         "key": key, "auto": auto, "work": {"title": "Message Board",
-                                          **({"owner": {"value": member(env, owner)}} if owner else {})}}})
+                                          **({"owner": {"id": member(env, owner)}} if owner else {})}}})
     assert r.status_code == 201, r.text
     refs = []
     for title in ("Archive a board", "Restore it"):
-        r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"key": key}, "task": {
-            "work": {"title": title, "owner": {"value": member(env, "james")}}}})
+        r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"name": key}, "task": {
+            "work": {"title": title, "owner": {"id": member(env, "james")}}}})
         assert r.status_code == 201, r.text
         refs.append(r.json()["task"]["ref"])
     ok(c.post(f"{BASE}/tasks/{refs[0]}:discuss", headers=who))
@@ -215,9 +215,9 @@ def test_an_archived_board_is_out_of_auto_mode(env):  # noqa: F811
     made = []
     for title in ("Cut it", "Grade it"):
         made.append(ok(c.post(f"{BASE}/tasks", headers=james, json={
-            "project": {"key": "PFE"}, "state": "Todo", "task": {"work": {
-                "title": title, "doers": [{"value": member(env, "scene")}],
-                **({"needs": [{"task": made[0]["id"]}]} if title == "Grade it" else {})}}}), 201)["task"])
+            "project": {"name": "PFE"}, "state": "Todo", "task": {"work": {
+                "title": title, "doers": [{"id": member(env, "scene")}],
+                **({"needs": [{"id": made[0]["id"]}]} if title == "Grade it" else {})}}}), 201)["task"])
     first, second = (t["ref"] for t in made)
     alerts = lambda: sql(env, "SELECT i.ref FROM messages m JOIN items i ON i.id = m.item_id "  # noqa: E731
                               "WHERE (m.meta::jsonb -> 'ready') IS NOT NULL ORDER BY m.id")

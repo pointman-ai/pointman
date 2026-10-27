@@ -15,7 +15,7 @@ def devices(env):
     out = {}
     for name, kind, label in (("James's iPhone", "KIND_MOBILE", "phone"), ("James's Mac mini", "KIND_DESKTOP", "mac")):
         headers = app_token(env["data"], "james", label)
-        r = c.post("/v1/me/devices", headers=headers, json={"device": {"name": name, "key": device_key()[1],
+        r = c.post("/v1/me/devices", headers=headers, json={"device": {"label": name, "key": device_key()[1],
                                                                        "kind": kind}})
         assert r.status_code == 201, r.text
         out[label] = headers
@@ -113,7 +113,7 @@ def test_your_groups_in_their_order(env):  # noqa: F811
 def test_each_app_hears_its_own_view(env):  # noqa: F811
     c, james = env["client"], env["james"]
     d = devices(env)
-    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["value"] for k, h in d.items()}
+    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["id"] for k, h in d.items()}
     assert put(c, james, {SECTIONS: ["needs_you"]}, on="mobile").status_code == 200
     seen = {}
     for k, h in d.items():
@@ -131,7 +131,7 @@ def test_a_device_says_its_kind(env):  # noqa: F811
     key = device_key()[1]
 
     def create(**kind):
-        return c.post("/v1/me/devices", headers=phone, json={"device": {"name": "Studio", "key": key, **kind}})
+        return c.post("/v1/me/devices", headers=phone, json={"device": {"label": "Studio", "key": key, **kind}})
 
     r = create()
     assert r.status_code == 400 and "kind" in r.json()["error"]["message"], r.text

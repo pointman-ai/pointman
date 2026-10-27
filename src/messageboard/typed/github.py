@@ -8,6 +8,7 @@ from pointman.v1 import github_pb2, github_service_pb2 as svc, refs_pb2
 from ..server.v1 import github as v1_github
 from ..server.v1.github import AppIn, FollowIn, OpenIssue, RepoRenameIn
 from .agents import body, enum, member_id, page, paged, put
+from . import refs
 from .convert import linked, stamp
 from .routes import Call
 
@@ -53,8 +54,9 @@ def GetGithubLink(req: svc.GetGithubLinkRequest, x: Call) -> svc.GetGithubLinkRe
 
 
 def task_item(task) -> str:
-    """A TaskRef as /v1's item: its ref (MB-12), or task_412 as today's item_412."""
-    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.split("_", 1)[1]
+    """A TaskRef as /v1's item: task_412 as today's item_412 (its id: refs.py fills a name from any workspace), else its
+    ref (MB-12)."""
+    return f"item_{refs.number(task.id)}" if task.id else task.name
 
 
 def CreateGithubIssue(req: svc.CreateGithubIssueRequest, x: Call) -> svc.CreateGithubIssueResponse:

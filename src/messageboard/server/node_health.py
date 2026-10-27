@@ -28,7 +28,7 @@ import re
 
 from ..extensions.manifest import ManifestError, in_range
 from ..typed import jobparams
-from . import audit, board, db, node_binding
+from . import audit, board, db, names, node_binding
 
 ACTIONS = ("update", "auth", "restart")
 COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
@@ -72,10 +72,10 @@ def clean(parts) -> list[dict]:
 
 
 def report(conn, workspace_id: int, machine: str, parts: list[dict]) -> None:
-    conn.execute("""INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (workspace_id, machine) DO UPDATE SET parts = excluded.parts,
+    conn.execute("""INSERT INTO node_health (workspace_id, machine_id, parts, reported_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (workspace_id, machine_id) DO UPDATE SET parts = excluded.parts,
                     reported_at = excluded.reported_at""",
-                 (workspace_id, machine, json.dumps(clean(parts)), db.now()))
+                 (workspace_id, names.machine_number(conn, machine), json.dumps(clean(parts)), db.now()))
 
 
 def newer(latest: str, version: str) -> bool:
@@ -138,8 +138,9 @@ def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | 
           pending: dict[str, list[str]] | None = None) -> list[dict]:
     """Each node's health: {machine, reported_at, stale, parts}. Without `everything`, only the parts
     that need something, that failed, or whose update waits for approval."""
-    rows = conn.execute(f"""SELECT machine, parts, reported_at FROM node_health WHERE workspace_id = ?
-                            {'AND machine = ?' if machine else ''} ORDER BY machine""",
+    rows = conn.execute(f"""SELECT mc.name AS machine, h.parts, h.reported_at FROM node_health h
+                            JOIN machines mc ON mc.id = h.machine_id WHERE h.workspace_id = ?
+                            {'AND mc.name = ?' if machine else ''} ORDER BY mc.name""",
                         (workspace_id, machine) if machine else (workspace_id,)).fetchall()
     out = []
     for r in rows:
@@ -178,10 +179,11 @@ def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalo
                            "and its nodes")
         params = {"part": pid, "action": action, "kind": part["kind"], "parent": part.get("parent"),
                   "person": me if action == "auth" else None, "force": bool(it.get("force"))}
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                     created_at, updated_at)
                               VALUES ('health.fix', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (db.dumps(jobparams.params("health.fix", params)), me, principal.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                           (db.dumps(jobparams.params("health.fix", params)), me, principal.member_id,
+                            names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
         audit.by(conn, principal, "health.fix", f"job_{rid}", {"machine": machine, "part": pid, "action": action},
                  workspace_id)
         jobs.append({"job": rid, "machine": machine, "part": pid, "action": action})
@@ -193,10 +195,11 @@ def check_now(conn, workspace_id: int, principal, machines: list[str]) -> list[d
     me = board.member(conn, principal.member_id)["handle"]
     t, jobs = db.now(), []
     for machine in machines:
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                     created_at, updated_at)
                               VALUES ('health.check', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (db.dumps(jobparams.params("health.check", {})), me, principal.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                           (db.dumps(jobparams.params("health.check", {})), me, principal.member_id,
+                            names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
         jobs.append({"job": rid, "machine": machine, "part": None, "action": "check"})
     return jobs
 

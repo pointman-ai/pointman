@@ -23,7 +23,7 @@ def test_settings_through_the_typed_routes(env):  # noqa: F811
         "app.keys.new.thread": ["cmd+e"], "app.sidebar.groups": [{"name": "work", "open": True}]}
     assert set(config["sources"].values()) == {"app.toml"} and config["updatedAt"].endswith("Z")
     me = r.json()["linked"]["members"][0]
-    assert me["handle"] == "james" and config["updatedBy"] == me["id"]
+    assert me["handle"] == "james" and config["updatedBy"] == {"id": me["id"], "name": "james"}
     # read back: a whole number stays whole
     assert c.get("/v1/me/config", headers=james).json()["config"]["values"]["app.font.size"] == 14
 

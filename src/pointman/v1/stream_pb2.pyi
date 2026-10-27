@@ -107,20 +107,22 @@ class NodeOffer(_message.Message):
     def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., clients: _Optional[_Iterable[_Union[NodeOffer.Client, _Mapping]]] = ...) -> None: ...
 
 class NodeHelloFrame(_message.Message):
-    __slots__ = ("protocol", "node", "machine", "version", "offer", "calls")
+    __slots__ = ("protocol", "node", "machine", "version", "offer", "calls", "run_steps")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     OFFER_FIELD_NUMBER: _ClassVar[int]
     CALLS_FIELD_NUMBER: _ClassVar[int]
+    RUN_STEPS_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     node: str
     machine: _refs_pb2.MachineRef
     version: str
     offer: NodeOffer
     calls: _containers.RepeatedCompositeFieldContainer[_refs_pb2.CallRef]
-    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[_refs_pb2.CallRef, _Mapping]]] = ...) -> None: ...
+    run_steps: _containers.RepeatedCompositeFieldContainer[_refs_pb2.JobRef]
+    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[_refs_pb2.CallRef, _Mapping]]] = ..., run_steps: _Optional[_Iterable[_Union[_refs_pb2.JobRef, _Mapping]]] = ...) -> None: ...
 
 class AppHelloFrame(_message.Message):
     __slots__ = ("protocol", "app", "version", "after")
@@ -135,20 +137,22 @@ class AppHelloFrame(_message.Message):
     def __init__(self, protocol: _Optional[int] = ..., app: _Optional[str] = ..., version: _Optional[str] = ..., after: _Optional[_Union[_refs_pb2.EventRef, _Mapping]] = ...) -> None: ...
 
 class NodeWelcomeFrame(_message.Message):
-    __slots__ = ("protocol", "core", "node", "ping", "pane_resume", "term_resume")
+    __slots__ = ("protocol", "core", "node", "ping", "pane_resume", "term_resume", "machine")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     CORE_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     PING_FIELD_NUMBER: _ClassVar[int]
     PANE_RESUME_FIELD_NUMBER: _ClassVar[int]
     TERM_RESUME_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     core: str
     node: str
     ping: _duration_pb2.Duration
     pane_resume: _duration_pb2.Duration
     term_resume: _duration_pb2.Duration
-    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., node: _Optional[str] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., pane_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., term_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., node: _Optional[str] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., pane_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., term_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class AppWelcomeFrame(_message.Message):
     __slots__ = ("protocol", "core", "app", "cursor", "ping", "keeps_shells")

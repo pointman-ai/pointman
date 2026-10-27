@@ -89,10 +89,10 @@ def test_a_file_makes_a_project_and_reads_back_the_same(env):  # noqa: F811
     assert task["work"]["doneWhen"] == ["pr.merged", "deploy.succeeded"]
     epic = get_epic(c, james, "MB-1")
     v1 = ok(c.get(f"{BASE}/milestones", headers=james, params={"project": "MB"}))["milestones"]
-    assert epic["work"]["owner"] == {"value": member(env, "scene")} and [m["slug"] for m in v1] == ["v1"]
+    assert epic["work"]["owner"] == {"id": member(env, "scene"), "name": "scene"} and [m["slug"] for m in v1] == ["v1"]
     assert epic["milestone"] == v1[0]["id"]
     mb = get_project(c, james)
-    assert mb["work"]["owner"] == {"value": member(env, "james")} and mb["work"]["target"] == day("2026-11-01")
+    assert mb["work"]["owner"] == {"id": member(env, "james"), "name": "james"} and mb["work"]["target"] == day("2026-11-01")
     # a project's goal is its own field; outcome is only how it closed
     g = put(c, james, text.replace('owner = "@james"', 'owner = "@james"\ngoal = "One board for the work"'),
             revision=1)
@@ -129,7 +129,7 @@ def test_editing_the_file_updates_moves_and_drops(env):  # noqa: F811
     dropped = get_task(c, james, "MB-3")["work"]
     assert dropped["state"]["category"] == "CATEGORY_DROPPED" and dropped["outcome"] == "OUTCOME_NOT_PLANNED"
     log = ok(c.get(f"{BASE}/moves", headers=james, params={"task": "MB-2"}))["moves"]
-    assert log[0]["reason"] == "file" and log[0]["by"] == {"value": member(env, "james")}
+    assert log[0]["reason"] == "file" and log[0]["by"] == {"id": member(env, "james"), "name": "james"}
     # never deleted: a dropped item stays out of the file, and the file reads back as applied
     now = read(c, james)
     assert "toml-routes" not in now["text"] and now == {"key": "MB", "revision": 2, "text": out["file"]["text"]}
@@ -263,8 +263,8 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
     assert got["revision"] == out["file"]["revision"] and "[kind.video]" in got["text"]
     assert got["text"] == out["file"]["text"] and got["text"].startswith("# Workspace: James and his agents")
     ini = initiatives(c, james)
-    assert [(i["work"]["slug"], i["work"]["owner"]) for i in ini] == [("engine-first", {"value": member(env, "james")})]
-    iid = ini[0]["id"]["value"]
+    assert [(i["work"]["slug"], i["work"]["owner"]) for i in ini] == [("engine-first", {"id": member(env, "james"), "name": "james"})]
+    iid = ini[0]["id"]
     # a project in the team, under the initiative: its sprints come from the team's cadence
     project = FILE.replace('owner = "@james"\n', 'owner = "@james"\nteam = "mb"\ninitiative = "engine-first"\n')
     project = project.replace('priority = "high"', 'priority = "high"\nsprint = "Sprint 2"\nkind = "video"\n'
@@ -274,10 +274,10 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
     mb = get_project(c, james)
     assert mb["team"] == "mb" and mb["initiative"] == ini[0]["id"]
     task = get_task(c, james, "MB-2")
-    assert sprints(c, james, "mb") == [{"id": {"value": "sprint_1"}, "team": "mb", "name": "Sprint 2",
+    assert sprints(c, james, "mb") == [{"id": {"id": "sprint_1"}, "team": "mb", "name": "Sprint 2",
                                         "start": day("2026-10-19"), "finish": day("2026-11-01")}]
     assert (task["work"]["kind"], task["work"]["state"], task["sprint"]) == (
-        "video", {"kind": "video", "name": "Edit", "category": "CATEGORY_ACTIVE"}, {"value": "sprint_1"})
+        "video", {"kind": "video", "name": "Edit", "category": "CATEGORY_ACTIVE"}, {"id": "sprint_1"})
     assert put(c, james, project.replace("Sprint 2", "Sprint two")).status_code == 422
     far = put(c, james, project.replace("Sprint 2", "Sprint 9999"))            # 383 years on: no such sprint made
     assert far.status_code == 422 and "within 10 years" in far.text, far.text
@@ -291,7 +291,7 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
     assert {"op": "OP_SPRINTS_REDATE", "slug": "mb", "sprints": ["Sprint 2"]} in r.json()["changes"]
     dates = {s["name"]: (ymd(s["start"]), ymd(s["finish"])) for s in sprints(c, james, "mb")}
     assert dates == {"Sprint 2": ("2026-10-12", "2026-10-18"), "Launch week": ("2026-10-20", "2026-10-24")}
-    assert get_task(c, james, "MB-2")["sprint"] == {"value": "sprint_1"}
+    assert get_task(c, james, "MB-2")["sprint"] == {"id": "sprint_1"}
     r = put_ws(c, james, r.json()["file"]["text"], revision=r.json()["file"]["revision"])   # again: nothing moves
     assert not [o for o in r.json().get("changes", []) if o["op"] == "OP_SPRINTS_REDATE"]
     out["file"]["revision"] = r.json()["file"]["revision"]                         # what follows builds on it
@@ -342,9 +342,9 @@ def test_an_epic_closes_with_its_last_task(env):  # noqa: F811
     epic = get_epic(c, james, "MB-1")["work"]
     assert (epic["state"]["name"], epic["outcome"]) == ("Done", "OUTCOME_COMPLETED")
     assert ok(c.get(f"{BASE}/moves", headers=james, params={"epic": "MB-1"}))["moves"][0]["by"] == \
-        {"value": member(env, "james")}
+        {"id": member(env, "james"), "name": "james"}
     # undoing the last close reopens the task; the epic stays as it is (a person can move it back)
-    ok(c.post(f"{BASE}/moves/{last['id']['value']}:undo", headers=james))
+    ok(c.post(f"{BASE}/moves/{last['id']}:undo", headers=james))
     assert get_task(c, james, "MB-3")["work"]["state"]["category"] == "CATEGORY_BACKLOG"
     ok(c.post(f"{BASE}/epics/MB-1:transition", json={"to": "Building"}, headers=james))
     # closing it in the file closes the epic too, and the file says so

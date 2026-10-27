@@ -93,7 +93,7 @@ class RemoteAdmin:
             spaces = self._do("GET", "/v1/me")["me"].get("workspaces") or []     # GetMe (TYPES-12)
             if not spaces:
                 raise SystemExit("server: this token's person isn't in a workspace")
-            self._workspace = spaces[0]["id"]["value"]
+            self._workspace = spaces[0]["id"]
         return self._workspace
 
     def create_token(self, name, role, member=None):
@@ -109,7 +109,7 @@ class RemoteAdmin:
         """ListExtensions' extensions, as the .proto's JSON has them."""
         return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions").get("extensions") or []
 
-    def remove_extension(self, ext):
+    def delete_extension(self, ext):
         """DeleteExtension's answer: how many versions went."""
         return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}") or {}
 
@@ -150,15 +150,15 @@ def core_ext(admin, args) -> str:
     own repo comes in with `pointman add <owner/pointman-id>` (the Rust `pointman`), and later releases
     follow by themselves."""
     if args.ext_action == "remove":
-        got = admin.remove_extension(args.id)
+        got = admin.delete_extension(args.id)
         return (f"{args.id} is out of the catalogue ({got.get('versions', 0)} version(s)); machines keep what they "
                 "have")
     rows = []
     for e in admin.extensions():
         src = e.get("source")
         where = f"{src['repo']} {src['tag']} ({src.get('commit', '')[:7]})" if src else "core"
-        on = ", ".join((n.get("machine") or {}).get("value") or "?" for n in e.get("nodes") or [])
-        rows.append(f"  {e['id']['value']:<14} {e.get('version', ''):<10} {where}{'  on ' + on if on else ''}")
+        on = ", ".join((n.get("machine") or {}).get("name") or "?" for n in e.get("nodes") or [])
+        rows.append(f"  {e['id']:<14} {e.get('version', ''):<10} {where}{'  on ' + on if on else ''}")
     return "\n".join(rows) or "  nothing yet"
 
 

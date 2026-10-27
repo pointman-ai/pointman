@@ -63,7 +63,9 @@ def test_only_a_node_or_an_app_opens_it_and_hello_comes_first(core):
                 pass
     with connect(c, core["mac"]) as (ws, welcome):
         assert welcome == {"t": "welcome", "protocol": 2, "core": welcome["core"], "node": "studio-rs", "ping": 20,
-                           "pane_resume": 60, "term_resume": 60}
+                           "pane_resume": 60, "term_resume": 60,
+                           "machine": {"id": welcome["machine"]["id"], "name": "studio"}}  # both halves (TYPES-20)
+        assert welcome["machine"]["id"].startswith("machine_")
     with connect(c, core["mac"], {**HELLO, "protocol": 99}) as (ws, err):
         assert err["t"] == "error" and "protocol" in err["error"]
         with pytest.raises(WebSocketDisconnect):
@@ -92,7 +94,7 @@ def test_what_goes_on_the_wire_is_stream_protos_frames(core):
 
     c = core["c"]
     with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:
-        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"value": "studio"},
+        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"name": "studio"},
                                                "version": "0.1.0", "offer": {"kinds": ["node_ping"]}}}))
         welcome = json.loads(ws.receive_text())
         assert welcome["nodeWelcome"]["protocol"] == 2 and welcome["nodeWelcome"]["ping"] == "20s"
@@ -176,6 +178,26 @@ def test_jobs_come_down_as_commands_and_survive_a_reconnect(core):
         assert replies(ws, 1)[1]["status"] == 200
         done = [r for r in c.get("/api/requests", headers=james).json() if r["id"] == rid][0]
         assert done["status"] == "done" and done["result"] == {"node": "studio-rs"}
+
+
+def test_a_commands_references_come_with_both_halves(core):
+    """Core fills each reference in a command's params before it sends it (TYPES-20): the node finds an agent by its
+    handle, so it reads `name`, whichever half the job was stored with."""
+    from messageboard.server import db
+    from messageboard.typed import stream as wire
+    c, james = core["c"], core["james"]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        scene = f"mem_{conn.execute('SELECT id FROM members WHERE handle = ?', ('scene',)).fetchone()[0]}"
+    finally:
+        conn.close()
+    with connect(c, core["mac"], {**HELLO, "kinds": ["rescan"]}) as (ws, _):
+        for stored in ("scene", scene):            # by its handle, as core stores it, and by its id
+            r = c.post("/api/requests", headers=james, json={"kind": "rescan",
+                                                             "params": {"request_id": 1, "by": stored}})
+            assert r.status_code == 200, r.text
+            got = wire.loads(ws.receive_text()).command.params.rescan
+            assert (got.by.id, got.by.name, got.job.id) == (scene, "scene", "job_1")
 
 
 def test_a_node_takes_only_its_kinds_and_its_machine(core):
@@ -297,7 +319,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         t = new_thread(c, scene, "Loft", "Too blue?")
         e = events(ws, 1)[0]
         assert e["t"] == "event" and e["type"] == "thread.created" and said(e) == "Too blue?"
-        assert e["event"]["thread"] == {"value": t} and e["cursor"].startswith("evt_")
+        assert e["event"]["thread"] == {"id": t} and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
@@ -313,7 +335,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         cursor = e["cursor"]
     # back after a while: from its cursor, what it missed
     r = c.post("/v1/workspaces/ws_1/posts", headers=scene,
-               json={"thread": {"value": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
+               json={"thread": {"id": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
     assert r.status_code == 201, r.text
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
         missed = first(ws, "post.created")
@@ -335,7 +357,7 @@ def test_an_app_hears_only_what_its_person_may_see(core):
               if ch["kind"] == "KIND_DM")
     with connect(c, editor, APP) as (ws, _):
         r = c.post("/v1/workspaces/ws_1/threads", headers=james,
-                   json={"channel": dm["id"], "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
+                   json={"channel": {"id": dm["id"]}, "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
         assert r.status_code == 201, r.text
         new_thread(c, james, "all", "everyone")
         e = events(ws, 1)[0]
@@ -458,15 +480,15 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
                      '"body": "{\\"info\\": {\\"hostname\\": \\"studio\\", \\"load\\": NaN}}"}}')
         assert replies(ws, 1)[1] == {"t": "reply", "id": 1, "status": 400,
                                      "body": {"detail": "body.info.load: NaN isn't a finite number"}}
-        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "x"}, "n": 1e20}]}}}')
+        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": "x", "n": 1e20}]}}}')
         assert ws.receive_json() == {"t": "error", "error": "update frame dropped: update.offer.extensions[0].n: 1e+20 is "
                                                             "past ±2^53, the most a number may be"}
-        ws.send_text('{"term": {"id": {"value": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
+        ws.send_text('{"term": {"terminal": {"id": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
         assert ws.receive_json()["error"].startswith("term frame dropped: term.seq: 100000000000000000000 is past ±2^53")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/status"})
         assert replies(ws, 1)[2]["status"] == 200
     with connect(c, core["james"], APP) as (ws, _):
-        ws.send_text('{"pane": {"id": {"value": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
+        ws.send_text('{"pane": {"pane": {"id": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
         ws.send_text('{"call": {"id": "1", "method": "GET", "path": "/v1/me", "query": {"n": 1e400}}}')
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         got = replies(ws, 2)
