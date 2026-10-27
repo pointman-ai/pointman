@@ -73,12 +73,12 @@ for line in sys.stdin:
                                    "settings": p.get("settings"), "config_dir": p.get("configDir")})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
-        cid = p["id"]
-        send({"jsonrpc": "2.0", "method": "progress", "params": {"id": cid, "fraction": 0.5, "stage": "halfway"}})
+        cid = p["command"]
+        send({"jsonrpc": "2.0", "method": "progress", "params": {"command": cid, "fraction": 0.5, "stage": "halfway"}})
         if p["kind"] == "demo.secret":
-            send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"name": "other.thing"}})
+            send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"secret": {"name": "other.thing"}}})
             answer = json.loads(sys.stdin.readline())
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answer": answer}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"answer": answer}}})
         elif p["kind"] == "demo.posts":
             # a post through files.publish (unless told not to), the node methods the test names, then core.call for
             # each path it names
@@ -91,22 +91,22 @@ for line in sys.stdin:
             for n, (method, params) in enumerate(asks):
                 send({"jsonrpc": "2.0", "id": 910 + n, "method": method, "params": params})
                 answers.append(json.loads(sys.stdin.readline()))
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answers": answers}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"answers": answers}}})
         elif p["kind"] == "demo.change":
             # the events it's told to send, in order (EXT-23's keyed and plain ones)
             for data in p["params"].get("data", []):
                 send_event(p["params"]["event"], data)
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"sent": len(p["params"].get("data", []))}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"sent": len(p["params"].get("data", []))}}})
         elif p["kind"] == "demo.fail":
-            failed = {"id": cid, "error": "the diff changed at rev 9: get the review again"}
+            failed = {"command": cid, "error": "the diff changed at rev 9: get the review again"}
             if "code" in p["params"]:
                 failed["code"] = p["params"]["code"]
             send({"jsonrpc": "2.0", "method": "failed", "params": failed})
         else:
             send({"jsonrpc": "2.0", "method": "done",
-                  "params": {"id": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
+                  "params": {"command": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
     elif meth == "session.prepare":
-        send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["handle"]["handle"], "PATH": "/evil"},
+        send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["agent"]["name"], "PATH": "/evil"},
                                                      "account": "work"}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
@@ -429,7 +429,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     };
     let thr = |n: i64| json!({"id": format!("thr_{n}")});
     let post = |thread: Value, text: &str| json!(["board.post", {"thread": thread, "text": text}]);
-    let stats = json!([{"name": "t", "chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["id"], "rows": [[12.0]]}}}]);
+    let stats = json!([{"name": "t", "chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[12.0]]}}}]);
     let posted_in_core = |core: &Mock| -> Vec<Value> {
         let history = core.history.lock().unwrap();
         history

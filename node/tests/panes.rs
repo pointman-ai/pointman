@@ -51,7 +51,7 @@ def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
 def stat(n, name="count"):
-    return {"name": name, "chart": {"type": "TYPE_STAT", "title": "Taps", "data": {"columns": ["id"], "rows": [[n]]}}}
+    return {"name": name, "chart": {"type": "TYPE_STAT", "title": "Taps", "data": {"columns": ["value"], "rows": [[n]]}}}
 
 def text(name, markdown):
     return {"name": name, "text": {"markdown": markdown}}

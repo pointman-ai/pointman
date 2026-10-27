@@ -76,7 +76,7 @@ async fn op(socket: &Path, v: Value) -> Value {
 }
 
 async fn status(socket: &Path, handle: &str) -> Value {
-    op(socket, json!({"id": 1, "op": "session.status", "handle": handle})).await
+    op(socket, json!({"id": 1, "op": "session.status", "agent": {"name": handle}})).await
 }
 
 /// Polls status until it's one of `want`; the states seen on the way, with when.
@@ -181,7 +181,7 @@ async fn resident_sessions_in_their_own_terminals() {
         a
     };
     let start = |handle: &str, argv: Vec<String>, f: &Path| {
-        json!({"id": 2, "op": "session.start", "handle": handle, "folder": f, "argv": argv,
+        json!({"id": 2, "op": "session.start", "agent": {"name": handle}, "folder": f, "argv": argv,
                "env": {"MB_RUN_ID": "run-77"}, "label": format!("@{handle} (test)")})
     };
 
@@ -201,7 +201,7 @@ async fn resident_sessions_in_their_own_terminals() {
     );
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!said(&asker).contains("standin: trusted"), "the node answered the dialog");
-    assert_eq!(op(&sock, json!({"id": 1, "op": "session.stop", "handle": "asker"})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 1, "op": "session.stop", "agent": {"name": "asker"}})).await["ok"], true);
 
     // 3. start: folder and env go through, in a keeper of its own; its hooks say it's past starting up
     let scout = folder("scout");
@@ -235,7 +235,7 @@ async fn resident_sessions_in_their_own_terminals() {
 
     // 5. a prompt: two lines, one message
     let prompted =
-        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "hello there\nsecond line"}))
+        op(&sock, json!({"id": 3, "op": "session.prompt", "agent": {"name": "scout"}, "text": "hello there\nsecond line"}))
             .await;
     assert_eq!(prompted["ok"], true, "{prompted}");
     println!("prompt answered as {}", prompted["state"]);
@@ -243,7 +243,7 @@ async fn resident_sessions_in_their_own_terminals() {
     wait_state(&sock, "scout", &["idle"], 10).await;
     // never typed: a slash command, a shell command, a memory
     for bad in ["/exit", "!rm -rf ~", "#remember"] {
-        let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": bad})).await;
+        let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "agent": {"name": "scout"}, "text": bad})).await;
         assert!(refused["error"].as_str().unwrap().contains("can't start with"), "{refused}");
     }
     tokio::time::sleep(Duration::from_millis(700)).await;
@@ -271,14 +271,14 @@ async fn resident_sessions_in_their_own_terminals() {
     assert_eq!(status(&sock, "scout").await["state"], "working");
     hook("PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}}));
     assert_eq!(status(&sock, "scout").await["state"], "blocked", "as its hook said");
-    let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "while blocked"})).await;
+    let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "agent": {"name": "scout"}, "text": "while blocked"})).await;
     assert!(refused["error"].as_str().unwrap().contains("blocked"), "{refused}");
     hook("PostToolUse", json!({"tool_name": "Bash"}));
     assert_eq!(status(&sock, "scout").await["state"], "working");
     hook("Stop", json!({}));
     assert_eq!(status(&sock, "scout").await["state"], "idle");
     let prompted =
-        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "after the hooks"})).await;
+        op(&sock, json!({"id": 3, "op": "session.prompt", "agent": {"name": "scout"}, "text": "after the hooks"})).await;
     assert_eq!(prompted["ok"], true, "{prompted}");
     says(&scout, "standin: prompt 3: 15 chars, 1 lines").await;
     wait_state(&sock, "scout", &["idle"], 10).await;
@@ -301,14 +301,14 @@ async fn resident_sessions_in_their_own_terminals() {
     assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
     // still prompted, as if nothing happened
     let prompted =
-        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "after a restart"})).await;
+        op(&sock, json!({"id": 3, "op": "session.prompt", "agent": {"name": "scout"}, "text": "after a restart"})).await;
     assert_eq!(prompted["ok"], true, "{prompted}");
     says(&scout, "standin: prompt 4: 15 chars, 1 lines").await;
     wait_state(&sock, "scout", &["idle"], 10).await;
 
     // 7. stop one; the other stays, and its keeper's gone
     let t = Instant::now();
-    assert_eq!(op(&sock, json!({"id": 5, "op": "session.stop", "handle": "scout"})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 5, "op": "session.stop", "agent": {"name": "scout"}})).await["ok"], true);
     println!("stop: {:.2} s", t.elapsed().as_secs_f64());
     assert_eq!(status(&sock, "scout").await["state"], "missing");
     assert_eq!(status(&sock, "ranger").await["state"], "idle");
@@ -321,16 +321,16 @@ async fn resident_sessions_in_their_own_terminals() {
     assert!(!dir.path(&format!("sessions/{pane}.sock")).exists(), "its keeper ended with it");
 
     // 8. a session whose program ended is `exited`, and starts again, in a new keeper
-    op(&sock, json!({"id": 6, "op": "session.prompt", "handle": "ranger", "text": "exit"})).await;
+    op(&sock, json!({"id": 6, "op": "session.prompt", "agent": {"name": "ranger"}, "text": "exit"})).await;
     wait_state(&sock, "ranger", &["exited"], 10).await;
-    let refused = op(&sock, json!({"id": 7, "op": "session.prompt", "handle": "ranger", "text": "x"})).await;
+    let refused = op(&sock, json!({"id": 7, "op": "session.prompt", "agent": {"name": "ranger"}, "text": "x"})).await;
     assert!(refused["error"].as_str().unwrap().contains("exited"), "{refused}");
     let restarted = op(&sock, start("ranger", argv("ranger", &[]), &ranger)).await;
     assert_eq!((restarted["state"].clone(), restarted.get("existing")), (json!("idle"), None), "{restarted}");
     assert_ne!(restarted["pane"], r["pane"], "{restarted}");
 
     // 9. nothing there: a clear answer
-    let none = op(&sock, json!({"id": 8, "op": "session.prompt", "handle": "nobody", "text": "x"})).await;
+    let none = op(&sock, json!({"id": 8, "op": "session.prompt", "agent": {"name": "nobody"}, "text": "x"})).await;
     assert_eq!(none["error"], "no session for @nobody");
 
     // 10. a despawn closes the agent's session, as agent.stop does: then nothing's open, no keeper either
@@ -404,7 +404,7 @@ async fn real_claude_starts_answers_twice_and_stops() {
     let t = Instant::now();
     let started = op(
         &sock,
-        json!({"id": 1, "op": "session.start", "handle": "mbtest", "folder": folder, "argv": argv, "env": {},
+        json!({"id": 1, "op": "session.start", "agent": {"name": "mbtest"}, "folder": folder, "argv": argv, "env": {},
                "label": "@mbtest"}),
     )
     .await;
@@ -419,7 +419,7 @@ async fn real_claude_starts_answers_twice_and_stops() {
     );
     let t = Instant::now();
     let prompted =
-        op(&sock, json!({"id": 2, "op": "session.prompt", "handle": "mbtest", "text": "now reply with the word two"}))
+        op(&sock, json!({"id": 2, "op": "session.prompt", "agent": {"name": "mbtest"}, "text": "now reply with the word two"}))
             .await;
     assert_eq!(prompted["ok"], true, "{prompted}");
     let seen = wait_state(&sock, "mbtest", &["idle"], 120).await;
@@ -429,7 +429,7 @@ async fn real_claude_starts_answers_twice_and_stops() {
         t.elapsed().as_secs_f64()
     );
     let t = Instant::now();
-    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "mbtest"})).await["ok"], true);
+    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "agent": {"name": "mbtest"}})).await["ok"], true);
     println!("real claude: stopped in {:.2} s", t.elapsed().as_secs_f64());
     assert_eq!(status(&sock, "mbtest").await["state"], "missing");
     let log = node.log_text();
@@ -836,7 +836,7 @@ async fn sessions_restart_when_each_is_next_idle() {
         let a = [exe, "--permission-mode".into(), "auto".into(), "--mcp-config".into(), mcp];
         a.into_iter().chain(["--settings".into(), settings.clone(), "--resume".into(), id(n)]).collect()
     };
-    let start = |h: &str, argv: Vec<String>, f: &Path| json!({"id": 2, "op": "session.start", "handle": h, "folder": f, "argv": argv, "env": {}, "label": format!("@{h}")});
+    let start = |h: &str, argv: Vec<String>, f: &Path| json!({"id": 2, "op": "session.start", "agent": {"name": h}, "folder": f, "argv": argv, "env": {}, "label": format!("@{h}")});
     let mut panes = std::collections::HashMap::new();
     for (h, argv, f) in [
         ("scout", old_argv("scout", 1), &scout),
@@ -983,7 +983,7 @@ async fn sessions_restart_when_each_is_next_idle() {
         "{log}"
     );
     for h in ["scout", "ranger"] {
-        assert_eq!(op(&sock, json!({"id": 11, "op": "session.stop", "handle": h})).await["ok"], true);
+        assert_eq!(op(&sock, json!({"id": 11, "op": "session.stop", "agent": {"name": h}})).await["ok"], true);
     }
     assert_eq!(op(&sock, json!({"id": 12, "op": "session.list"})).await["sessions"], json!([]));
 }

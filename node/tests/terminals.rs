@@ -617,7 +617,7 @@ async fn scene_session(dir: &Scratch, node: &Node, screen: &str) -> String {
     let argv = json!([standin, "--pane", "--settings", settings.to_string(), "--session-id", SCENE_SID]);
     let started = op(
         &node.socket,
-        json!({"id": 1, "op": "session.start", "handle": "scene", "folder": folder, "argv": argv, "env": {}}),
+        json!({"id": 1, "op": "session.start", "agent": {"name": "scene"}, "folder": folder, "argv": argv, "env": {}}),
     )
     .await;
     assert_eq!(started["state"], "idle", "{started}\n{}", node.log_text());
@@ -654,7 +654,7 @@ fn hook(node: &Node, pane: &str, event: &str, more: Value) {
 }
 
 async fn state_of(node: &Node) -> String {
-    op(&node.socket, json!({"id": 2, "op": "session.status", "handle": "scene"})).await["state"]
+    op(&node.socket, json!({"id": 2, "op": "session.status", "agent": {"name": "scene"}})).await["state"]
         .as_str()
         .unwrap_or_default()
         .to_string()
