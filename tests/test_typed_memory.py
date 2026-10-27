@@ -60,7 +60,7 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     assert found["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
     assert hits[0]["lanes"]["memory_words"] == 0
     linked = r.json()["linked"]
-    assert [x["handle"] for x in linked["members"]] == ["scene"] and found["author"] == linked["members"][0]["id"]
+    assert [x["handle"] for x in linked["members"]] == ["scene"] and found["author"] == {"id": linked["members"][0]["id"], "name": "scene"}
     r = c.post(f"{NEXT}/memories:recall", headers=scene, json={"query": "bench weights", "scope": "RECALL_SCOPE_MINE"})
     assert [h["memory"]["id"] for h in r.json()["hits"]] == [second["id"]]
 

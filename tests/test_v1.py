@@ -1458,6 +1458,7 @@ def test_secrets_names_and_access_never_values(env):
 
 def test_machines_approved_by_their_fingerprint(env):
     c, james, mac = env["client"], env["james"], env["mac"]
+    machine_ref(env)   # core has heard of it (TYPES-19)
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public})
     m = next(k for k in ok(c.get("/v1/workspaces/ws_1/machines", headers=james))["machines"]
@@ -1468,7 +1469,7 @@ def test_machines_approved_by_their_fingerprint(env):
     bad = c.post(approve, json={"fingerprint": "AAAA-BBBB"}, headers=james)
     assert bad.status_code == 400 and "don't approve" in bad.json()["error"]["message"]
     got = ok(c.post(approve, json={"fingerprint": m["fingerprint"]}, headers=james))["machine"]
-    assert got["state"] == "STATE_APPROVED" and got["approvedBy"] == ok(c.get("/v1/me", headers=james))["me"]["id"]
+    assert got["state"] == "STATE_APPROVED" and got["approvedBy"] == {"id": ok(c.get("/v1/me", headers=james))["me"]["id"], "name": "james"}
     # owners and admins, through an app: not an agent, a node, or another member
     olive = make_token(env["data"], "olive", "member", "human")
     for who in (env["scene"], mac, olive):
@@ -2054,7 +2055,7 @@ def test_projects_items_moves_and_rank(env):
 
     mv = ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "active", "reason": "starting"}, headers=scene))["move"]
     assert (mv["fromState"]["category"], mv["toState"]["category"], mv["by"]) == \
-        ("CATEGORY_BACKLOG", "CATEGORY_ACTIVE", {"id": scene_id})
+        ("CATEGORY_BACKLOG", "CATEGORY_ACTIVE", {"id": scene_id, "name": "scene"})
     done = ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "done"}, headers=scene))["move"]
     it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
     assert it["state"]["category"] == "CATEGORY_DONE" and it["outcome"] == "OUTCOME_COMPLETED" and it["closedAt"]
@@ -2062,7 +2063,7 @@ def test_projects_items_moves_and_rank(env):
     # only the latest move undoes; undoing reopens it
     assert c.post(f"{base}/moves/{mv['id']}:undo", headers=james).status_code == 400
     back = ok(c.post(f"{base}/moves/{done['id']}:undo", headers=james))["move"]
-    assert back["undoOf"] == done["id"]
+    assert back["undoOf"] == {"id": done["id"]}
     it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
     assert it["state"]["category"] == "CATEGORY_ACTIVE" and "outcome" not in it and "closedAt" not in it
     log = ok(c.get(f"{base}/moves", params={"task": "MB-2"}, headers=james))["moves"]   # (newest first)
@@ -2105,7 +2106,7 @@ def test_projects_items_moves_and_rank(env):
     m = c.post(f"{base}/milestones", json={"project": {"name": "MB"}, "milestone": {
         "slug": "v1", "title": "v1", "target": day("2026-11-01")}}, headers=james)
     m = ok(m, 201)["milestone"]
-    assert m["project"] == mb["id"]
+    assert m["project"] == {"id": mb["id"], "name": "MB"}
     # (filtered, on Postgres too: a parameter only compared with NULL has no type there)
     assert [x["name"] for x in ok(c.get(f"{base}/sprints", params={"team": "board"}, headers=james))["sprints"]] == \
         ["S1"]
@@ -2194,7 +2195,7 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     assert get("initiative", ini)["progress"] == {"todo": 1}           # its projects
     assert "progress" not in get("task", "MB-3")
     # never under itself
-    r = c.patch(f"{base}/epics/MB-1", json={"changes": {"parentEpic": sub}}, headers=james)
+    r = c.patch(f"{base}/epics/MB-1", json={"changes": {"parentEpic": {"id": sub}}}, headers=james)
     assert r.status_code == 400 and "itself" in r.json()["error"]["message"]
 
     # who's at work: an agent's live run that changed the item, or a live run in its thread
@@ -2224,7 +2225,7 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     thread = ok(c.get(f"{base}/threads/{tid['id']}", headers=james))["thread"]
     assert thread["title"] == "MB-4 · Kanban" and work("MB-4")["thread"] == tid
     channels = ok(c.get(f"{base}/channels", headers=james))["channels"]
-    assert thread["channel"] == next(ch["id"] for ch in channels if ch.get("name") == "projects")
+    assert thread["channel"] == {"id": next(ch["id"] for ch in channels if ch.get("name") == "projects"), "name": "projects"}
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("INSERT INTO agent_runs (member_id, thread_id, status, started_at) VALUES (?, ?, 'running', ?)",
@@ -2275,10 +2276,10 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={"access": [{"name": "scene"}]},
                      headers=app), 201)
     version = made["secretVersion"]
-    assert version["secret"] == "GRAFANA_API_KEY" and version["id"].startswith("sec_")
+    assert version["secret"]["name"] == "GRAFANA_API_KEY" and version["id"].startswith("sec_")
     assert version["version"] == 1                                                    # the refusal made nothing
-    assert made["sealTo"] == [{"machine": {"name": "nixos"}, "key": "age1nixos"},
-                              {"machine": {"name": "studio"}, "key": "age1studio"}]
+    assert made["sealTo"] == [{"machine": machine_ref(env, "nixos"), "key": "age1nixos"},
+                              {"machine": machine_ref(env), "key": "age1studio"}]
     assert c.post("/v1/workspaces/ws_1/secrets/X/versions", json={}, headers=scene).status_code == 403
     seals = {"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED-studio"},
                        {"machine": {"name": "nixos"}, "sealed": "SEALED-nixos"}]}
@@ -2344,7 +2345,7 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     got = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": f"thr_{root}"}, headers=james))
     ask, ids = got["posts"][-1], {m["handle"]: m["id"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for b in ask["blocks"] if "ask" in b]
-    assert card == {"state": "STATE_OPEN", "asker": ids["scene"],                     # no answer: nobody stored it
+    assert card == {"state": "STATE_OPEN", "asker": {"id": ids["scene"], "name": "scene"},   # no answer: nobody stored it
                     "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"}}
     assert "@james" in text_of(ask) and "GRAFANA_API_KEY" in text_of(ask)
     needs = lambda: ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])  # noqa: E731
@@ -2357,11 +2358,11 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",
               json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}, headers=app))
     item = ok(c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james))
-    assert ids["scene"] in item["secret"]["access"]
+    assert {"id": ids["scene"], "name": "scene"} in item["secret"]["access"]
     got = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": f"thr_{root}"}, headers=james))
     posts, handles = got["posts"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for p in posts if p["id"] == ask["id"] for b in p["blocks"] if "ask" in b]
-    assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == ids["james"]    # stored, by james
+    assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == {"id": ids["james"], "name": "james"}    # stored, by james
     assert handles[posts[-1]["author"]["id"]] == "james"
     assert text_of(posts[-1]).startswith("@scene **GRAFANA_API_KEY**")
     assert ask["id"] not in [x["post"]["id"] for x in needs()]
@@ -2444,10 +2445,10 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
     endpoint, token = [(p["id"], b["ask"]) for p in posts() for b in p["blocks"] if "choice" in b.get("ask", {})]
     assert endpoint[1]["state"] == "STATE_OPEN" and token[1]["state"] == "STATE_OPEN"
     for post, _ in (endpoint, token):
-        ok(c.post(f"/v1/workspaces/ws_1/decisions/{post['id']}:answer", json={"choice": 1}, headers=james))
+        ok(c.post(f"/v1/workspaces/ws_1/decisions/{post}:answer", json={"choice": 1}, headers=james))
     scene_id = ok(c.get("/v1/me", headers=scene))["me"]["id"]
     for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
-        assert scene_id in ok(c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james))["secret"]["access"]
+        assert {"id": scene_id, "name": "scene"} in ok(c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james))["secret"]["access"]
 
 
 def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):

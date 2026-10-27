@@ -209,7 +209,7 @@ def test_following_side_threads(env):
     assert [f["post"]["id"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
     assert c.post(f"{W}/follows", json={"post": {"id": a["id"]}}, headers=james).status_code == 422
     assert ok(c.delete(f"{W}/follows/{q2['id']}", headers=james)) == {}
-    assert [f["post"] for f in follows(james)] == [q["id"]]
+    assert [f["post"]["id"] for f in follows(james)] == [q["id"]]
     assert c.post(f"{W}/follows:complete", json={"post": {"id": q2["id"]}}, headers=james).status_code == 404   # not followed
     # unfollowed, a reply there follows it again; a started follow keeps its reason when its author replies
     ok(c.delete(f"{W}/follows/{q['id']}", headers=editor))
