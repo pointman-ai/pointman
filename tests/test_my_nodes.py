@@ -12,21 +12,21 @@ WS = "/v1/workspaces/ws_1"
 
 
 def add(c, headers, name):
-    return c.post(f"{ME}/machines", headers=headers, json={"myMachine": {"machine": {"value": name}}})
+    return c.post(f"{ME}/machines", headers=headers, json={"myMachine": {"machine": {"name": name}}})
 
 
 def mine(c, headers) -> list[str]:
     """The machines `headers`' person added, by name, oldest first."""
     r = c.get(f"{ME}/machines", headers=headers)
     assert r.status_code == 200, r.text
-    return [m["machine"]["value"] for m in r.json().get("myMachines", [])]
+    return [m["machine"]["name"] for m in r.json().get("myMachines", [])]
 
 
 def audited(c, headers, action) -> list[dict]:
     """The workspace's audit events of this action, each with `by` as its member's handle (from Linked)."""
     got = c.get(f"{WS}/auditEvents", headers=headers, params={"limit": 200}).json()
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    return [{**a, "by": handles.get(a.get("by", {}).get("value"))} for a in got["auditEvents"] if a["action"] == action]
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**a, "by": handles.get(a.get("by", {}).get("id"))} for a in got["auditEvents"] if a["action"] == action]
 
 
 def made(c, headers, name) -> dict:
@@ -53,7 +53,7 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     r = add(c, james, "james-mbp")
     assert r.status_code == 201, r.text
     out = r.json()
-    assert out["myMachine"]["machine"] == {"value": "james-mbp"} and out["token"].startswith("mb_")
+    assert out["myMachine"]["machine"]["name"] == "james-mbp" and out["token"].startswith("mb_")
     assert set(out) == {"token", "myMachine"}
     node = {"Authorization": f"Bearer {out['token']}"}
     # a node's token (role daemon, kind node) of the machine's own member, a robot (EXT-83), bound to it from the start
@@ -67,12 +67,12 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     # the machine is James's: listed with the app that added it
     app = c.get(ME, headers=james).json()["me"]["app"]["id"]
     listed = c.get(f"{ME}/machines", headers=james).json()["myMachines"]
-    assert [(m["machine"], m["app"]) for m in listed] == [({"value": "james-mbp"}, app)] and listed[0]["createdAt"]
+    assert [(m["machine"]["name"], m["app"]) for m in listed] == [("james-mbp", {"id": app})] and listed[0]["createdAt"]
     assert mine(c, core["editor"]) == []
     # audited, with the app that asked
     audit = audited(c, james, "node.token.create")
-    assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["app"] == app
-    assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app["value"]
+    assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["app"] == {"id": app}
+    assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app
     # it does a node's work for its machine
     assert c.post("/v1/node/agent/resident", headers=node, json={"machine": "james-mbp", "sessions": []}).status_code == 200
     assert c.post("/v1/node/agent/heartbeat", headers=node, json={"info": {"hostname": "james-mbp"}}).status_code == 200
@@ -148,7 +148,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     secret = c.post(f"{WS}/threads", headers=james,
                     json={"channel": dm_id, "title": "Pay", "blocks": [{"text": {"markdown": "between us"}}]})
     assert secret.status_code == 201, secret.text
-    secret_id = secret.json()["thread"]["id"]["value"]
+    secret_id = secret.json()["thread"]["id"]
     secret_n = int(secret_id.split("_")[1])
     # the apps' routes: it reads them as its machine (MB-549), never as James, so his DM isn't there; it writes none
     chans = c.get(f"{WS}/channels", headers=node)
@@ -156,7 +156,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     assert c.get(f"{WS}/posts", headers=node, params={"thread": thread}).status_code == 200
     assert c.get(f"{WS}/posts", headers=node, params={"thread": secret_id}).status_code == 404
     words = [{"text": {"markdown": "as James?"}}]
-    for method, path, body in (("POST", f"{WS}/posts", {"thread": {"value": thread}, "blocks": words}),
+    for method, path, body in (("POST", f"{WS}/posts", {"thread": {"id": thread}, "blocks": words}),
                                ("POST", f"{WS}/threads", {"channel": general, "title": "x", "blocks": words}),
                                ("POST", f"{ME}/pairings", {"pairing": {"name": "a phone"}}),
                                ("POST", f"{ME}/devices", {"device": {"name": "x", "key": device_key()[1],
@@ -255,7 +255,7 @@ def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
     assert c.put("/v1/node/agent/machine-key", headers=node,
                  json={"machine": "editor-pc", "public_key": sealing.public_key(sealing.new_key())}).status_code == 200
     fp = next(k["fingerprint"] for k in c.get(f"{WS}/machines", headers=james).json()["machines"]
-              if k["name"] == {"value": "editor-pc"})
+              if k["name"] == "editor-pc")
     r = c.post(f"{WS}/machines/editor-pc:approve", headers=james, json={"fingerprint": fp})
     assert r.status_code == 200, r.text
     (approver,) = r.json()["linked"]["members"]

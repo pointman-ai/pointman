@@ -15,7 +15,7 @@ from .test_mcp_extension import Vault, make_extension, sign_in
 
 def parts(host, *people) -> dict:
     """health.check for these people (by handle): its parts, each by its id, which is the person's handle."""
-    got = host.call("health.check", pb.HealthCheckRequest(people=[{"handle": p} for p in people]), timeout=120)
+    got = host.call("health.check", pb.HealthCheckRequest(people=[{"name": p} for p in people]), timeout=120)
     return {p.id: p for p in got.parts}
 
 

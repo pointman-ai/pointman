@@ -57,9 +57,9 @@ def test_a_pane_edits_cases_round_trip():
 
 
 def test_values_as_python_has_them():
-    req = t.PaneMicRequest.from_json({"pane": {"value": "pane_1"}, "seq": "12", "capturedMs": 5, "opus": "/A=="})
-    assert (req.pane.value, req.seq, req.captured_ms, req.opus) == ("pane_1", 12, 5, b"\xfc")
-    assert req.to_json() == {"pane": {"value": "pane_1"}, "seq": "12", "capturedMs": "5", "opus": "/A=="}
+    req = t.PaneMicRequest.from_json({"pane": {"id": "pane_1"}, "seq": "12", "capturedMs": 5, "opus": "/A=="})
+    assert (req.pane.id, req.seq, req.captured_ms, req.opus) == ("pane_1", 12, 5, b"\xfc")
+    assert req.to_json() == {"pane": {"id": "pane_1"}, "seq": "12", "capturedMs": "5", "opus": "/A=="}
     at = t.PaneControlRequest.from_json({"until": "2026-10-24T07:29:00.250Z"}).until
     assert at == datetime.datetime(2026, 10, 24, 7, 29, 0, 250000, tzinfo=datetime.timezone.utc)
     assert t.PaneControlRequest(until=at).to_json() == {"until": "2026-10-24T07:29:00.250Z"}
