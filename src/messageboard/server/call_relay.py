@@ -143,7 +143,7 @@ class Relay:
             return f"{call} isn't a call", None
         conn = db.connect(self.db_path)
         try:
-            row = conn.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? AND workspace_id = ?",
+            row = conn.execute(f"{names.CALLS} WHERE id = ? AND workspace_id = ?",
                                (int(n), node.workspace_id)).fetchone()
             if row is None:
                 return f"no {call} in this node's workspace", None

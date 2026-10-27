@@ -533,7 +533,8 @@ def build(ctx) -> MCPServer:
         try:
             return secret_origin(conn, p, context)[0]
         except ToolError:
-            row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?", (p.member_id,)).fetchone()
+            row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                               (p.member_id,)).fetchone()
             return row["machine"] if row else None
 
     def secret_origin(conn, p, context: Context) -> tuple[str, str | None]:
@@ -565,7 +566,8 @@ def build(ctx) -> MCPServer:
         t = db.now()
         return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
                                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id, names.machine_number(conn, machine), t, t)).fetchone()[0]
+                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
+                             names.machine_number(conn, machine), t, t)).fetchone()[0]
 
     async def finished(rid: int, wait_seconds: int):
         """The request once its Mac has finished it, or as it stands after wait_seconds."""

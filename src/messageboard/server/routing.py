@@ -50,7 +50,8 @@ def plan(conn, message_id: int) -> dict | None:
         return None
     if {"pin", "spawn", "github_watch"} & set(db.loads(m["meta"], {}) or {}):   # what a /pin, /spawn, /github posted
         return None
-    author = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?", (m["author_id"],)).fetchone()
+    author = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?",
+                          (m["author_id"],)).fetchone()
     channel = conn.execute("SELECT * FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()
     if author["kind"] != "human" or channel["kind"] == "dm":
         return None

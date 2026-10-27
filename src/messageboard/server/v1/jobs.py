@@ -108,7 +108,8 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (body.kind, core_db.dumps(body.params), p.handle, p.member_id, names.machine_number(c, body.machine), w.id, t,
+                        (body.kind, core_db.dumps(body.params), p.handle, p.member_id,
+                         names.machine_number(c, body.machine), w.id, t,
                          t)).fetchone()[0]
         return job_out(c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)

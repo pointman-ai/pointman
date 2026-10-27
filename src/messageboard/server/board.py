@@ -735,7 +735,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             t = db.now()
             conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                             VALUES ('rename_agent', ?, ?, ?, ?, ?, ?)""",
-                         (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id, names.machine_number(conn, woken_on), t, t))
+                         (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id,
+                          names.machine_number(conn, woken_on), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)

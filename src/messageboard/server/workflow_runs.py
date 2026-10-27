@@ -339,7 +339,8 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(params), who["handle"], who["id"], names.machine_number(conn, machine), ws, t, t)).fetchone()[0]
+                       (kind, db.dumps(params), who["handle"], who["id"], names.machine_number(conn, machine), ws, t,
+                        t)).fetchone()[0]
     did = f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"
     if not coming:
         return {"wait": {"job": rid, "until": t + a["minutes"] * 60}, "did": did}

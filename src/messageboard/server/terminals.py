@@ -136,7 +136,8 @@ def run_thread(conn, workspace_id: int, agent):
 
 def on_machine(conn, agent, machine: str) -> bool:
     """The agent runs on this machine: the registry says so, or its node reports a resident session there."""
-    row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?", (agent["id"],)).fetchone()
+    row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                       (agent["id"],)).fetchone()
     if row is not None and row["machine"] == machine:
         return True
     return conn.execute("SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ? LIMIT 1",
@@ -250,7 +251,8 @@ def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> 
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id, names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
+                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def owners(conn, workspace_id: int) -> list[int]:
@@ -357,7 +359,8 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
                                                     created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (DRIVE_KIND, json.dumps(jobparams.params(DRIVE_KIND, {"terminal": f"term_{term['id']}",
                                                                              "handle": agent.handle, "op": op, **params})),
-                            agent.handle, agent.member_id, names.machine_number(conn, term["machine"]), term["workspace_id"], db.now(),
+                            agent.handle, agent.member_id, names.machine_number(conn,
+                                                                                term["machine"]), term["workspace_id"], db.now(),
                             db.now())).fetchone()[0]
         audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",
                      {"machine": term["machine"], "op": op,

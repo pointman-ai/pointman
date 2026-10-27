@@ -612,7 +612,8 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id, names.machine_number(c, machine), w.id, t, t)).fetchone()[0]
+                        (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id,
+                         names.machine_number(c, machine), w.id, t, t)).fetchone()[0]
         audit.by(c, p, "agent.move", encode("member", row["id"]),
                  {"handle": row["handle"], "machine": machine, **({"to": to} if to != machine else {}), "job": rid,
                   "dry_run": body.dry_run}, w.id)
@@ -712,7 +713,7 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                                                "hosted on another one (call): exactly one")
     if body.pane is not None and body.thread is None:
         raise ApiError(422, "invalid_request", "a live session in a call pane names the call's thread")
-    call = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? AND workspace_id = ? AND state = 'live'",
+    call = c.execute(f"{names.CALLS} WHERE id = ? AND workspace_id = ? AND state = 'live'",
                      (int(body.call.removeprefix("call_")), ws)).fetchone() if body.call is not None else None
     if body.call is not None and call is None:
         raise not_found("live call")

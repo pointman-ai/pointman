@@ -68,7 +68,7 @@ def machine_default() -> str:
 
 def row_of(c, workspace_id: int, call: str):
     n = convert.number(call) if call.startswith("call_") else None
-    row = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? AND workspace_id = ?", (n, workspace_id)).fetchone() \
+    row = c.execute(f"{names.CALLS} WHERE id = ? AND workspace_id = ?", (n, workspace_id)).fetchone() \
         if n is not None else None
     if row is None:
         raise ApiError(404, "not_found", "no such call")
@@ -162,7 +162,7 @@ def calls_pb(c, rows) -> list[calls_pb2.Call]:
 
 
 def call_pb(c, call_id: int) -> calls_pb2.Call | None:
-    row = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ?", (call_id,)).fetchone()
+    row = c.execute(f"{names.CALLS} WHERE id = ?", (call_id,)).fetchone()
     return calls_pb(c, [row])[0] if row is not None else None
 
 
@@ -180,7 +180,8 @@ def queue(c, row, kind: str, params, member_id: int | None, by: str | None) -> i
     today = jobparams.params(kind, jobparams.params_dict(jobs_pb2.JobParams(**{jobparams.member(kind): params})))
     return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                               updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                     (kind, json.dumps(today), by, member_id, names.machine_number(c, row["machine"]), row["workspace_id"], t, t)).fetchone()[0]
+                     (kind, json.dumps(today), by, member_id, names.machine_number(c, row["machine"]),
+                      row["workspace_id"], t, t)).fetchone()[0]
 
 
 def name_of(c, member_id: int) -> str:
@@ -256,14 +257,14 @@ def pane_closed(c, pane, fmt: str) -> None:
     if fmt == panes.VIDEO:
         for k in c.execute("SELECT DISTINCT call_id FROM call_shares WHERE pane_id = ? AND ended_at IS NULL",
                            (pane["id"],)).fetchall():
-            end_shares(c, c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ?", (k["call_id"],)).fetchone(), "pane_closed",
+            end_shares(c, c.execute(f"{names.CALLS} WHERE id = ?", (k["call_id"],)).fetchone(), "pane_closed",
                        pane=pane["id"])
     elif fmt == panes.CALL:
         try:
             n = convert.number(str(json.loads(pane["target"]).get("call") or ""))
         except (ValueError, AttributeError):
             return
-        row = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? AND state <> 'ended'", (n,)).fetchone() if n else None
+        row = c.execute(f"{names.CALLS} WHERE id = ? AND state <> 'ended'", (n,)).fetchone() if n else None
         if row is None or c.execute("SELECT 1 FROM panes WHERE member_id = ? AND key = ? AND closed_at IS NULL AND id <> ?",
                                     (pane["member_id"], pane["key"], pane["id"])).fetchone() is not None:
             return
@@ -359,7 +360,7 @@ def transcript(c, call_id: int, ctx=None) -> None:
     fit, after the card's own blocks, and all of it as a text file on the card when they don't all fit (cairn
     [21502]). Again with captions that came after its end, in place of the last. None with no captions; nothing on a
     card that's gone, or in a thread archived since."""
-    row = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ?", (call_id,)).fetchone()
+    row = c.execute(f"{names.CALLS} WHERE id = ?", (call_id,)).fetchone()
     if row is None or row["post_id"] is None:
         return
     items, lines = transcript_items(c, call_id)
@@ -462,7 +463,7 @@ def tick(c, off_since, ctx=None) -> int:
         if reason is None:
             continue
         with core_db.transaction(c):
-            fresh = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? AND state <> 'ended'", (row["id"],)).fetchone()
+            fresh = c.execute(f"{names.CALLS} WHERE id = ? AND state <> 'ended'", (row["id"],)).fetchone()
             if fresh is not None:
                 end(c, fresh, reason, detail=detail, ctx=ctx)
                 n += 1
@@ -517,7 +518,7 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
         if not board.may_post_in(c, ch, x.p.member_id):
             raise ApiError(403, "forbidden", "you can't post in this thread")
         board.writable(c, root["id"])
-        live = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE thread_id = ? AND state <> 'ended'", (root["id"],)).fetchone()
+        live = c.execute(f"{names.CALLS} WHERE thread_id = ? AND state <> 'ended'", (root["id"],)).fetchone()
         if live is not None:
             raise ApiError(409, "conflict", "this thread has a call going: join it",
                            more={"call": json_format.MessageToDict(calls_pb(c, [live])[0])})
@@ -525,12 +526,13 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
         by_agent = kind_of(x.p) == 2
         waits = False
         if by_agent:     # an agent's own call (VOICE-25): one at a time, and its own seat first
-            own = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE started_by = ? AND state <> 'ended' ORDER BY id DESC LIMIT 1",
+            own = c.execute(f"{names.CALLS} WHERE started_by = ? AND state <> 'ended' ORDER BY id DESC LIMIT 1",
                             (x.p.member_id,)).fetchone()
             if own is not None:
                 raise ApiError(409, "conflict", "you have a call going: end it first",
                                more={"call": json_format.MessageToDict(calls_pb(c, [own])[0])})
-            me = c.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?", (x.p.member_id,)).fetchone()
+            me = c.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?",
+                           (x.p.member_id,)).fetchone()
             agents = [me, *(a for a in agents if a["id"] != me["id"])]
             waits = running(c, me["id"])     # it joins once the run it's in now ends (tick sends call.invite)
         machine = (req.machine.value if req.HasField("machine") else None) \
@@ -544,7 +546,7 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
         mid = board.post(c, root["channel_id"], x.p.member_id, f"📞 {name_of(c, x.p.member_id)} started a call",
                          thread_id=root["id"])
         c.execute("INSERT INTO call_posts (post_id, call_id) VALUES (?, ?)", (mid, cid))
-        row = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ?", (cid,)).fetchone()
+        row = c.execute(f"{names.CALLS} WHERE id = ?", (cid,)).fetchone()
         joining = [a["handle"] for a in agents if not (waits and a["id"] == x.p.member_id)]
         job = queue(c, row, "call.start", jobs_pb2.CallStartParams(
             call=ids_pb2.CallId(value=call_id(cid)), workspace=ids_pb2.WorkspaceId(value=encode("workspace", x.w.id)),
@@ -920,7 +922,7 @@ def StartCallShare(req: cs.StartCallShareRequest, x: Call) -> cs.StartCallShareR
         raise ApiError(422, "invalid_request", "pane: only with KIND_PANE", more={"field": "pane"})
     with core_db.transaction(c):
         row = seen(x, req.call.value)
-        row = c.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? FOR UPDATE", (row["id"],)).fetchone()   # its shares, in turn
+        row = c.execute(f"{names.CALLS} WHERE id = ? FOR UPDATE", (row["id"],)).fetchone()   # its shares, in turn
         if row["state"] != "live":
             raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
         if c.execute("SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?",
@@ -930,7 +932,7 @@ def StartCallShare(req: cs.StartCallShareRequest, x: Call) -> cs.StartCallShareR
         live = c.execute("SELECT * FROM call_shares WHERE call_id = ? AND ended_at IS NULL ORDER BY id",
                          (row["id"],)).fetchall()
         if kind == "pane":
-            pane = c.execute(f"SELECT *, {names.machine_named('panes.machine_id')} FROM panes WHERE id = ? AND workspace_id = ? AND member_id = ?",
+            pane = c.execute(f"{names.PANES} WHERE id = ? AND workspace_id = ? AND member_id = ?",
                              (pane_id, x.w.id, x.p.member_id)).fetchone() if pane_id is not None else None
             if pane is None:
                 raise ApiError(404, "not_found", "pane: no such pane of yours")

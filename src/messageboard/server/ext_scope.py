@@ -179,7 +179,8 @@ def queue(conn, workspace_id: int, machine: str, extension: str, kind: str, want
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(jobparams.params(kind, params)), by[0], by[1], names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                        (kind, db.dumps(jobparams.params(kind, params)), by[0], by[1],
+                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def connected(conn, workspace_id: int | None, machine: str | None, has: set[str],

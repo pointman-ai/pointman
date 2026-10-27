@@ -81,7 +81,8 @@ def ended(conn, job_id: int) -> None:
     elif second_of_two(params):
         fresh = token_name(params.get("handle") or "", job["id"])
         there = conn.execute(f"""SELECT 1 FROM tokens t JOIN agent_settings s ON s.member_id = t.member_id
-                                WHERE t.name = ? AND {names.machine_is('s.machine_id')}""", (fresh, job["machine"])).fetchone()
+                                WHERE t.name = ? AND {names.machine_is('s.machine_id')}""", (fresh,
+                                                                                             job["machine"])).fetchone()
         if job["status"] != "done" or not there:
             # not moved: the fresh token goes, and the old ones keep working where it still is
             conn.execute("DELETE FROM tokens WHERE name = ?", (fresh,))
@@ -114,7 +115,8 @@ def _back(conn, job, params: dict) -> None:
     t = db.now()
     conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (KIND, db.dumps(jobparams.params(KIND, back)), job["created_by"], job["member_id"], names.machine_number(conn, source), job["workspace_id"], t, t))
+                 (KIND, db.dumps(jobparams.params(KIND, back)), job["created_by"], job["member_id"],
+                  names.machine_number(conn, source), job["workspace_id"], t, t))
 
 
 def _offered(result: dict) -> tuple[dict | None, str | None]:
@@ -151,7 +153,8 @@ def _next(conn, job, params: dict) -> None:
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                           RETURNING id""",
-                       (KIND, db.dumps(jobparams.params(KIND, nxt)), job["created_by"], job["member_id"], names.machine_number(conn, params.get("to")),
+                       (KIND, db.dumps(jobparams.params(KIND, nxt)), job["created_by"], job["member_id"],
+                        names.machine_number(conn, params.get("to")),
                         job["workspace_id"], t, t)).fetchone()[0]
     from .v1.common import encode      # (v1's routers import this module)
     conn.execute("UPDATE requests SET result = ? WHERE id = ?",

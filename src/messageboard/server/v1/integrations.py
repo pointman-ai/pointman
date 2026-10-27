@@ -56,7 +56,8 @@ async def sign_in(extension: str, body: SignIn, request: Request, w: Workspace =
                                     VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                                  (core_db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
                                                                                 "started_by": p.handle})),
-                                  p.handle, p.member_id, names.machine_number(c, body.machine), w.id, t, t)).fetchone()[0]
+                                  p.handle, p.member_id, names.machine_number(c,
+                                                                              body.machine), w.id, t, t)).fetchone()[0]
         finally:
             c.close()
 

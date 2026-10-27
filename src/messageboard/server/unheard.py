@@ -122,7 +122,8 @@ def sweep(conn) -> list[int]:
         for f in found:
             if me is None or f["member_id"] == f["author_id"] or f["author_id"] == me:
                 continue
-            m = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?", (f["member_id"],)).fetchone()
+            m = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?",
+                             (f["member_id"],)).fetchone()
             if m is None or m["kind"] not in ("agent", "robot") or m["id"] == me:
                 continue
             if m["kind"] == "robot" and "answer" in (db.loads(f["meta"], {}) or {}):
@@ -158,7 +159,8 @@ def refused(conn, request, message: str | None) -> int | None:
     agent, as the other can't-answer notices are. The post made, if one was."""
     if BLOCKED not in (message or "") or not request["post_id"] or not request["member_id"]:
         return None
-    m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?", (request["member_id"],)).fetchone()
+    m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?",
+                     (request["member_id"],)).fetchone()
     post = conn.execute("SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ?",
                         (request["post_id"],)).fetchone()
     me = thread_status.board_member(conn)
@@ -182,7 +184,8 @@ def limited(conn, run, limit: dict) -> int | None:
                     ON CONFLICT (member_id) DO UPDATE SET client = excluded.client, resets_at = excluded.resets_at,
                                                          message = excluded.message, at = excluded.at""",
                  (run["member_id"], limit["client"], limit["resets_at"], limit.get("message") or "", now))
-    m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?", (run["member_id"],)).fetchone()
+    m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?",
+                     (run["member_id"],)).fetchone()
     me = thread_status.board_member(conn)
     if m is None or me is None or not run["thread_id"]:
         return None

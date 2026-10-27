@@ -70,7 +70,8 @@ def specs(registry, conn, workspace_id: int, wanted: list[str]) -> dict[str, dic
                 rid = conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id,
                                                             created_at, updated_at)
                                       VALUES (?, '{}', 'telemetry', ?, ?, ?, ?) RETURNING id""",
-                                   (p["command"], names.machine_number(conn, p["machine"]), workspace_id, now, now)).fetchone()[0]
+                                   (p["command"], names.machine_number(conn, p["machine"]), workspace_id, now,
+                                    now)).fetchone()[0]
                 conn.execute("""INSERT INTO extension_panels (workspace_id, machine, ext, panel, job, asked_at, seen)
                                 VALUES (?, ?, ?, ?, ?, ?, ?)
                                 ON CONFLICT (workspace_id, machine, ext, panel) DO UPDATE SET job = excluded.job,

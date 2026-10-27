@@ -112,7 +112,8 @@ def status(conn, thread_id: int) -> list[dict]:
         return []
     marks = ",".join("?" * len(lines))
     members = {r["id"]: r for r in conn.execute(
-        f"SELECT id, handle, {names.machine_named('COALESCE(wake_machine_id, spawned_machine_id, machine_id)', 'machine')} "
+        f"SELECT id, handle, {names.machine_named('COALESCE(wake_machine_id, spawned_machine_id, machine_id)',
+                                                  'machine')} "
         f"FROM members "
         f"WHERE id IN ({marks})", list(lines))}
     seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())

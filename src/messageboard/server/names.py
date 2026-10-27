@@ -181,8 +181,11 @@ def member_machines(m: str = "members") -> str:
     return ", ".join(machine_named(f"{m}.{c}_id") for c in ("machine", "spawned_machine", "wake_machine"))
 
 
-# a job (requests) with its machine by name, as `SELECT * FROM requests` gave it before: f"{names.JOBS} WHERE id = ?"
+# a job (requests), call or pane with its machine by name, as `SELECT * FROM requests` gave it before:
+# f"{names.JOBS} WHERE id = ?"
 JOBS = f"SELECT *, {machine_named('requests.machine_id')} FROM requests"
+CALLS = f"SELECT *, {machine_named('calls.machine_id')} FROM calls"
+PANES = f"SELECT *, {machine_named('panes.machine_id')} FROM panes"
 
 
 def machine_is(col: str, lower: bool = False) -> str:

@@ -250,7 +250,8 @@ def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | 
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, post_id, created_at,
                                                  updated_at)
                            VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), member_id, names.machine_number(conn, machine), first, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), member_id,
+                         names.machine_number(conn, machine), first, t, t)).fetchone()[0]
 
 
 # where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read

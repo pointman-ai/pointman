@@ -3777,7 +3777,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.patch("/api/runs/{rid}")
     def update_run(rid: int, body: RunPatch, p: Principal = Depends(agent), conn=Depends(get_db)):
-        r = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?", (rid,)).fetchone()
+        r = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?",
+                         (rid,)).fetchone()
         if r is None:
             raise HTTPException(404, "no such run")
         fields = body.model_dump(exclude_none=True)
@@ -3803,7 +3804,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
         if fields.get("status") in ("done", "failed", "cancelled"):
             with db.transaction(conn):        # what its node refused while it went: the agent's next wake
-                run = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?", (rid,)).fetchone()
+                run = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?",
+                                   (rid,)).fetchone()
                 waking.run_ended(conn, run)
                 # a 👀 on what it didn't answer comes off, and the thread is told why (James, 649 [14207])
                 unanswered = waking.eyes_back(conn, run) if r["status"] not in ("done", "failed", "cancelled") else []

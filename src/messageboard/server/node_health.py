@@ -181,7 +181,8 @@ def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalo
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                     created_at, updated_at)
                               VALUES ('health.fix', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (db.dumps(jobparams.params("health.fix", params)), me, principal.member_id, names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                           (db.dumps(jobparams.params("health.fix", params)), me, principal.member_id,
+                            names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
         audit.by(conn, principal, "health.fix", f"job_{rid}", {"machine": machine, "part": pid, "action": action},
                  workspace_id)
         jobs.append({"job": rid, "machine": machine, "part": pid, "action": action})
@@ -196,7 +197,8 @@ def check_now(conn, workspace_id: int, principal, machines: list[str]) -> list[d
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                     created_at, updated_at)
                               VALUES ('health.check', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (db.dumps(jobparams.params("health.check", {})), me, principal.member_id, names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                           (db.dumps(jobparams.params("health.check", {})), me, principal.member_id,
+                            names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
         jobs.append({"job": rid, "machine": machine, "part": None, "action": "check"})
     return jobs
 

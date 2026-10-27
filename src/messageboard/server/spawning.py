@@ -479,7 +479,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                            **({"task": task} if task else {}),
                            # waiting on its setup card: the job goes once that's done (release)
                            **({"setup": {"approvals": cards}} if setup else {})})),
-                        spawner["handle"], spawner_id, names.machine_number(conn, machine), t, t, "setup" if setup else "queued",
+                        spawner["handle"], spawner_id, names.machine_number(conn,
+                                                                            machine), t, t, "setup" if setup else "queued",
                         ws)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "thread_id": thread_id, "message_id": mid, "request_id": rid, "setup": setup,
@@ -601,7 +602,8 @@ def release(conn, workspace_id: int, machine: str) -> list[int]:
     now: their jobs go (inside the caller's transaction; node health's report calls it). Their ids."""
     went = []
     for r in conn.execute(f"""{names.JOBS} WHERE kind = 'spawn' AND status = 'setup'
-                             AND {names.machine_is('machine_id')} AND workspace_id = ? ORDER BY id""", (machine, workspace_id)).fetchall():
+                             AND {names.machine_is('machine_id')} AND workspace_id = ? ORDER BY id""", (machine,
+                                                                                                        workspace_id)).fetchall():
         p = db.loads(r["params"], {}) or {}
         if not (p.get("setup") or {}).get("ran"):
             continue
@@ -635,7 +637,8 @@ def install_failed(conn, job, message: str | None) -> None:
     if not ext or not job["machine"]:
         return
     for r in conn.execute(f"""{names.JOBS} WHERE kind = 'spawn' AND status = 'setup'
-                             AND {names.machine_is('machine_id')} AND workspace_id = ?""", (job["machine"], job["workspace_id"])).fetchall():
+                             AND {names.machine_is('machine_id')} AND workspace_id = ?""", (job["machine"],
+                                                                                            job["workspace_id"])).fetchall():
         p = db.loads(r["params"], {}) or {}
         if (p.get("setup") or {}).get("ran") and ext in _needed(conn, r):
             _end_spawn(conn, r, f"installing {ext} on {job['machine']} failed: {message or 'its node said no'}")
@@ -822,7 +825,8 @@ def _take_away(conn, m, actor) -> int:
     conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                            VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"], names.machine_number(conn, m["spawned_machine"]),
+                        (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"],
+                         names.machine_number(conn, m["spawned_machine"]),
                          t, t)).fetchone()[0]
 
 

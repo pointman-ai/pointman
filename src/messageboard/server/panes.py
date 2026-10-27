@@ -235,7 +235,8 @@ def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (OPEN_KIND, json.dumps(jobparams.params(OPEN_KIND, params)), p.handle, p.member_id, names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                        (OPEN_KIND, json.dumps(jobparams.params(OPEN_KIND, params)), p.handle, p.member_id,
+                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
@@ -271,7 +272,8 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
             pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                       target, key, opened_at, token_id, format, group_of)
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                                (workspace_id, p.member_id, opened_by, names.machine_number(conn, machine), extension, pane, compact(target), key,
+                                (workspace_id, p.member_id, opened_by, names.machine_number(conn, machine), extension,
+                                 pane, compact(target), key,
                                  t, p.token_id, fmt, out[0][0] if out else None)).fetchone()
             params = {"pane": f"pane_{pid}", **({"call": call} if call else {"extension": extension, "open": pane}),
                       "target": target, "context": context, "viewer": {"person": p.handle}}
@@ -291,7 +293,7 @@ def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: 
     """A pane closed: its record, its job finished (a direct-only pane's without its sealed key), the audit's
     entry, and the shares in calls it showed or carried (VOICE-32). `bytes_down` and `bytes_up`: what a direct-only
     pane's paths carried each way, as its node counted them (up: a call's mic)."""
-    row = conn.execute(f"SELECT *, {names.machine_named('panes.machine_id')} FROM panes WHERE id = ?", (pid,)).fetchone()
+    row = conn.execute(f"{names.PANES} WHERE id = ?", (pid,)).fetchone()
     if row is None or row["closed_at"] is not None:
         return
     t = db.now()

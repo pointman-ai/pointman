@@ -215,7 +215,8 @@ def _request(conn, kind: str, params: dict, p, machine: str, workspace_id: int, 
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at, post_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(params), p.handle, p.member_id, names.machine_number(conn, machine), workspace_id, t, t,
+                        (kind, db.dumps(params), p.handle, p.member_id, names.machine_number(conn, machine),
+                         workspace_id, t, t,
                          post_id)).fetchone()[0]
 
 
