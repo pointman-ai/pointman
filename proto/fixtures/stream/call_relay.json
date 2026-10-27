@@ -15,9 +15,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "join": {
       "instructions": "You're in a call in #pm-voice with James.",
       "effort": "low"
@@ -37,9 +39,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "join": {}
     }
    }
@@ -59,12 +63,14 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "joined": {
       "live": {
-       "value": "run_812"
+       "id": "run_812"
       },
       "voice": "am_michael",
       "voiceSpeed": 1.1
@@ -85,9 +91,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "say": {
       "text": "What did the build say?"
      }
@@ -106,9 +114,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "interrupt": {}
     }
    }
@@ -125,9 +135,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "leave": {}
     }
    }
@@ -146,9 +158,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "text": {
       "seq": "3",
       "text": "It passed, "
@@ -171,9 +185,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "tool": {
       "seq": "4",
       "name": "get_run",
@@ -197,9 +213,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "turn": {
       "seq": "6",
       "text": "It passed, all 32."
@@ -221,9 +239,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "left": {
       "seq": "7",
       "reason": "stopped"
@@ -246,9 +266,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "left": {
       "reason": "unreachable",
       "error": "nixos's node isn't on the stream"
@@ -279,9 +301,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "join": {
       "effort": "low",
       "direct": {
@@ -312,9 +336,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "say": {
       "text": "And the tests?"
      },
@@ -338,9 +364,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "turn": {
       "seq": "9",
       "text": "All green."
@@ -363,9 +391,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "n": "1",
      "hello": {
       "secret": "YS0zMi1ieXRlLXNlc3Npb24tc2VjcmV0LWV4YW1wbGU="
@@ -386,9 +416,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "ack": {
       "n": "4"
      }
@@ -418,9 +450,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "say": {
       "text": "James: what's wrong with this test?",
       "shown": [
@@ -458,14 +492,16 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "n": "4",
      "look": {
       "id": "4",
       "share": {
-       "value": "share_7"
+       "id": "share_7"
       },
       "region": {
        "x": 0.5,
@@ -491,9 +527,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "n": "5",
      "look": {
       "id": "5"
@@ -521,9 +559,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "n": "6",
      "looked": {
       "id": "4",
@@ -552,9 +592,11 @@
    "typed": {
     "callRelay": {
      "call": {
-      "value": "call_2"
+      "id": "call_2"
      },
-     "agent": "irohnix",
+     "agent": {
+      "name": "irohnix"
+     },
      "n": "7",
      "looked": {
       "id": "5",

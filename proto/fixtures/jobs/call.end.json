@@ -7,9 +7,11 @@
   "typed": {
     "callEnd": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
-      "by": "james"
+      "by": {
+        "name": "james"
+      }
     }
   }
 }

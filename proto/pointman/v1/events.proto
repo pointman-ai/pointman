@@ -380,7 +380,7 @@ message Event {
     MachineRef machine = 2;
     ExtensionRef extension = 3;
     optional MemberRef by = 4;                     // whose device controls it
-    optional string device = 5;                    // that device's name, as it joined
+    optional DeviceRef device = 5;                 // that device
     optional google.protobuf.Timestamp until = 6;  // unset: nobody controls it now
     optional string reason = 7;                    // why control ended or was refused, as the node said
   }

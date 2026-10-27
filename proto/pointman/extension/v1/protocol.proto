@@ -393,9 +393,9 @@ message PaneControlRequest {
   pointman.v1.PaneRef pane = 1;
   // Until when; unset: nobody controls it now.
   optional google.protobuf.Timestamp until = 2;
-  // Who: the person, and their device's name.
+  // Who: the person, and their device.
   optional pointman.v1.MemberRef by = 3;
-  optional string device = 4 [(buf.validate.field).string.max_len = 200];
+  optional pointman.v1.DeviceRef device = 4;
 }
 
 message PaneControlResponse {}

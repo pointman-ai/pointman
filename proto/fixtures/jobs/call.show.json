@@ -36,10 +36,10 @@
   "typed": {
     "callShow": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
       "post": {
-        "value": "post_21540"
+        "id": "post_21540"
       },
       "blocks": [
         {
@@ -69,7 +69,9 @@
           }
         }
       ],
-      "by": "cairn"
+      "by": {
+        "name": "cairn"
+      }
     }
   }
 }

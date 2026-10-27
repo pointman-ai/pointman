@@ -11,8 +11,8 @@ import "pointman/v1/blocks.proto";
 import "pointman/v1/calls.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/refs.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service CallService {
   // Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the

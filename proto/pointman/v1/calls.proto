@@ -9,8 +9,8 @@ import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/refs.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 message Call {
   option (google.api.resource) = { type: "pointman.ai/Call" pattern: "workspaces/{workspace}/calls/{call}" };

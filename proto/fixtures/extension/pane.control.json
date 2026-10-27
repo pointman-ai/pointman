@@ -8,7 +8,9 @@
     "by": {
       "name": "james"
     },
-    "device": "James's iPad"
+    "device": {
+      "name": "James's iPad"
+    }
   },
   "result": {}
 }

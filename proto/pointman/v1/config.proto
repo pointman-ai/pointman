@@ -22,9 +22,9 @@ message Config {
   };
   // 0: none set yet. Send it back with a change.
   int32 version = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // The device this is the view of, by its name (as in pane addresses); unset for a token with none (the CLI's, a
+  // The device this is the view of (its name as in pane addresses); unset for a token with none (the CLI's, a
   // node's): app.toml's view.
-  optional string device = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional DeviceRef device = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The keys set in this device's layers, like app.panes.bar; a key not here is at its default. Free-form on
   // purpose: the clients define each setting (settings/app.toml), so a value is true or false, a number, a string,
   // a list of strings or a list of tables, as the setting takes.
@@ -44,8 +44,8 @@ message Config {
   // One of your own groups of devices: its file is app.<name>.toml.
   message Group {
     string name = 1;
-    // Device names, as in pane addresses.
-    repeated string devices = 2;
+    // Its devices (their names as in pane addresses).
+    repeated DeviceRef devices = 2;
   }
   // One layer as core keeps it, one file: app.toml (no `on`), app.<group>.toml or app.<device>.toml.
   message Layer {

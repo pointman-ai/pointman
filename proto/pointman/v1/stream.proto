@@ -12,8 +12,8 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
 import "pointman/v1/jobs.proto";
-import "pointman/v1/refs.proto";
 import "pointman/v1/panes.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -491,8 +491,8 @@ message PaneCtlFrame {
     optional string reason = 3 [(buf.validate.field).string.max_len = 200];
     message Controller {
       MemberRef person = 1;
-      // The device's name, like James's MacBook Pro.
-      string device = 2 [(buf.validate.field).string.max_len = 64];
+      // The device: James's MacBook Pro.
+      DeviceRef device = 2;
     }
   }
   // A person's device grants control of the pane (signed), or ends it (unset). The node checks the grant again.

@@ -15,8 +15,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/refs.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/traces.proto";
 
 service TraceService {

@@ -93,7 +93,7 @@ message Task {
 | body | Text | Text | Text | `"…"` |
 
 - **One Ref type per kind of object**, the kinds references.md names: post, thread, item, member, channel and the
-  rest (48, in proto/tools/refs.toml). A field that points at another object is that kind's Ref, `{id, name}`
+  rest (50, in proto/tools/refs.toml). A field that points at another object is that kind's Ref, `{id, name}`
   (References, below), so the compiler keeps them apart in every language. An object's own id is a string checked by
   its pattern (`post_1803`) wherever it's read.
 - **Every object type has its own Ref** (James, 5918 [19398]): `TaskRef`, `EpicRef`, `ProjectRef`, `InitiativeRef`
@@ -209,9 +209,10 @@ message TaskRef {
 | Channel | `ch_2` | `general` (no #) |
 | Workflow | `flow_5` | `deploy-flow` |
 | Machine | `machine_4` (TYPES-19) | `mac-m4` |
+| Device | `dev_3` | `James's iPhone`, or its short name in pane addresses, `iphone` |
 | Secret (a vault item) | `secret_5` (TYPES-19: new) | `OPENAI_API_KEY` |
 | Extension, theme | `rota`, `dusk` | none: its id is its name, so only `id` |
-| Post, thread, file, version, secret version (`sec_5`), run, job, pane, … | `thr_42` | none: only `id` |
+| Post, thread, file, version, secret version (`sec_5`), run, job, pane, call, call share (`share_3`), … | `thr_42` | none: only `id` |
 
 - **In a request: the id, the name, or both when they name the same thing** (shipwright, 21109 [21228]), so an answer
   can be sent back as it came. Neither is refused, and so is a pair that disagrees, saying why: `task_412 is MB-12,
