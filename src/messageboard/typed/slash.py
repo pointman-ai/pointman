@@ -23,6 +23,7 @@ from google.protobuf import json_format
 
 from ..server import approvals
 from ..server.v1.common import ApiError, encode
+from . import refs
 from .doors import descriptors, doors, kebab
 from .routes import Call, all_impls, from_text, kind_of, message, violations
 
@@ -85,7 +86,7 @@ def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
     except protovalidate.ValidationError as e:
         raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                        more={"violations": violations(e)}) from None
-    out = impl(req, Call(request, c, w if "workspace" in fields else None, p))
+    out = refs.called(impl, req, Call(request, c, w if "workspace" in fields else None, p))
     if inspect.isawaitable(out):   # an async one (a long poll): on the event loop, as its route is
         out = awaited(out, f"/{group} {verb}")
     return "```json\n" + json.dumps(json_format.MessageToDict(out), indent=2, ensure_ascii=False) + "\n```"
