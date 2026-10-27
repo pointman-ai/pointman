@@ -33,6 +33,7 @@ url = "https://mcp.example/mcp"
 
 def with_sheep(env):  # noqa: F811
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
+    names.machine_number(db.connect(env["data"] / "board.db"), "studio")   # (a node's report makes it, TYPES-19)
 
 
 def listed(c, who) -> dict:
