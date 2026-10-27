@@ -28,14 +28,17 @@ HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", 
 
 
 W = "/v1/workspaces/ws_1"
-MACHINES = ("studio", "mini", "nixos")       # in machines (TYPES-19) in this order on each test's board: machine_1, 2, 3
-STUDIO, MINI, NIXOS = ({"id": f"machine_{i}", "name": n} for i, n in enumerate(MACHINES, 1))
+MACHINES = ("studio", "mini", "nixos")
+STUDIO, MINI, NIXOS = {}, {}, {}           # each test's: {id, name} as an answer names it (made)
 
 
 def made(conn) -> None:
-    """The machines these tests name, as core has heard of them, so a request can name each (TYPES-20)."""
+    """The machines these tests name, as core has heard of them (TYPES-19's machines), so a request can name each
+    (TYPES-20); STUDIO, MINI and NIXOS hold this board's."""
     with db.transaction(conn):
-        assert [names.machine_number(conn, n) for n in MACHINES] == [1, 2, 3]
+        for ref, name in zip((STUDIO, MINI, NIXOS), MACHINES):
+            ref.clear()
+            ref.update(id=f"machine_{names.machine_number(conn, name)}", name=name)
 
 
 def register(c, headers, handle, **body):
