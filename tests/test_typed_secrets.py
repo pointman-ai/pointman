@@ -5,7 +5,7 @@ agent asks for a secret, gives up access and revokes what it stored (ask_secret,
 
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_secret_reveal import NAME, hello, in_background, signed, vault  # noqa: F401  (vault: a fixture)
 from tests.test_sign_ins import claim, finish, setup
@@ -19,8 +19,8 @@ NEXT = "/v1/workspaces/ws_1"
 def machines(env):
     conn = db.connect(env["data"] / "board.db")
     for machine in ("studio", "nixos"):
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES (?, ?, 'mac', 0, ?)", (machine, f"age1{machine}", f"age1{machine}"))
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, machine), f"age1{machine}", f"age1{machine}"))
     return conn
 
 
@@ -202,8 +202,9 @@ def test_an_agent_gives_up_access_and_revokes_what_it_stored(env):  # noqa: F811
     sql = db.connect(env["data"] / "board.db")
     sql.execute("UPDATE vault_items SET created_by = (SELECT id FROM members WHERE handle = 'scene') "
                 "WHERE name = 'SCENE_KEY'")
-    sql.execute("INSERT INTO vault_log (item, action, member_id, machine, detail, at) VALUES ('SCENE_KEY', 'saved', "
-                "NULL, 'studio', '~/a/.env', 0)")
+    sql.execute("INSERT INTO vault_log (item_id, action, member_id, machine_id, detail, at) VALUES ((SELECT id FROM "
+                "vault_items WHERE name = 'SCENE_KEY'), 'saved', NULL, ?, '~/a/.env', 0)",
+                (names.machine_number(sql, "studio"),))
     r = c.post(f"{NEXT}/secrets/SCENE_KEY:revoke", headers=scene)
     assert r.status_code == 200 and r.json() == {"saved": ["~/a/.env on studio"]}, r.text
     assert c.get(f"{NEXT}/secrets/SCENE_KEY", headers=env["james"]).status_code == 404

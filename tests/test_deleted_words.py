@@ -83,7 +83,8 @@ def test_deleting_a_files_note_takes_its_words_and_the_post_it_made(env):
         assert made and "messages.body" in anywhere(conn, "glimmerock")
         assert c.delete(f"{WS}/notes/{nid}", headers=scene).status_code == 200
         assert anywhere(conn, "glimmerock") == []
-        gone = conn.execute("SELECT * FROM notes WHERE message_id = ?", (made,)).fetchone()
+        gone = conn.execute("""SELECT n.*, m.handle AS author FROM notes n LEFT JOIN members m ON m.id = n.author_id
+                               WHERE n.message_id = ?""", (made,)).fetchone()
         assert (gone["deleted"], gone["body"], gone["author"]) == (1, "", "scene") and gone["created_at"]
         assert conn.execute("SELECT deleted FROM messages WHERE id = ?", (made,)).fetchone()[0] == 1
         # who deleted whose note, and when, stays in the audit

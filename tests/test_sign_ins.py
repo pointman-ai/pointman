@@ -12,9 +12,8 @@ BASE = "/v1/workspaces/ws_1"
 
 def setup(env):
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
-    names.machine_number(conn, "studio")        # as core has heard of it (TYPES-19), so a sign-in can name it
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     return conn, app_token(env["data"], "james", "iphone")
 
 

@@ -5,8 +5,7 @@ import re
 import secrets
 import time
 
-from messageboard.server import db
-from messageboard.server import names
+from messageboard.server import db, names
 from messageboard.server.admin import hash_token
 from tests import sealing
 from tests.fake_waker import on_node, open_run
@@ -1243,7 +1242,8 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     assert [x["name"] for x in listed] == ["rota.personal", "rota.work"] and listed[0]["version"] == 1
     got = c.get("/v1/node/vault/rota.work", params=ask, headers=mac).json()
     assert got == {"name": "rota.work", "secret": got["secret"], "version": 1, "sealed": "sealed rota.work for studio"}
-    assert conn.execute("SELECT item FROM secrets WHERE id = ?", (got["secret"],)).fetchone()[0] == "rota.work"
+    assert conn.execute("SELECT i.name FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE s.id = ?",
+                        (got["secret"],)).fetchone()[0] == "rota.work"
     # not someone else's items, not another machine's seal, not as a person, not an extension it hasn't
     assert c.get("/v1/node/vault/OPENAI_API_KEY", params=ask, headers=mac).status_code == 400
     assert c.get("/v1/node/vault", params={**ask, "prefix": "OPENAI"}, headers=mac).status_code == 400
@@ -1280,7 +1280,8 @@ def test_a_node_opens_named_items_only_with_its_extension_robots_grant(env):
     got = read()
     assert got.status_code == 200, got.text
     assert got.json()["sealed"] == "sealed test credential"
-    log = conn.execute("SELECT member_id, machine, detail FROM vault_log WHERE secret_id = ? AND action = 'run'",
+    log = conn.execute("""SELECT l.member_id, mc.name AS machine, l.detail FROM vault_log l
+                          JOIN machines mc ON mc.id = l.machine_id WHERE l.secret_id = ? AND l.action = 'run'""",
                        (sid,)).fetchone()
     assert log["member_id"] == robot and log["machine"] == "studio" and "spacesheep" in log["detail"]
     assert read(extension="rota").status_code == 403
@@ -1331,7 +1332,8 @@ def test_a_node_cannot_open_another_workspaces_named_robot_secret(env):
     refused = c.get(url, params={"machine": "acme-node", "extension": "spacesheep"}, headers=acme)
     assert refused.status_code == 404, refused.text
     assert "sealed B" not in refused.text
-    assert conn.execute("SELECT COUNT(*) FROM vault_log WHERE secret_id = ? AND action = 'run' AND machine = ?",
+    assert conn.execute("""SELECT COUNT(*) FROM vault_log l JOIN machines mc ON mc.id = l.machine_id
+                           WHERE l.secret_id = ? AND l.action = 'run' AND mc.name = ?""",
                         (sid, "acme-node")).fetchone()[0] == 0
     assert c.get(url, params={"machine": "studio", "extension": "spacesheep"}, headers=mac).status_code == 200
 
@@ -1731,8 +1733,8 @@ def test_the_last_fields_the_apps_show(env):
     assert got["sync"]["id"] == s["id"]
     # an agent session's machine, folder and parent
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
-                    machine = 'studio', parent_id = (SELECT id FROM members WHERE handle = 'james')
+    conn.execute(f"""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
+                    machine_id = {names.machine_number(conn, 'studio')}, parent_id = (SELECT id FROM members WHERE handle = 'james')
                     WHERE handle = 'editor'""")
     members = ok(c.get("/v1/workspaces/ws_1/members", headers=james))
     ed = next(m for m in members["members"] if m["handle"] == "editor")
@@ -1762,7 +1764,7 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     got = ok(c.post("/v1/workspaces/ws_1/signIns", json=start, headers=james), 201)["signIn"]
     assert got["state"] == "STATE_STARTING" and "url" not in got
     conn = db.connect(env["data"] / "board.db")
-    job = conn.execute("SELECT kind, status, machine FROM requests WHERE id = ?",
+    job = conn.execute(f"SELECT kind, status, {names.machine_named('machine_id')} FROM requests WHERE id = ?",
                        (int(got["job"]["id"][4:]),)).fetchone()
     assert tuple(job) == ("oauth_start", "queued", "studio")       # for studio's node, which makes the link
     # a person signs in for themselves
@@ -1783,7 +1785,8 @@ def test_browsing_a_machines_folders(env):
              {"path": "renders/b.mov", "size": 20, "mtime": 9, "kind": "video"},
              {"path": "notes.txt", "size": 3, "mtime": 2, "kind": "other"}]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) "
+                 "VALUES ((SELECT id FROM members WHERE handle = 'mac'), ?, '~/Documents/youtube', ?)",
                  (db.now(), gzip.compress(_json.dumps({"files": files}).encode())))
     top = ok(c.get("/v1/workspaces/ws_1/folder", headers=james))["folder"]
     entries = {e["name"]: e for e in top["entries"]}
@@ -2267,8 +2270,8 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     r = c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={}, headers=app)
     assert r.status_code == 409 and "approve" in r.json()["error"]["message"]         # nowhere to seal it yet
     for machine, approved in (("studio", "age1studio"), ("nixos", "age1nixos"), ("new", None)):
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES (?, ?, 'mac', 0, ?)", (machine, approved or "age1new", approved))
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, machine), approved or "age1new", approved))
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={"access": [{"name": "scene"}]},
                      headers=app), 201)
     version = made["secretVersion"]
@@ -2284,7 +2287,7 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     sealed = ok(c.post(seal, json=seals, headers=app))
     handles = {m["id"]: m["handle"] for m in sealed["linked"]["members"]}
     assert [handles[m["id"]] for m in sealed["secret"]["access"]] == ["james", "scene"]
-    assert dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = ?", (
+    assert dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id WHERE x.secret_id = ?", (
         int(version["id"][4:]),)).fetchall()) == {"studio": "SEALED-studio", "nixos": "SEALED-nixos"}
     assert c.post(seal, json=seals, headers=app).status_code == 409
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
@@ -2298,8 +2301,8 @@ def test_a_secret_added_in_a_thread_says_so_there(env):
     c, james = env["client"], env["james"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Telemetry", "body": "the Grafana key goes here"}, headers=james).json()["id"]
     assert c.post("/v1/workspaces/ws_1/secrets/K/versions", json={"thread": {"id": "thr_999999"}},
@@ -2332,8 +2335,8 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="to read the dashboards", thread=root)
@@ -2376,8 +2379,8 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={}, headers=app),
               201)["secretVersion"]
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",
@@ -2426,8 +2429,8 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
         made = ok(c.post(f"/v1/workspaces/ws_1/secrets/{name}/versions", json={}, headers=app), 201)["secretVersion"]
         ok(c.post(f"/v1/workspaces/ws_1/secrets/{name}/versions/{made['id']}:seal",
@@ -2487,8 +2490,8 @@ def test_a_shared_identity_is_never_given_a_secret(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={}, headers=app),
               201)["secretVersion"]
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",

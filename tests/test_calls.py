@@ -45,7 +45,7 @@ def core(tmp_path, monkeypatch):
         for machine in ("studio", "nixos", "agentbox", "mac-m4"):   # a request names a machine core knows
             names.machine_number(conn, machine)
         conn.close()
-        sql(out, "UPDATE members SET machine = 'agentbox' WHERE handle = 'cairn'")
+        sql(out, "UPDATE members SET machine_id = (SELECT id FROM machines WHERE name = 'agentbox') WHERE handle = 'cairn'")
         yield out
 
 
@@ -60,7 +60,9 @@ def sql(core, statement, args=()):
 
 def bind(core, token_name, machine):
     """A node token that speaks for `machine` (node_binding.py)."""
-    sql(core, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO UPDATE SET "
+        "name = excluded.name RETURNING id) INSERT INTO node_machines (token_id, machine_id, bound_at) "
+        "SELECT t.id, mc.id, ? FROM tokens t, mc WHERE t.name = ?",
         (machine, time.time(), token_name))
 
 
@@ -98,7 +100,7 @@ def person(core, handle, **more) -> dict:
 
 def jobs(core, kind) -> list[dict]:
     return [{**r, "params": json.loads(r["params"])}
-            for r in sql(core, "SELECT * FROM requests WHERE kind = ? ORDER BY id", (kind,))]
+            for r in sql(core, "SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = ? ORDER BY id", (kind,))]
 
 
 def live(core, thr=None, who="james") -> dict:

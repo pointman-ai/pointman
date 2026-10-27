@@ -1,7 +1,7 @@
 """An agent asks for an MCP server it doesn't have, a person allows it, and its next run has it
 (mcp_access.py; James, thread 2255 [2780])."""
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.fake_waker import world  # noqa: F401  (a fixture)
 from tests.test_board import call, channel_id, env, mcp  # noqa: F401  (env is a fixture)
 from tests.test_typed_mcp import line
@@ -15,7 +15,7 @@ def setup(env):
     stream (`world`), the run that wakes is over, so the next post in the thread wakes it again."""
     c, james, mac, scene = env["client"], env["james"], env["mac"], env["scene"]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE handle = 'scene'")
     c.post("/v1/node/health", json={"machine": "studio", "parts": [
         {"id": "mcp/spacesheep", "kind": "mcp", "state": "ok"},
         {"id": "mcp/spark-local@~/spark", "kind": "mcp", "state": "ok"}]}, headers=mac)
@@ -76,7 +76,7 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     assert "mcpServers" not in agent(c, james)
     assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "linear" for a in audited(c, james))
     # its node is told to restart it with the server, and the answer's wake carries it
-    assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine = 'studio'").fetchone()
+    assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine_id = (SELECT id FROM machines WHERE name = 'studio')").fetchone()
     wake = world["node"].take("agent.wake")["params"]
     assert f"[{reply['id'].replace('post_', '')}]" in wake["prompt"]
     assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake.get("mcp_servers", []) == []
@@ -231,7 +231,9 @@ def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(wo
     # a report from before the node got there doesn't undo it, and the answer waits
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
         {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
-    assert conn.execute("SELECT state FROM resident_sessions WHERE handle = 'scene'").fetchone()[0] == "restarting"
+    assert conn.execute("""SELECT state FROM resident_sessions
+                           WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""").fetchone()[0] \
+        == "restarting"
     node.quiet(1.5)
     # gone: the answer wakes it in a new session, with the rule
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})

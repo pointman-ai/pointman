@@ -27,8 +27,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
 from ..typed import jobparams
-from . import (audit, board, db, deliveries, design, ext_commands, node_binding, pane_agents, panes, sessions, terminals,
-               vault)
+from . import (audit, board, db, deliveries, design, ext_commands, names, node_binding, pane_agents, panes, sessions,
+               terminals, vault)
 
 INSTRUCTIONS = """\
 Pointman is where James and his agents talk: channels (one per project, plus
@@ -143,7 +143,7 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     # a machine had is a member (4,653 on mac-m4 by 9 Oct); reading them all on each rebuild was most of it
     # (optimisation sprint, thread 6216)
     open_ = tuple(sessions.OPEN)
-    listable = conn.execute(f"""SELECT m.*, p.handle AS parent_handle FROM members m
+    listable = conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle FROM members m
                                 LEFT JOIN members p ON p.id = m.parent_id
                                 WHERE m.despawned_at IS NULL AND (m.session_id IS NULL OR (
                                     m.session_status IN ({','.join('?' * len(open_))}) AND m.id = ANY(?)))
@@ -450,7 +450,7 @@ def build(ctx) -> MCPServer:
             else:
                 await anyio.sleep(1.5)
             async with session(context) as (conn, p, url):
-                r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+                r = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
                 if r["status"] == "failed":
                     raise ToolError(f"The Mac couldn't share it: {r['message']}")
                 if r["status"] == "done":
@@ -502,7 +502,7 @@ def build(ctx) -> MCPServer:
             left = deadline - time.monotonic()
             async with session(context) as (conn, p, url):
                 with db.transaction(conn):
-                    d = deliveries.out(conn, conn.execute("SELECT * FROM requests WHERE id = ?",
+                    d = deliveries.out(conn, conn.execute(f"{names.JOBS} WHERE id = ?",
                                                           (started["id"],)).fetchone())
                     if d["status"] not in ("done", "failed") and wait_seconds > 0:
                         # a failure while this waits is said here, not posted; once it stops waiting, it's posted
@@ -533,7 +533,8 @@ def build(ctx) -> MCPServer:
         try:
             return secret_origin(conn, p, context)[0]
         except ToolError:
-            row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (p.member_id,)).fetchone()
+            row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                               (p.member_id,)).fetchone()
             return row["machine"] if row else None
 
     def secret_origin(conn, p, context: Context) -> tuple[str, str | None]:
@@ -563,9 +564,10 @@ def build(ctx) -> MCPServer:
 
     def queue_on(conn, machine: str, kind: str, params: dict, p) -> int:
         t = db.now()
-        return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
+        return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
                                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, t, t)).fetchone()[0]
+                            (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
+                             names.machine_number(conn, machine), t, t)).fetchone()[0]
 
     async def finished(rid: int, wait_seconds: int):
         """The request once its Mac has finished it, or as it stands after wait_seconds."""
@@ -575,7 +577,7 @@ def build(ctx) -> MCPServer:
             seen = changes.jobs if changes else None
             conn = db.connect(ctx.db_path)
             try:
-                r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+                r = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()
             finally:
                 conn.close()
             left = deadline - time.monotonic()

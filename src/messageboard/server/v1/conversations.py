@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, names, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -114,7 +114,8 @@ def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
     ids = list(set(ids))
     if not ids:
         return {}
-    return {r["id"]: r for r in c.execute(f"SELECT id, handle, name, kind, session_id, machine, avatar_sha FROM members "
+    return {r["id"]: r for r in c.execute(f"SELECT id, handle, name, kind, session_id, "
+                                          f"{names.machine_named('machine_id')}, avatar_sha FROM members "
                                           f"WHERE id IN ({marks(ids)})", ids)}
 
 
@@ -198,6 +199,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     ids = [r["id"] for r in rows]
     quoted = replies.quotes(c, rows)
     sides = replies.sides(c, me, rows)
+    machines = names.machine_names(c, [r["machine_id"] for r in rows])
     authors = authors_of(c, [r["author_id"] for r in rows] + [q["author_id"] for q in quoted.values()])
     files = attached(c, ctx, ids)
     reactions: dict[int, list[ReactionOut]] = {}
@@ -265,7 +267,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
-                           machine=r["machine"] or (a["machine"] if a["session_id"] else None),
+                           machine=machines.get(r["machine_id"]) or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), links=links.get(r["id"], []),
                            call=f"call_{calls[r['id']]}" if r["id"] in calls else None,
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),

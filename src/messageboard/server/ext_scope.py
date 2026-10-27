@@ -17,7 +17,7 @@ MCP servers are extensions, and an extension is on every node unless it says whi
 from __future__ import annotations
 
 from ..typed import jobparams
-from . import db
+from . import db, names
 
 ALL = "all"
 CHANGES = ("added", "changed", "removed", "granted", "revoked", "installed", "uninstalled", "signed_in")
@@ -157,7 +157,8 @@ def missing(conn, workspace_id: int, machine: str, has: set[str], detected: set[
         m = known.get(r["extension"])
         if m is not None and gated(m) and r["extension"] not in (detected or set()):
             continue
-        sent = conn.execute(f"""SELECT 1 FROM requests WHERE kind = 'extension.install' AND machine = ?
+        sent = conn.execute(f"""SELECT 1 FROM requests WHERE kind = 'extension.install'
+                                AND {names.machine_is('machine_id')}
                                 AND workspace_id = ? AND {db.json_text('params', 'id')} = ? AND created_at >= ?
                                 LIMIT 1""", (machine, workspace_id, r["extension"], r["updated_at"])).fetchone()
         if sent is None:
@@ -175,10 +176,11 @@ def queue(conn, workspace_id: int, machine: str, extension: str, kind: str, want
         ext_vault.follow(conn, workspace_id, machine, extension)
     t = db.now()
     params = {"id": extension, **({"version": version} if version else {}), **({"want": want} if want is not None else {})}
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(jobparams.params(kind, params)), by[0], by[1], machine, workspace_id, t, t)).fetchone()[0]
+                        (kind, db.dumps(jobparams.params(kind, params)), by[0], by[1],
+                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def connected(conn, workspace_id: int | None, machine: str | None, has: set[str],

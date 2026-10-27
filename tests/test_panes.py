@@ -157,7 +157,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
     assert audit["pane.opened"] == {"machine": "studio", "extension": "github", "pane": "view"}
     assert audit["pane.closed"]["reason"] == "done"                                   # never its content
     [req] = rows(core, "SELECT status FROM requests WHERE kind = 'pane.open'")
-    [row] = rows(core, "SELECT * FROM panes")
+    [row] = rows(core, "SELECT *, (SELECT name FROM machines WHERE id = panes.machine_id) AS machine FROM panes")
     assert req["status"] == "done" and row["close_reason"] == "done" and row["format"] == "blocks"
     # what it last showed is kept, its edits applied
     eventually(lambda: rows(core, "SELECT content FROM pane_snapshots"))
@@ -638,7 +638,8 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
         for _ in range(5):
             r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
             next_of(node, "command")
-        assert statements(r) <= 13 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659)
+        assert statements(r) <= 14 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659),
+        # 13 before TYPES-19's machine lookup
         saved = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
         assert statements(saved) <= 10                    # 8 before Linked looked its saver up again (TYPES-15)
         assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 7       # 5 (TYPES-15)

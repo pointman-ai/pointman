@@ -2,7 +2,7 @@
 them. The old integrations list (v1/integrations.py) went with today's /v1 at the switch (TYPES-12): what it said is
 read here through ListExtensions."""
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
@@ -146,7 +146,7 @@ def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F
     r = start(c, james, "sheep")
     assert r.status_code == 201 and r.json()["signIn"]["state"] == "STATE_STARTING", r.text
     conn = db.connect(env["data"] / "board.db")
-    assert [r[0] for r in conn.execute("SELECT machine FROM requests WHERE kind = 'oauth_start'")] == ["laptop"]
+    assert [r[0] for r in conn.execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'oauth_start'")] == ["laptop"]
     conn.close()
     # agents don't sign in for a person
     assert start(c, env["scene"], "sheep", ["studio"]).status_code == 403

@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import spawning
+from messageboard.server import names, spawning
 from messageboard.server.app import create_app
 from tests.fake_waker import FakeNode, open_run
 from tests.test_board import call, channel_id, mcp
@@ -447,8 +447,8 @@ def test_spawn_offers_machines_online_first_and_not_ones_long_gone(world, monkey
     conn = db.connect(world["data"] / "board.db")
     now = db.now()
     for machine, ago in (("Old-Laptop", 13 * 86400), ("nixbox", 86400)):
-        conn.execute("INSERT INTO machine_sessions (machine, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
-                     (machine, f"S-{machine}", now - ago))
+        conn.execute("INSERT INTO machine_sessions (machine_id, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
+                     (names.machine_number(conn, machine), f"S-{machine}", now - ago))
     online = spawning.needs.online_machines
     monkeypatch.setattr(spawning.needs, "online_machines", lambda conn: online(conn) | {"air"})
     known = spawning.machines(conn)

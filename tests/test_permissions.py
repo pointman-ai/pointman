@@ -35,7 +35,7 @@ def sql(core, statement, args=()):
 def ask(core, who=None, **over):
     """scene (an agent on studio) asks for a rule in the thread: CreatePermission's answer. `over` gives fields in
     standard JSON (list=None leaves the list out: the agent's own session's rule)."""
-    sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking (cc @editor)",
             "thread": {"value": core["thread"]}, **over}
     body = {k: v for k, v in body.items() if v is not None}
@@ -302,7 +302,7 @@ def test_what_a_request_may_ask_for(core):
 
 def test_an_agent_asks_through_mcp_with_a_list(core):
     c, james, scene = core["c"], core["james"], core["scene"]
-    sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     text, err = call(c, scene, "create_permission", rule=RULE, why="the Mac's key stops asking",
                      thread=core["n"], list="allow")
     assert not err, text
@@ -320,7 +320,7 @@ def test_an_agent_asks_through_mcp_with_a_list(core):
     text, err = call(c, scene, "create_permission", rule=RULE, why="x", thread=core["n"], list="nope")
     assert err and "list" in text, text
     # an agent the board can't place: it says so
-    sql(core, "UPDATE members SET wake_machine = NULL, spawned_machine = NULL, machine = NULL WHERE handle = 'scene'")
+    sql(core, "UPDATE members SET wake_machine_id = NULL, spawned_machine_id = NULL, machine_id = NULL WHERE handle = 'scene'")
     text, err = call(c, scene, "create_permission", rule="Read(~/y)", why="x", thread=core["n"], list="allow")
     assert err and "machine" in text, text
 
@@ -353,7 +353,7 @@ def test_what_a_machine_has_is_read_by_its_node(core):
             {"list": "PERMISSION_LIST_ALLOW", "rule": "Bash(gh pr merge:*)"},
             {"list": "PERMISSION_LIST_AUTO_MODE_ALLOW", "rule": "$defaults"}]}
         # an agent through MCP
-        sql(core, "UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+        sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
         t, out = in_background(lambda: call(c, core["scene"], "list_permission_rules", machine="studio"))
         cmd = next_of(node, "command")
         node.send_json({"t": "call", "id": 2, "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",

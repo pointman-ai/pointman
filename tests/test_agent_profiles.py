@@ -395,7 +395,7 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     installed(c, off, "offbox")
     post = say(c, james, tid, "/spawn ux3 --profile loupe offbox").json()
     assert post["meta"]["spawn"]["status"] == "spawning" and post["meta"]["spawn"]["machine"] == "offbox"
-    job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine = 'offbox' AND status = 'queued'")
+    job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'offbox') AND status = 'queued'")
     assert json.loads(job)["profile"] == "loupe"
     # a word that's neither a client nor a profile is the machine, and a new agent needs a type
     for text in ("/spawn nope", "/spawn ux2 nope"):

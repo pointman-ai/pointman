@@ -142,7 +142,7 @@ def test_a_call_pane_opens_as_a_video_pane_does(core):
             "pane": pid, "extension": "voice", "open": "call", "target": {"thread": "thr_17032"},
             "context": {"thread": "thr_11576"}, "viewer": {"person": "james"},
             "sealed_key": body["sealedKey"], "open_id": body["openId"], "signed": signed}     # unchanged
-        [row] = rows(core, "SELECT * FROM panes")
+        [row] = rows(core, "SELECT *, (SELECT name FROM machines WHERE id = panes.machine_id) AS machine FROM panes")
         assert row["format"] == "call" and body["sealedKey"] not in json.dumps(row, default=str)
         [audited] = rows(core, "SELECT detail FROM audit WHERE action = 'pane.opened'")
         assert json.loads(audited["detail"]) == {"machine": "studio", "extension": "voice", "pane": "call",
