@@ -1192,9 +1192,9 @@ def a_trace(walls, a_thread):
     from tests.fake_waker import open_run
 
     for token, machine in (("anode", "alpha-mac"), ("bnode", "bravo-mac")):
-        sql(walls, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO UPDATE SET "
-                   "name = excluded.name RETURNING id) INSERT INTO node_machines (token_id, machine_id, bound_at) "
-                   "SELECT t.id, mc.id, ? FROM tokens t, mc WHERE t.name = ?", (machine, time.time(), token))
+        sql(walls, "INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO NOTHING", (machine,))
+        sql(walls, "INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, mc.id, ? FROM tokens t, "
+                   "machines mc WHERE t.name = ? AND mc.name = ?", (time.time(), token, machine))
     rid = open_run(walls["data"], "axel", a_thread["n"])
     sql(walls, "UPDATE agent_runs SET machine = 'alpha-mac' WHERE id = ?", (rid,))
     made(walls["c"].post(f"/v1/workspaces/ws_1/runs/run_{rid}/events:append", headers=walls["anode"], json={
