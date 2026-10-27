@@ -108,6 +108,28 @@ def test_a_calls_command_and_machine_are_written_and_its_answers_fields_are_outp
     assert codes(call({}, [["scan.done", "scan.in"]])) == ["E_CYCLE"]                 # order ports stay its own
 
 
+def test_refs_nested_in_a_record_or_list_are_checked_and_wired():
+    """FLOW-30 (release-pointman's 08:00 run, flowrun_2): a {{ ref }} inside a call's params record was never checked
+    nor wired, so a file with a ref to nothing saved and dry-ran clean."""
+    def call(params, edges=()):
+        g = G([("t", "trigger.webhook", {}), ("x", "field", {"path": "sha", "as": "text"}),
+               ("scan", "call", {"kind": "cve.scan", "params": params})],
+              [["t.fire", "scan.in"], ["t.event", "x.record"], *edges])
+        return graph.validate(g), graph.wires(g)
+    got, wires = call({"sha": "{{ x.value }}", "tags": ["release", "{{ x.value }}"], "event": "{{ t.event }}"})
+    assert got == [], got                       # a whole ref to a record goes in as the record, not as text
+    assert [(w["from"], w["to"]) for w in wires if w["derived"]] == [
+        ("x.value", "scan.params"), ("x.value", "scan.params"), ("t.event", "scan.params")]
+    got, _ = call({"sha": "{{ nothing.value }}", "at": "{{ t.event }} {{ x.nope }}", "n": ["{{ x }}"]})
+    assert sorted((p["code"], p["at"]) for p in got) == [
+        ("E_TYPE", "t.event -> scan.params"),                 # a record written into text
+        ("E_UNKNOWN_NODE", "nothing.value -> scan.params"), ("E_UNKNOWN_NODE", "scan.params"),
+        ("E_UNKNOWN_PORT", "x.nope -> scan.params")], got
+    # a literal-only field takes no ref, however deep
+    g = G([("t", "trigger.manual", {"inputs": [{"name": "sha", "help": "{{ t.by }}"}]})], [])
+    assert codes(graph.validate(g)) == ["E_LITERAL_ONLY"]
+
+
 def test_a_step_list_expands_as_the_reference_does():
     shorthand = {"name": "Canary fired", "trigger": {"id": "t", "kind": "trigger.canary"}, "steps": [
         {"id": "say", "kind": "post", "with": {"channel": "#security", "thread": "Canary",

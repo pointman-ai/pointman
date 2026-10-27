@@ -539,6 +539,53 @@ def test_a_call_runs_its_command_as_the_person_and_goes_on_with_its_answer(cve):
     assert f"answered (job {job['id']})" in [e.get("did") for e in run["log"]] and waits(cve, rid) == []
 
 
+REL = """[extension]
+id = "rel"
+name = "Release"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "Releases."
+node = ">=0.1,<1"
+platforms = ["macos-arm64"]
+
+[run]
+command = ["python", "-m", "rel"]
+runtime = "python3.12"
+
+[[commands]]
+kind = "rel.upgrade"
+title = "Upgrade"
+params = { type = "object", required = ["sha", "machine", "n"], additionalProperties = false, properties = { sha = { type = "string", pattern = "^[0-9a-f]{40}$" }, machine = { type = "string" }, n = { type = "integer" }, note = { type = "string" }, also = { type = "array" } } }
+"""
+
+
+def test_refs_nested_in_a_calls_params_are_filled_each_on_its_wire(cve):
+    """FLOW-30 (release-pointman's 08:00 run failed: `'{{ sha.value }}' does not match`): a {{ ref }} inside a record
+    or list literal is filled as the run reads it, a whole ref keeping its value's type, one in text written as text."""
+    from tests.conftest import put_in_catalogue
+
+    put_in_catalogue(cve["data"] / "board.db", {"extension.toml": REL})
+    beat(cve, ext="rel")
+    sha = "b76918377ad14e92b578734e1a0aa0b67394e5cd"
+    params = {"sha": "{{ x.value }}", "machine": "{{ loop.item }}", "n": "{{ loop.index }}",
+              "note": "{{ loop.index }} of {{ x.value }}", "also": ["{{ loop.item }}", 7]}
+    save(cve, "rel", G([T, ("x", "field", {"path": "sha", "as": "text"}),
+                        ("ms", "field", {"path": "machines", "as": "list"}), ("loop", "foreach", {}),
+                        ("up", "call", {"kind": "rel.upgrade", "params": params})],
+                       [["t.fire", "loop.in"], ["t.event", "x.record"], ["t.event", "ms.record"], ["ms.value", "loop.list"],
+                        ["loop.each", "up.in"], ["up.done", "loop.next"]]))
+    rid = fire(cve, "rel", {"sha": sha, "machines": ["studio"]})
+    job = job_of(cve, rid)
+    assert json.loads(job["params"]) == {"sha": sha, "machine": "studio", "n": 1, "note": f"1 of {sha}",
+                                         "also": ["studio", 7]}
+    run = run_of(cve, rid)
+    assert ("x.value -> up.params", 1, sha) in took(run) and ("loop.index -> up.params", 1, 1) in took(run)
+    assert ("loop.item -> up.params", 1, "studio") in took(run)
+    report(cve, job["id"], "done", result={"text": "upgraded"})
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)
+    assert run_of(cve, rid)["state"] == "done"
+
+
 def test_switched_off_a_run_waiting_on_its_call_finishes_and_one_not_started_doesnt(cve):
     """FLOW-28 (boardsmith, #general 17856 [23746]): off stops the trigger and new starts, never a run going, whose
     call may be a deploy halfway; it finishes as whoever it acts as, and its log says it was switched off."""

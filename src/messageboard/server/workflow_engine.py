@@ -196,8 +196,26 @@ class Engine:
                 value = w[p.name]
                 if isinstance(value, str) and "{{" in value:
                     value = self.fill(value, at, neutral=neutral, markdown=markdown)
+                elif isinstance(value, (dict, list)) and any("{{" in t for t in graph.ref_texts(value)):
+                    value = self.filled(value, at, neutral=neutral)
                 got[p.name] = value
         return got
+
+    def filled(self, v, at: str, *, neutral: bool):
+        """A record or list literal with the {{ refs }} nested in it filled in (FLOW-30: a call's params), each recorded
+        on its derived wire: a string that's one whole ref takes the value as it is, of its type (`{{ loop.index }}`
+        stays a number); one with text around its refs is text."""
+        if isinstance(v, dict):
+            return {k: self.filled(x, at, neutral=neutral) for k, x in v.items()}
+        if isinstance(v, list):
+            return [self.filled(x, at, neutral=neutral) for x in v]
+        if not (isinstance(v, str) and "{{" in v):
+            return v
+        if (ref := graph.whole_ref(v)) is not None:
+            value = self.value_of(ref)
+            self.took(ref, at, value)
+            return as_text(value, neutral=True) if neutral and isinstance(value, str) else value
+        return self.fill(v, at, neutral=neutral, markdown=False)
 
     def fill(self, text: str, at: str, *, neutral: bool, markdown: bool) -> str:
         def one(m: re.Match) -> str:

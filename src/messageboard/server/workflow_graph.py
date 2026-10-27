@@ -34,6 +34,25 @@ ID = re.compile(r"[a-z0-9_]{1,64}")
 PORT_AT = re.compile(r"([a-z0-9_]+)\.([A-Za-z0-9_]+)")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")          # any {{ … }} in a literal
 REF = re.compile(r"(\w+)\.(\w+)")                           # what's inside one: node.port
+
+
+def ref_texts(v) -> list[str]:
+    """Every string a literal holds, those nested in its records and lists too: where its {{ refs }} can be (FLOW-30:
+    a call's `params = { sha = "{{ prepare.sha }}" }`)."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [t for x in v.values() for t in ref_texts(x)]
+    if isinstance(v, list):
+        return [t for x in v for t in ref_texts(x)]
+    return []
+
+
+def whole_ref(text: str) -> str | None:
+    """`text`'s node.port when it's one {{ ref }} and nothing else: nested in a record or list, its value goes in as it
+    is, of its type, rather than as text."""
+    m = TEMPLATE.fullmatch(text)
+    return m.group(1) if m and REF.fullmatch(m.group(1)) else None
 PLACEHOLDER = re.compile(r"(?<!\{)\{(\w+)\}(?!\})")         # a template node's {name}
 TESTS = ("is", "is_not", "has", "exists", "above", "below")
 VERIFY = ("secret-url", "hmac-sha256", "github", "stripe")
@@ -378,7 +397,8 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
         return k.out(port) if k else None
 
     # literals: field names, types, and the who-ports
-    refs: list[tuple[str, str, str]] = []         # derived wires from {{ node.port }}: (from, to node, to port)
+    # derived wires from {{ node.port }}: (from, to node, to port, whether it's a whole value nested in a record or list)
+    refs: list[tuple[str, str, str, bool]] = []
     for n in listed:
         k = ports_of(n, catalog)
         if k is None:
@@ -391,22 +411,30 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
                 say("E_FIELD", at, f"{n['kind']} has no field {key}.",
                     f"Did you mean {nearest(key, [p.name for p in data_ins])}?" if data_ins else "Take it out.")
                 continue
-            has_ref = isinstance(v, str) and "{{" in v
+            texts = ref_texts(v)
+            has_ref = any("{{" in t for t in texts)
+            nested = not isinstance(v, str)
             if has_ref and (port.literal_only or port.by):
                 say("E_LITERAL_ONLY", at, f"{key} takes a literal, not a {{{{ }}}} ref.",
                     "Write the handle as plain text." if port.type == "handle" else "Write it out in full.")
                 continue
             if has_ref:
-                for m in TEMPLATE.finditer(v):
-                    inner = m.group(1)
-                    if REF.fullmatch(inner):
-                        refs.append((inner, n["id"], key))
-                    else:
-                        hint = ".".join(inner.split(".")[-2:]) if inner.startswith("steps.") else "id.port"
-                        say("E_UNKNOWN_NODE", at, f"{{{{ {inner} }}}} names no node's port: refs are "
-                                                  "{{ id.port }}, where id is a node's.",
-                            f"Add it or fix the id: {{{{ {hint} }}}}.")
-                if compat("text", port.type) != "ok":
+                for t in texts:
+                    whole = nested and whole_ref(t) is not None
+                    for m in TEMPLATE.finditer(t):
+                        inner = m.group(1)
+                        if REF.fullmatch(inner):
+                            refs.append((inner, n["id"], key, whole))
+                        else:
+                            hint = ".".join(inner.split(".")[-2:]) if inner.startswith("steps.") else "id.port"
+                            say("E_UNKNOWN_NODE", at, f"{{{{ {inner} }}}} names no node's port: refs are "
+                                                      "{{ id.port }}, where id is a node's.",
+                                f"Add it or fix the id: {{{{ {hint} }}}}.")
+                if nested:
+                    if not lit_fits(v, port.type):
+                        say("E_LITERAL", at, f"{json.dumps(v, ensure_ascii=False)[:80]} is not a {port.type}.",
+                            f"Give {key} a {port.type}.")
+                elif compat("text", port.type) != "ok":
                     say("E_TYPE", at, f"A {{{{ }}}} ref writes text, and {key} takes a {port.type}.",
                         f"Wire the output to {at} instead.")
                 continue
@@ -472,7 +500,7 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
             say("E_FAN_IN", to, f"Input {tp} on {tn} has a literal and a data wire.", "Keep one.")
         data_edges.append((frm, to))
     # refs in literals: the source must exist and render as text
-    for frm, tn, tp in refs:
+    for frm, tn, tp, whole in refs:
         fn, fp = frm.split(".", 1)
         at = f"{frm} -> {tn}.{tp}"
         if fn not in nodes:
@@ -489,13 +517,13 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
             say("E_WIRE_KIND", at, f"{frm} is a run-order exit: it holds no value.",
                 "Pick a data output, or wire the exit to what runs then.")
             continue
-        if op.type in ("record", "list"):
+        if op.type in ("record", "list") and not whole:
             say("E_TYPE", at, f"A {op.type} cannot be written into text.",
                 "Insert the helper: a field node." if op.type == "record" else "Insert the helper: foreach.")
         data_edges.append((frm, f"{tn}.{tp}"))
 
     exec_in = {f"{tn}.{tp}" for _, _, tn, tp in exec_edges}
-    ref_in = {(tn, tp) for _, tn, tp in refs}
+    ref_in = {(tn, tp) for _, tn, tp, _ in refs}
     for n in listed:
         k = ports_of(n, catalog)
         if k is None:
@@ -798,8 +826,8 @@ def wires(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
         out.append({"from": frm, "to": to, "data": bool(p and not p.order), "derived": False})
     for n in graph.get("nodes") or []:
         for key, v in (n.get("with") or {}).items():
-            if isinstance(v, str):
-                for m in TEMPLATE.finditer(v):
+            for t in ref_texts(v):           # in records and lists too (FLOW-30)
+                for m in TEMPLATE.finditer(t):
                     if REF.fullmatch(m.group(1)):
                         out.append({"from": m.group(1), "to": f"{n['id']}.{key}", "data": True, "derived": True})
     return out
