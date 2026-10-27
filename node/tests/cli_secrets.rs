@@ -129,10 +129,12 @@ fn me() -> (u16, Value) {
 
 /// CreateSecretVersion's answer: the version `id` of `name`, to seal to each of `to` (a machine and its key).
 fn made(id: &str, name: &str, version: i64, to: &[(&str, String)]) -> (u16, Value) {
-    let seal_to: Vec<Value> = to.iter().map(|(m, k)| json!({"machine": {"name": m}, "key": k})).collect();
+    // its references with both halves, as core's answers give them (TYPES-20)
+    let seal_to: Vec<Value> =
+        to.iter().map(|(m, k)| json!({"machine": {"id": format!("machine_{}", m.len()), "name": m}, "key": k})).collect();
     (
         201,
-        json!({"secretVersion": {"id": id, "secret": name, "version": version, "status": "STATUS_READING"},
+        json!({"secretVersion": {"id": id, "secret": {"id": "secret_1", "name": name}, "version": version, "status": "STATUS_READING"},
                "sealTo": seal_to}),
     )
 }
@@ -221,17 +223,17 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
     let ws = json!({"id": "ws_1"});
     assert_eq!(
         got[1].body,
-        json!({"workspace": ws, "secret": "GRAFANA_API_KEY", "access": [{"handle": "scene"}, {"handle": "editor"}],
+        json!({"workspace": ws, "secret": {"name": "GRAFANA_API_KEY"}, "access": [{"name": "scene"}, {"name": "editor"}],
                "note": "dashboards"})
     );
     assert_eq!(
         (&got[2].body["workspace"], &got[2].body["secret"], &got[2].body["secretVersion"]),
-        (&ws, &json!("GRAFANA_API_KEY"), &json!({"id": "sec_412"}))
+        (&ws, &json!({"name": "GRAFANA_API_KEY"}), &json!({"id": "sec_412"}))
     );
     let seals = got[2].body["seals"].as_array().unwrap();
     assert_eq!(seals.len(), 2);
     for ((machine, key), seal) in keys.iter().zip(seals) {
-        assert_eq!(seal["machine"], json!({"id": machine}));
+        assert_eq!(seal["machine"], json!({"name": machine}));
         let opened = pointman_vault::unseal(seal["sealed"].as_str().unwrap(), key, 412).unwrap();
         assert_eq!(pointman_vault::environment(&opened).unwrap(), [("GRAFANA_API_KEY".to_string(), VALUE.to_string())]);
     }
@@ -261,7 +263,7 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     assert_eq!(pointman_vault::environment(&opened).unwrap(), [("PIPED".to_string(), "from-a-pipe\n".to_string())]);
     assert_eq!(
         core.got()[1].body,
-        json!({"workspace": {"id": "ws_1"}, "secret": "PIPED", "access": []}),
+        json!({"workspace": {"id": "ws_1"}, "secret": {"name": "PIPED"}, "access": []}),
         "no note: none sent"
     );
 

@@ -259,7 +259,8 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
 /// The agent's card: its settings read once, as you.
 pub fn card(handle: &str) -> Card {
     Card::new(format!("Read @{handle}'s settings, to export it as an agent profile"), 1)
-        .route("GET", "/v1/workspaces/{ws}/agents/{agent}")
+        // by its handle: GetAgent's twin by name (TYPES-20)
+        .route("GET", "/v1/workspaces/{ws}/agents:get")
 }
 
 /// `pointman agents export`: the repo written to `dir` (none: `./pointman-<id>`), which must be new or empty.

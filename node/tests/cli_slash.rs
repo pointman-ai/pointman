@@ -259,9 +259,9 @@ fn table() -> (u16, Value) {
         200,
         json!({"commands": [
             {"name": "spawn", "usage": "/spawn …", "summary": "Start a new agent"},
-            {"name": "github", "extension": "github", "usage": "/github …",
+            {"name": "github", "extension": {"id": "github"}, "usage": "/github …",
              "verbs": [{"name": "watch"}, {"name": "unwatch"}, {"name": "watching"}, {"name": "add", "summary": "Add a repo"}]},
-            {"name": "rota", "extension": "rota", "usage": "/rota <usage|add> …",
+            {"name": "rota", "extension": {"id": "rota"}, "usage": "/rota <usage|add> …",
              "verbs": [{"name": "usage", "summary": "Usage by account"}, {"name": "add", "summary": "Add an account", "form": "account"}]},
         ]}),
     )

@@ -831,7 +831,7 @@ impl Projects {
         let method = if key == WORKSPACE {
             format!("WorkspaceFileService.{verb}WorkspaceFile")
         } else {
-            req["project"] = json!({"key": key});
+            req["project"] = json!({"name": key});
             format!("ProjectFileService.{verb}ProjectFile")
         };
         super::typed::send(&self.core, &method, req)

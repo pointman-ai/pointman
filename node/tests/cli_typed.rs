@@ -152,7 +152,7 @@ fn a_post_goes_as_standard_json_and_its_answer_comes_back_so() {
         got[1].body,
         json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_5918"},
                "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
-               "replyTo": {"id": "post_19443"}, "task": {"ref": "TYPES-4"}})
+               "replyTo": {"id": "post_19443"}, "task": {"name": "TYPES-4"}})
     );
 }
 
