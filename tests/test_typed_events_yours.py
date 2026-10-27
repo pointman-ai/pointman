@@ -100,7 +100,8 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
     made = of(page, "projectUpdated")
     assert len(made) == 2 and all(e["projectUpdated"]["projects"] == listed(c, james) for e in made)
     assert [p["key"] for p in made[0]["projectUpdated"]["projects"]] == ["MB", "PFE"]
-    assert {mb["id"], pfe["id"]} <= linked_ids(page, "projects")
+    # the projects are in the event itself; an own id isn't a reference, so Linked leaves them out (TYPES-20)
+    assert {p["id"] for p in made[-1]["projectUpdated"]["projects"]} == {mb["id"], pfe["id"]}
 
     after = page["next"]
     ok(c.post(f"{NEXT}/projects/MB:archive", headers=james))
