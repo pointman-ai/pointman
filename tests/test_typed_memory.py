@@ -9,7 +9,7 @@ NEXT = "/v1/workspaces/ws_1"
 
 
 def a_post(c, who) -> tuple[str, str]:
-    text, err = call(c, who, "create_thread", channel=general(c, who), title="Memory", blocks=["Qdrant on core"])
+    text, err = call(c, who, "create_thread", channel_id=general(c, who), title="Memory", blocks=["Qdrant on core"])
     assert not err, text
     thread = line(text, "id")
     return thread.replace("thr_", "post_"), thread       # (its first post)
@@ -56,7 +56,7 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     hits = r.json()["hits"]
     assert [list(h)[:2] for h in hits] == [["score", "lanes"]] and "post" in hits[0]
     found = hits[0]["post"]
-    assert found["id"] == {"id": post} and found["thread"] == {"id": thread}
+    assert found["id"] == post and found["thread"] == {"id": thread}
     assert found["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
     assert hits[0]["lanes"]["memory_words"] == 0
     linked = r.json()["linked"]

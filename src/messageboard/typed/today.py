@@ -10,7 +10,7 @@ from __future__ import annotations
 from google.protobuf import struct_pb2
 from google.type import date_pb2
 
-from pointman.v1 import blocks_pb2, refs_pb2, today_pb2, today_service_pb2
+from pointman.v1 import blocks_pb2, today_pb2, today_service_pb2
 
 from ..server.v1 import today as v1_today
 from ..server.v1.common import ApiError, encode

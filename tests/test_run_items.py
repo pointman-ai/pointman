@@ -11,8 +11,8 @@ from tests.test_typed_events import cursor, since
 from tests.test_typed_projects import ok
 
 
-def number(typed_id: dict) -> int:
-    return int(typed_id["id"].rsplit("_", 1)[1])
+def number(typed_id: str) -> int:
+    return int(typed_id.rsplit("_", 1)[1])
 
 
 def test_a_run_says_which_item_it_works_on(env):  # noqa: F811

@@ -142,13 +142,13 @@ def test_a_node_coming_and_going(core):  # noqa: F811
     def studio(after: dict) -> list[dict]:
         """The studio node's events since `after` (core's clock may say others' too)."""
         return [e["nodeUpdated"] for e in of(since(c, james, after), "nodeUpdated")
-                if e["nodeUpdated"].get("node", {}).get("machine") == {"name": "studio"}]
+                if e["nodeUpdated"].get("now", {}).get("machine", {}).get("name") == "studio"]
 
     with stream(c, core["mac"], NODE):
-        eventually(lambda: [n for n in studio(start) if n["node"].get("online")])
-        said = [n for n in studio(start) if n["node"].get("online")][-1]
-        n = said["node"]
-        assert said["id"] == n["id"] and n["id"].startswith("node_") and n["name"]
+        eventually(lambda: [n for n in studio(start) if n["now"].get("online")])
+        said = [n for n in studio(start) if n["now"].get("online")][-1]
+        n = said["now"]                         # (NodeUpdated: the node it's about, and the node as it is now)
+        assert said["node"] == {"id": n["id"]} and n["id"].startswith("node_") and n["name"]
         assert (n["version"], n["via"], n["kinds"]) == ("0.1.0", "VIA_STREAM", ["pane.open"])
         assert n["extensions"] == [{"id": "cam", "version": "0.1.0", "state": "running"},
                                    {"id": "github", "version": "0.1.0", "state": "running"}]
@@ -158,10 +158,10 @@ def test_a_node_coming_and_going(core):  # noqa: F811
         after = cursor(c, james)
     # it left: offline (false, so left out), as the list has it now (by its token: no machine)
     left = lambda: [e["nodeUpdated"] for e in of(since(c, james, after), "nodeUpdated")  # noqa: E731
-                    if e["nodeUpdated"]["id"] == said["id"]]
+                    if e["nodeUpdated"]["node"] == said["node"]]
     eventually(left)
     gone = left()[-1]
-    assert gone["node"]["id"] == said["id"] and "online" not in gone["node"] and gone["node"]["via"] == "VIA_HTTP"
+    assert gone["now"]["id"] == said["node"]["id"] and "online" not in gone["now"] and gone["now"]["via"] == "VIA_HTTP"
 
 
 def test_an_extension_installed_and_granted(env):  # noqa: F811
@@ -221,7 +221,7 @@ def test_who_controls_a_pane(core):  # noqa: F811
         said = e["paneControlled"]
         assert (said["pane"], said["machine"], said["extension"]) == (
             {"id": pid}, core["studio"], {"id": "cam"})
-        assert said["by"] == {"id": members(page)["james"], "name": "james"} and said["device"] == "iPhone"
+        assert said["by"] == {"id": members(page)["james"], "name": "james"} and said["device"] == core["iphone"]
         assert said["until"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until)) and "reason" not in said
         # it closes: nobody controls it now, and why
         assert ok(c.delete(f"{URL}/{pid}", headers=james)) == {}

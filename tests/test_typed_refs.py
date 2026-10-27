@@ -118,3 +118,21 @@ def test_a_member_the_reader_cant_see_is_their_id_alone(env):  # noqa: F811
     finally:
         conn.close()
     assert [(p.author.id, p.author.name) for p in posts] == [(f"mem_{scene}", "scene"), (f"mem_{olive}", "")]
+
+
+def test_a_nodes_command_names_its_members_with_no_reader(env):  # noqa: F811
+    """A job's params name an agent for its node with both halves (stream.command_frame fills with no reader, p=None):
+    core's own frame isn't anyone's answer, so whom member_seen would hide is named too (refsc-agents [24890])."""
+    from messageboard.server import db
+    from messageboard.typed import stream
+    olive = stranger(env["data"])
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        f = stream.command_frame(conn, 1, {"id": 1, "kind": "spawn", "params": {
+            "handle": "scene", "dir": "~", "spawned_by": olive}})
+    finally:
+        conn.close()
+    spawn = f.command.params.spawn
+    assert [(r.id, r.name) for r in (spawn.agent, spawn.spawned_by)] == [(f"mem_{scene}", "scene"),
+                                                                        (f"mem_{olive}", "olive")]

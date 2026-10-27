@@ -74,7 +74,7 @@ def _names(x, kind: str, numbers: set[int]) -> dict[int, str]:
     """{number: name} for those there are; an item's (and a level's) by its key, ref or slug."""
     from ..server import names
     if kind == "member":    # only those the reader may see named, as Linked has them; anyone else is their id alone
-        if x.w is None:
+        if x.w is None or x.p is None:   # no reader: core's own frame for a node (stream.command_frame), all named
             return names.member_names(x.c, numbers)
         from .convert import member_seen
         may, args = member_seen(x)

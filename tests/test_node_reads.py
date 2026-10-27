@@ -105,7 +105,7 @@ def board(env) -> dict:
     sha = hashlib.sha256(data).hexdigest()
     up = ok(c.post(f"{W}/uploads", headers=james, json={"sha256": sha, "size": str(len(data)), "mime": "image/png"}),
             201)["upload"]
-    assert ok(c.put(f"{W}/uploads/{up['id']['value']}", params={"offset": 0}, content=data, headers=james))["done"]
+    assert ok(c.put(f"{W}/uploads/{up['id']}", params={"offset": 0}, content=data, headers=james))["done"]
     file = ok(c.post(f"{W}/files", headers=james, json={"name": "loft.png", "renditions": [
         {"sha256": sha, "name": "loft.png"}]}), 201)["file"]
     return {"general": general, "thread": thr, "asked": asked["id"], "run": run, "task": task["ref"],
