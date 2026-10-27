@@ -202,8 +202,9 @@ fn for_core(mut f: pb::CallRelayFrame) -> pb::CallRelayFrame {
     f
 }
 
+/// A session's key: its call's id and its agent's handle (the MemberRef's name: both nodes send it, TYPES-20).
 fn key_of(f: &pb::CallRelayFrame) -> Key {
-    (f.call.value.clone(), f.agent.clone())
+    (f.call.id.clone(), f.agent.name.clone())
 }
 
 /// Two secrets the same, in time that doesn't depend on where they differ.
@@ -213,8 +214,8 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
 
 fn frame(key: &Key, op: impl Into<cr::Op>) -> pb::CallRelayFrame {
     pb::CallRelayFrame {
-        call: pb::CallId { value: key.0.clone(), ..Default::default() }.into(),
-        agent: key.1.clone(),
+        call: pb::CallRef { id: key.0.clone(), ..Default::default() }.into(),
+        agent: pb::MemberRef { name: key.1.clone(), ..Default::default() }.into(),
         op: Some(op.into()),
         ..Default::default()
     }
@@ -886,7 +887,7 @@ impl Relay {
         let (Some(live), Some(sight)) = (live, self.sight.get().cloned()) else {
             return debug!("call relay {key:?}: a look for no session here");
         };
-        let share = l.share.as_option().map(|s| s.value.clone());
+        let share = l.share.as_option().map(|s| s.id.clone());
         let region = l.region.as_option().map(|r| call_sight::Region::new(r.x, r.y, r.w, r.h));
         tokio::spawn(async move {
             let store = sight.store(&key.0);

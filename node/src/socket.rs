@@ -376,15 +376,15 @@ async fn op_line(op: &str, line: &str, ctx: &Ctx) -> Result<Line, String> {
             match op {
                 "session.status" => {
                     let req = socketwire::read::<SocketHandleRequest>(line).map_err(handle)?;
-                    Ok(socketwire::answer(&ctx.sessions.session_status(&req.handle)?, &["pane"]))
+                    Ok(socketwire::answer(&ctx.sessions.session_status(&req.agent.name)?, &["pane"]))
                 }
                 "session.stop" => {
                     let req = socketwire::read::<SocketHandleRequest>(line).map_err(handle)?;
-                    Ok(socketwire::answer(&ctx.sessions.stop_session(&req.handle).await?, &[]))
+                    Ok(socketwire::answer(&ctx.sessions.stop_session(&req.agent.name).await?, &[]))
                 }
                 _ => {
                     let req = socketwire::read::<SocketSessionPromptRequest>(line).map_err(handle)?;
-                    Ok(socketwire::answer(&ctx.sessions.prompt_session(&req.handle, &req.text).await?, &[]))
+                    Ok(socketwire::answer(&ctx.sessions.prompt_session(&req.agent.name, &req.text).await?, &[]))
                 }
             }
         }
@@ -544,12 +544,12 @@ mod tests {
         let v: Value = serde_json::from_str(&answer(r#"{"id": 7, "op": "session.list"}"#, &ctx).await).unwrap();
         assert_eq!(v, serde_json::json!({"id": 7, "ok": true, "sessions": []}));
         let v: Value = serde_json::from_str(
-            &answer(r#"{"id": 8, "op": "session.status", "handle": "scene", "thread": 3}"#, &ctx).await,
+            &answer(r#"{"id": 8, "op": "session.status", "agent": {"name": "scene"}, "thread": 3}"#, &ctx).await,
         )
         .unwrap();
         assert_eq!(v, serde_json::json!({"id": 8, "ok": true, "pane": null, "state": "missing"}));
         let v: Value = serde_json::from_str(
-            &answer(r#"{"id": 9, "op": "session.status", "handle": "Bad", "thread": 3}"#, &ctx).await,
+            &answer(r#"{"id": 9, "op": "session.status", "agent": {"name": "Bad"}, "thread": 3}"#, &ctx).await,
         )
         .unwrap();
         assert!(v["error"].as_str().unwrap().starts_with("handle"));

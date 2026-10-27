@@ -118,7 +118,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
+    (200, json!({"me": {"handle": "james", "workspaces": [{"id": "ws_1"}]}}))
 }
 
 fn reply(r: &str) -> (u16, Value) {
@@ -168,9 +168,9 @@ fn each_slash_command_as_you_in_the_same_words() {
         let route = format!("/v1/workspaces/ws_1/commands/{name}:run");
         assert_eq!((run.method.as_str(), run.path.as_str()), ("POST", route.as_str()));
         assert_eq!(run.auth, format!("Bearer {PERSON}"), "{args:?}: as you, not the machine");
-        let mut want = json!({"workspace": {"value": "ws_1"}, "command": name, "args": rest});
+        let mut want = json!({"workspace": {"id": "ws_1"}, "command": name, "args": rest});
         if let Some(t) = thread {
-            want["thread"] = json!({"value": t});
+            want["thread"] = json!({"id": t});
         }
         assert_eq!(run.body, want, "{args:?}");
         assert_eq!(cards[i]["summary"], json!(format!("Run {slash}")));
@@ -226,7 +226,7 @@ fn denied_on_your_device_nothing_runs() {
 /// add|remove and /pair have no `pointman` form (James, thread 7431 [13870]): nothing of yours is asked.
 #[test]
 fn what_makes_a_token_isnt_a_command_here() {
-    let none = || (200, json!({"extensions": [{"id": {"value": "rota"}, "adds": ["ADDS_COMMANDS"]}]}));
+    let none = || (200, json!({"extensions": [{"id": "rota", "adds": ["ADDS_COMMANDS"]}]}));
     let core = Core::start(vec![me(), none()]);
     let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["token", "create", "ci"]);
@@ -247,9 +247,9 @@ fn what_makes_a_token_isnt_a_command_here() {
 fn extensions() -> (u16, Value) {
     (
         200,
-        json!({"extensions": [{"id": {"value": "rota"}, "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"]},
-                              {"id": {"value": "github"}, "adds": ["ADDS_COMMANDS"]},
-                              {"id": {"value": "spacesheep"}, "adds": ["ADDS_MCP"]}]}),
+        json!({"extensions": [{"id": "rota", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"]},
+                              {"id": "github", "adds": ["ADDS_COMMANDS"]},
+                              {"id": "spacesheep", "adds": ["ADDS_MCP"]}]}),
     )
 }
 
@@ -274,7 +274,7 @@ fn an_extensions_verbs_from_cores_table() {
         me(),
         extensions(),
         table(),
-        (200, json!({"post": {"value": "pst_901"}})),
+        (200, json!({"post": {"id": "pst_901"}})),
         // pointman rota: its verbs
         me(),
         extensions(),
@@ -337,7 +337,7 @@ fn an_extensions_verbs_from_cores_table() {
     assert_eq!(got[1].auth, format!("Bearer {TOKEN}"), "whether it's an extension: the node's own token");
     assert_eq!(got[2].auth, format!("Bearer {TOKEN}"), "its verbs too: listing them asks no one (TYPES-24)");
     assert_eq!(got[3].auth, format!("Bearer {PERSON}"), "running one, as you");
-    let run = |command: &str, args: &str, thread: &str| json!({"workspace": {"value": "ws_1"}, "command": command, "args": args, "thread": {"value": thread}});
+    let run = |command: &str, args: &str, thread: &str| json!({"workspace": {"id": "ws_1"}, "command": command, "args": args, "thread": {"id": thread}});
     assert_eq!(got[3].body, run("rota", "usage week mac-m4", "thr_812"));
     assert_eq!(got[13].body, run("github", "add owner/repo", "thr_3"));
     assert_eq!(got.len(), 18, "{:?}", core.calls());

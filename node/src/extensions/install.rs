@@ -28,9 +28,9 @@ pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
 /// range to keep it to.
 fn manage_params(kind: &str, params: &Value) -> Result<(String, Option<String>), String> {
     if kind == "extension.remove" {
-        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.id, None))
+        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.extension.id.clone(), None))
     } else {
-        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.id, p.want))
+        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.extension.id.clone(), p.want))
     }
 }
 
@@ -225,7 +225,7 @@ mod tests {
         // no want: the range it kept to before
         let rota = crate::jobs::wire("extension.install", &json!({"id": "rota", "want": null}));
         assert_eq!(manage_params("extension.install", &rota).unwrap().1, None);
-        let e = manage_params("extension.install", &json!({"id": ["rota"]})).unwrap_err();
+        let e = manage_params("extension.install", &json!({"extension": {"id": ["rota"]}})).unwrap_err();
         assert!(e.starts_with("ExtensionInstallParams: "), "{e}");
     }
 }

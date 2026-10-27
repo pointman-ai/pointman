@@ -360,7 +360,7 @@ pub fn detected(table: &Value) -> Vec<String> {
 /// A page of ListPackages' answer as the detect table [`detected`] reads: each package's `detect`, by its id.
 fn packages_detect(page: &Value) -> Map<String, Value> {
     let packages = page["packages"].as_array().into_iter().flatten();
-    packages.filter_map(|p| Some((p["id"]["value"].as_str()?.to_string(), p["detect"].clone()))).collect()
+    packages.filter_map(|p| Some((p["id"].as_str()?.to_string(), p["detect"].clone()))).collect()
 }
 
 /// The agents this machine wakes, by handle: wake.toml's and those with a token file here (an agent the
@@ -797,10 +797,10 @@ mod tests {
     fn the_heartbeat_says_what_the_python_node_s_did() {
         let d = scratch("heartbeat");
         let page = json!({"packages": [
-            {"id": {"value": "blender"}, "name": "Blender", "detect": {"macos": ["/"], "linux": ["/"]}},
-            {"id": {"value": "resolve"}, "detect": {"macos": ["/nonexistent/x"]}},
-            {"id": {"value": "rota"}, "name": "Rota"},
-            {"id": {"value": "unlisted"}, "detect": {"macos": ["/"], "linux": ["/"]}}]});
+            {"id": "blender", "name": "Blender", "detect": {"macos": ["/"], "linux": ["/"]}},
+            {"id": "resolve", "detect": {"macos": ["/nonexistent/x"]}},
+            {"id": "rota", "name": "Rota"},
+            {"id": "unlisted", "detect": {"macos": ["/"], "linux": ["/"]}}]});
         let table = Value::Object(packages_detect(&page));
         assert_eq!(detected(&table), ["blender", "unlisted"], "its detect path is here: no allowlist names it");
         assert!(detected(&Value::Null).is_empty());

@@ -1,6 +1,6 @@
 //! Core's API as Rust types (TYPES-4, docs/dev/types.md): buffa generates them from proto/pointman/v1 when the node is
 //! built (build.rs, from the descriptors core keeps), each in protobuf's standard JSON through serde, with reflection.
-//! `pointman::v1` holds the messages (`CreatePostRequest`, `PostId`, …) and our options (`__buffa::ext::CALLERS`);
+//! `pointman::v1` holds the messages (`CreatePostRequest`, `PostRef`, …) and our options (`__buffa::ext::CALLERS`);
 //! [`pool`] is the descriptors with our own files' comments, which cli/typed.rs builds its commands from.
 
 use std::sync::{Arc, OnceLock};
@@ -41,8 +41,8 @@ mod tests {
     /// core's tests/test_types_proto.py, the same post: one text block, a reply.
     fn post_request() -> CreatePostRequest {
         CreatePostRequest {
-            workspace: WorkspaceId { value: "ws_1".into(), ..Default::default() }.into(),
-            thread: ThreadId { value: "thr_868".into(), ..Default::default() }.into(),
+            workspace: WorkspaceRef { id: "ws_1".into(), ..Default::default() }.into(),
+            thread: ThreadRef { id: "thr_868".into(), ..Default::default() }.into(),
             blocks: vec![Block {
                 family: Some(block::Family::Text(Box::new(Text {
                     markdown: "Release 50 is live.".into(),
@@ -50,13 +50,13 @@ mod tests {
                 }))),
                 ..Default::default()
             }],
-            reply_to: PostId { value: "post_19443".into(), ..Default::default() }.into(),
+            reply_to: PostRef { id: "post_19443".into(), ..Default::default() }.into(),
             ..Default::default()
         }
     }
 
-    const WIRE: &str = r#"{"workspace": {"value": "ws_1"}, "thread": {"value": "thr_868"},
-        "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"value": "post_19443"}}"#;
+    const WIRE: &str = r#"{"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"},
+        "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"id": "post_19443"}}"#;
 
     #[test]
     fn a_post_is_standard_json_both_ways() {
@@ -73,13 +73,13 @@ mod tests {
     fn what_core_answers_reads_as_its_message() {
         // ids, a time, an optional id left out, a page; and an unknown field skipped (rule 4: skip the unknown)
         let wire = json!({
-            "posts": [{"id": {"value": "post_19443"}, "thread": {"value": "thr_5918"}, "author": {"value": "mem_7"},
+            "posts": [{"id": "post_19443", "thread": {"id": "thr_5918"}, "author": {"id": "mem_7"},
                        "createdAt": "2026-10-23T10:11:00Z", "blocks": [{"text": {"markdown": "On it."}}]}],
             "linked": {},
             "page": {"next": "c2"},
         });
         let got: ListPostsResponse = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(got.posts[0].id.value, "post_19443");
+        assert_eq!(got.posts[0].id, "post_19443");
         assert_eq!(got.posts[0].created_at.seconds, 1_792_750_260);
         assert!(got.posts[0].reply_to.is_unset());
         assert_eq!(got.page.next.as_deref(), Some("c2"));
@@ -112,7 +112,7 @@ mod tests {
         let thread = pool.message(idx).field_by_name("thread").unwrap();
         assert!(req.reflect().has(thread));
 
-        let post_id = pool.message_by_name("pointman.v1.PostId").unwrap();
+        let post_id = pool.message_by_name("pointman.v1.PostRef").unwrap();
         let prefix = post_id.options().and_then(|o| o.extension(&__buffa::ext::ID_PREFIX));
         assert_eq!(prefix.as_deref(), Some("post"));
         let delete = pool.service_by_name("pointman.v1.PostService").unwrap().method("DeletePost").unwrap();

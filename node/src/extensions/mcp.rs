@@ -354,8 +354,8 @@ impl Extensions {
             Err(e) => return failed(e),
         };
         let ext = match &job {
-            OauthJob::Start(p) => p.extension.as_str(),
-            OauthJob::Code(p) => p.extension.as_str(),
+            OauthJob::Start(p) => p.extension.id.as_str(),
+            OauthJob::Code(p) => p.extension.id.as_str(),
         };
         let Some(host) = self.mcp_host(ext) else {
             let what = if ext.is_empty() { "that extension" } else { ext };
@@ -371,11 +371,12 @@ impl Extensions {
     }
 
     async fn oauth_start(&self, host: &Arc<Host>, name: &str, p: &OauthStartParams) -> Result<Outcome, String> {
-        let person = p.person.as_str();
+        let person = p.person.name.as_str();
         if person.is_empty() {
             return Err("who's signing in? (no person)".into());
         }
-        let out = self.start_sign_in(host, person, p.started_by.as_deref()).await?;
+        let started_by = Some(p.started_by.name.as_str()).filter(|n| !n.is_empty());
+        let out = self.start_sign_in(host, person, started_by).await?;
         Ok(match out.url.as_deref().filter(|u| !u.is_empty()) {
             Some(url) => {
                 let r = OauthStartResult { url: Some(url.into()), ..Default::default() };

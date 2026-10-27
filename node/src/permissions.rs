@@ -25,7 +25,7 @@ use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::signed::{self, Here, Nonces};
 use crate::types::pointman::v1::{
-    MachineId, PermissionAddParams, PermissionAddResult, PermissionId, PermissionListParams, PermissionListResult,
+    MachineRef, PermissionAddParams, PermissionAddResult, PermissionRef, PermissionListParams, PermissionListResult,
 };
 use crate::wakes::Allow;
 
@@ -345,7 +345,7 @@ impl Permissions {
         let lists = lists(&self.opts.settings)?;
         let n: usize = lists.values().map(|l| l.as_array().map_or(0, Vec::len)).sum();
         let result = PermissionListResult {
-            machine: MachineId { value: m.clone(), ..Default::default() }.into(),
+            machine: MachineRef { name: m.clone(), ..Default::default() }.into(),
             file: FILE.into(),
             lists: serde_json::from_value(Value::Object(lists)).map_err(|e| format!("the lists: {e}"))?,
             ..Default::default()
@@ -365,9 +365,9 @@ impl Permissions {
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
         }
-        let request = &p.request.value;
+        let request = &p.request.id;
         let result = |request: &str, rule: &str, list: &str| PermissionAddResult {
-            request: PermissionId { value: request.into(), ..Default::default() }.into(),
+            request: PermissionRef { id: request.into(), ..Default::default() }.into(),
             rule: rule.into(),
             list: list.into(),
             file: FILE.into(),
@@ -770,7 +770,7 @@ mod tests {
             }
         };
         assert_eq!(jobparams::value(&done), add["result"]);
-        let bad = Command { params: json!({"request": {"value": "perm_1"}, "rule": ["Read"]}), ..cmd };
+        let bad = Command { params: json!({"request": {"id": "perm_1"}, "rule": ["Read"]}), ..cmd };
         let out = f.perms.perform(&bad).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("PermissionAddParams: "), "{}", out.message);

@@ -294,7 +294,7 @@ impl Deliveries {
             };
             return Ok((format!("{name} is in {shown} already"), jobparams::value(&kept)));
         }
-        let from = p.from_machine.as_option().map_or("its machine", |m| m.value.as_str());
+        let from = p.from_machine.as_option().map_or("its machine", |m| m.name.as_str());
         let (source, way) = match p.url.as_deref().filter(|u| !u.is_empty()) {
             Some(url) => {
                 let url = if url.starts_with('/') { format!("{}{url}", self.opts.server) } else { url.to_string() };
@@ -1166,7 +1166,7 @@ mod tests {
             (64, Some(73_400_320), "cut-v2.mp4")
         );
         assert_eq!(clean_into(p.into.as_deref()).unwrap(), PathBuf::from("renders"));
-        assert_eq!((p.from_machine.value.as_str(), p.url.as_deref()), ("mac-m4", None));
+        assert_eq!((p.from_machine.name.as_str(), p.url.as_deref()), ("mac-m4", None));
         // the offer handed to fileoffer::dial is the sender's, as it wrote it
         assert_eq!(jobparams::value(&*p.offer), job["params"]["offer"]);
         let got = FileFetchResult {

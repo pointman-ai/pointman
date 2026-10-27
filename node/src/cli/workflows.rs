@@ -71,7 +71,7 @@ impl Client {
         let core = Core::new(&server, &token)?;
         let me = super::typed::call(&core, "MeService.GetMe", json!({}))?;
         let me = &me["me"];
-        let Some(ws) = me["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()).map(str::to_string) else {
+        let Some(ws) = me["workspaces"].get(0).and_then(|w| w["id"].as_str()).map(str::to_string) else {
             bail!("this token's member isn't in a workspace")
         };
         Ok(Client { core, ws, me: plain(&me["handle"]) })
@@ -79,7 +79,7 @@ impl Client {
 
     /// One of WorkflowService's calls on the workflow `name`, in this workspace.
     fn send(&self, method: &str, name: &str, mut req: Value) -> Result<(u16, Value)> {
-        req["workspace"] = json!({"value": self.ws});
+        req["workspace"] = json!({"id": self.ws});
         req["workflow"] = json!({"name": name});
         super::typed::send(&self.core, &format!("WorkflowService.{method}"), req)
     }
@@ -104,7 +104,7 @@ fn as_file(out: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|m| f["savedBy"]["value"].is_string() && m["id"]["value"] == f["savedBy"]["value"])
+        .find(|m| f["savedBy"]["id"].is_string() && m["id"] == f["savedBy"]["id"])
         .map(|m| m["handle"].clone());
     json!({"revision": f["revision"].as_i64().unwrap_or(0), "text": f["text"], "saved_by": by,
            "on": w["on"] == true, "live_revision": w["liveRevision"]})

@@ -73,14 +73,14 @@ pub fn store(
     access: &[&str],
     note: Option<&str>,
 ) -> Result<String> {
-    let access: Vec<Value> = access.iter().map(|h| json!({"handle": h})).collect();
-    let mut req = json!({"workspace": {"value": ws}, "secret": name, "access": access});
+    let access: Vec<Value> = access.iter().map(|h| json!({"name": h})).collect();
+    let mut req = json!({"workspace": {"id": ws}, "secret": {"name": name}, "access": access});
     if let Some(note) = note.filter(|n| !n.is_empty()) {
         req["note"] = json!(note);
     }
     let made = typed::call(core, "SecretVersionService.CreateSecretVersion", req)?;
     let version = &made["secretVersion"];
-    let id = version["id"]["value"].as_str().unwrap_or_default();
+    let id = version["id"].as_str().unwrap_or_default();
     let Some(number) = id.rsplit('_').next().and_then(|n| n.parse::<i64>().ok()) else {
         bail!("core's answer has no version id to seal to ({id:?})")
     };
@@ -89,14 +89,14 @@ pub fn store(
     drop(value);
     let (mut seals, mut machines) = (vec![], vec![]);
     for t in made["sealTo"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let machine = t["machine"]["value"].as_str().unwrap_or_default();
+        let machine = t["machine"]["name"].as_str().unwrap_or_default();
         let sealed = pointman_vault::seal(&payload, t["key"].as_str().unwrap_or_default(), number, false)
             .map_err(|e| anyhow!("sealing it to {machine}'s key: {e}"))?;
-        seals.push(json!({"machine": {"value": machine}, "sealed": sealed}));
+        seals.push(json!({"machine": {"name": machine}, "sealed": sealed}));
         machines.push(machine);
     }
     drop(payload);
-    let req = json!({"workspace": {"value": ws}, "secret": name, "secretVersion": {"value": id}, "seals": seals});
+    let req = json!({"workspace": {"id": ws}, "secret": {"name": name}, "secretVersion": {"id": id}, "seals": seals});
     typed::call(core, "SecretVersionService.SealSecretVersion", req)?;
     Ok(format!(
         "Stored {} (version {}), sealed to {}. Core never had the value.",

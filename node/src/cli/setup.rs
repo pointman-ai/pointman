@@ -2984,7 +2984,7 @@ mod tests {
         // core's reply says whose card it is (spawning.from_terminal), and nothing opens yet
         let reply = "Spawning **ux2** from the loupe profile: Claude Code on studio, working in `~/agents/ux2`.\n\n\
                      First, its setup waits for @james and @ana to approve it: install opendesign on studio.";
-        let setup = json!({"approval": {"value": "apr_3"}, "decides": [{"value": "mem_1"}, {"value": "mem_4"}]});
+        let setup = json!({"approval": {"id": "apr_3"}, "decides": [{"id": "mem_1"}, {"id": "mem_4"}]});
         let (said, slept) = go(json!({"reply": reply, "setup": setup}));
         assert_eq!(said, format!("{}\n", reply.replace("**", "")));
         assert_eq!((slept, opened.get()), (Duration::ZERO, false));

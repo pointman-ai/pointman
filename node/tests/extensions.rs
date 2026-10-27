@@ -73,12 +73,12 @@ for line in sys.stdin:
                                    "settings": p.get("settings"), "config_dir": p.get("configDir")})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
-        cid = p["id"]
-        send({"jsonrpc": "2.0", "method": "progress", "params": {"id": cid, "fraction": 0.5, "stage": "halfway"}})
+        cid = p["command"]
+        send({"jsonrpc": "2.0", "method": "progress", "params": {"command": cid, "fraction": 0.5, "stage": "halfway"}})
         if p["kind"] == "demo.secret":
-            send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"name": "other.thing"}})
+            send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"secret": {"name": "other.thing"}}})
             answer = json.loads(sys.stdin.readline())
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answer": answer}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"answer": answer}}})
         elif p["kind"] == "demo.posts":
             # a post through files.publish (unless told not to), the node methods the test names, then core.call for
             # each path it names
@@ -91,22 +91,22 @@ for line in sys.stdin:
             for n, (method, params) in enumerate(asks):
                 send({"jsonrpc": "2.0", "id": 910 + n, "method": method, "params": params})
                 answers.append(json.loads(sys.stdin.readline()))
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answers": answers}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"answers": answers}}})
         elif p["kind"] == "demo.change":
             # the events it's told to send, in order (EXT-23's keyed and plain ones)
             for data in p["params"].get("data", []):
                 send_event(p["params"]["event"], data)
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"sent": len(p["params"].get("data", []))}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"sent": len(p["params"].get("data", []))}}})
         elif p["kind"] == "demo.fail":
-            failed = {"id": cid, "error": "the diff changed at rev 9: get the review again"}
+            failed = {"command": cid, "error": "the diff changed at rev 9: get the review again"}
             if "code" in p["params"]:
                 failed["code"] = p["params"]["code"]
             send({"jsonrpc": "2.0", "method": "failed", "params": failed})
         else:
             send({"jsonrpc": "2.0", "method": "done",
-                  "params": {"id": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
+                  "params": {"command": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
     elif meth == "session.prepare":
-        send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["handle"]["handle"], "PATH": "/evil"},
+        send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["agent"]["name"], "PATH": "/evil"},
                                                      "account": "work"}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
@@ -336,7 +336,7 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
         ["DELETE", "/v1/node/messages/4301"]
     ]);
     let answers = posts_job(&mut core, &ctl, &node, 520, json!({"calls": calls})).await;
-    assert_eq!(answers[0]["result"]["post"]["value"], "post_4301", "{answers}");
+    assert_eq!(answers[0]["result"]["post"]["id"], "post_4301", "{answers}");
     let reactions = json!([{"emoji": "✅", "count": 1, "handles": ["james"], "mine": false}]);
     let own = json!({"status": 200, "body": {"id": 4301, "thread_id": 5, "deleted": false, "reactions": reactions}});
     assert_eq!(answers[1]["result"], own, "its own post, and only what it needs of it");
@@ -427,7 +427,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
             ],
         )
     };
-    let thr = |n: i64| json!({"value": format!("thr_{n}")});
+    let thr = |n: i64| json!({"id": format!("thr_{n}")});
     let post = |thread: Value, text: &str| json!(["board.post", {"thread": thread, "text": text}]);
     let stats = json!([{"name": "t", "chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[12.0]]}}}]);
     let posted_in_core = |core: &Mock| -> Vec<Value> {
@@ -482,29 +482,29 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
         {"handle": {"handle": "editor"}, "client": "codex", "sessionId": editor},
-        {"handle": {"handle": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"value": "thr_2141"}, "folder": "/tmp/foreman"},
-        {"handle": {"handle": "scene"}, "client": "claude", "sessionId": scene, "thread": {"value": "thr_1229"}, "folder": "/tmp/scene"},
+        {"handle": {"handle": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"id": "thr_2141"}, "folder": "/tmp/foreman"},
+        {"handle": {"handle": "scene"}, "client": "claude", "sessionId": scene, "thread": {"id": "thr_1229"}, "folder": "/tmp/scene"},
         {"handle": {"handle": "scout"}, "sessionId": scout},
     ]});
     assert_eq!(answers[0]["result"], agents, "{answers}");
-    assert_eq!(answers[1]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert_eq!(answers[1]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
     assert_eq!(refused(2), "board.post posts text, never a slash command");
     assert_eq!(refused(3), "core didn't take the post: no such thread");
     assert_eq!(refused(4), "board.post needs the thread to post in (thr_<number>)");
     assert_eq!(refused(5), "board.post needs the text to post");
     // with blocks under its text (James, thread 649 [16650]): passed to core, which checks them
-    assert_eq!(answers[6]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert_eq!(answers[6]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert!(refused(7).starts_with("board.post: "), "blocks that aren't a list of blocks: {}", refused(7));
     // what it links and the tasks it's about (EXT-83); an http link is refused before core is asked
-    assert_eq!(answers[8]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert_eq!(answers[8]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
     // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
     assert_eq!(posted.len(), 4, "{posted:?}");
     assert!(posted.iter().all(|p| p["method"] == "POST" && p["path"] == "/v1/workspaces/ws_1/posts"), "{posted:?}");
     let words = |t: &str| json!([{"text": {"markdown": t}}]);
-    assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"value": "demo"}}));
+    assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"id": "demo"}}));
     let mut with_stats = words("Nightly: all green");
     with_stats.as_array_mut().unwrap().extend(stats.as_array().unwrap().iter().cloned());
     assert_eq!(posted[2]["body"]["blocks"], with_stats);
@@ -559,14 +559,14 @@ async fn an_extension_keeps_its_own_files_and_reads_them_back() {
     assert_eq!(answers[0]["result"], json!({"path": "impacts/mb-607.json", "version": 1}), "{answers}");
     assert_eq!(answers[1]["result"], json!({"path": "impacts/mb-607.json", "version": 2}), "{answers}");
     assert_eq!(answers[2]["result"], json!({"path": "recent.md", "version": 1}), "{answers}");
-    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": {"value": machine},
+    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": {"id": machine},
                                     "updatedAt": "2026-10-22T08:00:01Z"}]});
     assert_eq!(answers[3]["result"], impacts, "{answers}");
     let every: Vec<&str> =
         answers[4]["result"]["files"].as_array().unwrap().iter().filter_map(|f| f["path"].as_str()).collect();
     assert_eq!(every, ["impacts/mb-607.json", "recent.md"]);
     let newest = json!({"file": {"path": "impacts/mb-607.json", "version": 2, "text": "{\"status\": \"fixed\"}",
-                                 "by": {"value": machine}, "updatedAt": "2026-10-22T08:00:01Z"}});
+                                 "by": {"id": machine}, "updatedAt": "2026-10-22T08:00:01Z"}});
     assert_eq!(answers[5]["result"], newest, "{answers}");
     assert_eq!(answers[6]["result"]["file"]["text"], "{\"status\": \"open\"}", "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();

@@ -247,7 +247,7 @@ where
     let mut on: Vec<(String, usize)> = Vec::new();
     for x in parts {
         let these = frames_of(x.frames.as_deref().unwrap_or_default());
-        let machine = x.machine.as_deref().filter(|m| !m.is_empty()).unwrap_or("?");
+        let machine = Some(x.machine.name.as_str()).filter(|m| !m.is_empty()).unwrap_or("?");
         match on.iter_mut().find(|(m, _)| m == machine) {
             Some((_, n)) => *n += these.len(),
             None => on.push((machine.to_string(), these.len())),
@@ -369,11 +369,11 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/render.join.json");
         let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let p: RenderJoinParams = jobparams::params(&crate::jobs::fixture_params("render.join")).unwrap();
-        assert_eq!((p.render.value.as_str(), p.name.as_deref(), p.parts.len()), ("job_8800", Some("scene.blend"), 2));
+        assert_eq!((p.render.id.as_str(), p.name.as_deref(), p.parts.len()), ("job_8800", Some("scene.blend"), 2));
         let frames: Vec<i64> =
             p.parts.iter().flat_map(|x| frames_of(x.frames.as_deref().unwrap_or_default())).collect();
         assert_eq!(frames.len(), 40);
-        let on = |x: &crate::types::pointman::v1::render_join_params::Part| json!({"machine": x.machine, "frames": x.frames, "folder": x.folder.as_option()});
+        let on = |x: &crate::types::pointman::v1::render_join_params::Part| json!({"machine": x.machine.name, "frames": x.frames, "folder": x.folder.as_option()});
         assert_eq!(on(&p.parts[0]), json!({"machine": "studio", "frames": "1-20", "folder": "/tmp/render-1"}));
         assert_eq!(on(&p.parts[1]), json!({"machine": "nixos", "frames": "21-40", "folder": null}));
         assert!(p.parts.iter().all(|x| x.url.as_deref().is_some_and(|u| u.starts_with("/media/"))));

@@ -47,7 +47,7 @@ use crate::types::pointman::node::v1::{
     SocketAgentMoveCancelAnswer, SocketAgentMoveCheckAnswer, SocketAgentMoveInNodeAnswer, SocketAgentMoveRequest,
     SocketAgentMoveStatusAnswer, SocketHandleRequest, SocketMoveStep,
 };
-use crate::types::pointman::v1::{agent, AgentsMoveParams, AgentsMoveResult, Conversation, MachineId};
+use crate::types::pointman::v1::{agent, AgentsMoveParams, AgentsMoveResult, Conversation, MachineRef};
 use crate::wakes::{MoveSpec, Waker};
 
 /// The socket ops this module answers.
@@ -99,7 +99,7 @@ fn ask_of(p: &AgentsMoveParams) -> Ask {
         _ => "board".to_string(),
     });
     Ask {
-        handle: p.handle.clone(),
+        handle: p.agent.name.clone(),
         session_id: text(&p.session_id),
         model: text(&p.model),
         mcp,
@@ -135,7 +135,7 @@ impl Ask {
     fn from_socket(req: SocketAgentMoveRequest) -> Ask {
         let text = |t: Option<String>| t.filter(|t| !t.is_empty());
         Ask {
-            handle: req.handle,
+            handle: req.agent.name.clone(),
             session_id: req.session_id,
             model: req.model,
             mcp: req.mcp,
@@ -365,7 +365,7 @@ impl Move {
     fn view(&self, handle: &str) -> SocketAgentMoveStatusAnswer {
         SocketAgentMoveStatusAnswer {
             ok: true,
-            handle: handle.into(),
+            agent: crate::members::member(handle).into(),
             state: self.state.into(),
             new_pane: self.new_pane.clone(),
             why: self.error.clone(),
@@ -479,7 +479,7 @@ impl Moves {
                 let ask = Ask::from_socket(req);
                 (ask.handle.clone(), Some(ask))
             }
-            _ => (socketwire::read::<SocketHandleRequest>(line).map_err(bad)?.handle, None),
+            _ => (socketwire::read::<SocketHandleRequest>(line).map_err(bad)?.agent.name.clone(), None),
         };
         if !sessions::valid_handle(&handle) {
             return Err("handle: the agent's name on the board, lowercase letters, digits, '-' and '_'".into());
@@ -498,12 +498,12 @@ impl Moves {
             Some(m) => m.view(handle),
             None => SocketAgentMoveStatusAnswer {
                 ok: true,
-                handle: handle.into(),
+                agent: crate::members::member(handle).into(),
                 state: "none".into(),
                 ..Default::default()
             },
         };
-        v.machine = self.machine.clone();
+        v.machine = crate::members::machine().into();
         v
     }
 
@@ -592,7 +592,7 @@ impl Moves {
         if let Some(pane) = self.in_node(&ask.handle).await {
             return Ok(Checked::InNode(SocketAgentMoveInNodeAnswer {
                 ok: true,
-                machine: self.machine.clone(),
+                machine: crate::members::machine().into(),
                 state: "in_node".into(),
                 pane,
                 ..Default::default()
@@ -607,7 +607,7 @@ impl Moves {
         };
         Ok(Checked::Plan(SocketAgentMoveCheckAnswer {
             ok: true,
-            machine: self.machine.clone(),
+            machine: crate::members::machine().into(),
             session_id: found.session_id,
             folder: plan.folder.to_string_lossy().into_owned(),
             state: state.into(),
@@ -742,8 +742,8 @@ impl Moves {
             Err(e) => return failed(format!("{JOB_KIND}'s params: {e}")),
         };
         let text = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
-        let machine = |m: Option<&MachineId>| m.map(|m| m.value.clone()).filter(|m| !m.is_empty());
-        let handle = p.handle.clone();
+        let machine = |m: Option<&MachineRef>| m.map(|m| m.name.clone()).filter(|m| !m.is_empty());
+        let handle = p.agent.name.clone();
         if !sessions::valid_handle(&handle) {
             return failed("handle: the agent's name on the board".into());
         }
@@ -816,8 +816,8 @@ impl Moves {
     }
 
     /// This machine, as a move's result names it.
-    fn machine_id(&self) -> MachineId {
-        MachineId { value: self.machine.clone(), ..Default::default() }
+    fn machine_id(&self) -> MachineRef {
+        MachineRef { name: self.machine.clone(), ..Default::default() }
     }
 
     fn result(&self, checked: &Value) -> AgentsMoveResult {
@@ -1470,7 +1470,7 @@ mod tests {
             (c.size, c.relay.as_deref(), c.addrs.as_slice()),
             (48213, None, ["192.168.1.20:4433".to_string()].as_slice())
         );
-        assert_eq!((p.from_machine.value.as_str(), p.from_home.as_deref()), ("mac-m4", Some("/Users/james")));
+        assert_eq!((p.from_machine.name.as_str(), p.from_home.as_deref()), ("mac-m4", Some("/Users/james")));
     }
 
     #[test]
@@ -1479,7 +1479,7 @@ mod tests {
             Ask::from_socket(socketwire::read::<SocketAgentMoveRequest>(line).unwrap())
         };
         let a = read(
-            r#"{"op":"agent.move","handle":"spark-triage","session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
+            r#"{"op":"agent.move","agent":{"name":"spark-triage"},"session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
                 "mcp":"board","mcp_servers":["linear"],"model":null}"#,
         );
         assert_eq!(
@@ -1492,12 +1492,12 @@ mod tests {
         );
         // an agent that isn't registered has no settings: nulls are none, as left-out ones are (1018 [9775])
         let a = read(
-            r#"{"op":"agent.move","handle":"boardsmith","session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
+            r#"{"op":"agent.move","agent":{"name":"boardsmith"},"session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
                 "model":null,"mcp":null,"mcp_servers":null,"permissions":null,"mcp_records":null}"#,
         );
         assert!(a.mcp.is_none() && a.mcp_servers.is_empty() && a.permissions.is_empty() && a.mcp_records.is_none());
         // the registry's records pass as core gave them
-        let a = read(r#"{"op":"agent.move","handle":"a","mcp_records":[{"name":"linear","n":5}]}"#);
+        let a = read(r#"{"op":"agent.move","agent":{"name":"a"},"mcp_records":[{"name":"linear","n":5}]}"#);
         assert_eq!(a.mcp_records, Some(json!([{"name": "linear", "n": 5}])));
     }
 }
