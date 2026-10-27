@@ -762,7 +762,7 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
                 "signed": None, "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
             # the CLI follows both
             got = c.get(f"{W}/jobs/{one['id']['value']}", headers=james).json()["job"]
-            assert got["result"]["agentsMove"]["next"] == {"value": f"job_{second['id']}"}
+            assert got["result"]["agentsMove"]["next"] == {"id": f"job_{second['id']}"}
             assert c.get(f"{W}/jobs/job_{second['id']}", headers=james).json()["job"]["machine"] == {"value": "nixos"}
             assert command(there)["id"] == second["id"]
             assert agent_moves.moving(conn) == {"spark-triage"}         # still none while job 2 runs

@@ -70,16 +70,16 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Render it"},
                   headers=james).json()
     job = {"kind": "resolve_render", "params": {"extension": {"timeline": "Cut 2"}}}
-    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": f"thr_{root['id']}"}})
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"id": f"thr_{root['id']}"}})
     assert r.status_code == 201, r.text
     assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
     taken = c.post("/v1/node/requests/claim", json={"kinds": ["resolve_render"]}, headers=env["mac"]).json()
     assert taken["id"] == int(r.json()["job"]["id"]["value"].removeprefix("job_"))
     assert taken["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}         # as its node takes it
-    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"value": "thr_999999"}})
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"id": "thr_999999"}})
     assert r.status_code == 404
     r = c.post(f"{NEXT}/jobs", headers=james,
-               json={"job": {"kind": "node_ping"}, "thread": {"value": f"thr_{root['id']}"}})
+               json={"job": {"kind": "node_ping"}, "thread": {"id": f"thr_{root['id']}"}})
     assert r.status_code == 422 and "own params say where it posts" in r.text
 
 
@@ -97,7 +97,7 @@ def test_a_render_split_across_machines(env):  # noqa: F811
     def split(who=scene, **more):
         job = {"kind": "blender.render", "params": {"extension": {"file": "messageboard://asset/5", "frames": "1-50"}},
                **more.pop("job", {})}
-        return c.post(f"{NEXT}/jobs", headers=who, json={"job": job, "thread": {"value": f"thr_{root['id']}"},
+        return c.post(f"{NEXT}/jobs", headers=who, json={"job": job, "thread": {"id": f"thr_{root['id']}"},
                                                          "split": True, **more})
 
     r = split(requestId="loft-1")

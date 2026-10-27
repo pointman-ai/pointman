@@ -327,7 +327,7 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
 
     def ask(pane):
         p = ok(say(tally, thr, "/tally usage"), 201)["post"]
-        assert ran(p)["askedOn"] == {"value": f"dev_{device}"}
+        assert ran(p)["askedOn"] == {"id": f"dev_{device}"}
         claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": pane})
         return got(tally, p["id"]["value"])["post"]
 

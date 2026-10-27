@@ -205,7 +205,7 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
 def test_an_agent_asks_for_an_mcp_server_through_the_typed_route(env):  # noqa: F811
     c, james, mac, scene, conn, root = setup(env)
     linear(c, james)
-    url, thread = f"{NEXT}/mcp-servers:ask", {"value": f"thr_{root}"}
+    url, thread = f"{NEXT}/mcp-servers:ask", {"id": f"thr_{root}"}
     r = c.post(url, headers=scene, json={"server": "linear", "why": "to file the bugs", "thread": thread})
     assert r.status_code == 200, r.text
     assert r.json() == {"post": r.json()["post"], "server": "linear"}

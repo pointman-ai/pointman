@@ -461,12 +461,12 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
         ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "x"}, "n": 1e20}]}}}')
         assert ws.receive_json() == {"t": "error", "error": "update frame dropped: update.offer.extensions[0].n: 1e+20 is "
                                                             "past ±2^53, the most a number may be"}
-        ws.send_text('{"term": {"id": {"value": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
+        ws.send_text('{"term": {"terminal": {"id": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
         assert ws.receive_json()["error"].startswith("term frame dropped: term.seq: 100000000000000000000 is past ±2^53")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/status"})
         assert replies(ws, 1)[2]["status"] == 200
     with connect(c, core["james"], APP) as (ws, _):
-        ws.send_text('{"pane": {"id": {"value": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
+        ws.send_text('{"pane": {"pane": {"id": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
         ws.send_text('{"call": {"id": "1", "method": "GET", "path": "/v1/me", "query": {"n": 1e400}}}')
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         got = replies(ws, 2)

@@ -336,7 +336,7 @@ def test_a_mention_between_its_run_and_its_seat_doesnt_wake_the_starter(agent_re
     ch = general(http, james)
     root = post(http, james, ch, "@scene start a call about the loft")
     run = node.take("agent.wake")["params"]["run_id"]                 # the run it starts the call from
-    r = http.post(f"{WS}/calls:start", headers=scene, json={"thread": {"value": f"thr_{root['id']}"}})
+    r = http.post(f"{WS}/calls:start", headers=scene, json={"thread": {"id": f"thr_{root['id']}"}})
     assert r.status_code == 200, r.text
     cid = r.json()["call"]["id"]["value"]
     node.finish(run)

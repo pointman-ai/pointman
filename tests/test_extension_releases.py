@@ -555,7 +555,7 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     from tests.test_board import channel_id
     general = channel_id(c, gh["env"]["james"], "general")
     thr = c.post("/v1/workspaces/ws_1/threads", headers=james, json={
-        "channel": {"value": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
+        "channel": {"id": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
     thr = thr["thread"]["id"]["value"]
 
     def post(text):

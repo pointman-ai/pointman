@@ -43,7 +43,7 @@ def test_each_fixture_is_its_messages_standard_json_exactly(name):
 
 
 def test_unknown_fields_are_skipped_not_refused():
-    got = read(METHODS["pane.title"].params, {"pane": {"value": "pane_1"}, "title": "x", "later": 1})
+    got = read(METHODS["pane.title"].params, {"pane": {"id": "pane_1"}, "title": "x", "later": 1})
     assert got.title == "x"
 
 
