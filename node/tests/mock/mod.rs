@@ -763,7 +763,9 @@ fn answer(
     let body = &call["body"];
     // the calls a node hosts (VOICE-16, calls.rs): members' ids by handle (james mem_2, anyone else mem_9), and its
     // reports, captions and closes taken
-    if let Some(handle) = path.strip_prefix("/v1/workspaces/ws_1/members/").filter(|_| method == "GET") {
+    // (by its name, the route's twin: TYPES-20)
+    let by_name = path.strip_prefix("/v1/workspaces/ws_1/members:get?member=");
+    if let Some(handle) = path.strip_prefix("/v1/workspaces/ws_1/members/").or(by_name).filter(|_| method == "GET") {
         let id = if handle == "james" { "mem_2" } else { "mem_9" };
         return Some((Duration::ZERO, 200, json!({"member": {"id": id, "handle": handle}})));
     }

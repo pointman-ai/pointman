@@ -643,7 +643,7 @@ impl Sessions {
             .into_iter()
             .map(|v| SocketSessionSummary {
                 // (unset for a session no registered agent has: never a reference with half of it)
-                agent: crate::members::agent(&v.handle).into(),
+                agent: crate::members::member(&v.handle).into(),
                 pane: v.pane,
                 state: v.state.as_str().into(),
                 since: v.since,

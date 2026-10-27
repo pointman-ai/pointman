@@ -365,7 +365,7 @@ impl Move {
     fn view(&self, handle: &str) -> SocketAgentMoveStatusAnswer {
         SocketAgentMoveStatusAnswer {
             ok: true,
-            agent: crate::members::agent(handle).into(),
+            agent: crate::members::member(handle).into(),
             state: self.state.into(),
             new_pane: self.new_pane.clone(),
             why: self.error.clone(),
@@ -498,7 +498,7 @@ impl Moves {
             Some(m) => m.view(handle),
             None => SocketAgentMoveStatusAnswer {
                 ok: true,
-                agent: crate::members::agent(handle).into(),
+                agent: crate::members::member(handle).into(),
                 state: "none".into(),
                 ..Default::default()
             },

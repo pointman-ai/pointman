@@ -53,9 +53,9 @@ pub fn machine() -> Option<MachineRef> {
     known().lock().unwrap().machine.clone()
 }
 
-/// An agent by its handle with both halves; none for a handle core hasn't given an id (it's listed again once, at
-/// most every 30 s, so one spawned or renamed since gets its id).
-pub fn agent(handle: &str) -> Option<MemberRef> {
+/// A member (an agent, or a person a command named) by handle, with both halves; none for a handle core hasn't given
+/// an id (the agents are listed again once, at most every 30 s, so one spawned or renamed since gets its id).
+pub fn member(handle: &str) -> Option<MemberRef> {
     let handle = handle.trim_start_matches('@');
     let id = known().lock().unwrap().agents.get(handle).cloned();
     if id.is_none() && !handle.is_empty() {
@@ -154,9 +154,9 @@ mod tests {
     fn a_commands_members_are_learned() {
         learn(&json!({"agentWake": {"agent": {"id": "mem_71", "name": "learnt"}, "thread": {"id": "thr_5"},
                                     "by": {"name": "nobody"}, "people": [{"id": "mem_72", "name": "other"}]}}));
-        assert_eq!(agent("learnt").map(|m| m.id), Some("mem_71".into()));
-        assert_eq!(agent("@other").map(|m| (m.id, m.name)), Some(("mem_72".into(), "other".into())));
+        assert_eq!(member("learnt").map(|m| m.id), Some("mem_71".into()));
+        assert_eq!(member("@other").map(|m| (m.id, m.name)), Some(("mem_72".into(), "other".into())));
         // a name alone, or a thread's id, isn't one
-        assert!(agent("nobody").is_none());
+        assert!(member("nobody").is_none());
     }
 }

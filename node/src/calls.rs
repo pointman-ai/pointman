@@ -32,7 +32,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::call::{Call as CallPane, Shared};
 use crate::call_shares::{self, Asked, Frame, Put, ShareStore};
@@ -1086,19 +1086,22 @@ impl Hosted {
                 m
             });
         let Some(members) = members else { return }; // ended: its close says the rest
+        // never a report that leaves someone out (shipwright, 24392 [24857]): every member's id, or no report
+        let handles: Vec<String> = members.iter().map(|m| m.0.clone()).collect();
+        let ids = match self.member_ids(ws, &handles).await {
+            Ok(ids) => ids,
+            Err(why) => return error!("call {call}: not reported, as it would leave someone out: {why}"),
+        };
         let mut out = vec![];
         for (handle, agent, at, muted, hand) in members {
-            match self.member_id(ws, &handle).await {
-                Ok(id) => out.push(pb::CallMember {
-                    member: pb::MemberRef { id, ..Default::default() }.into(),
-                    agent,
-                    joined_at: ts(at).into(),
-                    muted,
-                    hand,
-                    ..Default::default()
-                }),
-                Err(why) => warn!("call {call}: @{handle} left out of its report: {why}"),
-            }
+            out.push(pb::CallMember {
+                member: pb::MemberRef { id: ids[&handle].clone(), name: handle, ..Default::default() }.into(),
+                agent,
+                joined_at: ts(at).into(),
+                muted,
+                hand,
+                ..Default::default()
+            });
         }
         let n = out.len();
         let req = pb::ReportCallRequest {
@@ -1116,17 +1119,24 @@ impl Hosted {
 
     async fn send_captions(&self, call: &str, ws: &str, captions: &mut Vec<(String, String, SystemTime)>) {
         for chunk in std::mem::take(captions).chunks(200) {
+            // every speaker's id, or not these captions (said, never left out quietly)
+            let speakers: Vec<String> = chunk.iter().map(|c| c.0.clone()).collect();
+            let ids = match self.member_ids(ws, &speakers).await {
+                Ok(ids) => ids,
+                Err(why) => {
+                    error!("call {call}: {} captions not sent: {why}", chunk.len());
+                    continue;
+                }
+            };
             let mut out = vec![];
             for (speaker, text, at) in chunk {
-                match self.member_id(ws, speaker).await {
-                    Ok(id) => out.push(pb::Caption {
-                        speaker: pb::MemberRef { id, ..Default::default() }.into(),
-                        text: text.clone(),
-                        at: ts(*at).into(),
-                        ..Default::default()
-                    }),
-                    Err(why) => warn!("call {call}: a caption of @{speaker}'s left out: {why}"),
-                }
+                out.push(pb::Caption {
+                    speaker: pb::MemberRef { id: ids[speaker].clone(), name: speaker.clone(), ..Default::default() }
+                        .into(),
+                    text: text.clone(),
+                    at: ts(*at).into(),
+                    ..Default::default()
+                });
             }
             if out.is_empty() {
                 continue;
@@ -1174,8 +1184,32 @@ impl Hosted {
         }
     }
 
-    /// A handle's member id, looked up once (GetMember).
+    /// Each handle's member id: as core gave it in the call's commands (both halves of a Ref, members.rs), else
+    /// looked up (GetMember), tried three times a second apart before it's an error.
+    async fn member_ids(&self, ws: &str, handles: &[String]) -> Result<HashMap<String, String>, String> {
+        let mut out = HashMap::new();
+        for h in handles {
+            let mut tries = 0;
+            let id = loop {
+                match self.member_id(ws, h).await {
+                    Ok(id) => break id,
+                    Err(why) if tries >= 2 => return Err(format!("@{h}'s id: {why}")),
+                    Err(_) => {
+                        tries += 1;
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+            };
+            out.insert(h.clone(), id);
+        }
+        Ok(out)
+    }
+
+    /// A handle's member id: from what core has sent the node (members.rs), else looked up once (GetMember).
     async fn member_id(&self, ws: &str, handle: &str) -> Result<String, String> {
+        if let Some(m) = crate::members::member(handle) {
+            return Ok(m.id);
+        }
         if let Some(id) = self.ids.lock().unwrap().get(handle) {
             return Ok(id.clone());
         }

@@ -397,8 +397,10 @@ async fn a_hosted_call_from_start_to_empty() {
     setup(&dir, &phone);
     let (mut core, node, ctl) = boot(&dir).await;
 
+    // who started it with both halves, as core fills a command's references (TYPES-20): the report takes james's id
+    // from it, with no lookup
     let start = json!({"t": "command", "id": 71, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
-                       "agents": [], "started_by": "james", "workspace": "ws_1"}});
+                       "agents": [], "started_by": {"id": "mem_2", "name": "james"}, "workspace": "ws_1"}});
     ctl.send(Ctl::Send(start)).unwrap();
     let done = report(&core, 71).await;
     assert_eq!(done["status"], "done", "{done}\n{}", node.log_text());
