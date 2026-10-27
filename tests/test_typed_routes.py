@@ -33,11 +33,12 @@ def test_a_repeated_field_takes_every_value_in_the_query():
     fields = {f.name: f for f in projects_service_pb2.UpdateTaskRequest.DESCRIPTOR.fields}
     given = from_query(fields, QueryParams(
         "task=MB-12&links_add=https://a.example&links_add=https://b.example&doers_add=@cairn&doers_add=mem_7"))
-    assert given == {"task": {"ref": "MB-12"}, "linksAdd": ["https://a.example", "https://b.example"],
-                     "doersAdd": [{"handle": "@cairn"}, {"id": {"value": "mem_7"}}]}
+    assert given == {"task": {"name": "MB-12"}, "linksAdd": ["https://a.example", "https://b.example"],
+                     "doersAdd": [{"name": "cairn"}, {"id": "mem_7"}]}
     req = json_format.ParseDict(given, projects_service_pb2.UpdateTaskRequest())
-    assert list(req.links_add) == ["https://a.example", "https://b.example"] and req.doers_add[1].id.value == "mem_7"
+    assert list(req.links_add) == ["https://a.example", "https://b.example"] and req.doers_add[1].id == "mem_7"
     # one value is a list of one; a list's page is still `after` and `limit`
     fields = {f.name: f for f in projects_service_pb2.ListTasksRequest.DESCRIPTOR.fields}
     assert from_query(fields, QueryParams("project=MB&closed=true&after=x&limit=5")) == {
-        "project": {"key": "MB"}, "closed": True, "page": {"after": "x", "limit": 5}}
+        "project": {"name": "MB"}, "closed": True, "page": {"after": "x", "limit": 5}}
+

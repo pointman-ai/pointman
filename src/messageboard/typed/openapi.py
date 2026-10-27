@@ -2,7 +2,7 @@
 from its doors, and each message as the JSON schema of its protobuf standard JSON, so the apps' Swift client is
 generated from the same files (TYPES-11). Served at /v1/openapi.json since the switch (TYPES-12). A call whose path
 ends in a named kind's id has its twin by name beside it (TYPES-20): `…/tasks:get`, the reference in the query
-(`task.name`, `task.id`) or the body."""
+(`task=MB-12`) or the body."""
 
 from __future__ import annotations
 
@@ -106,8 +106,8 @@ def spec(impls, version: str) -> dict:
         return s
 
     def query_schema(input_full: str, d: dict) -> dict:
-        """A query parameter's schema: its field's type (`limit` an integer, `unread` a boolean), a reference's half
-        as its text (`task.name`), and a field of `page` by its own name (typesapps, 5918 [20006])."""
+        """A query parameter's schema: its field's type (`limit` an integer, `unread` a boolean), a reference as its
+        text (its id or its name: `task=MB-12`), and a field of `page` by its own name (typesapps, 5918 [20006])."""
         msg, name = messages[input_full][0], d["at"][0] if "ref" in d else d["name"]
         if "ref" in d:   # (a list's every one: the key again)
             field = next(f for f in msg.field if f.name == name)
@@ -163,12 +163,14 @@ def spec(impls, version: str) -> dict:
                 if door["where"] == "body":
                     one["requestBody"] = {"required": True,
                                           "content": {"application/json": {"schema": ref(desc.input_type)}}}
-                else:   # a reference's half by its place (task.name), any other by its name
-                    params += [{"name": ".".join(f["at"]) if "ref" in f else f["name"], "in": "query",
-                                "required": f["required"] and "ref" not in f,
-                                "schema": query_schema(desc.input_type, f), "description": f["doc"]}
-                               for f in door["fields"] if f["name"] not in held
-                               and not ("ref" in f and f["at"][0] in held)]
+                else:   # a reference once, under its field's name (either half, by its shape), any other by its name
+                    named = {}
+                    for f in door["fields"]:
+                        key = f["at"][0] if "ref" in f else f["name"]
+                        if key not in held and key not in named:
+                            named[key] = {"name": key, "in": "query", "required": f["required"] and "ref" not in f,
+                                          "schema": query_schema(desc.input_type, f), "description": f["doc"]}
+                    params += named.values()
                 if params:
                     one["parameters"] = params
                 paths.setdefault(path, {})[door["http"].lower()] = one

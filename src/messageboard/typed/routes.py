@@ -4,10 +4,11 @@ Since the switch (TYPES-12) they're /v1 (server/v1/__init__.py), beside the rout
 
 A route builds the method's request from the body (POST, PATCH) or the query (GET, DELETE) and its path's variables
 (each given as text: a Ref's id when it's shaped as one, else its name, as from_text says). A call whose path ends in a
-named kind's id has a twin by its name (TYPES-20, doors.py's `twin`): `GET …/tasks:get?task.name=MB-12`, the reference
-in the query (`task.name`, `task.id`) or, for a POST or PATCH, the body. It refuses one that doesn't parse (400) or
-doesn't validate (422, each violation's field and words), checks the method's callers (people, agents, nodes:
-options.proto), and hands the request to its implementation, whose answer is the method's response message. A request with no `workspace` is the caller's own (your todos), with no workspace check."""
+named kind's id has a twin by its name (TYPES-20, doors.py's `twin`): `GET …/tasks:get?task=MB-12`, the reference
+in the query or, for a POST or PATCH, the body. It refuses one that doesn't parse (400) or doesn't validate (422, each
+violation's field and words), checks the method's callers (people, agents, nodes: options.proto), and hands the
+request to its implementation, whose answer is the method's response message. A request with no `workspace` is the
+caller's own (your todos), with no workspace check."""
 
 from __future__ import annotations
 
@@ -120,25 +121,12 @@ def from_query(fields: dict, params) -> dict:
     """A GET's or DELETE's query as its request's JSON: each value as its field's type (from_text), a repeated field's
     every value (?sections=rings&sections=todos), and a list's page as `after` and `limit` (doors.py). A request with
     no `page` has its own `after` or `limit` (ListEvents' cursor, GetThread's limit), taken as its other fields are.
-    A reference's half is keyed by its place (TYPES-20): `task.name=MB-12`, `task.id=task_412`, a list's each time
-    (`reviewers.name=cairn&reviewers.id=mem_7`)."""
+    A reference is under its field's name, either half, which its shape says (from_text: `task=MB-12`,
+    `task=task_412`)."""
     given = dict(params)
     page = {k: given.pop(k) for k in ("after", "limit") if k in given} if "page" in fields else {}
     if page:
         given["page"] = {**page, **({"limit": int(page["limit"])} if page.get("limit", "").isdigit() else {})}
-    for name, value in list(given.items()):
-        outer, dot, inner = name.partition(".")
-        f = fields.get(outer) or next((g for g in fields.values() if g.json_name == outer), None)
-        sub = f.message_type.fields_by_name.get(inner) if dot and f is not None and f.message_type else None
-        if sub is None:
-            continue
-        given.pop(name)
-        halves = [{sub.json_name: v.lstrip("@#") if inner == "name" else from_text(sub, v)} for v in params.getlist(name)]
-        if f.is_repeated:
-            given.setdefault(f.json_name, []).extend(halves)
-        else:
-            for h in halves:
-                given.setdefault(f.json_name, {}).update(h)
     for name, value in list(given.items()):
         f = fields.get(name) or next((g for g in fields.values() if g.json_name == name), None)
         if f is not None and isinstance(value, str):
