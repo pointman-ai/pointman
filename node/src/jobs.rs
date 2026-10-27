@@ -102,6 +102,8 @@ pub struct Ctx {
     pub deliveries: Option<Arc<crate::deliveries::Deliveries>>,
     /// A secret shown on a person's device, signed there (`secret.reveal`).
     pub reveals: Option<Arc<crate::reveal::Reveals>>,
+    /// A workflow's `run` step: a script as its robot, with only its granted secrets (`workflow.run`).
+    pub run_steps: Option<Arc<crate::workflow_run::RunSteps>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -191,6 +193,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     }
     if crate::reveal::is_reveal_kind(&cmd.kind) {
         return match &ctx.reveals {
+            Some(r) => r.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::workflow_run::is_run_step_kind(&cmd.kind) {
+        return match &ctx.run_steps {
             Some(r) => r.perform(cmd).await,
             None => missing(),
         };
@@ -429,6 +437,7 @@ mod tests {
             mcp_servers: None,
             deliveries: None,
             reveals: None,
+            run_steps: None,
         }
     }
 
