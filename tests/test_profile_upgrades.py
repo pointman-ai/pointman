@@ -77,7 +77,7 @@ def hashed(a: dict) -> str:
     """An upgrade card's hash made again from the card as served: what it shows and what Allow runs, under the names
     approvals.card_sha256 gives them."""
     u = a["upgrade"]
-    upgrade = {"profile": u["profile"], "from": u["fromVersion"], "to": u["toVersion"],
+    upgrade = {"profile": u["profile"]["id"], "from": u["fromVersion"], "to": u["toVersion"],
                "added": {k: u.get("added", {}).get(k, []) for k in ("dependencies", "rules", "capabilities")},
                **({"persona_diff": u["personaDiff"]} if "personaDiff" in u else {})}
     expires = a["expiresAt"] if "." in a["expiresAt"] else a["expiresAt"][:-1] + ".000Z"   # (a whole second's .000)
@@ -129,7 +129,7 @@ def test_a_release_with_a_new_rule_waits_and_installs_keep_the_old_version(world
     mine, kims = upgrade_cards(w), upgrade_cards(w, w.kim)
     assert len(mine) == len(kims) == 1
     a = mine[0]
-    assert a["upgrade"] == {"profile": "loupe", "fromVersion": "0.3.0", "toVersion": "0.4.0",
+    assert a["upgrade"] == {"profile": {"id": "loupe"}, "fromVersion": "0.3.0", "toVersion": "0.4.0",
                             "added": {"rules": ["Bash(npm:*)"]}}
     assert a["plan"] == [plan_approves("0.4.0")]
     assert (a["command"], a["machine"], a["askedBy"]) == ("approve loupe 0.4.0", "linbox, studio",
