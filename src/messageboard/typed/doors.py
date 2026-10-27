@@ -171,6 +171,48 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         by = set(field.options.Extensions[options_pb2.set_by])
         return bool(by) and not by & {options_pb2.CALLER_PERSON, options_pb2.CALLER_AGENT}
 
+    def ref_of(type_name: str):
+        """One kind's Ref (refs.proto, TYPES-20): its kind in words and whether it has a name; None for anything else
+        (ObjectRef, a oneof of them, is one value)."""
+        kind = type_name.removeprefix(".pointman.v1.")
+        held = messages.get(type_name)
+        if kind == type_name or not kind.endswith("Ref") or "." in kind or held is None:
+            return None
+        names = [f.name for f in held[0].field]
+        if names[:1] != ["id"]:
+            return None
+        kind = kind[:-3]
+        return ("task, epic, project or initiative" if kind == "Item" else snake(kind).replace("_", " ")), "name" in names
+
+    def ref_docs(msg_full: str, field, at: list[str], needed: bool = False, by_id: bool = False) -> list[dict]:
+        """A reference's inputs, which say which half they are by their names (TYPES-20, docs/dev/types.md): `task`,
+        its name (MB-12), and `task_id`, its id (a list: `reviewers` and `reviewers_ids`); one of the two when it's
+        required. A kind with no name: its id alone, under the field's name (`thread`); a named kind's id alone,
+        `secret_id`, when the path holds it before its last part (`by_id`). node/src/cli/doors.rs has the same."""
+        kind, named = ref_of(field.type_name)
+        d = field_doc(msg_full, field, at)
+        many = field.label == 3
+        lst = "list of " if many else ""
+        inner = {f.name: f for f in messages[field.type_name][0].field}
+
+        def limits(half: str) -> list[str]:
+            return d["limits"] + field_doc(field.type_name, inner[half])["limits"]
+        ident = dict(d, name=f"{field.name}_id{'s' if many else ''}" if named else field.name, type=f"{lst}{kind} id",
+                     limits=limits("id"), ref="id", at=[*at, "id"])
+        if not named or by_id:
+            return [ident]
+        either = {"either": field.name} if d["required"] or needed else {}
+        doc = (f"`{field.name}` by their ids, instead of their names." if many
+               else f"`{field.name}` by its id, instead of its name.")
+        # (neither is required alone: one of the two is, when the field is)
+        return [dict(d, type=f"{lst}{kind} name", limits=limits("name"), ref="name", required=False, at=[*at, "name"],
+                     **either),
+                dict(ident, doc=doc, required=False, **either)]
+
+    def field_of(d: dict) -> str:
+        """The request field an input sets: a reference's (`reviewers` for `reviewers_ids`), else its own name."""
+        return d["at"][-2] if "ref" in d and len(d["at"]) >= 2 else d["name"]
+
     def real_oneof(msg) -> bool:
         """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""
         return any(f.HasField("oneof_index") and not f.proto3_optional for f in msg.field)
@@ -191,6 +233,13 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                     and not inner.startswith(".google.")   # (a Struct is one value)
                     and not inner.endswith(("Id", "Ref")) and not real_oneof(messages[inner][0])):
                 out += settable(inner, update, depth + 1, tuple(here))
+                continue
+            if ref_of(inner):
+                for d in ref_docs(msg_full, g, here):
+                    if update:
+                        d["required"] = False
+                        d.pop("either", None)
+                    out.append(d)
                 continue
             d = field_doc(msg_full, g, here)
             if update:
@@ -245,11 +294,22 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                         path = item
                     else:
                         path = f"{collection if on_collection else item}:{verb[0].lower()}{verb[1:]}"
-                    # a path variable is the request's field of that name, or the resource inside it (its id)
+                    # a path variable is the request's field of that name, or the resource inside it (its id), or a
+                    # reference's id (TYPES-20)
                     for var in re.findall(r"\{(\w+)\}", path):
                         held = fields.get(var)
-                        if held is not None and held.type == 11 and held.type_name.endswith("." + noun):
+                        if held is not None and held.type == 11 and (held.type_name.endswith("." + noun)
+                                                                     or ref_of(held.type_name)):
                             path = path.replace("{" + var + "}", "{" + f"{var}.id" + "}")
+                # the same call by a name: when the path ends in a named kind's id (not the workspace's), the path
+                # without it, the name going in the query or the body (`…/tasks:get?task.name=MB-12`)
+                last = re.match(r"\{(\w+)\.id\}", (path or "").rsplit("/", 1)[-1])
+                by_name = last.group(1) if last and last.group(1) != "workspace" and last.group(1) in fields and \
+                    (ref_of(fields[last.group(1)].type_name) or (None, False))[1] else None
+                twin = None
+                if by_name:
+                    bare = path.replace("/{" + by_name + ".id}", "", 1)
+                    twin = bare if ":" in bare.rsplit("/", 1)[-1] else f"{bare}:{verb.lower()}"
                 http = HTTP.get(verb, "POST")
                 in_path = set(re.findall(r"\{(\w+)", path or ""))
                 docs = []
@@ -269,14 +329,15 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                         else:   # a list is changed by its _add and _remove when the request has them
                             edits = {n[:-4] for n in fields if n.endswith("_add")}
                             docs += [d for d in settable(fl.type_name, verb == "Update", at=(fl.name,))
-                                     if d["name"] not in edits]
+                                     if field_of(d) not in edits]
                         continue
                     if fl.name.endswith(("_add", "_remove")):
-                        d = field_doc(req_full, fl)
+                        ds = ref_docs(req_full, fl, [fl.name]) if ref_of(fl.type_name) else [field_doc(req_full, fl)]
                         base = fl.name.rsplit("_", 1)[0]
-                        d["doc"] = (f"Add to its {base}, keeping what's there." if fl.name.endswith("_add")
-                                    else f"Take these from its {base}.")
-                        docs.append(d)
+                        # (a reference's id input keeps its own words)
+                        ds[0]["doc"] = (f"Add to its {base}, keeping what's there." if fl.name.endswith("_add")
+                                        else f"Take these from its {base}.")
+                        docs += ds
                         continue
                     if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
                         docs += [{"name": "after", "type": "text", "required": False, "optional": True,
@@ -285,13 +346,19 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                  {"name": "limit", "type": "integer", "required": False, "optional": True,
                                   "doc": "How many at most.", "limits": [], "at": [fl.name, "limit"]}]
                         continue
+                    if ref_of(fl.type_name):   # a named kind in the path before its last part: by its id alone
+                        docs += ref_docs(req_full, fl, [fl.name], fl.name in in_path,
+                                         fl.name in in_path and by_name != fl.name)
+                        continue
                     docs.append(field_doc(req_full, fl))
                     if verb == "Update":
                         docs += removal(fl, [fl.name])
+                def pathed(d: dict) -> bool:   # a reference in the path, by either half: `secret_id`, `task`, `task_id`
+                    return d["name"] in in_path or ("ref" in d and len(d["at"]) == 2 and field_of(d) in in_path)
                 for d in docs:
-                    if d["name"] in in_path:
+                    if pathed(d) and "either" not in d:
                         d["required"] = True
-                rest = [d["name"] for d in docs if d["name"] not in in_path]
+                rest = [d["name"] for d in docs if not pathed(d)]
                 callers = list(m.options.Extensions[options_pb2.callers]) or [1, 2]
                 own = noun.lower()
                 inputs = {d["name"] for d in docs}   # (an implied field isn't one: `workspaces get` reads your own)
@@ -306,6 +373,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                                   or [d["name"] for d in docs if d["type"] in ("Markdown", "a title")][:1]
                                   or [d["name"] for d in docs if d.get("words") and d["type"].startswith("list of")][:1])
                 flags = [d for d in docs if d["name"] not in positional]
+                pairs = [g for g in dict.fromkeys(d["either"] for d in flags if "either" in d) if g not in positional]
                 group = kebab(plurals.get(noun) or plural(noun))   # a singleton's own: `me`, not `mes`
                 command = f"{group} {kebab(verb) if verb not in STANDARD else verb.lower()}"
                 methods.append({
@@ -313,6 +381,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                     "doc": notes.get((6, si, 2, mi), ""),
                     "http": http,
                     "path": path,
+                    "twin": twin,
                     "where": "body" if http in ("POST", "PATCH") else "query",
                     "rest": rest,
                     "mcp": snake(m.name) if 2 in callers else None,
@@ -322,7 +391,14 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                              + "".join(f" <{p}>..." if any(d["name"] == p and d.get("words") for d in docs) else f" <{p}>"
                                        for p in positional)
                              + "".join(f" --{kebab(d['name'])} <{d['type']}>" for d in flags if d["required"])
-                             + (" [flags]" if any(not d["required"] for d in flags) else ""),
+                             # one of a required reference's two: (--to <project name> | --to-id <project id>)
+                             + "".join(f" (--{kebab(n['name'])} <{n['type']}> | --{kebab(i['name'])} <{i['type']}>)"
+                                       for g in pairs
+                                       for n in [next(d for d in flags if d.get("either") == g and d["ref"] == "name")]
+                                       for i in [next(d for d in flags if d.get("either") == g and d["ref"] == "id")])
+                             # (a pair shown above isn't among them)
+                             + (" [flags]" if any(not d["required"] and d.get("either") not in pairs for d in flags)
+                                else ""),
                     "callers": [{1: "people", 2: "agents", 3: "nodes", 4: "anyone"}[c] for c in callers],
                     "fields": docs,
                     "positional": positional,
