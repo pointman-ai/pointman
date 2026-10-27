@@ -44,7 +44,7 @@ def save_as(c, who, name, text) -> dict:
 
 def propose(c, who, name, person):
     """ProposeWorkflow: a card asking `person` (a handle) to switch it on."""
-    return c.post(f"{URL}/{name}:propose", headers=who, json={"person": {"handle": person}})
+    return c.post(f"{URL}/{name}:propose", headers=who, json={"person": {"name": person}})
 
 
 def card_of(r) -> int:

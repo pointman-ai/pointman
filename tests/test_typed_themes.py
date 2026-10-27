@@ -24,7 +24,7 @@ def test_themes_through_the_typed_routes(env, builtins):  # noqa: F811
 
     listed = c.get("/v1/me/themes", headers=james).json()
     assert [t["id"] for t in listed["themes"]] == ["mine", "ours"] and listed["version"] == 2
-    assert listed["updatedBy"] == listed["linked"]["members"][0]["id"]
+    assert listed["updatedBy"] == {"id": listed["linked"]["members"][0]["id"], "name": "james"}
     first = c.get("/v1/me/themes", headers=james, params={"limit": 1}).json()
     assert [t["id"] for t in first["themes"]] == ["mine"] and first["page"]["next"] == "mine"
     rest = c.get("/v1/me/themes", headers=james, params={"after": "mine"}).json()
@@ -42,7 +42,7 @@ def test_what_the_typed_themes_routes_refuse(env, builtins):  # noqa: F811
     assert c.get("/v1/me/themes", headers=env["scene"]).status_code == 403
     assert c.patch("/v1/me/themes/mine", headers=env["scene"], json={"version": 0, "toml": MINE}).status_code == 403
     r = c.patch("/v1/me/themes/Not_An_Id", headers=james, json={"version": 0, "toml": MINE})
-    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "theme.value"
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "theme.id"
     r = c.patch("/v1/me/themes/mine", headers=james, json={"version": 0, "toml": ""})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "toml"
     r = c.patch("/v1/me/themes/other", headers=james, json={"version": 0, "toml": MINE})   # its [theme] id is mine

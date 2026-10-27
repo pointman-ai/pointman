@@ -139,7 +139,7 @@ def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
     got = r.json()
     e = got["auditEvents"][0]
     james_id = ok(c.get("/v1/me", headers=james))["me"]["id"]
-    assert (e["action"], e["target"], e["by"], e["byKind"]) == ("app.sign_out", gone, {"id": james_id, "name": "james"},
+    assert (e["action"], e["target"], e["by"], e["byKind"]) == ("app.sign_out", {"app": {"id": gone}}, {"id": james_id, "name": "james"},
                                                                 "TOKEN_KIND_APP")
     assert e["detail"] == {"name": "Spare iPad"} and e["at"].endswith("Z") and e["app"]["id"].startswith("app_")
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
@@ -160,5 +160,7 @@ def test_api_calls_and_the_audit_are_owners_and_admins(core):  # noqa: F811
     finally:
         cx.close()
     got = c.get(f"{WS}/auditEvents", headers=james, params={"limit": 1}).json()
-    assert got["auditEvents"][0]["by"] == {"id": olive_id}
-    assert [m["handle"] for m in got.get("linked", {}).get("members", [])] == []
+    assert got["auditEvents"][0]["by"] == {"id": olive_id} and got["auditEvents"][0]["target"] == {
+        "post": {"id": "post_1"}}
+    # (Linked has the post its target names, and that post's author: olive is in neither)
+    assert "olive" not in [m["handle"] for m in got.get("linked", {}).get("members", [])]

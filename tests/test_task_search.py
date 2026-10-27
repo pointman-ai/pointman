@@ -36,7 +36,7 @@ def test_tasks_are_found_by_number_as_typed_and_by_words(env):
                 ("MB-2", "MB", "Task search in the CLI", {"body": "inline menu in the apps, like spawn cards"}),
                 ("SR-28", "SR", "Router docs", {}),
                 ("MB-7", "MB", "100%_done markers", {})):
-            made = ok(c.post(f"{BASE}/tasks", json={"project": {"key": key}, "task": {"work": {"title": title, **extra}}},
+            made = ok(c.post(f"{BASE}/tasks", json={"project": {"name": key}, "task": {"work": {"title": title, **extra}}},
                              headers=james), 201)["task"]
             # refs as typed: no ref on CreateTask, and the project file refuses one MB never gave (shipwright, [20823])
             conn.execute("UPDATE items SET ref = ? WHERE id = ?", (ref, int(made["id"].split("_")[1])))

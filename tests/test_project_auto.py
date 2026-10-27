@@ -38,18 +38,18 @@ def project(c, who, key="PFE", auto=True) -> dict:
 
 
 def mid(c, who, handle) -> dict:
-    """A member's id, by handle (GetMember)."""
+    """A member's Ref, by handle (GetMember): its id and its name, as a request may send it and an answer gives it."""
     r = c.get(f"{BASE}/members/@{handle}", headers=who)
     assert r.status_code == 200, r.text
-    return r.json()["member"]["id"]
+    return {"id": r.json()["member"]["id"], "name": handle}
 
 
 def item_id(c, who, ref) -> dict:
     """What a need names: a task's or an epic's ItemRef, by its ref."""
     r = c.get(f"{BASE}/tasks/{ref}", headers=who)
     if r.status_code == 404:
-        return {"epic": ok(c.get(f"{BASE}/epics/{ref}", headers=who))["epic"]["id"]}
-    return {"task": ok(r)["task"]["id"]}
+        return {"id": ok(c.get(f"{BASE}/epics/{ref}", headers=who))["epic"]["id"]}
+    return {"id": ok(r)["task"]["id"]}
 
 
 def task(c, who, title, key="PFE", state="Todo", parent=None, milestone=None, priority=None, start=None,
@@ -68,20 +68,20 @@ def task(c, who, title, key="PFE", state="Todo", parent=None, milestone=None, pr
         work["start"] = {"year": y, "month": m, "day": d}
     own = {}
     if parent:
-        own["epic"] = ok(c.get(f"{BASE}/epics/{parent}", headers=who))["epic"]["id"]
+        own["epic"] = {"id": ok(c.get(f"{BASE}/epics/{parent}", headers=who))["epic"]["id"]}
     if milestone:
-        own["milestone"] = next(m["id"] for m in ok(c.get(f"{BASE}/milestones", headers=who, params={
+        own["milestone"] = next({"id": m["id"]} for m in ok(c.get(f"{BASE}/milestones", headers=who, params={
             "project": key}))["milestones"] if m["slug"] == milestone)
     if priority:
         own["priority"] = f"PRIORITY_{priority.upper()}"
-    r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"key": key}, "state": state,
+    r = c.post(f"{BASE}/tasks", headers=who, json={"project": {"name": key}, "state": state,
                                                    "task": {"work": {"title": title, **work}, **own}})
     assert r.status_code == 201, r.text
     return r.json()["task"]["ref"]
 
 
 def epic(c, who, title, key="PFE", owner=None) -> str:
-    return ok(c.post(f"{BASE}/epics", headers=who, json={"project": {"key": key}, "epic": {"work": {
+    return ok(c.post(f"{BASE}/epics", headers=who, json={"project": {"name": key}, "epic": {"work": {
         "title": title, **({"owner": mid(c, who, owner)} if owner else {})}}}), 201)["epic"]["ref"]
 
 
@@ -148,7 +148,7 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     assert len(posts) == 1 and posts[0]["author"] == mid(c, james, "board")
     assert [r["object"] for r in listed["activity"][0]["refs"] if r["written"] == "@scene"] == [
         {"member": mid(c, james, "scene")}]
-    assert posts[0]["item"] == {"task": item["id"]} and [t for t in listed["linked"]["tasks"] if t["ref"] == b] == [
+    assert posts[0]["item"] == {"id": item["id"], "name": b} and [t for t in listed["linked"]["tasks"] if t["ref"] == b] == [
         {"id": item["id"], "ref": b, "title": "Grade it", "state": {"kind": "task", "name": "Todo",
                                                                      "category": "CATEGORY_TODO"}}]
     text, _ = call(c, scene, "take_inbox")
@@ -472,8 +472,8 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     root = line(text, "id")
     post = lambda words, **more: c.post(f"{BASE}/posts", headers=james, json={  # noqa: E731
         "thread": {"id": root}, "blocks": [{"text": {"markdown": words}}], **more})
-    assert post("nice", task={"ref": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
-    reply2 = ok(post("nice", task={"ref": t}), 201)
+    assert post("nice", task={"name": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
+    reply2 = ok(post("nice", task={"name": t}), 201)
     assert reply2["post"]["item"] == {"task": tid}
     plain = ok(post("not about it"), 201)["post"]
     assert "item" not in plain                       # (only the item's own thread links by default)
@@ -543,7 +543,7 @@ def test_the_alert_wakes_its_agent_and_the_loop_guard_doesnt_count_it(core):
 
 def milestone(c, who, slug, target, key="PFE"):
     y, m, d = (int(x) for x in target.split("-"))
-    r = c.post(f"{BASE}/milestones", headers=who, json={"project": {"key": key}, "milestone": {
+    r = c.post(f"{BASE}/milestones", headers=who, json={"project": {"name": key}, "milestone": {
         "slug": slug, "title": slug, "target": {"year": y, "month": m, "day": d}}})
     assert r.status_code == 201, r.text
 
