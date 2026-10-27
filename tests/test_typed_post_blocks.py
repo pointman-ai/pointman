@@ -10,7 +10,7 @@ from messageboard.server import db
 from messageboard.typed import blockrows
 from messageboard.typed.blocks import block_pb
 from messageboard.typed.posts import placed
-from pointman.v1 import blocks_pb2, conversations_pb2, ids_pb2, text_pb2
+from pointman.v1 import blocks_pb2, conversations_pb2, text_pb2
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import general, ok
 from tests.test_charts import loss_spec
@@ -259,16 +259,16 @@ def test_what_words_name_is_placed_in_its_block():
     """Core finds what a post's words name in its body, its word blocks' words with a blank line between; each is
     given back in its own text block, counted from that block's start, in UTF-16 as TextRef counts."""
     post = conversations_pb2.Post(blocks=[
-        blocks_pb2.Block(id=ids_pb2.BlockId(value="block_1"), text=blocks_pb2.Text(markdown="Hi 👋 @james")),
-        blocks_pb2.Block(id=ids_pb2.BlockId(value="block_2"), layout=blocks_pb2.Layout(stack=blocks_pb2.Layout.Stack(
-            children=[blocks_pb2.Block(id=ids_pb2.BlockId(value="block_3"), text=blocks_pb2.Text(markdown="See MB-12"))])))])
+        blocks_pb2.Block(id="block_1", text=blocks_pb2.Text(markdown="Hi 👋 @james")),
+        blocks_pb2.Block(id="block_2", layout=blocks_pb2.Layout(stack=blocks_pb2.Layout.Stack(
+            children=[blocks_pb2.Block(id="block_3", text=blocks_pb2.Text(markdown="See MB-12"))])))])
     body = blockrows.words(post.blocks)
     assert body == "Hi 👋 @james\n\nSee MB-12"
     at = len(body[:body.index("MB-12")].encode("utf-16-le")) // 2
     activity = conversations_pb2.PostActivity(refs=[text_pb2.TextRef(start=6, end=12, written="@james"),
                                                     text_pb2.TextRef(start=at, end=at + 5, written="MB-12")])
     placed(post, activity)
-    assert [(r.block.value, r.start, r.end) for r in activity.refs] == [("block_1", 6, 12), ("block_3", 4, 9)]
+    assert [(r.block.id, r.start, r.end) for r in activity.refs] == [("block_1", 6, 12), ("block_3", 4, 9)]
 
 
 def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F811

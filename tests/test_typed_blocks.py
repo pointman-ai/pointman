@@ -6,10 +6,10 @@ from google.protobuf import json_format
 
 from messageboard.server import charts
 from messageboard.typed.blocks import block_dict, block_pb, canonical, chart_pb, chart_spec, handles, same
-from pointman.v1 import blocks_pb2, ids_pb2
+from pointman.v1 import blocks_pb2, refs_pb2
 
-WHO = {"cairn": ids_pb2.MemberId(value="mem_7"), "james": ids_pb2.MemberId(value="mem_2")}
-HANDLES = {v.value: k for k, v in WHO.items()}
+WHO = {"cairn": refs_pb2.MemberRef(id="mem_7"), "james": refs_pb2.MemberRef(id="mem_2")}
+HANDLES = {v.id: k for k, v in WHO.items()}
 SPEC = {"type": "bar", "title": "Tokens by day", "data": {"columns": ["day", "tokens"],
                                                           "rows": [["2026-10-22", 1200], ["2026-10-23", 3400.5]]},
         "encoding": {"x": {"field": "day", "type": "temporal", "time_unit": "day"},

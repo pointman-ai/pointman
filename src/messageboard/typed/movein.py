@@ -210,7 +210,7 @@ def why_whole(d: dict, who: dict) -> str:
         return f"it names {key}, who isn't a member" if key in typed_blocks.handles([d]) else f"it has no {key!r}"
     except (TypeError, ValueError, AttributeError, charts.ChartError) as e:
         return f"{type(e).__name__}: {e}"
-    back, want = block_dict(out, {v.value: k for k, v in who.items()}), typed_blocks.canonical(d)
+    back, want = block_dict(out, {v.id: k for k, v in who.items()}), typed_blocks.canonical(d)
     off = sorted(k for k in set(back) | set(want) if not typed_blocks.same(back.get(k), want.get(k), k))
     return f"it comes back different: {', '.join(off)}" if off else "it comes back different"
 

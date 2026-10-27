@@ -465,14 +465,14 @@ def test_a_spawn_waiting_on_setup_and_a_tool_asking_to_run():
 
     s = blockrows.spawn_pb(SpawnOut(handle="thumbs", type="codex", label="Codex CLI", machine="studio", status="setup",
                                     note="Waiting for @james to approve its setup: node 22"), {"thumbs": 9})
-    assert (s.state, s.label, s.agent.value, s.note) == (blocks_pb2.Spawn.STATE_SETUP, "Codex CLI", "mem_9",
+    assert (s.state, s.label, s.agent.id, s.note) == (blocks_pb2.Spawn.STATE_SETUP, "Codex CLI", "mem_9",
                                                         "Waiting for @james to approve its setup: node 22")
     q = blockrows.question_ask(QuestionOut(id="q_4", text="Run rm?", kind="permission", options=OPTIONS,
                                            state="answered", answered_by="james", answer="3",
                                            answered_at="2026-10-24T09:00:00Z", machine="studio", pane="w1:p2"),
                                blocks_pb2.Ask().asker, {"james": 2})
-    assert q.question.kind == blocks_pb2.Ask.Question.KIND_PERMISSION and q.question.id.value == "q_4"
-    assert (q.answer.choice, q.answer.text, q.answer.by.value) == (3, "No", "mem_2")
+    assert q.question.kind == blocks_pb2.Ask.Question.KIND_PERMISSION and q.question.id == "q_4"
+    assert (q.answer.choice, q.answer.text, q.answer.by.id) == (3, "No", "mem_2")
 
 
 def test_the_move_in_runs_with_core_stopped_and_can_run_again(tmp_path, monkeypatch, capsys):
