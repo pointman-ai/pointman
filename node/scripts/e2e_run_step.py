@@ -8,6 +8,10 @@ node: a script as the workflow's robot, with only the secrets that robot is gran
   PATH, HOME, LANG, TZ, POINTMAN_* and the secret. The script prints its env's names, its input and the secret: the
   step's outputs have the names and input, and *** where the secret was, in stdout and stderr alike.
 - A python3 script that prints its JSON and exits 3 goes out of failed, its fields and code kept.
+- The node stopped mid-script (SIGTERM): nothing the script started outlives it, and the step fails, never run
+  again once the node is back.
+- The node killed mid-script (SIGKILL, as a crash): back up, its hello doesn't name the step, so core fails it as
+  `its node restarted; not run again` and never sends it again. (Its script lives on: FLOW-38's to end.)
 - With the grant taken away, the next run fails before anything is queued.
 
 Then it looks for the value in core's database and both logs. Never touches the production core or a real token.
@@ -49,6 +53,11 @@ touch "$POINTMAN_STATE_DIR/was-here"
 echo "stderr says $MIXPANEL_SA_SECRET" >&2
 printf '{"names": "%s", "files_here": %s, "home": "%s", "tz": "%s", "input": %s, "leak": "%s"}\\n' \\
   "$names" "$here" "$HOME" "$TZ" "$input" "$MIXPANEL_SA_SECRET"
+"""
+SLOW = """trap '' TERM
+sleep 300 &
+echo "$$ $!" >> "$POINTMAN_STATE_DIR/started"
+sleep 300
 """
 PYTHON = """import json, os, sys
 print(json.dumps({"status": "rate_limited", "said": os.environ["MIXPANEL_SA_SECRET"]}))
@@ -92,13 +101,17 @@ class Node:
         self.tmp.mkdir(parents=True)
         self.key_file = scratch / "studio-state" / "secret.key"
         self.log = scratch / "studio.log"
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "DAILIES_", "CLAUDE"))}
-        env.update(HOME=str(self.home), TMPDIR=str(self.tmp), MB_NODE_LOG="info")
-        self.proc = subprocess.Popen(
-            [str(binary), "run", "--server", url, "--token-file", token_file, "--name", "studio-rs", "--machine",
-             "studio", "--kinds", "node_ping,secret_read,secret_save,secret_reseal,workflow.run",
-             "--socket", str(scratch / "studio.sock"), "--key-file", str(self.key_file)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.log, "w"), env=env)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "DAILIES_", "CLAUDE"))}
+        self.env.update(HOME=str(self.home), TMPDIR=str(self.tmp), MB_NODE_LOG="info")
+        self.args = [str(binary), "run", "--server", url, "--token-file", token_file, "--name", "studio-rs",
+                     "--machine", "studio", "--kinds", "node_ping,secret_read,secret_save,secret_reseal,workflow.run",
+                     "--socket", str(scratch / "studio.sock"), "--key-file", str(self.key_file)]
+        self.start()
+
+    def start(self):
+        """The node, started (again: its log goes on)."""
+        self.proc = subprocess.Popen(self.args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=open(self.log, "a"), env=self.env)
 
     def fingerprint(self) -> str:
         def found():
@@ -163,13 +176,15 @@ def main() -> None:
         print("ok  @gtm-refresh made by James (a robot, no extension, no token); MIXPANEL_SA_SECRET sealed for studio "
               "and granted to it")
 
-        def run_once(script: str, shell: str) -> dict:
+        def run_once(script: str, shell: str, wait: bool = True) -> dict:
             r = http.post(f"{W}/workflows/refresh:save", headers=james, json={"text": flow(script, shell)})
             assert r.status_code == 200, r.text
             r = http.post(f"{W}/workflows/refresh:start", headers=james, json={})
             assert r.status_code == 200, r.text
             rid = int(r.json()["run"]["id"]["value"].removeprefix("flowrun_"))
+            return ended_run(rid) if wait else {"id": rid}
 
+        def ended_run(rid: int) -> dict:
             def ended():
                 row = conn.execute("SELECT state, gave, error, log FROM workflow_runs WHERE id = ?", (rid,)).fetchone()
                 return row if row and row["state"] in ("done", "failed") else None
@@ -206,6 +221,62 @@ def main() -> None:
         assert out["said"] == "***" and out["why"].startswith("exit 3"), out
         print(f"ok  python3 run {got['id']} failed with code 3, its fields kept ({out['status']}, said ***), "
               f"why {out['why']!r}")
+
+        # ---- the node stopped, then killed, mid-script: never run twice
+        def gone(pid: int) -> bool:
+            for _ in range(60):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return True
+                time.sleep(0.05)
+            return False
+
+        def started(rid: int) -> tuple[int, int]:
+            """The script's group and the child it left running, once it's started."""
+            lines = wait_until(lambda: (state / "started").exists() and (state / "started").read_text().splitlines(),
+                               30, f"run {rid}'s script to start")
+            assert len(lines) == 1, lines
+            group, child = map(int, lines[0].split())
+            return group, child
+
+        def node_back():
+            node.start()
+            wait_until(lambda: [n for n in http.get("/api/nodes", headers=james).json() if n["node"] == "studio-rs"
+                                and "workflow.run" in n["kinds"]], 20, "studio back on the stream")
+
+        (state / "started").unlink(missing_ok=True)
+        rid = run_once(SLOW, "bash", wait=False)["id"]
+        group, child = started(rid)
+        node.stop()                     # SIGTERM: it SIGKILLs every step's group before it exits
+        assert gone(child) and gone(group), "the script outlived the node"
+        node_back()
+        got = ended_run(rid)
+        why = got["gave"]["r"]["why"]
+        assert got["state"] == "failed" and ("exit 137" in why or "its node restarted; not run again" in why), got
+        time.sleep(2)
+        assert len((state / "started").read_text().splitlines()) == 1, "run again"
+        print(f"ok  node stopped mid-script: its group ({group}) and the child it left ({child}) gone with it; "
+              f"run {rid} failed ({why!r}), the script started once")
+
+        (state / "started").unlink()
+        rid = run_once(SLOW, "bash", wait=False)["id"]
+        group, child = started(rid)
+        node.proc.kill()                # SIGKILL, as a crash: it reports nothing, and its script lives on
+        node.proc.wait(5)
+        try:
+            node_back()
+            got = ended_run(rid)
+            job = conn.execute("SELECT status, message FROM requests WHERE kind = 'workflow.run' ORDER BY id DESC "
+                               "LIMIT 1").fetchone()
+            assert (job["status"], job["message"]) == ("failed", "its node restarted; not run again"), dict(job)
+            assert got["state"] == "failed" and "its node restarted; not run again" in got["gave"]["r"]["why"], got
+            time.sleep(2)
+            assert len((state / "started").read_text().splitlines()) == 1, "run again"
+        finally:
+            os.killpg(group, signal.SIGKILL)
+        print(f"ok  node killed mid-script: back up, run {rid} failed ({got['gave']['r']['why']!r}), never sent "
+              f"again; the script started once")
 
         # ---- the grant taken away: the next run fails before anything's queued
         r = http.patch(f"{W}/secrets/{NAME}", headers=james, json={"accessRemove": [{"handle": "gtm-refresh"}]})

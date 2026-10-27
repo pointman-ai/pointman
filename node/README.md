@@ -616,8 +616,10 @@ from launch to its answer to `initialize`.
   workspace's own robot, seals MIXPANEL_SA_SECRET for studio and grants it to the robot; studio's node takes the
   step's `workflow.run` job, fetches its seal from the job's own route and runs the script with only PATH, HOME, LANG,
   TZ, POINTMAN_* and the secret, masked as `***` in stdout and stderr. A python3 script that exits 3 keeps its fields
-  out of `failed`; with the grant taken away, the next run fails before anything's queued; the value is in neither
-  log nor core's database.
+  out of `failed`. The node stopped mid-script ends the script's group with it; killed mid-script (as a crash), it's
+  back with no hold on the step, which core fails as `its node restarted; not run again`: either way the script
+  started once. With the grant taken away, the next run fails before anything's queued; the value is in neither log
+  nor core's database.
 - `scripts/e2e_files.py`: uploads and publishing (`src/files.rs`) against a **real local core**,
   twice: core keeping files itself, then with a bucket (`local_core.py --s3`, moto), so parts go to
   presigned URLs. Each time files.rs's ignored test publishes a 50 MB file and a small one as one
