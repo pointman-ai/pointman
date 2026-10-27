@@ -637,9 +637,9 @@ impl Sessions {
     }
 
     async fn list(&self) -> Answer<SocketSessionListAnswer> {
-        let sessions = self
-            .views()
-            .await?
+        let views = self.views().await?;
+        crate::members::settle(&views.iter().map(|v| v.handle.as_str()).collect::<Vec<_>>()).await;
+        let sessions = views
             .into_iter()
             .map(|v| SocketSessionSummary {
                 // (unset for a session no registered agent has: never a reference with half of it)

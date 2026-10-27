@@ -170,7 +170,7 @@ fn an_agent_becomes_a_profile_repo() {
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/members?limit=200",
             "GET /v1/workspaces/ws_1/extensions",
-            "GET /v1/workspaces/ws_1/agents/loupe",
+            "GET /v1/workspaces/ws_1/agents:get?agent=loupe",
             "GET /media/abc/avatar.webp?e=1&s=sig"
         ]
     );
@@ -180,7 +180,7 @@ fn an_agent_becomes_a_profile_repo() {
     let card = &node.cards()[0];
     assert_eq!(card["command"], "pointman agents export @loupe --publisher pointman-ai");
     assert_eq!(card["summary"], "Read @loupe's settings, to export it as an agent profile");
-    assert_eq!(card["routes"], json!([{"method": "GET", "path": "/v1/workspaces/ws_1/agents/{agent}"}]));
+    assert_eq!(card["routes"], json!([{"method": "GET", "path": "/v1/workspaces/ws_1/agents:get"}]));
     assert_eq!(card["limit"], 1);
 }
 

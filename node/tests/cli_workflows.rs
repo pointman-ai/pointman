@@ -180,7 +180,7 @@ fn an_agents_edit_is_a_draft_and_says_so() {
          switches it on in the apps, or by saving it with their own token.\n"
     );
     let put = &core.got()[1];
-    assert_eq!((put.method.as_str(), put.path.as_str()), ("POST", "/v1/workspaces/ws_1/workflows/canary:save"));
+    assert_eq!((put.method.as_str(), put.path.as_str()), ("POST", "/v1/workspaces/ws_1/workflows:save"));
     assert_eq!(put.auth, AGENT);
     assert_eq!(put.body, save(&CANARY.replace("Decoy", "A decoy"), Some(5)), "the revision line stays here");
     // the file has its new revision line, so the next edit sends 6; $POINTMAN_TOKEN works as --token does
@@ -261,7 +261,7 @@ fn edit_in_your_editor_and_a_new_one_from_a_starter() {
         )
     );
     let get = &core.got()[1];
-    assert_eq!((get.method.as_str(), get.path.as_str()), ("GET", "/v1/workspaces/ws_1/workflows/canary"));
+    assert_eq!((get.method.as_str(), get.path.as_str()), ("GET", "/v1/workspaces/ws_1/workflows:get?workflow=canary"));
     let put = &core.got()[2];
     assert_eq!((put.method.as_str(), &put.body), ("POST", &save(&CANARY.replace("Decoy", "A decoy"), Some(5))));
     let out = pointman(&home, &["workflows", "edit", "ci-failed", "--token", PERSON], &[("VISUAL", "true")]);

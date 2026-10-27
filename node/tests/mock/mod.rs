@@ -26,6 +26,8 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
 
 pub const TOKEN: &str = "node-test-token-0123456789";
+/// The agents the stand-in core lists (ListAgents), mem_100 on, in this order.
+pub const AGENTS: [&str; 10] = ["scene", "scout", "mbtest", "ranger", "panels", "loupe", "asker", "cairn", "editor", "design"];
 
 #[derive(Debug)]
 pub enum Event {
@@ -763,6 +765,16 @@ fn answer(
     let body = &call["body"];
     // the calls a node hosts (VOICE-16, calls.rs): members' ids by handle (james mem_2, anyone else mem_9), and its
     // reports, captions and closes taken
+    // the workspace's agents (ListAgents), which a node lists once welcomed for their ids (members.rs, TYPES-20): the
+    // handles these tests run sessions for
+    if method == "GET" && path.split('?').next() == Some("/v1/workspaces/ws_1/agents") {
+        let agents: Vec<Value> = AGENTS
+            .iter()
+            .enumerate()
+            .map(|(i, h)| json!({"id": format!("mem_{}", 100 + i), "handle": h, "kind": "KIND_AGENT"}))
+            .collect();
+        return Some((Duration::ZERO, 200, json!({"agents": agents})));
+    }
     // (by its name, the route's twin: TYPES-20)
     let by_name = path.strip_prefix("/v1/workspaces/ws_1/members:get?member=");
     if let Some(handle) = path.strip_prefix("/v1/workspaces/ws_1/members/").or(by_name).filter(|_| method == "GET") {

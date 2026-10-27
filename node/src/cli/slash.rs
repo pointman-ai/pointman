@@ -194,7 +194,8 @@ pub fn extension_args(args: &[String]) -> Result<ExtensionArgs> {
 /// An extension's verbs in core's table (ListCommands): its entry's `verbs`, or None when it has no entry there
 /// (no machine of the workspace has it).
 pub fn verbs_of(table: &Value, ext: &str) -> Option<Vec<(String, String)>> {
-    let entry = table["commands"].as_array()?.iter().find(|c| c["name"] == ext && c["extension"].is_string())?;
+    // (an extension's entry names it: its ExtensionRef, TYPES-20)
+    let entry = table["commands"].as_array()?.iter().find(|c| c["name"] == ext && c["extension"]["id"].is_string())?;
     let verbs = entry["verbs"].as_array().map(Vec::as_slice).unwrap_or_default();
     Some(
         verbs
@@ -393,7 +394,7 @@ mod tests {
     fn an_extensions_verbs_from_cores_table() {
         let table = json!({"commands": [
             {"name": "spawn", "usage": "/spawn …"},
-            {"name": "rota", "extension": "rota", "verbs": [{"name": "usage", "summary": "Usage by account"},
+            {"name": "rota", "extension": {"id": "rota"}, "verbs": [{"name": "usage", "summary": "Usage by account"},
                                                             {"name": "add", "form": "account"}]},
         ]});
         assert_eq!(

@@ -493,12 +493,12 @@ fn projects_check_asks_core_for_a_dry_run() {
             (
                 "/v1/workspaces/ws_1/projects/MB/file",
                 "Bearer person",
-                &json!({"workspace": ws, "project": {"key": "MB"}, "text": body, "dryRun": true})
+                &json!({"workspace": ws, "project": {"name": "MB"}, "text": body, "dryRun": true})
             ),
             (
                 "/v1/workspaces/ws_1/projects/XY/file",
                 "Bearer person",
-                &json!({"workspace": ws, "project": {"key": "XY"}, "text": files[1].1, "dryRun": true})
+                &json!({"workspace": ws, "project": {"name": "XY"}, "text": files[1].1, "dryRun": true})
             ),
             (
                 "/v1/workspaces/ws_1/workspaceFile",
@@ -582,12 +582,12 @@ fn projects_export_and_apply_send_the_revision_back() {
             (
                 "PATCH",
                 "/v1/workspaces/ws_1/projects/MB/file",
-                &json!({"workspace": ws, "project": {"key": "MB"}, "text": body, "revision": 7})
+                &json!({"workspace": ws, "project": {"name": "MB"}, "text": body, "revision": 7})
             ),
             (
                 "PATCH",
                 "/v1/workspaces/ws_1/projects/MB/file",
-                &json!({"workspace": ws, "project": {"key": "MB"}, "text": body})
+                &json!({"workspace": ws, "project": {"name": "MB"}, "text": body})
             ),
         ]
     );
