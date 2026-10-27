@@ -88,7 +88,7 @@ def items(c, ids) -> dict[int, refs_pb2.ObjectRef]:
     return out
 
 
-def item_ref(o: refs_pb2.ObjectRef) -> projects_pb2.ItemRef:
+def item_ref(o: refs_pb2.ObjectRef) -> refs_pb2.ItemRef:
     """An item's ObjectRef as an ItemRef."""
     got = getattr(o, o.WhichOneof("kind"))
     return refs_pb2.ItemRef(id=got.id, name=got.name)
@@ -391,7 +391,7 @@ def linked(x, *messages) -> common_pb2.Linked:
                                 OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
                                            WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))
                            ORDER BY m.id""", (*people, w.id, *args)) if people else []:
-        s = out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
+        s = out.members.add(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
