@@ -145,7 +145,7 @@ def test_a_projects_threads(env):  # noqa: F811
     c, james = env["client"], env["james"]
     task = project_task(c, james)
     thr = new_thread(c, james, "Elsewhere", "About MB-1", task={"name": task["ref"]})
-    assert thr["item"] == {"task": task["id"]}
+    assert thr["item"] == {"task": {"id": task["id"], "name": task["ref"]}}
     got = ok(c.get(f"{NEXT}/threads", headers=james, params={"project": "MB"}))
     assert thr["id"] in [t["id"] for t in got["threads"]]
     assert "page" not in got or "next" not in got["page"]
@@ -284,7 +284,7 @@ def test_a_threads_pins_and_files(env):  # noqa: F811
     assert got["pins"] == pins["threadPins"] and "posts" not in got
     f = file(c, james)
     ok(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": tid}, "blocks": [
-        {"text": {"markdown": "Look"}}, {"files": {"files": [{"file": f["id"]}]}}]}), 201)
+        {"text": {"markdown": "Look"}}, {"files": {"files": [{"file": {"id": f["id"]}}]}}]}), 201)
     files = ok(c.get(f"{NEXT}/threads/{tid}/files", headers=scene))
     [one] = files["threadFiles"]
     assert one["file"] == f["id"] and one["version"] == f["latest"]["id"] and one["number"] == 1

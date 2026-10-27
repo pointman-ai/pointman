@@ -48,7 +48,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     epic = ok(c.post(f"{NEXT}/epics", headers=scene, json={"project": {"name": "MB"},
                                                             "epic": {"work": {"title": "Events"}}}), 201)["epic"]
     task = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"name": "MB"}, "task": {
-        "epic": epic["id"], "priority": "PRIORITY_HIGH", "work": {"title": "Type events", "owner": {"id": james_id},
+        "epic": {"id": epic["id"], "name": epic["ref"]}, "priority": "PRIORITY_HIGH", "work": {"title": "Type events", "owner": {"id": james_id},
                                               "doers": [{"id": scene_id}], "labels": ["types"]}}}), 201)["task"]
     tid = task["id"]
     ok(c.patch(f"{NEXT}/tasks/{tid}", headers=scene, json={"changes": {"work": {"title": "Type every event"}}}))
@@ -78,7 +78,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     # moved: the move, and the task as it is now (as the item's own state, it's In progress)
     [moved] = of(page, "itemMoved")
     move, now = moved["itemMoved"]["move"], moved["itemMoved"]["task"]
-    assert move["id"] == tr["move"]["id"] and move["item"] == {"task": task["id"]} and move["by"] == {"id": scene_id, "name": "scene"}
+    assert move["id"] == tr["move"]["id"] and move["item"] == {"task": {"id": task["id"], "name": task["ref"]}} and move["by"] == {"id": scene_id, "name": "scene"}
     assert move["fromState"] == {"kind": "task", "name": "Backlog", "category": "CATEGORY_BACKLOG"}
     assert move["toState"]["category"] == "CATEGORY_ACTIVE" and move["reason"] == "starting"
     assert now["id"] == task["id"] and now["work"]["state"]["category"] == "CATEGORY_ACTIVE"

@@ -56,7 +56,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     # spans count UTF-16, so the emoji at the start (two units) moves them all by one more than its one code point
     assert (refs[0]["start"], refs[0]["end"]) == (3, 9)
     assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
-    assert refs[1]["object"] == {"task": voice["id"]}
+    assert refs[1]["object"] == {"task": {"id": voice["id"], "name": voice["ref"]}}
     assert [(x["ref"], x["title"]) for x in got["linked"]["tasks"]] == [(ref, "Voice picker")]   # its pill's words
     assert refs[2]["object"] == {"post": {"id": f"post_{n}"}}
     assert refs[4]["object"] == {"url": "https://github.com/pointman-ai/pointman/pull/42"}
@@ -78,7 +78,7 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
         return ok(c.get(f"{W}/tasks/{b['ref']}", headers=james))["task"]["work"].get("bodyRefs", [])
 
     assert [(r["written"], kind(r)) for r in body_refs()] == [(a["ref"], "task"), ("@scene", "member")]
-    assert body_refs()[0]["object"] == {"task": a["id"]} and "block" not in body_refs()[0]   # a body has no blocks
+    assert body_refs()[0]["object"] == {"task": {"id": a["id"], "name": a["ref"]}} and "block" not in body_refs()[0]   # a body has no blocks
     ok(c.patch(f"{W}/tasks/{b['ref']}", json={"changes": {"work": {"body": "nothing now"}}}, headers=james))
     assert body_refs() == []
     # a post from before references were found: none until the backfill reaches it, then its own
@@ -120,7 +120,7 @@ def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  #
     assert "Salary" not in json.dumps(body) and "between us" not in json.dumps(body)
     inside, body = read_as(james)
     assert [(kind(r), r["state"]) for r in inside[:2]] == [("post", "STATE_OPEN"), ("thread", "STATE_OPEN")]
-    assert inside[1]["object"] == {"thread": secret["id"]}
+    assert inside[1]["object"] == {"thread": {"id": secret["id"]}}
     assert "Salary talk" in {x["title"] for x in body["linked"]["threads"]}
     assert "between us" in {x["preview"] for x in body["linked"]["posts"]}
     # a deleted channel's name still matches its old name only while it's there: a ref to it isn't open
@@ -136,7 +136,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     a, b, d = (task(c, james, t) for t in ("Voice picker", "Sign-in", "Docs"))
     t = start(c, scene, "Work", "start")
     words = f"{b['ref']} needs {a['ref']} first, then {b['ref']} again"
-    p = ok(c.post(f"{W}/posts", headers=scene, json={"thread": t["id"], "blocks": [{"text": {"markdown": words}}],
+    p = ok(c.post(f"{W}/posts", headers=scene, json={"thread": {"id": t["id"]}, "blocks": [{"text": {"markdown": words}}],
                                                      "task": {"name": d["ref"]}}), 201)["post"]
 
     def post() -> dict:
@@ -151,7 +151,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
 
     got = post()
     assert got["tasks"] == [x["id"] for x in (d, b, a)], got["tasks"]
-    assert got["item"] == {"task": d["id"]}                     # the one it carries
+    assert got["item"] == {"task": {"id": d["id"], "name": d["ref"]}}                     # the one it carries
     assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
     # an edit: what it names now, and only that
     edit(c, scene, p, f"only {a['ref']} and {d['ref']} now")

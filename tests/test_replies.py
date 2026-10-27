@@ -161,7 +161,7 @@ def test_main_stream_side_threads_and_counts(env):
     thread = ok(c.get(f"{W}/threads/{tid}", headers=editor))["thread"]
     assert thread["unread"] == 4                       # the main stream's four: the side thread's are on q
     # james reads the side thread up to b: only it moves
-    ok(c.patch(f"{W}/threads/{tid}/readState", json={"through": b["id"]}, headers=james))
+    ok(c.patch(f"{W}/threads/{tid}/readState", json={"through": {"id": b["id"]}}, headers=james))
     assert sides(posts(c, james, tid))[qid]["unread"] == 1
     assert ok(c.get(f"{W}/threads/{tid}", headers=james))["thread"]["unread"] == 3   # (q, also, after: scene's)
     ok(c.patch(f"{W}/threads/{tid}/readState", json={}, headers=james))             # the whole thread
@@ -196,21 +196,21 @@ def test_following_side_threads(env):
     assert [(f["reason"], unread_done(f)[0]) for f in follows(editor)] == [("REASON_MENTIONED", 1)]
 
     # done: off the unread ones (and read), until something new comes
-    assert ok(c.post(f"{W}/follows:complete", json={"post": q["id"]}, headers=scene)) == {}
+    assert ok(c.post(f"{W}/follows:complete", json={"post": {"id": q["id"]}}, headers=scene)) == {}
     assert [unread_done(f) for f in follows(scene)] == [(0, True)] and follows(scene, unread="true") == []
     say(c, james, t["id"], "warmer still", side_of=plain(q["id"]))
     assert [unread_done(f) for f in follows(scene, unread="true")] == [(1, False)]
 
     # by hand: one with no side thread yet, then gone; never a side post's
-    put = ok(c.post(f"{W}/follows", json={"post": q2["id"]}, headers=james), 201)["follow"]
+    put = ok(c.post(f"{W}/follows", json={"post": {"id": q2["id"]}}, headers=james), 201)["follow"]
     assert put["reason"] == "REASON_MANUAL" and "latest" not in put
-    again = ok(c.post(f"{W}/follows", json={"post": q2["id"]}, headers=james), 201)["follow"]
+    again = ok(c.post(f"{W}/follows", json={"post": {"id": q2["id"]}}, headers=james), 201)["follow"]
     assert again["reason"] == "REASON_MANUAL"                                                     # twice: once
     assert [f["post"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
-    assert c.post(f"{W}/follows", json={"post": a["id"]}, headers=james).status_code == 422
+    assert c.post(f"{W}/follows", json={"post": {"id": a["id"]}}, headers=james).status_code == 422
     assert ok(c.delete(f"{W}/follows/{q2['id']}", headers=james)) == {}
     assert [f["post"] for f in follows(james)] == [q["id"]]
-    assert c.post(f"{W}/follows:complete", json={"post": q2["id"]}, headers=james).status_code == 404   # not followed
+    assert c.post(f"{W}/follows:complete", json={"post": {"id": q2["id"]}}, headers=james).status_code == 404   # not followed
     # unfollowed, a reply there follows it again; a started follow keeps its reason when its author replies
     ok(c.delete(f"{W}/follows/{q['id']}", headers=editor))
     say(c, editor, t["id"], "on it", side_of=plain(q["id"]))

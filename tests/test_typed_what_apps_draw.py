@@ -38,7 +38,7 @@ def test_a_files_summary_has_what_its_inline_view_loads(env):  # noqa: F811
     newer = ok(c.post(f"{NEXT}/files/{f['id']}/versions", headers=james, json={
         "renditions": [{"sha256": second["sha256"], "name": "loft.png"}]}), 201)["file"]
     tid = thread(c, james)
-    pinned = post(c, james, tid, "The first light", {"files": {"files": [{"file": f["id"], "version": f["latest"]["id"]}]}})
+    pinned = post(c, james, tid, "The first light", {"files": {"files": [{"file": {"id": f["id"]}, "version": {"id": f["latest"]["id"]}}]}})
     got = ok(c.get(f"{NEXT}/posts/{pinned}", headers=james))
     by_version = {s["version"]["id"]: s for s in got["linked"]["files"]}
     assert set(by_version) == {f["latest"]["id"], newer["latest"]["id"]}
@@ -48,7 +48,7 @@ def test_a_files_summary_has_what_its_inline_view_loads(env):  # noqa: F811
     assert old["main"]["sha256"] == first["sha256"] and old["main"]["url"] and old["main"]["width"] == 64
     assert new["main"]["sha256"] == second["sha256"] and new["thumbUrl"]
     # a post's file with no version pinned: the latest alone
-    plain = post(c, james, tid, "Now", {"files": {"files": [{"file": f["id"]}]}})
+    plain = post(c, james, tid, "Now", {"files": {"files": [{"file": {"id": f["id"]}}]}})
     got = ok(c.get(f"{NEXT}/posts/{plain}", headers=james))
     assert [s["version"]["id"] for s in got["linked"]["files"]] == [newer["latest"]["id"]]
     assert got["linked"]["files"][0]["renditions"][0]["url"] == newer["latest"]["renditions"][0]["url"]
@@ -101,11 +101,11 @@ def test_a_posts_own_task_and_a_threads_folder(env):  # noqa: F811
     carried = ok(c.post(f"{NEXT}/posts", headers=scene, json={
         "thread": {"id": tid}, "task": {"name": own["ref"]},
         "blocks": [{"text": {"markdown": f"Done, and {named['ref']} next"}}]}), 201)["post"]
-    as_task = {"task": own["id"]}
+    as_task = {"task": {"id": own["id"], "name": own["ref"]}}
     assert carried["item"] == as_task and carried["tasks"][0] == as_task["task"] and len(carried["tasks"]) == 2
     only_named = ok(c.post(f"{NEXT}/posts", headers=scene, json={
         "thread": {"id": tid}, "blocks": [{"text": {"markdown": f"See {named['ref']}"}}]}), 201)["post"]
-    assert "item" not in only_named and only_named["tasks"] == [named["id"]]
+    assert "item" not in only_named and only_named["tasks"] == [{"id": named["id"], "name": named["ref"]}]
 
     # a folder that posts into a thread: its row's folder line
     general = channel_id(c, james, "general")

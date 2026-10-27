@@ -237,7 +237,7 @@ def test_every_post_is_its_rows_from_the_start(env):  # noqa: F811
     seen = ok(c.get(f"{NEXT}/posts/post_{look}", headers=james))["post"]
     assert sorted(int(i.split("_")[1]) for i in ids(seen)) == rows(env, seen) and len(ids(seen)) == 2
     assert seen["blocks"][0]["text"] == {"markdown": "Look"}
-    assert seen["blocks"][1]["files"]["files"] == [{"file": f["id"]}]
+    assert seen["blocks"][1]["files"]["files"] == [{"file": {"id": f["id"]}}]
     first = seen["blocks"][0]["id"]
     got = ok(c.patch(f"{NEXT}/posts/post_{look}/blocks/{first}", headers=james,
                      json={"block": {"id": first, **words("Look again")}}))["post"]
@@ -357,10 +357,10 @@ def test_a_deleted_file_leaves_the_posts_files_blocks(env):  # noqa: F811
     app = app_token(env["data"], "james", "iphone")
     thr = thread(c, james)
     made = [a_file(c, james, color) for color in ((10, 10, 10), (240, 240, 240))]
-    post = create(c, james, thr, words("Two frames"), {"files": {"files": [{"file": f["id"]} for f in made]}})
+    post = create(c, james, thr, words("Two frames"), {"files": {"files": [{"file": {"id": f["id"]}} for f in made]}})
     assert c.delete(f"{NEXT}/files/{made[0]['id']}", headers=app).status_code == 200
     got = ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"]
-    assert got["blocks"][1]["files"]["files"] == [{"file": made[1]["id"]}]           # the other stays
+    assert got["blocks"][1]["files"]["files"] == [{"file": {"id": made[1]["id"]}}]           # the other stays
     assert c.delete(f"{NEXT}/files/{made[1]['id']}", headers=app).status_code == 200
     got = ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"]
     assert [b["text"]["markdown"] for b in got["blocks"]] == ["Two frames"]           # a files block left with none goes

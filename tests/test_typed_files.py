@@ -91,12 +91,12 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     f = c.post(f"{NEXT}/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"],
                "name": "shot.png"}]}, headers=james).json()["file"]
     thread_with(c, james, "Shot", f["id"])
-    r = c.post(f"{NEXT}/notes", headers=scene, json={"file": f["id"], "text": "too dark here", "x": 0.4, "y": 0.6})
+    r = c.post(f"{NEXT}/notes", headers=scene, json={"file": {"id": f["id"]}, "text": "too dark here", "x": 0.4, "y": 0.6})
     assert r.status_code == 201, r.text
     n = r.json()["note"]
     assert n["file"] == f["id"] and n["version"] == f["latest"]["id"] and n["x"] == 0.4
     assert n["author"] == r.json()["linked"]["members"][0]["id"]
-    later = c.post(f"{NEXT}/notes", headers=james, json={"file": f["id"], "text": "at 2s",
+    later = c.post(f"{NEXT}/notes", headers=james, json={"file": {"id": f["id"]}, "text": "at 2s",
                                                          "timecode": "2s"}).json()["note"]
     assert later["timecode"] == "2s"
     listed = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]})

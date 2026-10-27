@@ -545,7 +545,7 @@ def test_files_uploads_and_posting_them(env):
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
     dm = next(ch for ch in ok(c.get("/v1/workspaces/ws_1/channels", headers=james))["channels"]
               if ch["kind"] == "KIND_DM")
-    t = ok(c.post("/v1/workspaces/ws_1/threads", json={"channel": dm["id"], "title": "Look",
+    t = ok(c.post("/v1/workspaces/ws_1/threads", json={"channel": {"id": dm["id"]}, "title": "Look",
                                                        "blocks": [files_block(fid)]}, headers=james), 201)
     listed = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": t["thread"]["id"]}, headers=scene))
     post = listed["posts"][0]
@@ -1718,7 +1718,7 @@ def test_the_last_fields_the_apps_show(env):
     assert got["syncedAt"] and got["syncInfo"] == {"marker": "m1"}
     # a thread's sync says its id
     t = new_thread(c, james, "Renders", "here")
-    s = ok(c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders", "thread": t["id"]}, headers=james), 201)["sync"]
+    s = ok(c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders", "thread": {"id": t["id"]}}, headers=james), 201)["sync"]
     got = ok(c.get(f"/v1/workspaces/ws_1/threads/{t['id']}", headers=james))["thread"]
     assert got["sync"]["id"] == s["id"]
     # an agent session's machine, folder and parent
@@ -1730,7 +1730,7 @@ def test_the_last_fields_the_apps_show(env):
     ed = next(m for m in members["members"] if m["handle"] == "editor")
     james_id = next(m["id"] for m in members["members"] if m["handle"] == "james")
     assert ed["session"] == {"machine": machine(env), "folder": "/Users/j/loft", "open": True,
-                             "parent": james_id, "agent": ed["id"]}
+                             "parent": {"id": james_id, "name": "james"}, "agent": {"id": ed["id"], "name": "editor"}}
     # core's status and the workspace's counts
     st = ok(c.get("/v1/workspaces/ws_1/status", headers=james))["workspaceStatus"]
     counts = st["counts"]
@@ -1982,8 +1982,8 @@ def test_projects_items_moves_and_rank(env):
     epic = ok(c.post(f"{base}/epics", json={"project": {"name": "MB"}, "epic": {"work": {
         "title": "Projects", "owner": {"id": scene_id}}}}, headers=james), 201)["epic"]
     task = ok(c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {
-        "epic": epic["id"], "priority": "PRIORITY_HIGH", "work": {
-            "title": "Core model", "kind": "bug", "doers": [{"id": scene_id}], "needs": [{"epic": epic["id"]}],
+        "epic": {"id": epic["id"], "name": epic["ref"]}, "priority": "PRIORITY_HIGH", "work": {
+            "title": "Core model", "kind": "bug", "doers": [{"id": scene_id}], "needs": [{"epic": {"id": epic["id"], "name": epic["ref"]}}],
             "labels": ["core"]}}}, headers=scene), 201)["task"]
     assert (epic["ref"], task["ref"]) == ("MB-1", "MB-2")
     # each has a slug for its file, from its title and free in its project; a given one must be free
@@ -2007,7 +2007,7 @@ def test_projects_items_moves_and_rank(env):
                  headers=james)
     assert ok(ini, 201)["initiative"]["work"]["state"]["category"] == "CATEGORY_TODO"
     assert task["project"] == mb["id"] and task["epic"] == epic["id"] and task["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
-    assert task["work"]["doneWhen"] == ["pr.merged"] and task["work"]["needs"] == [{"epic": epic["id"]}]
+    assert task["work"]["doneWhen"] == ["pr.merged"] and task["work"]["needs"] == [{"epic": {"id": epic["id"], "name": epic["ref"]}}]
     assert task["work"]["attention"] == ["ATTENTION_BLOCKED"] and not task["work"].get("ready")
     # a task can't go under nothing, an initiative isn't under a project (CreateInitiative has no project to
     # give), and a stranger isn't a doer
@@ -2034,7 +2034,7 @@ def test_projects_items_moves_and_rank(env):
     assert r.status_code == 409 and r.json()["error"]["code"] == "conflict" and r.headers["ETag"] == str(rev + 1)
     r = c.patch(f"{base}/tasks/MB-2", json={"changes": {"priority": "whenever"}}, headers=james)
     assert r.status_code == 400 and "priority" in r.json()["error"]["message"]
-    r = ok(c.patch(f"{base}/tasks/MB-2", json={"needsRemove": [{"epic": epic["id"]}],
+    r = ok(c.patch(f"{base}/tasks/MB-2", json={"needsRemove": [{"epic": {"id": epic["id"]}}],
                                                "reviewersAdd": [{"name": "james"}], "updateMask": "work.held"},
                    headers=james))["task"]["work"]
     assert "needs" not in r and r["reviewers"] == [{"id": james_id, "name": "james"}] and r["ready"]
@@ -2100,7 +2100,7 @@ def test_projects_items_moves_and_rank(env):
     assert [x["slug"] for x in ok(c.get(f"{base}/milestones", params={"project": "MB"}, headers=james))["milestones"]] \
         == ["v1"]
     assert [x["slug"] for x in ok(c.get(f"{base}/milestones", headers=james))["milestones"]] == ["v1"]
-    it = ok(c.patch(f"{base}/tasks/MB-2", json={"changes": {"sprint": s["id"], "milestone": m["id"]}},
+    it = ok(c.patch(f"{base}/tasks/MB-2", json={"changes": {"sprint": {"id": s["id"]}, "milestone": {"id": m["id"]}}},
                     headers=james))["task"]
     assert (it["sprint"], it["milestone"]) == (s["id"], m["id"])
     assert [i["ref"] for i in ok(c.get(f"{base}/tasks", params={"milestone": m["id"]}, headers=james))[
@@ -2240,7 +2240,7 @@ def test_a_title_alone_starts_a_thread(env):
     # a blank title still isn't a thread, and a reply still needs something to say
     r = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "  "}, headers=james)
     assert r.status_code == 422
-    r = c.post("/v1/workspaces/ws_1/posts", json={"thread": t["id"], "blocks": [{"text": {"markdown": " "}}]},
+    r = c.post("/v1/workspaces/ws_1/posts", json={"thread": {"id": t["id"]}, "blocks": [{"text": {"markdown": " "}}]},
                headers=james)
     assert r.status_code == 422 and "needs words" in r.json()["error"]["message"]
 
@@ -2333,9 +2333,9 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     needs = lambda: ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])  # noqa: E731
     assert ("KIND_REQUEST", ask["id"]) in [(x["kind"], x["post"]["id"]) for x in needs()]
     # the name must match, and only an open request
-    r = c.post("/v1/workspaces/ws_1/secrets/OTHER/versions", json={"request": ask["id"]}, headers=app)
+    r = c.post("/v1/workspaces/ws_1/secrets/OTHER/versions", json={"request": {"id": ask["id"]}}, headers=app)
     assert r.status_code == 400 and "GRAFANA_API_KEY" in r.json()["error"]["message"]
-    made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={"request": ask["id"]},
+    made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={"request": {"id": ask["id"]}},
                      headers=app), 201)["secretVersion"]
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",
               json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}, headers=app))

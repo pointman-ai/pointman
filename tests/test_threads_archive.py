@@ -45,7 +45,7 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
     words = [{"text": {"markdown": "More"}}]
     refused(c.post(f"{NEXT}/posts", headers=scene, json={"thread": {"id": thr}, "blocks": words}))
     refused(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": thr}, "blocks": words,
-                                                          "replyTo": reply["id"], "side": True}))
+                                                          "replyTo": {"id": reply["id"]}, "side": True}))
     refused(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": thr}, "blocks": [
         {"text": {"markdown": "/pin https://example.com/plan Plan"}}]}))
     post = reply["id"]
