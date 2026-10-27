@@ -406,12 +406,12 @@ def _cause(e: BaseException) -> BaseException:
 
 
 def _handle(ref: types.MemberRef | None) -> str:
-    """A person by their handle, as the node names them (a MemberRef by id has none here)."""
-    return (ref.handle or "").removeprefix("@") if ref is not None else ""
+    """A person by their handle, as the node names them: a MemberRef's name (one by id only has none here)."""
+    return (ref.name or "").removeprefix("@") if ref is not None else ""
 
 
 def _ref(person: str) -> types.MemberRef:
-    return types.MemberRef(handle=person)
+    return types.MemberRef(name=person)
 
 
 def _person(ref: types.MemberRef | None) -> str:

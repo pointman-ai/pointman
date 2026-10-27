@@ -23,10 +23,10 @@ def register(c, headers, name, kind="mobile", signed_in=None):
     key replaced there is) that registers a new key."""
     own = signed_in.headers if signed_in is not None else pair_from(c, headers, name)
     k, public = device_key()
-    r = c.post("/v1/me/devices", headers=own, json={"device": {"name": name, "key": public, "kind": f"KIND_{kind.upper()}"}})
+    r = c.post("/v1/me/devices", headers=own, json={"device": {"label": name, "key": public, "kind": f"KIND_{kind.upper()}"}})
     assert r.status_code == 201 and not r.json().get("existed"), r.text
     d = r.json()["device"]
-    return SimpleNamespace(k=k, key=public, fp=d["fingerprint"], id=d["id"]["value"], name=name, headers=own)
+    return SimpleNamespace(k=k, key=public, fp=d["fingerprint"], id=d["id"], name=name, headers=own)
 
 
 def pin(c, node, *fps):
@@ -65,11 +65,11 @@ def mine(c, headers) -> list[dict]:
 
 def said(d: dict) -> tuple:
     """A Device's state, who let it in and the machines that pinned it, in short: ("root", None, ["studio"])."""
-    return (d["state"].removeprefix("STATE_").lower(), d.get("approvedBy"), [m["value"] for m in d.get("rootsOn", [])])
+    return (d["state"].removeprefix("STATE_").lower(), d.get("approvedBy"), [m["name"] for m in d.get("rootsOn", [])])
 
 
 def states(c, headers):
-    return {d["name"]: said(d) for d in mine(c, headers)}
+    return {d["label"]: said(d) for d in mine(c, headers)}
 
 
 def second_machine(core, name="nixos"):
@@ -332,8 +332,8 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     r = join(c, new.headers, new, old, replaces=old.fp)
     assert r.status_code == 200, r.text
     got = c.get(layout, headers=new.headers).json()["layout"]
-    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == {"value": new.id}
-    assert {d["id"]["value"]: said(d)[0] for d in mine(c, james)} == {old.id: "root", new.id: "joined"}
+    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == {"id": new.id}
+    assert {d["id"]: said(d)[0] for d in mine(c, james)} == {old.id: "root", new.id: "joined"}
     assert rows(core, "SELECT kind FROM devices WHERE id = ?", (int(new.id[4:]),))[0]["kind"] == "mobile"
     cx = db.connect(core["data"] / "board.db")
     try:
@@ -364,7 +364,7 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
 
 def test_a_device_changing_is_an_event_for_its_person(core):
     c, james, studio, editor = core["c"], core["james"], core["mac"], core["editor"]
-    start = {who: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["value"]
+    start = {who: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["id"]
              for who, h in (("j", james), ("e", editor))}
 
     def seen(who, headers):
@@ -373,7 +373,7 @@ def test_a_device_changing_is_an_event_for_its_person(core):
 
     mac, phone = register(c, james, "Mac", "desktop"), register(c, james, "iPhone")
     assert len(seen("j", james)) == 2
-    c.post("/v1/me/devices", headers=phone.headers, json={"device": {"name": "iPhone", "key": phone.key}})   # again: no change
+    c.post("/v1/me/devices", headers=phone.headers, json={"device": {"label": "iPhone", "key": phone.key}})   # again: no change
     assert len(seen("j", james)) == 2
     pin(c, studio, mac.fp)                                         # the Mac became a root
     pin(c, studio, mac.fp)                                         # (the same list: not news)
@@ -382,7 +382,7 @@ def test_a_device_changing_is_an_event_for_its_person(core):
     assert leave(c, james, phone, mac).status_code == 200
     pin(c, studio)                                                 # unpinned
     got = seen("j", james)
-    assert len(got) == 6 and all("thread" not in e and e["workspace"] == {"value": "ws_1"} for e in got)
+    assert len(got) == 6 and all("thread" not in e and e["workspace"] == {"id": "ws_1"} for e in got)
     assert seen("e", editor) == []                                 # his devices are his alone
 
 
@@ -447,7 +447,7 @@ def test_a_machine_registers_its_key_and_waits_and_its_owner_gets_a_push(core, m
     write(core, "UPDATE workspace_members SET role = 'owner' WHERE member_id = (SELECT id FROM members WHERE handle = 'ada')")
     m = register_machine(c, studio, "studio")
 
-    listed = {d["name"]: d for d in mine(c, james)}
+    listed = {d["label"]: d for d in mine(c, james)}
     assert (listed["studio"]["kind"], listed["studio"]["state"]) == ("KIND_MACHINE", "STATE_WAITING")
     assert "current" not in listed["studio"]                       # not this app's: false, left out
     assert mine(c, ada) == []
@@ -489,9 +489,9 @@ def test_a_machine_registers_its_key_and_waits_and_its_owner_gets_a_push(core, m
         assert r.status_code == status and why in error(r), (body, r.text)
     assert c.post("/v1/node/devices", headers=james, json={"name": "studio", "key": device_key()[1]}).status_code == 403
     # nor is a machine's key an app's
-    r = c.post("/v1/me/devices", headers=phone.headers, json={"device": {"name": "x", "key": m.key, "kind": "KIND_MOBILE"}})
+    r = c.post("/v1/me/devices", headers=phone.headers, json={"device": {"label": "x", "key": m.key, "kind": "KIND_MOBILE"}})
     assert r.status_code == 409 and "a machine's" in error(r)
-    assert {d["name"]: d["kind"] for d in mine(c, james)} == {"studio": "KIND_MACHINE", "James's iPhone": "KIND_MOBILE"}
+    assert {d["label"]: d["kind"] for d in mine(c, james)} == {"studio": "KIND_MACHINE", "James's iPhone": "KIND_MOBILE"}
     assert rows(core, "SELECT token_id FROM devices WHERE fingerprint = ?", (m.fp,))[0]["token_id"] == bound
 
 
@@ -583,8 +583,8 @@ def test_each_device_names_its_sign_in_so_remove_can_sign_it_out_too(core):
     c, james = core["c"], core["james"]
     phone = register(c, james, "James's iPhone")
     again = register(c, james, "James's iPhone, its new key", signed_in=phone)
-    apps = {a["name"]: a["id"]["value"] for a in c.get("/v1/me/apps", headers=phone.headers).json()["apps"]}
-    listed = {d["id"]["value"]: d.get("app", {}).get("value") for d in mine(c, phone.headers)}
+    apps = {a["name"]: a["id"] for a in c.get("/v1/me/apps", headers=phone.headers).json()["apps"]}
+    listed = {d["id"]: d.get("app", {}).get("id") for d in mine(c, phone.headers)}
     assert listed[phone.id] == listed[again.id] == apps["James's iPhone"]
 
     node = make_token(core["data"], "studio-key", "agent")
@@ -592,11 +592,11 @@ def test_each_device_names_its_sign_in_so_remove_can_sign_it_out_too(core):
     assert c.post("/api/agent/resident", headers=node, json=resident).status_code == 200
     _, key = device_key()
     machine = c.post("/v1/node/devices", headers=node, json={"name": "studio-key", "key": key}).json()
-    assert "app" not in {d["id"]["value"]: d for d in mine(c, phone.headers)}[machine["id"]]
+    assert "app" not in {d["id"]: d for d in mine(c, phone.headers)}[machine["id"]]
 
     ipad = register(c, james, "James's iPad")
     signed_in = apps["James's iPhone"]
     assert c.delete(f"/v1/me/apps/{signed_in}", headers=ipad.headers).status_code == 200
-    after = {d["id"]["value"]: d.get("app", {}).get("value") for d in mine(c, ipad.headers)}
+    after = {d["id"]: d.get("app", {}).get("id") for d in mine(c, ipad.headers)}
     assert after[phone.id] is None and after[again.id] is None
     assert after[ipad.id] is not None

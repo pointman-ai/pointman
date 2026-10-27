@@ -15,7 +15,7 @@ ring is a stat drawn as a ring, a meter a stat with a max, a table a table. A li
 without a palette is a chart block in the categorical one.
 
 A block's `id` (its name in the post or pane) is the Block's `name`; core's own BlockId comes with TYPES-13. A list
-item's avatar and a timeline event's `who` are handles in /v1 and MemberIds here: `who` maps one to the other, and
+item's avatar and a timeline event's `who` are handles in /v1 and MemberRefs here: `who` maps one to the other, and
 `handles()` says which to look up."""
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def block_pb(d: dict, who: dict[str, refs_pb2.MemberRef] | None = None) -> block
     who = who or {}
     try:
         out = typed(d, who)
-        if same(block_dict(out, {v.value: k for k, v in who.items()}), canonical(d)):
+        if same(block_dict(out, {v.id: k for k, v in who.items()}), canonical(d)):
             return out
     except (NoHome, KeyError, TypeError, ValueError, AttributeError, charts.ChartError):
         pass
@@ -73,7 +73,7 @@ def custom(d: dict) -> blocks_pb2.Block:
     rest = struct_pb2.Struct()
     rest.update({k: v for k, v in d.items() if k not in ("type", "id")})
     out.custom.type = str(d.get("type") or "")
-    out.custom.id.Pack(rest)
+    out.custom.value.Pack(rest)
     return out
 
 
@@ -263,9 +263,9 @@ def traces_pb(d: dict, out: traces_pb2.TracesView) -> None:
         if r.get("end") is not None:
             row.end.CopyFrom(stamp(r["end"]))
         for a in r.get("agents") or []:
-            row.agents.add(handle=text_of(a, "an agent"))
+            row.agents.add(name=text_of(a, "an agent"))
         for m in r.get("machines") or []:
-            row.machines.add(value=text_of(m, "a machine"))
+            row.machines.add(name=text_of(m, "a machine"))
         totals_pb(r.get("totals") or {}, row.totals)
 
 
@@ -429,8 +429,8 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     out: dict = {}
     if family == "custom":
         rest = struct_pb2.Struct()
-        if not b.custom.id.Unpack(rest):
-            raise NoHome(f"a {b.custom.id.TypeName()} kept for {b.custom.type}")
+        if not b.custom.value.Unpack(rest):
+            raise NoHome(f"a {b.custom.value.TypeName()} kept for {b.custom.type}")
         return {"type": b.custom.type, **({"id": b.name} if b.HasField("name") else {}), **plain(rest)}
 
     def put(kind: str, **fields):
@@ -456,7 +456,7 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     elif family == "list" and b.list.style == B.List.STYLE_TIMELINE:
         put("timeline", events=[{k: v for k, v in {
             "id": i.id, "at": i.at.ToJsonString() if i.HasField("at") else None,
-            "who": handles[i.who.id] if i.HasField("who") else None,
+            "who": handle(i.who, handles) if i.HasField("who") else None,
             "kind": i.badge if i.HasField("badge") else None,
             "markdown": i.markdown if i.HasField("markdown") else None}.items() if v is not None}
             for i in b.list.items])
@@ -542,6 +542,12 @@ def traces_dict(v: traces_pb2.TracesView) -> dict:
     return {"days": v.days, "more": v.more, "loading": v.loading, "items": items}
 
 
+def handle(who: refs_pb2.MemberRef, handles: dict) -> str:
+    """A MemberRef as today's blocks name a member: its handle, its name (a request's and an answer's have it) or its
+    id's in `handles`."""
+    return who.name or handles[who.id]
+
+
 def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
     out = {"id": i.id, "title": i.title}
     for k in ("subtitle", "link", "badge", "icon", "context", "note"):
@@ -552,7 +558,7 @@ def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
     if i.HasField("at"):
         out["at"] = i.at.ToJsonString()
     if i.HasField("who"):
-        out["avatar"] = handles[i.who.id]
+        out["avatar"] = handle(i.who, handles)
     if i.swipe:
         out["swipe"] = [button_dict(s) for s in i.swipe]
     return out

@@ -340,11 +340,11 @@ def test_v1_routes(env):
     ws = "/v1/workspaces/ws_1"
     post = a_post(c, scene, "Qdrant on core")
     r = c.post(f"{ws}/memories", headers=scene, json={"text": "Qdrant stays on core", "kind": "KIND_DECISION",
-                                                      "posts": [{"value": post}]})
+                                                      "posts": [{"id": post}]})
     assert r.status_code == 201, r.text
     m = r.json()["memory"]
-    mid = m["id"]["value"]
-    assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"value": post}
+    mid = m["id"]
+    assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"id": post}
     assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]] == ["Memory"]
     assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 400
     # yours alone
@@ -355,10 +355,10 @@ def test_v1_routes(env):
     # paged, newest first
     second = c.post(f"{ws}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()["memory"]
     page = c.get(f"{ws}/memories?limit=1", headers=scene).json()
-    assert [x["id"] for x in page["memories"]] == [second["id"]] and page["page"]["next"] == second["id"]["value"]
+    assert [x["id"] for x in page["memories"]] == [second["id"]] and page["page"]["next"] == second["id"]
     after = c.get(f"{ws}/memories?after={page['page']['next']}", headers=scene).json()["memories"]
-    assert [x["id"]["value"] for x in after] == [mid]
-    assert [x["id"]["value"] for x in c.get(f"{ws}/memories?kind=KIND_DECISION", headers=scene).json()["memories"]] \
+    assert [x["id"] for x in after] == [mid]
+    assert [x["id"] for x in c.get(f"{ws}/memories?kind=KIND_DECISION", headers=scene).json()["memories"]] \
         == [mid]
     changed = c.patch(f"{ws}/memories/{mid}", headers=scene, json={"text": "Qdrant stays on core, for now"})
     assert changed.json()["memory"]["text"] == "Qdrant stays on core, for now"
@@ -368,7 +368,7 @@ def test_v1_routes(env):
     hits = got["hits"]
     assert [[k for k in ("post", "memory") if k in h] for h in hits] == [["post"]]
     p = hits[0]["post"]
-    assert p["id"] == {"value": post}
+    assert p["id"] == {"id": post}
     assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]] == ["Memory"]
     assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]] == ["scene"]
     assert p["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]

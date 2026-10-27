@@ -92,7 +92,7 @@ def test_what_goes_on_the_wire_is_stream_protos_frames(core):
 
     c = core["c"]
     with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:
-        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"value": "studio"},
+        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"name": "studio"},
                                                "version": "0.1.0", "offer": {"kinds": ["node_ping"]}}}))
         welcome = json.loads(ws.receive_text())
         assert welcome["nodeWelcome"]["protocol"] == 2 and welcome["nodeWelcome"]["ping"] == "20s"
@@ -297,7 +297,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         t = new_thread(c, scene, "Loft", "Too blue?")
         e = events(ws, 1)[0]
         assert e["t"] == "event" and e["type"] == "thread.created" and said(e) == "Too blue?"
-        assert e["event"]["thread"] == {"value": t} and e["cursor"].startswith("evt_")
+        assert e["event"]["thread"] == {"id": t} and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
@@ -313,7 +313,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         cursor = e["cursor"]
     # back after a while: from its cursor, what it missed
     r = c.post("/v1/workspaces/ws_1/posts", headers=scene,
-               json={"thread": {"value": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
+               json={"thread": {"id": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
     assert r.status_code == 201, r.text
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
         missed = first(ws, "post.created")
@@ -335,7 +335,7 @@ def test_an_app_hears_only_what_its_person_may_see(core):
               if ch["kind"] == "KIND_DM")
     with connect(c, editor, APP) as (ws, _):
         r = c.post("/v1/workspaces/ws_1/threads", headers=james,
-                   json={"channel": dm["id"], "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
+                   json={"channel": {"id": dm["id"]}, "title": "psst", "blocks": [{"text": {"markdown": "just us"}}]})
         assert r.status_code == 201, r.text
         new_thread(c, james, "all", "everyone")
         e = events(ws, 1)[0]
@@ -458,15 +458,15 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
                      '"body": "{\\"info\\": {\\"hostname\\": \\"studio\\", \\"load\\": NaN}}"}}')
         assert replies(ws, 1)[1] == {"t": "reply", "id": 1, "status": 400,
                                      "body": {"detail": "body.info.load: NaN isn't a finite number"}}
-        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "x"}, "n": 1e20}]}}}')
+        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": "x", "n": 1e20}]}}}')
         assert ws.receive_json() == {"t": "error", "error": "update frame dropped: update.offer.extensions[0].n: 1e+20 is "
                                                             "past ±2^53, the most a number may be"}
-        ws.send_text('{"term": {"id": {"value": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
+        ws.send_text('{"term": {"terminal": {"id": "term_1"}, "seq": 100000000000000000000, "data": ""}}')
         assert ws.receive_json()["error"].startswith("term frame dropped: term.seq: 100000000000000000000 is past ±2^53")
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/status"})
         assert replies(ws, 1)[2]["status"] == 200
     with connect(c, core["james"], APP) as (ws, _):
-        ws.send_text('{"pane": {"id": {"value": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
+        ws.send_text('{"pane": {"pane": {"id": "pane_1"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": Infinity}}}}')
         ws.send_text('{"call": {"id": "1", "method": "GET", "path": "/v1/me", "query": {"n": 1e400}}}')
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         got = replies(ws, 2)

@@ -360,7 +360,7 @@ def test_notes_with_mentions_go_to_the_board(env):
     assert {m["kind"] for m in where} == {"note"} and where[0]["channel_title"] == "#scene"
     # agents reading the thread see the note's place in the file
     text, _ = call(c, scene, "get_thread", thread=item["message"]["id"], include_posts=True)
-    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"value":"file_{a["asset_id"]}"}},' in text
+    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"id":"file_{a["asset_id"]}"}},' in text
 
 
 def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):

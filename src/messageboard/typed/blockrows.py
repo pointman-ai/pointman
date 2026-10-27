@@ -32,7 +32,7 @@ from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.files import file_row
-from . import blocks as typed_blocks, convert
+from . import blocks as typed_blocks, convert, refs
 from .blocks import NoHome, block_dict, block_pb
 from .routes import Call
 
@@ -190,7 +190,7 @@ def chart_wrong(shown) -> str:
         try:
             block_dict(b)
         except charts.ChartError as e:
-            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.id}: {e.message}"
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
     return "blocks: a chart doesn't check"
 
 
@@ -202,6 +202,9 @@ def stored(b: blocks_pb2.Block) -> str:
     kept.ClearField("id")
     for _, children, _ in kids(kept):
         del children[:]
+    for _, _, ref in refs.refs_in(kept):   # what it names by its id alone, as core keeps it (TYPES-19): its name is
+        if ref.id:                         # filled in when it's read, so a rename never leaves an old one
+            ref.ClearField("name")
     return json.dumps(json_format.MessageToDict(kept), separators=(",", ":"))
 
 
@@ -357,7 +360,7 @@ def kept_children(old: dict, new: dict) -> dict:
 def find(tree: list[dict], block: str) -> tuple[list, int] | None:
     """Where a block is: the list it's in, and its place there."""
     for i, d in enumerate(tree):
-        if (d.get("id") or {}).get("value") == block:
+        if d.get("id") == block:
             return tree, i
         for children in dict_kids(d):
             if (got := find(children, block)) is not None:
@@ -494,7 +497,7 @@ def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.Extension
         out.machine.name = e["machine"]
     for name, handle in (("asked_by", e.get("asked_by")), ("tapped_by", e.get("tapped_by"))):
         if handle and handle.lower() in by_handle:
-            getattr(out, name).value = f"mem_{by_handle[handle.lower()]}"
+            getattr(out, name).id = f"mem_{by_handle[handle.lower()]}"
     if e.get("error"):
         out.error = str(e["error"])
     if e.get("job"):

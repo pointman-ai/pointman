@@ -21,7 +21,7 @@ def refused(r, by="james"):
 
 
 def ids(c, who, thr_channel, **params) -> list[str]:
-    return [t["id"]["value"] for t in ok(c.get(f"{NEXT}/threads", headers=who, params={
+    return [t["id"] for t in ok(c.get(f"{NEXT}/threads", headers=who, params={
         "channel": thr_channel, **params})).get("threads", [])]
 
 
@@ -29,12 +29,12 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     t = new_thread(c, james, "Archive me", "The first post")
     other = new_thread(c, james, "Stays open", "Still taking posts")
-    thr, channel = t["id"]["value"], t["channel"]["value"]
+    thr, channel = t["id"], t["channel"]["id"]
     reply = new_post(c, scene, thr, "A reply")
     after = cursor(c, james)
 
     archived = ok(c.post(f"{NEXT}/threads/{thr}:archive", headers=james))["thread"]
-    assert archived["archivedAt"].endswith("Z") and archived["archivedBy"] == {"value": member(env, "james")}
+    assert archived["archivedAt"].endswith("Z") and archived["archivedBy"] == {"id": member(env, "james"), "name": "james"}
     # read as before
     got = ok(c.get(f"{NEXT}/threads/{thr}", headers=scene, params={"include_posts": True}))
     assert got["thread"]["archivedAt"] == archived["archivedAt"]
@@ -43,12 +43,12 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
     # nothing new in it, from anyone: posts, replies to a post, a slash command, edits, blocks, reactions, a new
     # title or a delete
     words = [{"text": {"markdown": "More"}}]
-    refused(c.post(f"{NEXT}/posts", headers=scene, json={"thread": {"value": thr}, "blocks": words}))
-    refused(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": words,
-                                                          "replyTo": reply["id"], "side": True}))
-    refused(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": [
+    refused(c.post(f"{NEXT}/posts", headers=scene, json={"thread": {"id": thr}, "blocks": words}))
+    refused(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": thr}, "blocks": words,
+                                                          "replyTo": {"id": reply["id"]}, "side": True}))
+    refused(c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": thr}, "blocks": [
         {"text": {"markdown": "/pin https://example.com/plan Plan"}}]}))
-    post = reply["id"]["value"]
+    post = reply["id"]
     refused(c.patch(f"{NEXT}/posts/{post}", headers=scene, json={"blocks": words}))
     refused(c.post(f"{NEXT}/posts/{post}/blocks", headers=scene, json={"block": {"text": {"markdown": "And"}}}))
     refused(c.post(f"{NEXT}/posts/{post}/reactions", headers=james, json={"emoji": "👀"}))
@@ -58,10 +58,10 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
                (int(thr[4:]), int(thr[4:])))[0][0] == 2
     # your own pins aren't the thread's: they still work, and so does another thread
     ok(c.post(f"{NEXT}/posts/{post}:pin", headers=james, json={}))
-    new_post(c, scene, other["id"]["value"], "Fine here")
+    new_post(c, scene, other["id"], "Fine here")
 
     # the list: both, or only archived ones, or only open ones (a fold pages its own)
-    assert thr in ids(c, james, channel) and other["id"]["value"] in ids(c, james, channel)
+    assert thr in ids(c, james, channel) and other["id"] in ids(c, james, channel)
     assert ids(c, james, channel, archived=True) == [thr]
     assert thr not in ids(c, james, channel, archived=False)
 
@@ -70,7 +70,7 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
     restored = ok(c.post(f"{NEXT}/threads/{thr}:restore", headers=james))["thread"]
     assert "archivedAt" not in restored and "archivedBy" not in restored
     new_post(c, scene, thr, "Open again")
-    assert ok(c.post(f"{NEXT}/threads/{thr}:restore", headers=james))["thread"]["id"]["value"] == thr
+    assert ok(c.post(f"{NEXT}/threads/{thr}:restore", headers=james))["thread"]["id"] == thr
     # (a repeat makes no second event: test_typed_events reads them back)
     body = since(c, james, after)
     assert (len(of(body, "threadArchived")), len(of(body, "threadRestored"))) == (1, 1)
@@ -79,7 +79,7 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
 def test_only_people_archive_and_restore(env):  # noqa: F811
     """A person's both ways, so a tricked agent can't silence a thread: anyone in the workspace but guests."""
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
-    thr = new_thread(c, james, "Who may", "Only people")["id"]["value"]
+    thr = new_thread(c, james, "Who may", "Only people")["id"]
     assert c.post(f"{NEXT}/threads/{thr}:archive", headers=scene).status_code == 403   # an agent
     assert c.post(f"{NEXT}/threads/{thr}:archive", headers=mac).status_code == 403     # a node
     olive = make_token(env["data"], "olive", "member", "human")
@@ -95,7 +95,7 @@ def test_only_people_archive_and_restore(env):  # noqa: F811
 def test_an_agent_is_told_why(env):  # noqa: F811
     """An agent's tool gets the same words, so it knows to stop rather than try again; it has no tool to archive."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = new_thread(c, james, "Told", "Archived next")["id"]["value"]
+    thr = new_thread(c, james, "Told", "Archived next")["id"]
     ok(c.post(f"{NEXT}/threads/{thr}:archive", headers=james))
     text, err = call(c, scene, "create_post", thread=thr, blocks=["Still here?"])
     assert err and "this thread was archived by @james: nothing can be posted or changed" in text, text
@@ -106,8 +106,8 @@ def test_an_agent_is_told_why(env):  # noqa: F811
 def test_its_sync_pauses_and_resumes(env):  # noqa: F811
     """A folder syncing into it pauses while it's archived, and restoring resumes only what archiving paused."""
     c, james = env["client"], env["james"]
-    a = new_thread(c, james, "Synced", "Renders")["id"]["value"]
-    b = new_thread(c, james, "Paused already", "Renders")["id"]["value"]
+    a = new_thread(c, james, "Synced", "Renders")["id"]
+    b = new_thread(c, james, "Paused already", "Renders")["id"]
     for thr, paused in ((a, 0), (b, 1)):
         sql(env, "INSERT INTO syncs (path, channel_id, thread_id, created_at, paused) SELECT 'renders', channel_id, "
                  "id, 0, ? FROM messages WHERE id = ? RETURNING id", (paused, int(thr[4:])))
