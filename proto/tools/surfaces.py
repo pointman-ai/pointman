@@ -15,8 +15,8 @@ from messageboard.typed.doors import descriptors, doors
 if __name__ == "__main__":
     fds = descriptor_pb2.FileDescriptorSet.FromString(open(sys.argv[1], "rb").read()) if len(sys.argv) > 1 else descriptors()
     out = doors(fds)
-    for s in out["services"]:   # where each input goes in its request is the derivation's own (doors.rs skips it too)
-        for m in s["methods"]:
-            for f in m["fields"]:
-                f.pop("at", None)
+    # where each input goes in its request is the derivation's own (doors.rs skips it too)
+    for m in [m for s in out["services"] for m in s["methods"]] + out["node_tools"]:
+        for f in m["fields"]:
+            f.pop("at", None)
     json.dump(out, sys.stdout, indent=1)
