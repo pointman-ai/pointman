@@ -173,12 +173,6 @@ enum Protocol {
   PROTOCOL_TYPED = 2;  // these messages, in protobuf's standard JSON
 }
 
-// A command's id: the node's own, also its work folder's name (req-412 for core's job, local-… for the node
-// socket's ext.call).
-message CommandId {
-  string value = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"];
-}
-
 // ---- Starting and stopping
 
 message InitializeRequest {
@@ -212,7 +206,7 @@ message ShutdownResponse {}
 // ---- Commands
 
 message CommandStartRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
   // One of its manifest's [[commands]].
   string kind = 2 [(buf.validate.field).string.min_len = 1];
   // What the command was given, as its manifest's params say.
@@ -229,7 +223,7 @@ message CommandStartResponse {
 }
 
 message CommandCancelRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
 }
 
 message CommandCancelResponse {
@@ -238,7 +232,7 @@ message CommandCancelResponse {
 }
 
 message ProgressRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
   // From 0 to 1; unset when it can't tell.
   optional double fraction = 2 [(buf.validate.field).double = {gte: 0, lte: 1}];
   // What it's doing, in a few words.
@@ -248,7 +242,7 @@ message ProgressRequest {
 }
 
 message OutputRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
   // In its work folder.
   string path = 2 [(buf.validate.field).string.min_len = 1];
   // What it is: sequence, image, video, page, model.
@@ -268,13 +262,13 @@ message OutputRequest {
 }
 
 message DoneRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
   // What it answers, as its manifest says.
   google.protobuf.Value result = 2;
 }
 
 message FailedRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
   // Why, for a person.
   string error = 2 [(buf.validate.field).string.max_len = 2000];
   // Worth trying again later.
@@ -286,7 +280,7 @@ message FailedRequest {
 }
 
 message CheckpointRequest {
-  CommandId id = 1;
+  pointman.v1.CommandRef command = 1;
   // Small; unset forgets it.
   optional google.protobuf.Value state = 2;
 }

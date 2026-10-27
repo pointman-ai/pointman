@@ -567,6 +567,13 @@ message ThemeRef {
   string id = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$"];
 }
 
+// A command an extension runs: the node's own id, also its work folder's name (req-412 for core's job, local-… for the
+// node socket's ext.call).
+message CommandRef {
+  // Its id. It never changes.
+  string id = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"];
+}
+
 // A Needs you record: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a node,
 // `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still refuses
 // a `.` or `..` segment, which the pattern can't.
@@ -631,5 +638,6 @@ message ObjectRef {
     ThemeRef theme = 49;
     SecretVersionRef secret_version = 50;
     CallShareRef call_share = 51;
+    CommandRef command = 52;
   }
 }
