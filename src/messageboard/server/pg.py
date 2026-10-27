@@ -582,8 +582,22 @@ BEGIN
     RETURN mb_to_numbers(tbl, col, newcol, 'vault_items', 'SELECT id FROM vault_items WHERE name = $name', 'name');
 END $$;
 -- machines' names as their numbers (TYPES-19)
+SELECT mb_to_machines('resident_sessions', 'machine', 'machine_id');
+SELECT mb_to_machines('machine_sessions', 'machine', 'machine_id');
+SELECT mb_to_machines('questions', 'machine', 'machine_id');
+SELECT mb_to_machines('terminals', 'machine', 'machine_id');
 
 -- agents' handles as their members' numbers (TYPES-19)
+SELECT mb_to_members('agent_sessions', 'handle', 'member_id');
+SELECT mb_to_members('core_wakes', 'handle', 'member_id');
+SELECT mb_to_members('unheard', 'handle', 'member_id');
+SELECT mb_to_members('resident_sessions', 'handle', 'member_id');
+SELECT mb_to_members('machine_sessions', 'handle', 'member_id');
+SELECT mb_to_members('questions', 'handle', 'member_id');
+SELECT mb_to_members('terminals', 'handle', 'agent_id');
+SELECT mb_to_members('terminals', 'driver', 'driver_id');
+SELECT mb_to_members('notes', 'author', 'author_id');
+SELECT mb_to_members('file_index', 'agent', 'member_id');
 
 -- vault items' names as their numbers (TYPES-19): each item has its own (secret_N on the wire; its versions keep
 -- theirs, sec_N, which seals are bound to), its name an attribute that stays unique
@@ -742,7 +756,7 @@ CREATE TABLE IF NOT EXISTS notes (
     timecode double precision,
     x double precision,
     y double precision,
-    author text,
+    author_id bigint REFERENCES members(id),
     resolved integer NOT NULL DEFAULT 0,
     deleted integer NOT NULL DEFAULT 0,
     created_at double precision NOT NULL,
@@ -776,7 +790,7 @@ CREATE TABLE IF NOT EXISTS agents (
     info text
 );
 CREATE TABLE IF NOT EXISTS file_index (
-    agent text PRIMARY KEY,
+    member_id bigint PRIMARY KEY REFERENCES members(id),
     updated_at double precision NOT NULL,
     root text,
     data bytea NOT NULL
@@ -947,7 +961,7 @@ CREATE TABLE IF NOT EXISTS telemetry_layout (
     updated_by text
 );
 CREATE TABLE IF NOT EXISTS machine_sessions (
-    machine text NOT NULL,
+    machine_id bigint NOT NULL REFERENCES machines(id),
     session_id text NOT NULL,
     name text,
     cwd text,
@@ -957,17 +971,17 @@ CREATE TABLE IF NOT EXISTS machine_sessions (
     version text,
     started_at double precision,
     seen_at double precision NOT NULL,
-    handle text,
+    member_id bigint REFERENCES members(id),
     ram_mb double precision,
     procs integer,
     top text,
     scratch_mb double precision,
     scratch_partial boolean,
-    PRIMARY KEY (machine, session_id)
+    PRIMARY KEY (machine_id, session_id)
 );
 -- what each session uses (footprint.rs; James, thread 6216 [7324]: measure first): its processes' memory
 -- and its scratch folder, and which of the node's agents it is
-ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS handle text;
+ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS member_id bigint REFERENCES members(id);
 ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS ram_mb double precision;
 ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS procs integer;
 ALTER TABLE machine_sessions ADD COLUMN IF NOT EXISTS top text;
@@ -1667,23 +1681,23 @@ BEGIN
     END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS resident_sessions (
-    machine text NOT NULL,
-    handle text NOT NULL,
+    machine_id bigint NOT NULL REFERENCES machines(id),
+    member_id bigint NOT NULL REFERENCES members(id),
     state text NOT NULL,
     session_id text,
     since double precision,
     state_since double precision,
     updated_at double precision NOT NULL,
-    PRIMARY KEY (machine, handle)
+    PRIMARY KEY (machine_id, member_id)
 );
 DROP TABLE IF EXISTS resident_threads;
 CREATE TABLE IF NOT EXISTS agent_sessions (
-    handle text PRIMARY KEY,
+    member_id bigint PRIMARY KEY REFERENCES members(id),
     session_id text NOT NULL,
     created_at double precision NOT NULL
 );
 CREATE TABLE IF NOT EXISTS core_wakes (
-    handle text PRIMARY KEY,
+    member_id bigint PRIMARY KEY REFERENCES members(id),
     last_id bigint NOT NULL,
     starts text NOT NULL DEFAULT '[]',
     given_back bigint                   -- the first post a refused wake or prompt gave back (waking.give_back)
@@ -1697,10 +1711,10 @@ ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS ended_run bigint;
 CREATE TABLE IF NOT EXISTS unheard_seen (k text PRIMARY KEY, last_id bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS unheard (
     thread_id bigint NOT NULL,
-    handle text NOT NULL,
+    member_id bigint NOT NULL REFERENCES members(id),
     reason text NOT NULL,
     at double precision NOT NULL,
-    PRIMARY KEY (thread_id, handle, reason)
+    PRIMARY KEY (thread_id, member_id, reason)
 );
 -- agents out of usage (unheard.py; thread 11406): what its node said when a run stopped at its account's usage or
 -- spend limit, kept until the reset it gave (resets_at, unix seconds; NULL: it didn't say) or a run that works
@@ -2768,8 +2782,8 @@ CREATE TABLE IF NOT EXISTS questions (
     workspace_id bigint NOT NULL,
     channel_id bigint NOT NULL,
     message_id bigint NOT NULL,
-    machine text NOT NULL,
-    handle text NOT NULL,
+    machine_id bigint NOT NULL REFERENCES machines(id),
+    member_id bigint NOT NULL REFERENCES members(id),
     thread bigint NOT NULL,
     pane text NOT NULL,
     kind text NOT NULL,
@@ -2784,7 +2798,7 @@ CREATE TABLE IF NOT EXISTS questions (
     updated_at double precision NOT NULL
 );
 CREATE INDEX IF NOT EXISTS questions_message ON questions(message_id);
-CREATE INDEX IF NOT EXISTS questions_open ON questions(machine, pane) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS questions_open ON questions(machine_id, pane) WHERE state = 'open';
 CREATE OR REPLACE FUNCTION events_question() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, channel_id, kind, subject)
@@ -2803,9 +2817,9 @@ CREATE TABLE IF NOT EXISTS terminals (
     workspace_id bigint NOT NULL,
     member_id bigint NOT NULL REFERENCES members(id),
     token_id bigint,
-    machine text NOT NULL,
+    machine_id bigint NOT NULL REFERENCES machines(id),
     kind text NOT NULL,
-    handle text,
+    agent_id bigint REFERENCES members(id),
     thread bigint,
     folder text,
     request_id bigint,
@@ -2814,13 +2828,13 @@ CREATE TABLE IF NOT EXISTS terminals (
     close_reason text,
     bytes_up bigint NOT NULL DEFAULT 0,
     bytes_down bigint NOT NULL DEFAULT 0,
-    driver text,                        -- the agent that may type here (docs/dev/agent-terminals.md), for routing:
-    driver_until double precision,      -- the node decides, from the signed open or a sealed control
-    driver_mode text,                   -- read, or type (and read)
-    pane_ref text,                      -- the layout pane an agent opened it from (the pane's `ref`)
-    command text                        -- a shell's one line it runs, as the device signed it (EXT-16)
+    driver_id bigint REFERENCES members(id),   -- the agent that may type here (docs/dev/agent-terminals.md), for
+    driver_until double precision,             -- routing: the node decides, from the signed open or a sealed control
+    driver_mode text,                          -- read, or type (and read)
+    pane_ref text,                             -- the layout pane an agent opened it from (the pane's `ref`)
+    command text                               -- a shell's one line it runs, as the device signed it (EXT-16)
 );
-ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver text;
+ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver_id bigint REFERENCES members(id);
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver_until double precision;
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS pane_ref text;
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver_mode text;

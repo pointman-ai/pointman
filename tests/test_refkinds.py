@@ -4,7 +4,7 @@ with its own state, and resolved for the reader: no_access for what isn't theirs
 
 import time
 
-from messageboard.server import db, needs
+from messageboard.server import db, names, needs
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_replies import ok, say, start
 from tests.test_text_refs import kind, project, read
@@ -40,8 +40,9 @@ def plant(env) -> dict:
                 "pane": one("""INSERT INTO panes (workspace_id, member_id, machine, extension, pane, target, key, title,
                                                   opened_at) VALUES (1, ?, 'mac-m4', 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
                             (james, now)),
-                "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine, kind, handle, opened_at)
-                                   VALUES (1, ?, 'mac-m4', 'session', 'scene', ?)""", (james, now)),
+                "terminal": one("""INSERT INTO terminals (workspace_id, member_id, machine_id, kind, agent_id,
+                                                          opened_at) VALUES (1, ?, ?, 'session', ?, ?)""",
+                                (james, names.machine_number(conn, "mac-m4"), scene, now)),
                 "milestone": one("""INSERT INTO milestones (workspace_id, project_id, slug, title, target, created_at)
                                     VALUES (1, ?, 'beta', 'Beta', '2026-11-01', ?)""", (proj, now)),
                 "sprint": one("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)

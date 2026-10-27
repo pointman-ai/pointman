@@ -68,7 +68,8 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
     assert (got["voice"], got["voice_speed"]) == ("af_heart", 1.2)
     # a new session, kept as the agent's one session
     assert got["session"]["how"] == "new" and got["session"]["id"]
-    assert kept(data, "SELECT session_id FROM agent_sessions WHERE handle = 'scene'") == got["session"]["id"]
+    assert kept(data, "SELECT session_id FROM agent_sessions WHERE member_id = (SELECT id FROM members "
+                      "WHERE handle = 'scene')") == got["session"]["id"]
     # the run: going, in the thread's channel and root, no post its trigger, in the call for the pane's person
     james_id = kept(data, "SELECT id FROM members WHERE handle = 'james'")
     conn = db.connect(data / "board.db")

@@ -1444,8 +1444,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
                              (asset_id,)).fetchall()
         versions = versions_out(conn, vrows)
-        notes = conn.execute("SELECT * FROM notes WHERE asset_id = ? AND deleted = 0 "
-                             "ORDER BY COALESCE(timecode, 1e18), created_at", (asset_id,)).fetchall()
+        notes = conn.execute("""SELECT n.*, au.handle AS author FROM notes n LEFT JOIN members au ON au.id = n.author_id
+                                WHERE n.asset_id = ? AND n.deleted = 0
+                                ORDER BY COALESCE(n.timecode, 1e18), n.created_at""", (asset_id,)).fetchall()
         out = asset_out(a, versions[0] if versions else None)
         out["versions"] = versions
         out["notes"] = [note_out(n) for n in notes]
@@ -2057,10 +2058,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # ------------------------------------------------------------ notes
 
     NOTE_SELECT = """
-        SELECT n.*, a.title asset_title, a.kind asset_kind, a.path asset_path,
+        SELECT n.*, au.handle author, a.title asset_title, a.kind asset_kind, a.path asset_path,
                p.slug project_slug, p.name project_name, v.number version_number
         FROM notes n JOIN assets a ON a.id = n.asset_id JOIN projects p ON p.id = a.project_id
-        LEFT JOIN versions v ON v.id = n.version_id
+        LEFT JOIN versions v ON v.id = n.version_id LEFT JOIN members au ON au.id = n.author_id
     """
     ctx.note_select = NOTE_SELECT
 
@@ -2153,7 +2154,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         n = seen_note(conn, p, note_id)
         if n["role"] == "guest":
             raise HTTPException(403, "guests can't change notes")
-        if body.body is not None and n["author"] != p.handle:
+        if body.body is not None and n["author_id"] != p.member_id:
             raise HTTPException(403, "only whoever wrote a note changes its words")
         conn.execute("UPDATE notes SET body = ?, resolved = ?, updated_at = ? WHERE id = ?",
                      (body.body.strip() if body.body is not None else n["body"],
@@ -2164,7 +2165,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def delete_note(note_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Delete a note: whoever wrote it, or its workspace's owners and admins (MB-650, as /v1)."""
         n = seen_note(conn, p, note_id)
-        if n["author"] != p.handle and n["role"] not in ("owner", "admin"):
+        if n["author_id"] != p.member_id and n["role"] not in ("owner", "admin"):
             raise HTTPException(403, "only whoever wrote a note (or an owner or admin) deletes it")
         with db.transaction(conn):
             board.delete_note(conn, note_id, p.member_id)
@@ -2768,10 +2769,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     async def put_index(request: Request, p: Principal = Depends(agent), conn=Depends(get_db)):
         raw = await request.body()
         payload = json.loads(gzip.decompress(raw))
-        conn.execute("""INSERT INTO file_index (agent, updated_at, root, data) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(agent) DO UPDATE SET updated_at = excluded.updated_at,
+        conn.execute("""INSERT INTO file_index (member_id, updated_at, root, data) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(member_id) DO UPDATE SET updated_at = excluded.updated_at,
                         root = excluded.root, data = excluded.data""",
-                     (p.name, db.now(), payload.get("root"), raw))
+                     (p.member_id, db.now(), payload.get("root"), raw))
         return {"ok": True, "files": len(payload.get("files", []))}
 
     @app.get("/api/files")
@@ -3901,8 +3902,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         out = streams.list()
         for n in out:                    # a stream node's resident sessions, as it last reported them
             n["sessions"] = [dict(r) for r in conn.execute(
-                """SELECT handle, state, session_id, since, state_since FROM resident_sessions
-                   WHERE machine = ? ORDER BY handle""", (n["machine"] or "",))]
+                """SELECT m.handle, r.state, r.session_id, r.since, r.state_since FROM resident_sessions r
+                   JOIN members m ON m.id = r.member_id
+                   WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?) ORDER BY m.handle""",
+                (n["machine"] or "",))]
         for r in conn.execute("SELECT * FROM agents ORDER BY name"):
             info = db.loads(r["info"], {})
             out.append({"node": r["name"], "machine": info.get("hostname") or r["name"], "version": info.get("version"),

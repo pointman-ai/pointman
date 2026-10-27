@@ -104,9 +104,10 @@ LOAD = {
                    WHERE id IN ({})""",
     "pane": """SELECT id, workspace_id, member_id, machine, extension, pane, title, closed_at FROM panes
                WHERE id IN ({})""",
-    "terminal": """SELECT t.id, t.workspace_id, t.member_id, t.token_id, t.machine, t.kind, t.handle, t.folder,
-                          t.closed_at, a.id AS agent FROM terminals t
-                   LEFT JOIN members a ON a.handle = t.handle WHERE t.id IN ({})""",
+    "terminal": """SELECT t.id, t.workspace_id, t.member_id, t.token_id, mc.name AS machine, t.kind, a.handle,
+                          t.folder, t.closed_at, t.agent_id AS agent FROM terminals t
+                   JOIN machines mc ON mc.id = t.machine_id LEFT JOIN members a ON a.id = t.agent_id
+                   WHERE t.id IN ({})""",
     "milestone": """SELECT m.id, m.workspace_id, m.project_id, m.title, m.target, m.deadline, i.ref AS key
                     FROM milestones m LEFT JOIN items i ON i.id = m.project_id WHERE m.id IN ({})""",
     "sprint": "SELECT id, workspace_id, name, start, finish FROM sprints WHERE id IN ({})",

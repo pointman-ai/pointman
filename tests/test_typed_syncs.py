@@ -57,7 +57,8 @@ def test_a_machines_folder(env):  # noqa: F811
              {"path": "renders/b.mov", "size": 20, "mtime": 9, "kind": "video"},
              {"path": "notes.txt", "size": 3, "mtime": 2, "kind": "other"}]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) "
+                 "VALUES ((SELECT id FROM members WHERE handle = 'mac'), ?, '~/Documents/youtube', ?)",
                  (db.now(), gzip.compress(json.dumps({"files": files}).encode())))
     top = c.get(f"{NEXT}/folder", headers=james)
     assert top.status_code == 200, top.text

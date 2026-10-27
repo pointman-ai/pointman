@@ -465,8 +465,9 @@ def test_posts_given_back_dont_hide_new_ones(core):
     old = [thread(c, james, ch, f"Old {n}", f"@scene old {n}") for n in range(60)]
     conn = db.connect(core["data"] / "board.db")
     try:
-        conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = 'scene'", (old[-1]["id"],))
-        assert conn.execute("SELECT given_back FROM core_wakes WHERE handle = 'scene'").fetchone()[0]
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        conn.execute("UPDATE core_wakes SET last_id = ? WHERE member_id = ?", (old[-1]["id"], scene))
+        assert conn.execute("SELECT given_back FROM core_wakes WHERE member_id = ?", (scene,)).fetchone()[0]
     finally:
         conn.close()
 
@@ -685,7 +686,8 @@ def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
         runs = {r["id"]: r for r in c.get("/api/runs", headers=james).json()}
         assert runs[cmd["params"]["run_id"]]["session_id"] == "S-open"
     conn = db.connect(core["data"] / "board.db")
-    assert [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")] == [("scene", "S-open")]
+    assert [tuple(r) for r in conn.execute("""SELECT m.handle, s.session_id FROM agent_sessions s
+                                              JOIN members m ON m.id = s.member_id""")] == [("scene", "S-open")]
 
 
 def test_a_session_grown_too_long_is_not_resumed(core):
@@ -718,7 +720,8 @@ def test_a_session_grown_too_long_is_not_resumed(core):
         cmd = command(ws)
         assert cmd["params"]["session"] == {"id": fresh["id"], "how": "resume"}, queue(core, cmd)
     conn = db.connect(core["data"] / "board.db")
-    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'scene'").fetchone()[0] == fresh["id"]
+    assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
+                           WHERE m.handle = 'scene'""").fetchone()[0] == fresh["id"]
     assert c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac,
                    json={"context_tokens": -1}).status_code == 422
 
@@ -1053,15 +1056,20 @@ def test_one_sessions_change_never_resets_anothers_idle_clock(tmp_path, monkeypa
     monkeypatch.setenv("MB_STORAGE", "local")
     create_app(tmp_path)
     conn = db.connect(tmp_path / "board.db")
+    for h in ("a", "b"):            # (a session's agent is a member: its row keeps its number, TYPES-19)
+        conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES (?, ?, 'agent', 0)", (h, h))
     a = {"handle": "a", "state": "idle", "session_id": "s1"}
     b = {"handle": "b", "state": "working", "session_id": "s2"}
     waking.report(conn, "studio", [a, b])
-    conn.execute("UPDATE resident_sessions SET state_since = 100 WHERE handle = 'a'")   # idle for ages
+    conn.execute("""UPDATE resident_sessions SET state_since = 100
+                    WHERE member_id = (SELECT id FROM members WHERE handle = 'a')""")   # idle for ages
     waking.report(conn, "studio", [a, {**b, "state": "idle"}])                        # b changes, a doesn't
-    rows = dict(conn.execute("SELECT handle, state_since FROM resident_sessions").fetchall())
+    rows = dict(conn.execute("""SELECT m.handle, r.state_since FROM resident_sessions r
+                                JOIN members m ON m.id = r.member_id""").fetchall())
     assert rows["a"] == 100 and rows["b"] > 100
     waking.report(conn, "studio", [{**a, "state": "working", "state_since": 5000}, {**b, "state": "idle"}])
-    rows = dict(conn.execute("SELECT handle, state_since FROM resident_sessions").fetchall())
+    rows = dict(conn.execute("""SELECT m.handle, r.state_since FROM resident_sessions r
+                                JOIN members m ON m.id = r.member_id""").fetchall())
     assert rows["a"] == 5000                                                         # the node's own clock
     stops = waking.put_away(conn, {"b": {"handle": "b", "machine": "studio", "idle_minutes": 0}})
     assert [h for h, _ in stops] == ["b"]
@@ -1097,6 +1105,8 @@ def test_an_idle_report_doesnt_undo_a_stop(tmp_path, monkeypatch):
     create_app(tmp_path)
     conn = db.connect(tmp_path / "board.db")
     try:
+        # (a session's agent is a member: its row keeps its number, TYPES-19)
+        conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('scene', 'Scene', 'agent', 0)")
         session = {"handle": "scene", "state": "idle", "session_id": "S1", "state_since": 0}
         waking.report(conn, "studio", [session])
         agents = {"scene": {**AGENT, "idle_minutes": 0}}

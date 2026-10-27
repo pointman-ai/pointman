@@ -1764,7 +1764,8 @@ def test_browsing_a_machines_folders(env):
              {"path": "renders/b.mov", "size": 20, "mtime": 9, "kind": "video"},
              {"path": "notes.txt", "size": 3, "mtime": 2, "kind": "other"}]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) "
+                 "VALUES ((SELECT id FROM members WHERE handle = 'mac'), ?, '~/Documents/youtube', ?)",
                  (db.now(), gzip.compress(_json.dumps({"files": files}).encode())))
     top = ok(c.get("/v1/workspaces/ws_1/folder", headers=james))["folder"]
     entries = {e["name"]: e for e in top["entries"]}

@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from messageboard.server import admin, db, sessions
+from messageboard.server import admin, db, names, sessions
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 OLD, NEW = "M4 Max MacBook Pro", "mac-m4"
@@ -28,8 +28,8 @@ def test_everything_named_by_the_machine_moves(env):  # noqa: F811
                      "VALUES (?, 'k', 'mac', ?, 'k')", (OLD, t))
         conn.execute("INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (1, ?, '[]', ?)",
                      (OLD, t))
-        conn.execute("INSERT INTO resident_sessions (machine, handle, state, updated_at) "
-                     "VALUES (?, 'scene', 'idle', ?)", (OLD, t))
+        conn.execute("INSERT INTO resident_sessions (machine_id, member_id, state, updated_at) "
+                     "VALUES (?, ?, 'idle', ?)", (names.machine_number(conn, OLD), scene, t))
         # a node that reported under the new name before the rename: its key isn't approved, so it gives way
         conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at) VALUES (?, 'k', 'mac', ?)",
                      (NEW, t))

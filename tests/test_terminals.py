@@ -14,7 +14,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, pairing, terminals
+from messageboard.server import db, names, pairing, terminals
 from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_waker import open_run
@@ -596,8 +596,9 @@ def test_terminals_left_open_by_the_last_core_close_at_start(tmp_path, monkeypat
     with TestClient(create_app(tmp_path)):
         make_token(tmp_path, "james", "admin")
         cx = db.connect(tmp_path / "board.db")
-        cx.execute("INSERT INTO terminals (workspace_id, member_id, machine, kind, folder, opened_at) "
-                   "VALUES (1, (SELECT id FROM members WHERE handle = 'james'), 'studio', 'shell', '~', ?)", (db.now(),))
+        cx.execute("INSERT INTO terminals (workspace_id, member_id, machine_id, kind, folder, opened_at) "
+                   "VALUES (1, (SELECT id FROM members WHERE handle = 'james'), ?, 'shell', '~', ?)",
+                   (names.machine_number(cx, "studio"), db.now()))
     with TestClient(create_app(tmp_path)):
         deadline = time.time() + 5
         while time.time() < deadline and cx.execute("SELECT closed_at FROM terminals").fetchone()[0] is None:
