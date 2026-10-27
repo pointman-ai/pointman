@@ -171,3 +171,11 @@ def test_a_resize_past_the_nodes_size_stops_at_core():
         d = {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": cols, "rows": rows}
         assert (terminals.frame(d, terminals.APP_OPS) is not None) is ok
         assert (T.check(T.frame_pb(d)) == []) is ok
+
+
+def test_a_nodes_hello_names_the_calls_it_hosts():
+    """A node back on the stream says which calls it still hosts (VOICE-16), each a CallRef by its id, both ways."""
+    node = next(c["today"] for c in fixtures()["hello"] if c["name"] == "node")
+    f = T.frame_pb({**node, "calls": ["call_2", "call_7"]})
+    assert f is not None and [c.id for c in f.node_hello.calls] == ["call_2", "call_7"]
+    assert T.check(f) == [] and T.frame_dict(f)["calls"] == ["call_2", "call_7"]
