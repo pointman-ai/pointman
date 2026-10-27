@@ -62,9 +62,16 @@ DEVICE_STATES = {"waiting": people_pb2.Device.STATE_WAITING, "root": people_pb2.
                  "joined": people_pb2.Device.STATE_JOINED}
 
 
-def device_pb(d) -> people_pb2.Device:
-    """Today's DeviceOut as a Device."""
-    out = people_pb2.Device(id=d.id, name=d.name, kind=DEVICE_KINDS.get(d.kind, 0),
+def short_names(x: Call) -> dict[str, str]:
+    """The caller's devices' short names in pane addresses (iphone, a second alike iphone-2), by their ids: a machine's
+    own key has none."""
+    from ..server import pane_agents
+    return {f"dev_{d['id']}": d["slug"] for d in pane_agents.devices_of(x.c, x.p.member_id)}
+
+
+def device_pb(d, short: dict[str, str]) -> people_pb2.Device:
+    """Today's DeviceOut as a Device: /v1's name is its label, and its short name (`short_names`) its name."""
+    out = people_pb2.Device(id=d.id, label=d.name, name=short.get(d.id, ""), kind=DEVICE_KINDS.get(d.kind, 0),
                             fingerprint=d.fingerprint, state=DEVICE_STATES.get(d.state, 0), created_at=stamp(d.created_at),
                             key=d.key, current=d.current, shares=d.shares,
                             roots_on=[refs_pb2.MachineRef(name=m) for m in d.roots_on])
@@ -224,12 +231,13 @@ def one_device(x: Call, device: str) -> people_pb2.Device:
     d = next((d for d in v1_terminals.list_devices(x.p, x.c) if d.id == device), None)
     if d is None:
         raise ApiError(404, "not_found", "device not found")
-    return device_pb(d)
+    return device_pb(d, short_names(x))
 
 
 def ListDevices(req: you_service_pb2.ListDevicesRequest, x: Call) -> you_service_pb2.ListDevicesResponse:
     items, page = paged(v1_terminals.list_devices(x.p, x.c), req.page)
-    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d) for d in items], page=page)
+    short = short_names(x)
+    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d, short) for d in items], page=page)
 
 
 def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_service_pb2.CreateDeviceResponse:
@@ -241,8 +249,8 @@ def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_servi
         raise ApiError(422, "invalid_request", "device.kind: a machine's own key is its node's to register")
     kind = {people_pb2.Device.KIND_MOBILE: "mobile", people_pb2.Device.KIND_DESKTOP: "desktop"}.get(d.kind)
     response = Response()
-    made = v1_terminals.add_device(v1(NewDevice, name=d.name, key=d.key, kind=kind), x.request, response, x.p, x.c)
-    return you_service_pb2.CreateDeviceResponse(device=device_pb(made), existed=response.status_code == 200)
+    made = v1_terminals.add_device(v1(NewDevice, name=d.label, key=d.key, kind=kind), x.request, response, x.p, x.c)
+    return you_service_pb2.CreateDeviceResponse(device=device_pb(made, short_names(x)), existed=response.status_code == 200)
 
 
 def UpdateDevice(req: you_service_pb2.UpdateDeviceRequest, x: Call) -> you_service_pb2.UpdateDeviceResponse:
@@ -259,12 +267,12 @@ def DeleteDevice(req: you_service_pb2.DeleteDeviceRequest, x: Call) -> you_servi
 
 def JoinDevice(req: you_service_pb2.JoinDeviceRequest, x: Call) -> you_service_pb2.JoinDeviceResponse:
     d = v1_terminals.join_device(req.device.id, signed(req.signed), x.p, x.c)
-    return you_service_pb2.JoinDeviceResponse(device=device_pb(d))
+    return you_service_pb2.JoinDeviceResponse(device=device_pb(d, short_names(x)))
 
 
 def LeaveDevice(req: you_service_pb2.LeaveDeviceRequest, x: Call) -> you_service_pb2.LeaveDeviceResponse:
     d = v1_terminals.leave_device(req.device.id, signed(req.signed), x.p, x.c)
-    return you_service_pb2.LeaveDeviceResponse(device=device_pb(d))
+    return you_service_pb2.LeaveDeviceResponse(device=device_pb(d, short_names(x)))
 
 
 # ---------------------------------------------------------------- machines you added
