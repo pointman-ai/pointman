@@ -12,8 +12,8 @@ use serde_json::Value;
 
 pub use crate::types::pointman::extension::v1::*;
 pub use crate::types::pointman::v1::{
-    health, CommandRef, Health, MachineRef, MemberRef, PaneContent, PaneContext, PaneEdit, PaneFormat, PaneInput, PaneRef,
-    PostRef, RunRef, SignInRef, ThreadRef,
+    health, CommandRef, MachineRef, MemberRef, PaneContent, PaneContext, PaneEdit, PaneInput, PaneRef, PostRef, RunRef,
+    SignInRef, ThreadRef,
 };
 
 /// A message read from standard JSON: a field it doesn't know is skipped, and so is an enum value (it reads as the
@@ -384,11 +384,6 @@ pub fn thread_number(t: &ThreadRef) -> Option<i64> {
 
 pub fn thread_id(n: i64) -> ThreadRef {
     ThreadRef { id: format!("thr_{n}"), ..Default::default() }
-}
-
-/// `post_19455`, the post's number.
-pub fn post_number(p: &PostRef) -> Option<i64> {
-    p.id.strip_prefix("post_")?.parse().ok().filter(|n| *n > 0)
 }
 
 pub fn post_id(n: i64) -> PostRef {
