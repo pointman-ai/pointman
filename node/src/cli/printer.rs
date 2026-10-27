@@ -19,16 +19,18 @@ const INDENT: &str = "  ";
 /// The answer `out` (standard JSON) to a call whose response message is `response`, as text: its fields but `linked`
 /// and `page`, then where the next page starts (`--after <next>`).
 pub fn readable(response: &str, out: &Value) -> Result<String> {
+    view(response, out, &|next| format!("more: --after {next}"))
+}
+
+/// The answer as text, its paging line as `more` says it (the CLI's `--after <next>`, the MCP tools' `after=<next>`).
+fn view(response: &str, out: &Value, more: &dyn Fn(&str) -> String) -> Result<String> {
     let pool = types::pool();
     let msg = pool.message_by_name(response).with_context(|| format!("no {response} in the API's descriptors"))?;
     let has = |name: &str| msg.field_by_name(name).is_some();
     let p = Printer { pool, names: if has("linked") { names(&out["linked"]) } else { HashMap::new() } };
-    let shown: Vec<&FieldDescriptor> =
-        msg.fields().iter().filter(|f| !["linked", "page"].contains(&f.name()) && present(out, f)).collect();
-    let mut lines = match shown[..] {
+    let mut lines = match p.unwrapped(msg, out) {
         // the one resource (a post) or list (posts) it answers: no header for it
-        [f] if message_of(pool, f).is_some_and(|m| !p.special(m)) => {
-            let m = message_of(pool, f).expect("a message");
+        Some((f, m)) => {
             let v = &out[f.json_name()];
             if is_list(f) {
                 p.listing(m, v.as_array().map(Vec::as_slice).unwrap_or(&[]))
@@ -36,11 +38,11 @@ pub fn readable(response: &str, out: &Value) -> Result<String> {
                 p.item(m, v, 0, &[])
             }
         }
-        _ => p.item(msg, out, 0, &["linked", "page"]),
+        None => p.item(msg, out, 0, &["linked", "page"]),
     };
     if has("page") {
         if let Some(next) = out["page"]["next"].as_str().filter(|n| !n.is_empty()) {
-            lines.push(format!("more: --after {next}"));
+            lines.push(more(next));
         }
     }
     if lines.is_empty() {
@@ -49,6 +51,85 @@ pub fn readable(response: &str, out: &Value) -> Result<String> {
         return Ok(if list { "None." } else { "Done." }.to_string());
     }
     Ok(lines.join("\n"))
+}
+
+/// The words and pictures of an MCP tool's answer: its text, with each picture (a `media` field, options.proto) left
+/// out of the words and sent right after the words of the message that holds it (TYPES-14, node_tools.rs). An answer
+/// shown as its one list's items (LookResponse's `shown`) goes item by item, each item's `field: value` lines and then
+/// its pictures; any other, its text and then its pictures. Each part: its words (none when there are none) and its
+/// pictures, as (media type, base64).
+pub fn with_pictures(response: &str, out: &Value) -> Result<Vec<(Option<String>, Vec<(String, String)>)>> {
+    let pool = types::pool();
+    let msg = pool.message_by_name(response).with_context(|| format!("no {response} in the API's descriptors"))?;
+    let mcp = |next: &str| format!("more: after={next}");
+    if !has_media(pool, msg, &mut vec![]) {
+        return Ok(vec![(Some(view(response, out, &mcp)?), vec![])]);
+    }
+    let names = if msg.field_by_name("linked").is_some() { names(&out["linked"]) } else { HashMap::new() };
+    let p = Printer { pool, names };
+    if let Some((f, m)) = p.unwrapped(msg, out).filter(|(f, _)| is_list(f)) {
+        let items = out[f.json_name()].as_array().cloned().unwrap_or_default();
+        return Ok(items
+            .iter()
+            .map(|x| {
+                let words = p.item(m, &without_media(pool, m, x), 0, &[]).join("\n");
+                (Some(words).filter(|w| !w.is_empty()), pictures(pool, m, x))
+            })
+            .collect());
+    }
+    Ok(vec![(Some(view(response, &without_media(pool, msg, out), &mcp)?), pictures(pool, msg, out))])
+}
+
+/// A field's media type, when it's a picture (`(pointman.v1.media) = "image/jpeg"`).
+fn media(f: &FieldDescriptor) -> Option<String> {
+    use buffa::ExtensionSet;
+    f.options().and_then(|o| o.extension(&types::pointman::v1::__buffa::ext::MEDIA)).filter(|m| !m.is_empty())
+}
+
+/// Whether a message holds a picture, itself or in a message it holds.
+fn has_media(pool: &DescriptorPool, m: &MessageDescriptor, seen: &mut Vec<String>) -> bool {
+    if seen.iter().any(|s| s == m.full_name()) {
+        return false;
+    }
+    seen.push(m.full_name().to_string());
+    m.fields().iter().any(|f| media(f).is_some() || message_of(pool, f).is_some_and(|i| has_media(pool, i, seen)))
+}
+
+/// `v` without its pictures, at any depth.
+fn without_media(pool: &DescriptorPool, m: &MessageDescriptor, v: &Value) -> Value {
+    let mut v = v.clone();
+    if let Value::Object(o) = &mut v {
+        for f in m.fields() {
+            if media(f).is_some() {
+                o.remove(f.json_name());
+            } else if let (Some(inner), Some(at)) = (message_of(pool, f), o.get_mut(f.json_name())) {
+                let kept = match &*at {
+                    Value::Array(items) => items.iter().map(|x| without_media(pool, inner, x)).collect(),
+                    one => without_media(pool, inner, one),
+                };
+                *at = kept;
+            }
+        }
+    }
+    v
+}
+
+/// `v`'s pictures, in its fields' order and at any depth: (media type, base64 as the standard JSON has it).
+fn pictures(pool: &DescriptorPool, m: &MessageDescriptor, v: &Value) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for f in m.fields() {
+        let at = &v[f.json_name()];
+        if let Some(kind) = media(f) {
+            let each = if let Value::Array(items) = at { items.clone() } else { vec![at.clone()] };
+            out.extend(each.into_iter().filter_map(|b| b.as_str().map(|b| (kind.clone(), b.to_string()))));
+        } else if let Some(inner) = message_of(pool, f) {
+            let each = if let Value::Array(items) = at { items.clone() } else { vec![at.clone()] };
+            for x in each.iter().filter(|x| x.is_object()) {
+                out.extend(pictures(pool, inner, x));
+            }
+        }
+    }
+    out
 }
 
 /// Whether a field is in the item: a list (a map too) with something in it, else whatever standard JSON gives,
@@ -135,7 +216,22 @@ struct Printer<'a> {
     names: HashMap<String, String>,
 }
 
-impl Printer<'_> {
+impl<'a> Printer<'a> {
+    /// The one field an answer's text is (a post, or a list of posts), with no header for it: its only field set but
+    /// `linked` and `page`, when that's a message not shown as one value.
+    fn unwrapped<'m>(
+        &self,
+        msg: &'m MessageDescriptor,
+        out: &Value,
+    ) -> Option<(&'m FieldDescriptor, &'a MessageDescriptor)> {
+        let shown: Vec<&FieldDescriptor> =
+            msg.fields().iter().filter(|f| !["linked", "page"].contains(&f.name()) && present(out, f)).collect();
+        match shown[..] {
+            [f] => message_of(self.pool, f).filter(|m| !self.special(m)).map(|m| (f, m)),
+            _ => None,
+        }
+    }
+
     /// A message shown as one value: an id, a ref, a time, a date, any of Google's.
     fn special(&self, m: &MessageDescriptor) -> bool {
         is_id(m)

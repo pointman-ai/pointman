@@ -379,7 +379,7 @@ def test_linked_names_only_what_the_reader_may_see(env):  # noqa: F811
     from messageboard.server import db
     from messageboard.server.v1.common import Workspace
     from messageboard.typed.convert import linked
-    from pointman.v1 import conversations_pb2, ids_pb2
+    from pointman.v1 import conversations_pb2, refs_pb2
 
     c, james, scene = env["client"], env["james"], env["scene"]
     tid = new_thread(c, james, "Linked", "Root")["id"]["value"]
@@ -391,9 +391,9 @@ def test_linked_names_only_what_the_reader_may_see(env):  # noqa: F811
         conn.execute("DELETE FROM workspace_members WHERE member_id IN (?, (SELECT id FROM members WHERE handle = 'scene'))",
                      (stranger,))   # neither is the workspace's now; scene wrote here, the stranger never did
         people = {r["handle"]: r["id"] for r in conn.execute("SELECT id, handle FROM members")}
-        holding = conversations_pb2.Reaction(emoji="👀", by=[ids_pb2.MemberId(value=f"mem_{people[h]}")
+        holding = conversations_pb2.Reaction(emoji="👀", by=[refs_pb2.MemberRef(id=f"mem_{people[h]}")
                                                              for h in ("james", "scene", "stranger")])
-        files = conversations_pb2.ThreadFile(file=ids_pb2.FileId(value=unposted))
+        files = conversations_pb2.ThreadFile(file=refs_pb2.FileRef(id=unposted))
 
         def as_(handle):
             who = SimpleNamespace(member_id=people[handle], handle=handle)
