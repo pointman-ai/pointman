@@ -530,6 +530,9 @@ BEGIN
         END IF;
     END LOOP;
     EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS %I bigint REFERENCES %I(id)', tbl, newcol, target);
+    -- a move, not a change anyone makes: no trigger fires for its rows (one event or notice per message, job or
+    -- card otherwise), as pgcopy's copy; foreign keys are still checked
+    EXECUTE format('ALTER TABLE %I DISABLE TRIGGER USER', tbl);
     EXECUTE format('UPDATE %I t SET %I = (%s) WHERE t.%I IS NOT NULL', tbl, newcol,
                    replace(lookup, '$name', format('t.%I', col)), col);
     EXECUTE format('SELECT count(*) FROM %I WHERE %I IS NOT NULL AND %I IS NULL', tbl, col, newcol) INTO lost;
@@ -544,6 +547,7 @@ BEGIN
                         FROM unnest(key_cols) c), col, newcol, current, target);
         GET DIAGNOSTICS twice = ROW_COUNT;
     END IF;
+    EXECUTE format('ALTER TABLE %I ENABLE TRIGGER USER', tbl);
     EXECUTE format('SELECT count(*) FROM %I WHERE %I IS NOT NULL', tbl, newcol) INTO moved;
     EXECUTE format('ALTER TABLE %I DROP COLUMN %I CASCADE', tbl, col);
     IF required THEN
@@ -607,7 +611,9 @@ DO $$ BEGIN
         ALTER TABLE approvals ALTER COLUMN machine DROP NOT NULL;
         IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
                    AND table_name = 'approvals' AND column_name = 'kind') THEN
+            ALTER TABLE approvals DISABLE TRIGGER USER;      -- (no approval.updated for each card: mb_to_numbers)
             UPDATE approvals SET machines = machine, machine = NULL WHERE kind = 'upgrade';
+            ALTER TABLE approvals ENABLE TRIGGER USER;
         END IF;
     END IF;
 END $$;

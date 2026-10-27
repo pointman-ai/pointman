@@ -53,6 +53,22 @@ def test_a_machines_name_moves_to_its_number_with_its_keys_and_checks(conn):
     assert conn.execute("SELECT COUNT(*) FROM t19_keyed").fetchone()[0] == 3
 
 
+def test_a_move_fires_no_trigger_and_leaves_them_on(conn):
+    """A move isn't a change anyone made: a table's own triggers (an event per approval card, say) don't fire for its
+    rows, and fire again afterwards."""
+    conn.execute("CREATE TABLE t19_fired (n integer)")
+    conn.execute("CREATE TABLE t19_watched (id integer PRIMARY KEY, machine text)")
+    conn.execute("""CREATE FUNCTION t19_fire() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN INSERT INTO t19_fired VALUES (1); RETURN NULL; END $$""")
+    conn.execute("CREATE TRIGGER t19_fire AFTER UPDATE OR DELETE ON t19_watched FOR EACH ROW EXECUTE FUNCTION t19_fire()")
+    conn.executemany("INSERT INTO t19_watched VALUES (?, ?)", [(1, "mac-m4"), (2, "nixos"), (3, None)])
+
+    assert conn.execute("SELECT mb_to_machines('t19_watched', 'machine', 'machine_id')").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM t19_fired").fetchone()[0] == 0
+    conn.execute("UPDATE t19_watched SET machine_id = NULL WHERE id = 1")
+    assert conn.execute("SELECT COUNT(*) FROM t19_fired").fetchone()[0] == 1
+
+
 def test_a_handle_moves_to_its_member_through_a_rename_and_one_key_keeps_todays_row(conn):
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
     editor = db.ensure_member(conn, "editor", "Editor", "agent", None)
