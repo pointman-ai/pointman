@@ -796,7 +796,7 @@ Every program moves to the .proto's JSON in one release (thread 20439). What cha
 | Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
 | Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |
 | Posts | every post is its block rows, every writer through blockrows; the move-in runs at deploy, core stopped | the records (decisions, questions, permissions, secret requests, spawns, extension answers) |
-| MCP | /mcp is the typed tools under derived names (James, [19891]) and the 13 hand-written ones | |
+| MCP | /mcp is the typed tools under derived names (James, [19891]), none written by hand (TYPES-14); the node adds its own (`look`, NodeToolService) | |
 | Nodes, extensions | the node is 0.2.0; extensions on the typed protocol ask for `node >=0.2.0` | |
 
 - **Tests ask what's served.** A test that sent today's /v1 JSON moves onto its typed call, keeping what it checks. A
