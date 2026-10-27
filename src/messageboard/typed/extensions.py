@@ -204,7 +204,7 @@ def CreateExtension(req: svc.CreateExtensionRequest, x: Call) -> svc.CreateExten
 
 def DeleteExtension(req: svc.DeleteExtensionRequest, x: Call) -> svc.DeleteExtensionResponse:
     not_mcp(x, req.extension.value)
-    got = v1_ext.remove_extension(req.extension.value, x.request, w=x.w, p=x.p, c=x.c)
+    got = v1_ext.delete_extension(req.extension.value, x.request, w=x.w, p=x.p, c=x.c)
     return svc.DeleteExtensionResponse(versions=got["versions"])
 
 
@@ -335,7 +335,7 @@ def UpdateMcpServer(req: svc.UpdateMcpServerRequest, x: Call) -> svc.UpdateMcpSe
 def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpServerResponse:
     if not is_mcp_server(x, req.mcp_server.value):
         raise not_found("MCP server")
-    v1_ext.remove_extension(req.mcp_server.value, x.request, w=x.w, p=x.p, c=x.c)
+    v1_ext.delete_extension(req.mcp_server.value, x.request, w=x.w, p=x.p, c=x.c)
     return svc.DeleteMcpServerResponse()
 
 

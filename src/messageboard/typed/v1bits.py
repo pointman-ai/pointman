@@ -10,6 +10,7 @@ from google.protobuf import json_format, struct_pb2, timestamp_pb2
 
 from pointman.v1 import ids_pb2, people_pb2
 
+from ..server import answer
 from ..server.v1.common import ApiError
 from .convert import member_kind
 from .jsonout import as_json
@@ -54,8 +55,11 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, ids_pb2.MemberId]
     wanted = sorted({h.lstrip("@") for h in handles if h})
     if not wanted:
         return {}, []
-    rows = c.execute(f"SELECT id, handle, name, kind FROM members WHERE handle IN ({','.join('?' * len(wanted))})",
-                     wanted).fetchall()
+    have = answer.rows()     # those the answer read already (answer.py)
+    known = have.by_handle(wanted) if have else {}
+    rest = [h for h in wanted if h not in known]
+    rows = [*known.values(), *(c.execute(f"SELECT id, handle, name, kind FROM members WHERE handle IN "
+                                          f"({','.join('?' * len(rest))})", rest).fetchall() if rest else [])]
     ids, out = {}, []
     for r in rows:
         mid = ids_pb2.MemberId(value=f"mem_{r['id']}")

@@ -129,7 +129,7 @@ ALLOW_RULE = "Allow for @{handle}"
 BARE = re.compile(r"Bash\(\s*([A-Za-z0-9_./-]+)\s*\)")      # one word, no arguments, no wildcard
 
 
-def request_permission(conn, agent_id: int, rule: str, reason: str, thread_id: int) -> int:
+def create_permission(conn, agent_id: int, rule: str, reason: str, thread_id: int) -> int:
     """An agent's ask for a Claude Code permission rule ("Bash(gh pr merge:*)": James, thread 649 [4359]),
     as a decision in its thread for the workspace's owners (inside the caller's transaction). Allowed, the
     rule goes on its registry entry and its node adds it to its runs' allowed tools. Returns the post's id."""

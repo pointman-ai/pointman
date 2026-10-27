@@ -155,7 +155,7 @@ def kept(data, post) -> dict:
 
 
 def by_core(data, thr, handle, text, chart=None, **more) -> str:
-    """A post core makes in a thread, as its own writers make one: board.post, or with `chart` board.post_chart."""
+    """A post core makes in a thread, as its own writers make one: board.post, or with `chart` board.chart_post."""
     conn = connect(data)
     try:
         root = int(thr.split("_")[1])
@@ -163,7 +163,7 @@ def by_core(data, thr, handle, text, chart=None, **more) -> str:
         who = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
         with db.transaction(conn):
             if chart is not None:
-                return f"post_{board.post_chart(conn, channel, who, chart, text='Loss so far', thread_id=root)[0]}"
+                return f"post_{board.chart_post(conn, channel, who, chart, text='Loss so far', thread_id=root)[0]}"
             return f"post_{board.post(conn, channel, who, text, thread_id=root, **more)}"
     finally:
         conn.close()
