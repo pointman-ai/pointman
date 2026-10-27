@@ -247,7 +247,7 @@ def held_traces(f) -> tuple[list[int], list[int]]:
     """A traces_held frame's runs and threads, as core's numbers: at most TRACES_HELD of each, ids that aren't
     passed over."""
     def numbers(ids, prefix: str) -> list[int]:
-        got = [int(n) for i in ids if (n := i.value.removeprefix(prefix + "_")) != i.value and n.isdigit()]
+        got = [int(n) for i in ids if (n := i.id.removeprefix(prefix + "_")) != i.id and n.isdigit()]
         return got[:TRACES_HELD]
 
     return numbers(f.runs, "run"), numbers(f.threads, "thr")
