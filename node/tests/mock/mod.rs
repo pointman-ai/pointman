@@ -111,6 +111,8 @@ pub struct MockTraces {
     pub appends: Vec<(String, i64, usize)>,
     /// Answer this many appends with 503 first, as a core that's restarting.
     pub fail_appends: usize,
+    /// Keep each batch but answer a `last` one short of it, as a core stuck behind would (shipwright, [23580]).
+    pub stale: bool,
     /// Answer this many attaches with 503 first, as an object store refusing writes (MB-662).
     pub fail_attaches: usize,
     /// Each run's log as attached: its sha256.
@@ -147,21 +149,27 @@ pub fn traces_answer(
             t.fail_appends -= 1;
             return Some((Duration::ZERO, 503, unavailable));
         }
+        // protobuf's JSON leaves out a zero: an event with no seq is seq 0, and a last of 0 is no `last` at all
+        let seq = |e: &Value| int(&e["seq"]).unwrap_or(0);
         let events = body["events"].as_array().cloned().unwrap_or_default();
-        let first = events.first().and_then(|e| int(&e["seq"])).unwrap_or(0);
+        let first = events.first().map(seq).unwrap_or(0);
         t.appends.push((run.to_string(), first, events.len()));
+        let stale = t.stale;
         let kept = t.events.entry(run.to_string()).or_default();
         let last = kept.len() as i64 - 1;
         if first > last + 1 {
-            let refused = json!({"error": {"code": "conflict", "message": format!("core has up to seq {last}")}});
+            let refused = json!({"error": {"code": "conflict", "message": format!("core has up to seq {last}")},
+                                 "last": last.to_string()});
             return Some((Duration::ZERO, 409, refused));
         }
         for e in events {
-            if int(&e["seq"]) == Some(kept.len() as i64) {
+            if seq(&e) == kept.len() as i64 {
                 kept.push(e);
             }
         }
-        return Some((Duration::ZERO, 200, json!({"last": (kept.len() as i64 - 1).to_string()})));
+        let last = kept.len() as i64 - 1 - i64::from(stale);
+        let answer = if last == 0 { json!({}) } else { json!({"last": last.to_string()}) };
+        return Some((Duration::ZERO, 200, answer));
     }
     if let Some(run) =
         rest.strip_prefix("runs/").and_then(|r| r.strip_suffix("/log:attach")).filter(|_| method == "POST")

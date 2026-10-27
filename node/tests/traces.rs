@@ -131,10 +131,15 @@ fn gunzip(bytes: &[u8]) -> String {
     text
 }
 
-/// The events core kept for a run are seq 0, 1, 2… with none missing or twice.
+/// The events core kept for a run are seq 0, 1, 2… with none missing or twice (seq 0 has none in the JSON).
 fn whole(events: &[Value]) {
     for (i, e) in events.iter().enumerate() {
-        assert_eq!(e["seq"].as_str().map(str::to_string).unwrap_or_else(|| e["seq"].to_string()), i.to_string(), "{e}");
+        let seq = match &e["seq"] {
+            Value::Null => "0".to_string(),
+            Value::String(s) => s.clone(),
+            n => n.to_string(),
+        };
+        assert_eq!(seq, i.to_string(), "{e}");
     }
 }
 
@@ -290,6 +295,8 @@ fn backfill(dir: &Path, server: &str) -> std::process::Output {
         .env("XDG_CONFIG_HOME", dir.join("xdg"))
         .env_remove("MB_RUN_ID")
         .env_remove("POINTMAN_RUN_ID")
+        // a stalled run's ten tries in well under a second
+        .env("POINTMAN_TRACE_RETRY_MS", "5")
         .output()
         .unwrap()
 }
@@ -357,4 +364,56 @@ async fn backfill_sends_the_logs_on_disk_once_oldest_first() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("0 runs sent (0 events), 4 skipped"), "{said}");
     assert_eq!(traces.lock().unwrap().appends.len(), appended);
+}
+
+/// shipwright's find ([23580]): a core whose `last` doesn't cover what was sent got the same batch again at once,
+/// forever. Now that's no progress, waited out with the backoff: a handful of calls in 10 s, and the run's own end
+/// is reported as ever.
+#[tokio::test]
+async fn a_core_whose_last_never_moves_gets_a_handful_of_calls() {
+    let dir = Scratch::new("traces-stale");
+    let setup = Setup::new(&dir, CHATTY);
+    let opts = Opts::default();
+    opts.traces.lock().unwrap().stale = true;
+    let traces = opts.traces.clone();
+    let mut core = Mock::start(opts).await;
+    let (_node, ctl) = setup.node(&dir, &mut core).await;
+    setup.wake(&ctl, 8, "Say it all.");
+    let end =
+        core.call(10.0, |f| f["path"] == "/v1/node/runs/8" && f["body"]["status"].is_string()).await.expect("its end");
+    assert_eq!(end["body"]["status"], "done", "{end}");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let t = traces.lock().unwrap();
+    let calls = t.appends.iter().filter(|(r, ..)| r == "run_8").count();
+    assert!((1..=10).contains(&calls), "{calls} appends in 10 s: {:?}", t.appends);
+    assert!(!t.logs.contains_key("run_8"), "its log waits until core has its events");
+    drop(t);
+    assert!(dir.path("runs/run-8.trace").exists(), "its trace is left for the next pass, not dropped");
+}
+
+/// A backfill ends whatever core answers: a run core never takes is left for the next backfill after its ten tries.
+#[tokio::test]
+async fn backfill_ends_when_core_never_takes_a_run() {
+    let dir = Scratch::new("traces-backfill-stale");
+    let runs = dir.path("home/.local/state/message-board/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(runs.join("run-21.json"), log("s7", true, 1.0, "first")).unwrap();
+    let opts = Opts::default();
+    opts.traces.lock().unwrap().stale = true;
+    let traces = opts.traces.clone();
+    let core = Mock::start(opts).await;
+    let started = std::time::Instant::now();
+    let out = tokio::task::spawn_blocking({
+        let (dir, url) = (dir.0.clone(), core.url());
+        move || backfill(&dir, &url)
+    })
+    .await
+    .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "a run not sent fails the backfill: {said}");
+    assert!(said.contains("run 21: no progress in 10 tries") && said.contains("0 runs sent"), "{said}");
+    assert!(started.elapsed() < Duration::from_secs(30), "it ended: {:?}", started.elapsed());
+    let calls = traces.lock().unwrap().appends.len();
+    assert!(calls <= 11, "{calls} appends");
+    assert!(!runs.join("traces-done").exists(), "it isn't noted done: the next backfill tries it again");
 }

@@ -54,6 +54,9 @@ const TICK: Duration = Duration::from_millis(250);
 /// Waits before trying again: doubling from the first, at most the last.
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_MOST: Duration = Duration::from_secs(60);
+/// Tries in a row without progress (core's last not moving, no answer at all) before a run's trace is left for the
+/// next pass: a node started later (finish_left), or backfill's next run. Never a loop on core (shipwright, [23580]).
+const STALLS: u32 = 10;
 /// A log's attach, tried again however long it takes (the object store refused writes for an hour, MB-662).
 const ATTACH_MOST: Duration = Duration::from_secs(300);
 /// A value shorter than this is never taken for a secret by its name alone: `"token_count": 5` stays.
@@ -178,12 +181,16 @@ fn shapes() -> &'static Shapes {
         keys: Regex::new(concat!(
             r"\b(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{12,}|[rsp]k_(?:live|test)_[A-Za-z0-9]{8,}",
             r"|whsec_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
-            r"|xox[abposr]-[A-Za-z0-9-]{10,}|glsa_[A-Za-z0-9_]{16,}|glc_[A-Za-z0-9_+/=-]{16,}|ss_[A-Za-z0-9_-]{16,})"
+            r"|xox[abposr]-[A-Za-z0-9-]{10,}|glsa_[A-Za-z0-9_]{16,}|glc_[A-Za-z0-9_+/=-]{16,}|ss_[A-Za-z0-9_-]{16,}",
+            // Linear, Hugging Face, npm, ElevenLabs (48 lower-case hex), Google, GitLab (shipwright, [23556])
+            r"|lin_api_[A-Za-z0-9]{32,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36,}|sk_[a-f0-9]{40,}",
+            r"|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,})"
         ))
         .unwrap(),
         // an opaque key: 32+ letters and digits mixing upper case, lower case and digits (git SHAs and UUIDs are
-        // lower-case hex, so they stay searchable: boardsmith, [23264])
-        opaque: Regex::new(r"\b[A-Za-z0-9]{32,}\b").unwrap(),
+        // lower-case hex, so they stay searchable: boardsmith, [23264]), after anything but a letter or digit, so
+        // `_` is a boundary too: `MY_KEY_Xq7R…` (boardsmith, [23557])
+        opaque: Regex::new(r"(?:^|[^A-Za-z0-9])([A-Za-z0-9]{32,})").unwrap(),
         ansi: Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap(),
     })
 }
@@ -274,7 +281,11 @@ impl Masker {
             })
             .into_owned();
         s.opaque
-            .replace_all(&out, |c: &regex::Captures| if mixed(&c[0]) { SECRET.to_string() } else { c[0].to_string() })
+            .replace_all(&out, |c: &regex::Captures| match mixed(&c[1]) {
+                // what's before it stays
+                true => format!("{}{SECRET}", &c[0][..c[0].len() - c[1].len()]),
+                false => c[0].to_string(),
+            })
             .into_owned()
     }
 
@@ -902,15 +913,21 @@ impl Outbox {
         out
     }
 
-    /// Sends what's due, batch after batch, until it's all gone (or not `all`, the batches that are full).
+    /// Sends what's due, batch after batch, until it's all gone (or not `all`, the batches that are full). An answer
+    /// whose last doesn't cover the batch is no progress: Again, so the caller waits before it sends from core's last
+    /// + 1, never the same batch at once (boardsmith, [23584]).
     pub async fn send(&mut self, core: &dyn TraceCore, ws: &str, run: i64, all: bool) -> Result<(), Failed> {
         self.drop_acked();
         while self.due(all) {
             let batch = self.batch();
+            let want = batch.last().map_or(0, |e| e.seq);
             let last = core.append(ws, run, batch).await?;
             self.acked = Some(self.acked.map_or(last, |a| a.max(last)));
             self.last_sent = Some(Instant::now());
             self.drop_acked();
+            if last < want {
+                return Err(Failed::Again(format!("core's last for run {run} is {last}, not {want}: no progress")));
+            }
             if !all && self.pending.len() < BATCH {
                 break;
             }
@@ -1024,7 +1041,10 @@ struct Backoff {
 
 impl Backoff {
     fn new(most: Duration) -> Backoff {
-        Backoff { next: RETRY_FIRST, most }
+        // POINTMAN_TRACE_RETRY_MS (tests): the first wait, so a stalled run's ten tries take seconds
+        let first =
+            std::env::var("POINTMAN_TRACE_RETRY_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
+        Backoff { next: first.unwrap_or(RETRY_FIRST), most }
     }
 
     async fn wait(&mut self) {
@@ -1222,32 +1242,46 @@ impl Traces {
     async fn trace(&self, run: i64, mark: Mark, going: Arc<Going>) {
         let core = self.core().await;
         let ws = self.workspace(core.as_ref()).await;
-        let mut behind = 0;
+        // tries in a row without progress, across starting over: at STALLS the run waits for the next pass
+        let (mut stalls, mut wait) = (0, Backoff::new(RETRY_MOST));
         'over: loop {
             let mut reader = Reader::new(&self.logs, run);
             let mut mapper = Mapper::new(run, mark.start_ms, mark.cost_before, HashMap::new());
             let mut out = Outbox::default();
             let mut masker = Masker::default();
-            let mut wait = Backoff::new(RETRY_MOST);
             loop {
                 let ended = going.ended.load(Ordering::SeqCst);
                 masker.add(read_given(&self.logs, run));
                 for line in reader.lines(ended) {
                     out.push(mapper.line(&line, &masker));
                 }
-                match out.send(core.as_ref(), &ws, run, ended).await {
-                    Ok(()) => wait = Backoff::new(RETRY_MOST),
+                let before = out.acked;
+                let sent = out.send(core.as_ref(), &ws, run, ended).await;
+                if out.acked.unwrap_or(-1) > before.unwrap_or(-1) {
+                    (stalls, wait) = (0, Backoff::new(RETRY_MOST));
+                }
+                match sent {
+                    Ok(()) => {}
+                    Err(Failed::Again(why) | Failed::Behind(why)) if stalls + 1 >= STALLS => {
+                        // its mark stays: a node started later finishes it (finish_left)
+                        warn!(
+                            "run {run}: its trace made no progress in {STALLS} tries ({why}); left for the next pass"
+                        );
+                        return;
+                    }
                     Err(Failed::Again(why)) => {
+                        stalls += 1;
                         debug!("run {run}: its trace waits: {why}");
                         wait.wait().await;
                         continue;
                     }
-                    Err(Failed::Behind(why)) if behind < 3 => {
-                        behind += 1;
+                    Err(Failed::Behind(why)) => {
+                        stalls += 1;
                         warn!("run {run}: core has less of its trace than the node took it to ({why}); starting over");
+                        wait.wait().await;
                         continue 'over;
                     }
-                    Err(Failed::Behind(why) | Failed::Refused(why)) => {
+                    Err(Failed::Refused(why)) => {
                         warn!("run {run}: its trace isn't kept: {why}");
                         let _ = std::fs::remove_file(mark_file(&self.logs, run));
                         return;
@@ -1372,11 +1406,23 @@ pub async fn backfill(
         let events = mapper.seq();
         out.pause = pause;
         let mut wait = Backoff::new(RETRY_MOST);
-        // from core's last (the first event alone says it), then the rest, paced; a core that's down is waited for
+        // from core's last (the first event alone says it), then the rest, paced; a core that's down is waited for,
+        // STALLS tries in a row at most, and then the run is left for the next backfill
+        let mut stalls = 0;
         let sent = loop {
-            match out.send(core, &ws, run, true).await {
+            let before = out.acked;
+            let sent = out.send(core, &ws, run, true).await;
+            if out.acked.unwrap_or(-1) > before.unwrap_or(-1) {
+                (stalls, wait) = (0, Backoff::new(RETRY_MOST));
+            }
+            match sent {
                 Ok(()) => break true,
+                Err(Failed::Again(why)) if stalls + 1 >= STALLS => {
+                    say(&format!("run {run}: no progress in {STALLS} tries ({why}); left for the next backfill"));
+                    break false;
+                }
                 Err(Failed::Again(why)) => {
+                    stalls += 1;
                     say(&format!("run {run}: {why}; trying again"));
                     wait.wait().await;
                 }
@@ -1563,6 +1609,38 @@ mod tests {
         assert_eq!(m().mask(&format!("session {uuid}")), format!("session {uuid}"));
         assert_eq!(m().mask("key Xq7Rt2LmZ9vB4nK8pW3sYd6Hj1Fg5CaE0uTo"), format!("key {SECRET}"));
         assert_eq!(m().mask("ALLCAPSWORDSANDDIGITS0123456789ABCDEF"), "ALLCAPSWORDSANDDIGITS0123456789ABCDEF");
+        // behind an underscore too, at the start, and with what's before it kept
+        assert_eq!(m().mask("MY_KEY_Xq7Rt2LmZ9vB4nK8pW3sYd6Hj1Fg5CaE0uTo"), format!("MY_KEY_{SECRET}"));
+        assert_eq!(m().mask("Xq7Rt2LmZ9vB4nK8pW3sYd6Hj1Fg5CaE0uTo!"), format!("{SECRET}!"));
+        // hex digests stay: a 40-hex git SHA and a 64-hex sha256, bare and after an underscore
+        let sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+        for keep in [sha.to_string(), sha256.to_string(), format!("blob_{sha256}"), format!("rev_{sha}")] {
+            assert_eq!(m().mask(&keep), keep);
+        }
+        let name = "a_runs_events_reach_core_in_order_and_masked_then_its_log_attached_and_its_marker_removed";
+        assert_eq!(m().mask(name), name, "a long snake_case name");
+    }
+
+    /// The prefixed keys shipwright found unmasked ([23556]), each made up: bare, in JSON, and after a constant whose
+    /// name alone isn't a secret's.
+    #[test]
+    fn prefixed_keys_are_hidden_where_they_appear() {
+        let keys = [
+            "lin_api_Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7dEf0h",
+            "hf_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345",
+            "npm_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+            "sk_0123456789abcdef0123456789abcdef0123456789abcdef",
+            "AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q",
+            "glpat-aBcDeFgHiJkLmNoPqRsT",
+        ];
+        for key in keys {
+            assert_eq!(m().mask(&format!("the key is {key}.")), format!("the key is {SECRET}."), "{key}");
+            assert_eq!(m().mask(&format!(r#"{{"value": "{key}"}}"#)), format!(r#"{{"value": "{SECRET}"}}"#), "{key}");
+            assert_eq!(
+                m().mask(&format!(r#"const KEY: &str = "{key}";"#)),
+                format!(r#"const KEY: &str = "{SECRET}";"#)
+            );
+        }
     }
 
     #[test]
