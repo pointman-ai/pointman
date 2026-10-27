@@ -107,7 +107,7 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert refs <= set(schemas), refs - set(schemas)
     req = schemas["CreatePostRequest"]
     assert set(req["required"]) == {"thread", "blocks"} and "replyTo" in req["properties"]
-    assert schemas["PostId"]["properties"]["value"] == {"type": "string"}
+    assert schemas["PostRef"]["properties"]["id"]["type"] == "string"
     assert schemas["Post"]["properties"]["createdAt"] == {"type": "string", "format": "date-time"}
     # a query parameter is its field's type, an Any is protobuf's JSON of one, a Date one schema (typesapps, [20006])
     query = {q["name"]: q["schema"] for q in d["paths"]["/v1/workspaces/{workspace}/posts"]["get"]["parameters"]}
