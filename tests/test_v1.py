@@ -384,7 +384,7 @@ def test_a_node_on_the_stream_says_so(env):
             {"id": "resolve", "version": "0.1.0", "state": "running", "credentials": [form]}]}}, headers=mac)
         n = ok(c.get(nodes, headers=james))["nodes"][0]
         typed_form = {"id": "account", "title": "Claude account", "help": "Sign in as the account.",
-                      "item": "resolve.{label}", "needed": 1, "signIn": True}      # (have 0 goes unsaid)
+                      "secret": {"name": "resolve.{label}"}, "needed": 1, "signIn": True}   # (have 0 goes unsaid)
         assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready",
                                     "credentials": [typed_form]}]
         assert node.extensions == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]   # left as it said
@@ -414,7 +414,8 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
     # an extension's credential forms reach the apps (MB-154), only their known keys
     form = {"id": "account", "title": "Claude account", "help": "Run `claude setup-token`…", "item": "rota.{label}",
             "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}
-    typed_form = {k: v for k, v in form.items() if k != "have"}           # (have 0 goes unsaid)
+    typed_form = {**{k: v for k, v in form.items() if k not in ("have", "item")},   # (have 0 goes unsaid)
+                  "secret": {"name": "rota.{label}"}}                                # its vault item, a SecretRef
     info["extensions"] = [{"id": "rota", "version": "0.1.0", "state": "running",
                            "credentials": [{**form, "secret": "never passed on"}, "junk"]}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
