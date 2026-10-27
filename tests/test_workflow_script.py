@@ -296,3 +296,50 @@ def test_only_an_owner_decides_what_script_runs(cve):  # noqa: F811
     rid = fire(cve, "refresh", {})
     assert json.loads(job_of(cve, rid)["params"])["script"] == SCRIPT
     assert wf.get(conn, 1, "refresh")["live_revision"] == 1
+
+
+def test_a_workspace_robot_no_extension_owns_runs_a_step_with_its_granted_secret(cve):  # noqa: F811
+    """boardsmith, [24278]: gtm's refresh has no extension, so an owner makes the workspace a robot of its own
+    (CreateMember, kind robot: no extension, no token, audited), grants it the secret as any member is, and the run
+    step runs as it and gets the seal."""
+    from tests.test_server import make_token
+
+    c, conn = cve["c"], cve["conn"]
+    rose = make_token(cve["data"], "rose", "member", "human")
+    made = {"handle": "gtm-refresh", "name": "GTM refresh", "kind": "KIND_ROBOT"}
+    assert c.post("/v1/workspaces/ws_1/members", headers=rose, json=made).status_code == 403
+    for bad in ({**made, "kind": "KIND_AGENT"}, {**made, "handle": "GTM refresh"}, {**made, "name": ""}):
+        assert c.post("/v1/workspaces/ws_1/members", headers=cve["james"], json=bad).status_code in (400, 422), bad
+    r = c.post("/v1/workspaces/ws_1/members", headers=cve["james"], json=made)
+    assert r.status_code == 201, r.text
+    got = r.json()["member"]
+    assert (got["handle"], got["name"], got["kind"]) == ("gtm-refresh", "GTM refresh", "KIND_ROBOT")
+    bot = conn.execute("SELECT * FROM members WHERE handle = 'gtm-refresh'").fetchone()
+    assert (bot["kind"], bot["extension"], bot["robot_by"]) == ("robot", None, mid(cve, "james"))
+    assert conn.execute("SELECT COUNT(*) FROM tokens WHERE member_id = ?", (bot["id"],)).fetchone()[0] == 0
+    assert audited(cve, "robot.create") == [(mid(cve, "james"), "@gtm-refresh", {"member": bot["id"],
+                                                                                  "name": "GTM refresh"})]
+    again = c.post("/v1/workspaces/ws_1/members", headers=cve["james"], json={**made, "handle": "james"})
+    assert again.status_code == 409, again.text
+    # granted the secret through the vault's own call, as anyone is; then the step runs as it and gets its seal
+    store(cve, granted=False)
+    r = c.patch(f"/v1/workspaces/ws_1/secrets/{SECRET}", headers=cve["james"],
+                json={"accessAdd": [{"handle": "gtm-refresh"}]})
+    assert r.status_code == 200, r.text
+    node_up(cve)
+    flow = gtm(cve, run_as="gtm-refresh")
+    assert flow is not None and wf.parse(flow["text"]).run_as == "gtm-refresh"
+    rid = fire(cve, "refresh", {})
+    job = job_of(cve, rid)
+    assert (job["kind"], job["member_id"], job["created_by"]) == ("workflow.run", bot["id"], "gtm-refresh")
+    take(cve, job["id"])
+    got = seals(cve, job["id"])
+    assert got.status_code == 200 and [s["sealed"] for s in got.json()["secrets"]] == [VALUE], got.text
+    report(cve, job["id"], "done", result={"code": 0, "answer": {"days": 30, "status": "ok"}})
+    jobs_end(cve)
+    assert run_of(cve, rid)["state"] == "done"
+    # a machine's node is a robot too, but never one a workflow runs as
+    node = conn.execute("SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.name = 'mac'"
+                        ).fetchone()["handle"]
+    r = save_as(cve, cve["james"], graph.dump("Refresh", False, refresh(), node), "other")
+    assert r.status_code == 422 and ("E_RUN_AS", "run_as") in problems(r), r.text

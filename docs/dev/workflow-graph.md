@@ -105,7 +105,8 @@ machine that's off, or doesn't have the extension, fails the call at once.
 **`run`** (FLOW-37) runs a script on a machine as the workflow's robot, with only the secrets that robot is granted:
 real code, inline in the owner-saved file, so no extension is needed to hold a grant, and no agent is woken. Only a
 workflow with `run_as` (FLOW-29) has one, and FLOW-29's gate decides what goes live: only an owner's revision runs, so
-only an owner decides what a script does.
+only an owner decides what a script does. Its robot may be an extension's, or one of the workspace's own an owner
+made for it (`CreateMember` with kind robot: no extension, no token), granted vault items as any member is.
 
 - **Fields.** `machine` (where it runs), `shell` (`bash`, the default, or `python3`), `script` (at most 48 KB) and
   `secrets` (vault items' names) are literals written in the file. `script` is kept exactly as written: its `{{ }}`
