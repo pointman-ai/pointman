@@ -442,7 +442,7 @@ def move_pane(conn, agent, person: int, workspace_id: int, address: str, to: str
 
 
 def set_pane(conn, agent, person: int, workspace_id: int, address: str, state: dict,
-                device: dict | None = None) -> tuple[int, dict]:
+             device: dict | None = None) -> tuple[int, dict]:
     """Merges `state` into a pane's (a field set to None goes) on one device, as the person's app does when
     they change where it's at (docs/dev/panes.md, "Pane state"): (new version, the pane's state now)."""
     if not isinstance(state, dict) or not state:
