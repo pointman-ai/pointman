@@ -681,7 +681,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "term_ctl", "id": f.id} if f.HasField("id") else {"t": "term_ctl"}
+    out: dict = {"t": "term_ctl", "id": f.terminal.id} if f.HasField("terminal") else {"t": "term_ctl"}
     out["op"] = op
     x = getattr(f, op)
     if op == "resize":
@@ -751,7 +751,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "pane_ctl", "id": f.id} if f.HasField("id") else {"t": "pane_ctl"}
+    out: dict = {"t": "pane_ctl", "id": f.pane.id} if f.HasField("pane") else {"t": "pane_ctl"}
     out["op"] = op
     x = getattr(f, op)
     if op == "opened":

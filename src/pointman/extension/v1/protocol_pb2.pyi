@@ -24,12 +24,6 @@ class Protocol(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
 PROTOCOL_UNSPECIFIED: Protocol
 PROTOCOL_TYPED: Protocol
 
-class CommandId(_message.Message):
-    __slots__ = ("value",)
-    VALUE_FIELD_NUMBER: _ClassVar[int]
-    value: str
-    def __init__(self, value: _Optional[str] = ...) -> None: ...
-
 class InitializeRequest(_message.Message):
     __slots__ = ("protocol", "node", "machine", "settings", "work_dir", "state_dir", "config_dir", "roots")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
@@ -69,18 +63,18 @@ class ShutdownResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class CommandStartRequest(_message.Message):
-    __slots__ = ("id", "kind", "params", "work", "checkpoint")
-    ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("command", "kind", "params", "work", "checkpoint")
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PARAMS_FIELD_NUMBER: _ClassVar[int]
     WORK_FIELD_NUMBER: _ClassVar[int]
     CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
+    command: _refs_pb2.CommandRef
     kind: str
     params: _struct_pb2.Struct
     work: str
     checkpoint: _struct_pb2.Value
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., work: _Optional[str] = ..., checkpoint: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., work: _Optional[str] = ..., checkpoint: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class CommandStartResponse(_message.Message):
     __slots__ = ("already",)
@@ -89,10 +83,10 @@ class CommandStartResponse(_message.Message):
     def __init__(self, already: _Optional[bool] = ...) -> None: ...
 
 class CommandCancelRequest(_message.Message):
-    __slots__ = ("id",)
-    ID_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ...) -> None: ...
+    __slots__ = ("command",)
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
+    command: _refs_pb2.CommandRef
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ...) -> None: ...
 
 class CommandCancelResponse(_message.Message):
     __slots__ = ("found",)
@@ -101,19 +95,19 @@ class CommandCancelResponse(_message.Message):
     def __init__(self, found: _Optional[bool] = ...) -> None: ...
 
 class ProgressRequest(_message.Message):
-    __slots__ = ("id", "fraction", "stage", "detail")
-    ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("command", "fraction", "stage", "detail")
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
     FRACTION_FIELD_NUMBER: _ClassVar[int]
     STAGE_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
+    command: _refs_pb2.CommandRef
     fraction: float
     stage: str
     detail: _struct_pb2.Struct
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ..., fraction: _Optional[float] = ..., stage: _Optional[str] = ..., detail: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ..., fraction: _Optional[float] = ..., stage: _Optional[str] = ..., detail: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class OutputRequest(_message.Message):
-    __slots__ = ("id", "path", "kind", "role", "meta")
+    __slots__ = ("command", "path", "kind", "role", "meta")
     class Role(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         ROLE_UNSPECIFIED: _ClassVar[OutputRequest.Role]
@@ -128,47 +122,47 @@ class OutputRequest(_message.Message):
     ROLE_POSTER: OutputRequest.Role
     ROLE_THUMB: OutputRequest.Role
     ROLE_CONTACT_SHEET: OutputRequest.Role
-    ID_FIELD_NUMBER: _ClassVar[int]
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     META_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
+    command: _refs_pb2.CommandRef
     path: str
     kind: str
     role: OutputRequest.Role
     meta: _struct_pb2.Struct
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ..., path: _Optional[str] = ..., kind: _Optional[str] = ..., role: _Optional[_Union[OutputRequest.Role, str]] = ..., meta: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ..., path: _Optional[str] = ..., kind: _Optional[str] = ..., role: _Optional[_Union[OutputRequest.Role, str]] = ..., meta: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class DoneRequest(_message.Message):
-    __slots__ = ("id", "result")
-    ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("command", "result")
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
+    command: _refs_pb2.CommandRef
     result: _struct_pb2.Value
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ..., result: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ..., result: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class FailedRequest(_message.Message):
-    __slots__ = ("id", "error", "retry", "cancelled", "code")
-    ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("command", "error", "retry", "cancelled", "code")
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     RETRY_FIELD_NUMBER: _ClassVar[int]
     CANCELLED_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
+    command: _refs_pb2.CommandRef
     error: str
     retry: bool
     cancelled: bool
     code: str
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ..., error: _Optional[str] = ..., retry: _Optional[bool] = ..., cancelled: _Optional[bool] = ..., code: _Optional[str] = ...) -> None: ...
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ..., error: _Optional[str] = ..., retry: _Optional[bool] = ..., cancelled: _Optional[bool] = ..., code: _Optional[str] = ...) -> None: ...
 
 class CheckpointRequest(_message.Message):
-    __slots__ = ("id", "state")
-    ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("command", "state")
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
-    id: CommandId
+    command: _refs_pb2.CommandRef
     state: _struct_pb2.Value
-    def __init__(self, id: _Optional[_Union[CommandId, _Mapping]] = ..., state: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    def __init__(self, command: _Optional[_Union[_refs_pb2.CommandRef, _Mapping]] = ..., state: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class EventRequest(_message.Message):
     __slots__ = ("name", "data")
