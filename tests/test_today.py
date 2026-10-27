@@ -13,12 +13,17 @@ from messageboard.server import db
 from tests.fake_waker import open_run
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extensions import MINIMAL
-from tests.test_launch import general, new_post, new_task, new_thread, ok
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_conversations import new_post, new_thread, ok
 
 BASE = "/v1/workspaces/ws_1"
 TZ = {"tz": "Europe/London"}
+
+
+def new_task(c, headers, title: str, project: str = "MB") -> dict:
+    body = {"project": {"name": project}, "task": {"work": {"title": title}}}
+    return ok(c.post(f"{BASE}/tasks", json=body, headers=headers), 201)["task"]
 
 
 def add(c, headers, text, link=None, **more):
