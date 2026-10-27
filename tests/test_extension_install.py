@@ -25,14 +25,24 @@ def stream_on(monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
 
 
-MACHINES: dict[str, dict] = {}      # each test's studio and loft, as answers name them: {id, name}
+class Machines(dict):
+    """Each test's machines by name, as answers name them ({id, name}): looked up when a test first names one, so a
+    machine a node token made (machines.add) is that one, and one nothing has made yet is made, as a node's report
+    makes it (TYPES-19), so a request can name it (TYPES-20)."""
+    env: dict | None = None
+
+    def __missing__(self, name: str) -> dict:
+        self[name] = machine(self.env, name)
+        return self[name]
+
+
+MACHINES = Machines()
 
 
 @pytest.fixture(autouse=True)
-def machines_made(stream_on, env):  # noqa: F811
-    """studio and loft as core has heard of them (TYPES-19's machines), so a request can name each (TYPES-20)."""
+def machines_known(stream_on, env):  # noqa: F811
     MACHINES.clear()
-    MACHINES.update({name: machine(env, name) for name in ("studio", "loft")})
+    MACHINES.env = env
 
 
 def listed(c, who, ext: str) -> dict:
