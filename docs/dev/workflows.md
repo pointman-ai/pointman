@@ -68,7 +68,7 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 | `schedule` | Core's clock | `cron` (five fields) and `zone` (an IANA name; default the owner's) |
 | `event` | Something on the board | `event`: one of core's change feed's (`post.created`, a thread's first post too; `thread.created`, `item.created`, `item.updated`, `item.moved`, `run.updated`, `node.updated`, `job.updated`, `needs_you.changed`), read as the person who switched it on may see it, never one in a thread its own runs posted in |
 | `extension` | An extension's event on a machine | `event` (its `[[events]]` name), `machine` (or any). Each event in a manifest gains a `sample`, for the editor and dry runs |
-| `manual` | A member starts it (`StartWorkflow`, below): one of its `starters` or the workspace's owners and admins (FLOW-22) | Graph files only (`trigger.manual`): `inputs`, at most 20 `{name, type, required, help}` with `type` one of `text` (at most 1,000 characters), `number`, `bool`; `starters`, at most 50 handles. Each input is an output of the trigger by its name, beside `by` (who started it); there's no `where`, and no secret to leak: each start is audited with who and with what |
+| `manual` | A member starts it (`StartWorkflow`, below): one of its `starters` or the workspace's owners and admins (FLOW-22) | Graph files only (`trigger.manual`): `inputs`, at most 20 `{name, type, required, help}` with `type` one of `text` (at most 1,000 characters), `number`, `bool`; `starters`, at most 50 handles. Each input is an output of the trigger by its name, beside `by` (who started it); there's no `where`, and no secret to leak: each start is audited with who and with what. Inputs are audited and kept with the run, so they're never for secrets: a release's SHA, never a key |
 
 Every trigger but `manual` takes `where`, conditions on `event` (below): a run starts only when all hold.
 
@@ -155,7 +155,8 @@ show the last 50 per workflow, and a run's log step by step.
   as the caller, a person or an agent. Refused 403 unless the caller is one of its `starters` or an owner or admin;
   422 naming the input when one is unknown, missing or of the wrong type; 429 past 5 runs a minute (refused, not
   skipped); 409 when it's off or not manual. The run's `event` is the inputs plus `by`; `request_id` makes a retry
-  within a day answer the first run. Each new run is audited (`workflow.start`, with the inputs). `GetWorkflow`'s
+  within a day answer the first run. Each new run is audited (`workflow.start`, with the inputs), and its inputs
+  are kept with it: never a secret. `GetWorkflow`'s
   `manual` gives the inputs, the starters and `can_start` for the caller, so the apps can show a Start form.
 - MCP: `list_workflows`, `get_workflow`, `save_workflow` (an agent's is a draft), `propose_workflow` (sends the card
   to a person), `test_workflow`.
