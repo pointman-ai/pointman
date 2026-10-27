@@ -190,7 +190,7 @@ def chart_wrong(shown) -> str:
         try:
             block_dict(b)
         except charts.ChartError as e:
-            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.id}: {e.message}"
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
     return "blocks: a chart doesn't check"
 
 
@@ -733,11 +733,11 @@ def rewrite(c, mid: int, shown) -> None:
             spare.setdefault(slot(b), b)
     for o, n in zip([b for b in old if slot(b) is None], [b for b in new if slot(b) is None]):
         if not n.id and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
-            n.id.CopyFrom(o.id)
+            n.id = o.id
             used.add(o.id)
     for n in new:
         if slot(n) in spare and not n.id and spare[slot(n)].id not in used:
-            n.id.CopyFrom(spare.pop(slot(n)).id)
+            n.id = spare.pop(slot(n)).id
             used.add(n.id)
     write(c, mid, new)
 

@@ -208,12 +208,12 @@ class Typed:
 
     def item_id(self, iid: int, level: str | None = None):
         level = level or self.levels.get(iid)
-        return getattr(ids_pb2, {"task": "TaskId", "epic": "EpicId", "project": "ProjectId",
-                                 "initiative": "InitiativeId"}[level])(value=f"{PREFIX[level]}_{iid}")
+        return getattr(refs_pb2, {"task": "TaskRef", "epic": "EpicRef", "project": "ProjectRef",
+                                  "initiative": "InitiativeRef"}[level])(id=f"{PREFIX[level]}_{iid}")
 
-    def item_ref(self, iid: int) -> pr.ItemRef:
+    def item_ref(self, iid: int) -> refs_pb2.ItemRef:
         level = self.levels.get(iid, "task")
-        return pr.ItemRef(**{FIELD[level]: self.item_id(iid, level)})
+        return refs_pb2.ItemRef(id=self.item_id(iid, level).id)
 
     def text_ref(self, f) -> text_pb2.TextRef:
         out = text_pb2.TextRef(start=f.at[0], end=f.at[1], written=f.written,
@@ -226,8 +226,8 @@ class Typed:
             obj = refs_pb2.ObjectRef(**{FIELD[level]: self.item_id(n, level)})
         elif kind in ("person", "agent") and rid.startswith("mem_"):
             obj = refs_pb2.ObjectRef(member=self.member(number(rid)))
-        elif kind in ("channel", "thread", "post", "file") and "_" in rid:   # (refs.py's ids are ids.proto's)
-            obj = refs_pb2.ObjectRef(**{kind: getattr(ids_pb2, kind.capitalize() + "Id")(value=rid)})
+        elif kind in ("channel", "thread", "post", "file") and "_" in rid:   # (refs.py's ids are the Refs' own)
+            obj = refs_pb2.ObjectRef(**{kind: getattr(refs_pb2, kind.capitalize() + "Ref")(id=rid)})
         elif kind == "milestone" and rid.startswith("milestone_"):
             obj = refs_pb2.ObjectRef(milestone=refs_pb2.MilestoneRef(id=f"ms_{number(rid)}"))
         elif kind == "link":
