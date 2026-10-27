@@ -167,10 +167,10 @@ def test_the_approvals_doors():
 
     got = {m["method"]: (m["http"], m["path"], m["mcp"], m["cli"], m["callers"]) for s in doors(descriptors())["services"]
            if s["file"] == "pointman/v1/approvals_service.proto" for m in s["methods"]}
-    w = "/v1/workspaces/{workspace}/approvals"
+    w = "/v1/workspaces/{workspace.id}/approvals"       # a path holds each reference's id (TYPES-20)
     assert got == {
         "ListApprovals": ("GET", w, None, "pointman approvals list", ["people"]),
-        "GetApproval": ("GET", f"{w}/{{approval}}", None, "pointman approvals get", ["people"]),
-        "ApproveApproval": ("POST", f"{w}/{{approval}}:approve", None, "pointman approvals approve", ["people"]),
-        "DenyApproval": ("POST", f"{w}/{{approval}}:deny", None, "pointman approvals deny", ["people"]),
+        "GetApproval": ("GET", f"{w}/{{approval.id}}", None, "pointman approvals get", ["people"]),
+        "ApproveApproval": ("POST", f"{w}/{{approval.id}}:approve", None, "pointman approvals approve", ["people"]),
+        "DenyApproval": ("POST", f"{w}/{{approval.id}}:deny", None, "pointman approvals deny", ["people"]),
     }
