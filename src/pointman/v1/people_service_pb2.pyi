@@ -68,6 +68,24 @@ class UpdateMemberResponse(_message.Message):
     member: _people_pb2.Member
     def __init__(self, member: _Optional[_Union[_people_pb2.Member, _Mapping]] = ...) -> None: ...
 
+class CreateMemberRequest(_message.Message):
+    __slots__ = ("workspace", "handle", "name", "kind")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    handle: str
+    name: str
+    kind: _people_pb2.Member.Kind
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ...) -> None: ...
+
+class CreateMemberResponse(_message.Message):
+    __slots__ = ("member",)
+    MEMBER_FIELD_NUMBER: _ClassVar[int]
+    member: _people_pb2.Member
+    def __init__(self, member: _Optional[_Union[_people_pb2.Member, _Mapping]] = ...) -> None: ...
+
 class GetProfileRequest(_message.Message):
     __slots__ = ("workspace", "member", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]

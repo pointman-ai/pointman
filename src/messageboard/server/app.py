@@ -1437,7 +1437,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return assets_out(conn, conn.execute(sql, args + [limit]).fetchall())
 
     @app.get("/api/assets/{asset_id}")
-    def get_asset(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+    def get_file(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
@@ -3191,7 +3191,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 "has_more": after is None and len(rows) == limit}
 
     @app.post("/api/channels/{cid}/messages")
-    def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+    def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         if board.channel(conn, cid)["deleted_at"] is not None:     # (board.post lets core's own posts in)
             raise HTTPException(404, "no such channel")
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
@@ -3357,8 +3357,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     @app.post("/api/threads/{tid}/read")
-    def read_thread(tid: int, body: ThreadReadIn | None = None, p: Principal = Depends(viewer),
-                    conn=Depends(get_db)):
+    def update_thread_read_state(tid: int, body: ThreadReadIn | None = None, p: Principal = Depends(viewer),
+                                 conn=Depends(get_db)):
         visible_message(conn, tid, p)
         board.mark_thread_read(conn, tid, p.member_id, body.message_id if body else None)
         return {"ok": True}
@@ -3417,7 +3417,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return next(sync_out(s) for s in board.syncs(conn) if s["id"] == sid)
 
     @app.post("/api/channels/{cid}/read")
-    def read_channel(cid: int, body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+    def update_channel_read_state(cid: int, body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Mark a category read: every thread started up to message_id (older apps send the
         newest top-level message they've shown)."""
         visible_channel(conn, cid, p)
@@ -3435,7 +3435,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return m
 
     @app.get("/api/messages/{mid}")
-    def get_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+    def get_post(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         return messages_out(conn, [visible_message(conn, mid, p)], p.member_id, attachment_limit=None)[0]
 
     # ------------------------------------------------------------ decisions and needs you (decisions.py)
@@ -3520,7 +3520,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return {"deleted": mid}
 
     @app.post("/api/messages/{mid}/reactions")
-    def react(mid: int, body: ReactionIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+    def toggle_reaction(mid: int, body: ReactionIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         visible_message(conn, mid, p)
         on = board.toggle_reaction(conn, mid, p.member_id, body.emoji)
         return {"on": on, "message": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]}
@@ -3653,7 +3653,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return telemetry.board(conn, days=days, tz_minutes=tz)
 
     @app.put("/api/telemetry/layout")
-    def set_telemetry_layout(body: LayoutIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+    def update_telemetry_layout(body: LayoutIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Which panels the telemetry board shows, at what size, in what order ([] for the default)."""
         try:
             return {"panels": telemetry.set_layout(conn, body.panels, p.handle)}

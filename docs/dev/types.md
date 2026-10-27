@@ -630,7 +630,7 @@ A post is only its blocks, so they're kept as rows, not inside the post (typed/b
   references, files and audit follow.
 - **What core changes after posting** rewrites the rows in the same write transaction, made again as a new post's
   are, each keeping its row's id where it's the same block (`blockrows.rewrite`): a chart redrawn
-  (`board.update_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
+  (`board.redraw_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
   sync's new files (`board.sync_post`). These aren't a person's edits: no edited mark, audit or mentions. A rename
   rewrites @old in every text block (`blockrows.renamed`), and a deleted file leaves every files block
   (`blockrows.unfiled`). A words edit core makes outside the blocks (`board.edit`, which no route calls now) becomes

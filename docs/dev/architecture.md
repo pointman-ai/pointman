@@ -90,7 +90,7 @@ every machine that may read it (`secret_seals`), so the server never holds them 
 |---|---|---|
 | Forum | `members`, `channels`, `channel_members`, `messages`, `mentions`, `reactions`, `thread_reads`, `thread_presence`, `message_attachments` | `server/board.py` |
 | Dailies | `projects`, `assets`, `versions`, `files`, `blobs`, `notes`, `uploads`, `file_index`, `syncs` | `server/app.py` (publish, uploads, notes) |
-| Agents and machines | `agents`, `agent_runs`, `machine_sessions`, `session_lookups`, `requests`, `usage`, `machine_metrics`, `telemetry_layout` | `server/sessions.py`, `server/usage.py`, `server/telemetry.py` |
+| Agents and machines | `agents`, `agent_runs`, `machine_sessions`, `session_lookups`, `requests`, `usage`, `machine_metrics`, `telemetry_layouts` | `server/sessions.py`, `server/usage.py`, `server/telemetry.py` |
 | Secrets | `machine_keys`, `secrets`, `secret_seals`, `vault_items`, `vault_access`, `vault_log`, `vault_tickets` | `server/vault.py` |
 | Devices | `tokens`, `push_devices` | `server/app.py`, `server/push.py` |
 

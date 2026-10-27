@@ -10,7 +10,7 @@
 //! [`Stream::take_pane_frames`]) and out with [`Stream::send_frame`], as today's `{"t": …}` objects, which
 //! frames.rs turns into Frames and back here.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -188,6 +188,20 @@ pub struct Stream {
     calls: Mutex<(Instant, CallCounts)>,
     /// The calls this node hosts, for each hello (VOICE-16, calls.rs).
     hosted: Mutex<Option<HostedCalls>>,
+    /// The run steps it holds, for each hello (FLOW-37, [`Stream::hold_run_step`]).
+    run_steps: Mutex<BTreeSet<i64>>,
+}
+
+/// A run step this node holds: each hello names it until this is dropped.
+pub struct RunStepHeld {
+    stream: Arc<Stream>,
+    id: i64,
+}
+
+impl Drop for RunStepHeld {
+    fn drop(&mut self) {
+        self.stream.run_steps.lock().unwrap().remove(&self.id);
+    }
 }
 
 /// The calls a node hosts now, by id.
@@ -216,12 +230,31 @@ impl Stream {
             calls: Mutex::new((Instant::now(), BTreeMap::new())),
             queued: AtomicUsize::new(0),
             hosted: Mutex::new(None),
+            run_steps: Mutex::default(),
         })
     }
 
     /// Each hello names the calls these say this node hosts (VOICE-16): core ends its machine's others.
     pub fn set_hosted_calls(&self, calls: HostedCalls) {
         *self.hosted.lock().unwrap() = Some(calls);
+    }
+
+    /// A run step taken (workflow.run, FLOW-37), held until its end is reported: each hello names it, so core neither
+    /// fails it nor sends it again. One core sends again isn't held, so a node that restarted mid-step (its taken jobs
+    /// only in memory) never runs a script twice: core fails it.
+    pub fn hold_run_step(self: &Arc<Self>, id: i64) -> RunStepHeld {
+        self.run_steps.lock().unwrap().insert(id);
+        RunStepHeld { stream: self.clone(), id }
+    }
+
+    /// This connection's hello, and which offer it says.
+    pub(crate) fn hello(&self, name: &str, machine: &str) -> (String, u64) {
+        let hosted = self.hosted.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
+        let st = self.state.lock().unwrap();
+        let mut hello = Hello::new(name, machine, &st.offer);
+        hello.calls = hosted;
+        hello.run_steps = self.run_steps.lock().unwrap().iter().copied().collect();
+        (encode(pb::NodeHelloFrame::from(&hello)), st.offered)
     }
 
     pub fn is_up(&self) -> bool {
@@ -552,13 +585,7 @@ impl Stream {
             Ok(Ok(x)) => x,
         };
         let (mut sink, mut source) = ws.split();
-        let hosted = self.hosted.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
-        let (hello, said) = {
-            let st = self.state.lock().unwrap();
-            let mut hello = Hello::new(&link.name, &link.machine, &st.offer);
-            hello.calls = hosted;
-            (encode(pb::NodeHelloFrame::from(&hello)), st.offered)
-        };
+        let (hello, said) = self.hello(&link.name, &link.machine);
         timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello))).await.context("sending hello")??;
 
         // welcome (or core's reason for not)
@@ -885,6 +912,8 @@ impl Backoff {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn raw(s: &str) -> Box<RawValue> {
@@ -987,6 +1016,20 @@ mod tests {
         }
         // a reply nobody waits for is dropped
         assert!(!s.deliver(999, Reply { status: 200, body: None }));
+    }
+
+    #[test]
+    fn each_hello_names_the_run_steps_held_then() {
+        let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
+        let steps = |s: &Stream| -> Value { serde_json::from_str::<Value>(&s.hello("studio", "studio").0).unwrap() };
+        assert!(steps(&s)["nodeHello"].get("runSteps").is_none());
+        let (a, b) = (s.hold_run_step(812), s.hold_run_step(815));
+        assert_eq!(steps(&s)["nodeHello"]["runSteps"], json!([{"value": "job_812"}, {"value": "job_815"}]));
+        // reported: not held
+        drop(a);
+        assert_eq!(steps(&s)["nodeHello"]["runSteps"], json!([{"value": "job_815"}]));
+        drop(b);
+        assert!(steps(&s)["nodeHello"].get("runSteps").is_none());
     }
 
     #[test]

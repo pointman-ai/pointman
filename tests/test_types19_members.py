@@ -102,7 +102,11 @@ def test_a_board_from_before_moves_every_handle_and_machine_to_its_number_once(c
                      [(james, "mac-m4", "session", "scene", None), (james, "nixos", "shell", None, "cutter")])
     conn.executemany("INSERT INTO notes (asset_id, body, author, created_at, updated_at) VALUES (900, ?, ?, 0, 0)",
                      [("by scene", "scene"), ("by cutter", "cutter"), ("by a reviewer", "Pat"), ("by nobody", None)])
-    conn.executemany("INSERT INTO file_index VALUES (?, 0, ?, '\\x00')", [("mac", "~/Documents"), ("scene", "~/s")])
+    # an upload's agent was its token's name (a node's: mac-m4-node, its member @mac), or a handle
+    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES ('mac-m4-node', 'agent', "
+                 "'t19-node', (SELECT id FROM members WHERE handle = 'mac'), 0)")
+    conn.executemany("INSERT INTO file_index VALUES (?, 0, ?, '\\x00')",
+                     [("mac-m4-node", "~/Documents"), ("scene", "~/s"), ("gone-node", "~/x")])
     conn.commit()
 
     pg.create_schema(conn)

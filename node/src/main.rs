@@ -86,6 +86,7 @@ mod usage;
 mod uv;
 mod video;
 mod wakes;
+mod workflow_run; // FLOW-37: a workflow's `run` step
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -1522,6 +1523,15 @@ async fn run(a: RunArgs) -> Result<()> {
         nonces: nonces.clone(),
         joined: joined.clone(),
     });
+    // a workflow's `run` step: a script as its robot, with only its granted secrets (workflow_run.rs, FLOW-37)
+    let run_steps = workflow_run::RunSteps::new(workflow_run::Options {
+        machine: machine_name.clone(),
+        vault: vault.clone(),
+        stream: stream.clone(),
+        state_root: workflow_run::state_root(),
+        timeout: None,
+    });
+    let steps_stop = run_steps.clone();
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -1538,6 +1548,7 @@ async fn run(a: RunArgs) -> Result<()> {
         mcp_servers: Some(mcp_servers.clone()),
         deliveries: Some(deliveries),
         reveals: Some(reveals),
+        run_steps: Some(run_steps),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
@@ -1574,6 +1585,11 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped(stop).await;
     info!("stopping");
+    // no run step's script outlives the node (FLOW-37): core fails the step once it's back, never running it again
+    let ended = steps_stop.stop();
+    if ended > 0 {
+        info!("stopping: {ended} run step(s) killed");
+    }
     if let Some(x) = &extensions {
         // core hears its calls end while the stream's still up (VOICE-16)
         x.end_calls(Duration::from_secs(2)).await;

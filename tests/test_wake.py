@@ -189,7 +189,7 @@ def test_a_fresh_session_is_told_where_what_it_knew_is():
             "body": "carry on", "length": 8, "root": 7, "context": []}
     lines = prompt_v4("scene", [item], fresh=True).splitlines()
     assert lines[2].startswith("This is a fresh session") and all(
-        w in lines[2] for w in ("recall_memories", "MEMORY.md", "my_work", "get_thread"))
+        w in lines[2] for w in ("recall_memories", "MEMORY.md", "list_tasks", "get_thread"))
     assert "fresh session" not in prompt_v4("scene", [item])
 
 

@@ -19,6 +19,7 @@ from pointman.v1 import (agents_pb2, approvals_pb2, attention_pb2, calls_pb2, co
                          extensions_pb2, files_pb2, jobs_pb2, nodes_pb2, panes_pb2, people_pb2, projects_pb2,
                          refs_pb2, secrets_pb2, terminals_pb2, text_pb2, workflows_pb2)
 
+from ..server import answer
 from ..server.v1.common import encode
 
 # the kind a Ref names, for Linked's summaries: an item's of any level
@@ -96,8 +97,11 @@ def item_ref(o: refs_pb2.ObjectRef) -> refs_pb2.ItemRef:
 
 def members_by_handle(c, handles) -> dict[str, int]:
     handles = sorted({h.lstrip("@").lower() for h in handles if h})
-    return {r["handle"]: r["id"] for r in c.execute(
-        f"SELECT id, handle FROM members WHERE handle IN ({marks(handles)})", handles)} if handles else {}
+    have = answer.rows()     # those the answer read already (answer.py)
+    known = {h: r["id"] for h, r in (have.by_handle(handles) if have else {}).items()}
+    rest = [h for h in handles if h not in known]
+    return known | ({r["handle"]: r["id"] for r in c.execute(
+        f"SELECT id, handle FROM members WHERE handle IN ({marks(rest)})", rest)} if rest else {})
 
 
 def member(n: int | str | None) -> refs_pb2.MemberRef | None:
@@ -365,26 +369,38 @@ def linked(x, *messages) -> common_pb2.Linked:
             walk(m, found, present)
     out = common_pb2.Linked()
     where, args = seen(w, me)
+    # the posts, threads, channels and members the answer read already, that the reader may see (answer.py): taken as
+    # they are, and only the others read (TYPES-15)
+    have = answer.rows() or answer.Rows()
+
+    def read(ids, take, sql, args_) -> list:
+        """Each of `ids` the answer has (`take`), and the others read with `sql`, by id."""
+        got = {n: r for n in ids if (r := take(n)) is not None}
+        rest = [n for n in ids if n not in got]
+        if rest:
+            got.update((r["id"], r) for r in c.execute(sql.format(marks(rest)), (*rest, *args_)))
+        return [got[n] for n in sorted(got)]
+
     posts = sorted({number(p) for p in found["post"] - present["post"]} - {None})
-    for r in c.execute(f"""SELECT m.id, m.thread_id, m.author_id, m.body, m.created_at FROM messages m
-                           JOIN channels ch ON ch.id = m.channel_id
-                           WHERE m.id IN ({marks(posts)}) AND m.deleted = 0 AND {where} ORDER BY m.id""",
-                       (*posts, *args)) if posts else []:
+    for r in read(posts, lambda n: have.post(n, w.id),
+                  f"""SELECT m.id, m.thread_id, m.author_id, m.body, m.created_at FROM messages m
+                      JOIN channels ch ON ch.id = m.channel_id
+                      WHERE m.id IN ({{}}) AND m.deleted = 0 AND {where}""", args):
         out.posts.add(id=encode("post", r["id"]),
                       thread=refs_pb2.ThreadRef(id=encode("thread", r["thread_id"] or r["id"])),
                       author=member(r["author_id"]), preview=preview(r["body"]), created_at=stamp(r["created_at"]))
         found["member"].add(encode("member", r["author_id"]))
         found["thread"].add(encode("thread", r["thread_id"] or r["id"]))
     threads = sorted({number(t) for t in found["thread"] - present["thread"]} - {None})
-    for r in c.execute(f"""SELECT m.id, m.title, m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
-                           WHERE m.id IN ({marks(threads)}) AND m.thread_id IS NULL AND m.deleted = 0 AND {where}
-                           ORDER BY m.id""", (*threads, *args)) if threads else []:
+    for r in read(threads, lambda n: have.thread(n, w.id),
+                  f"""SELECT m.id, m.title, m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
+                      WHERE m.id IN ({{}}) AND m.thread_id IS NULL AND m.deleted = 0 AND {where}""", args):
         out.threads.add(id=encode("thread", r["id"]), title=r["title"] or "",
                         channel=refs_pb2.ChannelRef(id=encode("channel", r["channel_id"])))
         found["channel"].add(encode("channel", r["channel_id"]))
     channels = sorted({number(ch) for ch in found["channel"] - present["channel"]} - {None})
-    for r in c.execute(f"SELECT ch.id, ch.kind, ch.name FROM channels ch WHERE ch.id IN ({marks(channels)}) AND {where} "
-                       f"ORDER BY ch.id", (*channels, *args)) if channels else []:
+    for r in read(channels, lambda n: have.channel(n, w.id),
+                  f"SELECT ch.id, ch.kind, ch.name FROM channels ch WHERE ch.id IN ({{}}) AND {where}", args):
         s = out.channels.add(id=encode("channel", r["id"]),
                              kind=conversations_pb2.Channel.KIND_DM if r["kind"] == "dm"
                              else conversations_pb2.Channel.KIND_CHANNEL)
@@ -394,10 +410,11 @@ def linked(x, *messages) -> common_pb2.Linked:
     # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
     sign = getattr(getattr(x, "ctx", None), "media_url", None)     # core's signer, for their pictures
+    wrote = have.authors(w.id)
     may, may_args = member_seen(x)
-    for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
-                           WHERE m.id IN ({marks(people)}) AND {may}
-                           ORDER BY m.id""", (*people, *may_args)) if people else []:
+    for r in read(people, lambda n: have.member(n, w.id, wrote),
+                  f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
+                      WHERE m.id IN ({{}}) AND {may}""", may_args):
         s = out.members.add(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
@@ -423,9 +440,9 @@ def linked(x, *messages) -> common_pb2.Linked:
         for vid in shown:
             out.files.append(file_summary(attached_file(r["id"], r["title"], r["kind"], versions.get(vid))))
     item_ids = sorted({number(i) for i in found["item"]} - {None})
-    for r in c.execute(f"""SELECT id, level, kind, ref, title, state, category, archived_at FROM items
-                           WHERE id IN ({marks(item_ids)}) AND workspace_id = ? ORDER BY id""",
-                       (*item_ids, w.id)) if item_ids else []:
+    for r in read(item_ids, lambda n: have.item(n, w.id, "kind", "ref", "title", "state", "category", "archived_at"),
+                  """SELECT id, level, kind, ref, title, state, category, archived_at FROM items
+                     WHERE id IN ({}) AND workspace_id = ?""", (w.id,)):
         state = projects_pb2.State(kind=r["kind"], name=r["state"],
                                    category=projects_pb2.Category.Value(f"CATEGORY_{r['category'].upper()}"))
         if r["level"] == "task":
@@ -503,7 +520,7 @@ def _machine(x, out, k, r, at):
     from ..server import db as core_db, needs, vault
     since = core_db.now() - needs.OFFLINE
     online = k in needs.streaming() or any(t is not None and t > since for t in (r["last_seen"], r["reported_at"]))
-    s = out.machines.add(name=k, online=online,
+    s = out.machines.add(id=f"machine_{r['number']}", name=k, online=online,
                          state=state_of(nodes_pb2.Machine.State, vault.key_status(r)) if r["public_key"] else 0)
     if r["last_seen"] is not None:
         s.last_seen_at.CopyFrom(at(r["last_seen"]))
@@ -594,7 +611,7 @@ def _terminal(x, out, k, r, at):
 def _secret(x, out, k, r, at):
     from ..server import vault
     cur = r.get("current") or {}
-    s = out.secrets.add(name=k, shared=k in vault.usable(x.c, [k], x.p.member_id),
+    s = out.secrets.add(id=f"secret_{r['number']}", name=k, shared=k in vault.usable(x.c, [k], x.p.member_id),
                         status=state_of(secrets_pb2.SecretVersion.Status, cur.get("status"), "STATUS_"),
                         expired=bool(cur.get("expires_at") and cur["expires_at"] < __import__("time").time()))
     if cur.get("version") is not None:

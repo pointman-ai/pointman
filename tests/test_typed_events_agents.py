@@ -63,8 +63,8 @@ def test_an_agents_settings(env):  # noqa: F811
     assert "channel" not in e and "thread" not in e                       # the workspace's, not a channel's
     agent, ids = e["agentUpdated"]["agent"], members(page)
     assert agent["id"].startswith("mem_") and agent["handle"] == "scene"     # (its own id: not in linked)
-    assert (agent["machine"], agent["folder"], agent["client"], agent["model"]) == (
-        {"name": "studio"}, "/Users/j/scene", "CLIENT_CLAUDE", "opus")
+    assert (agent["machine"]["name"], agent["folder"], agent["client"], agent["model"]) == (
+        "studio", "/Users/j/scene", "CLIENT_CLAUDE", "opus")
     assert agent["resident"] is True and agent["limits"] == {"maxDuration": "1800s"} and agent["wakes"] is True
     assert (agent["voice"], agent["voiceSpeed"]) == ("af_heart", 1.2)
     assert agent["source"] == "SOURCE_CORE" and agent["updatedBy"] == {"id": ids["james"], "name": "james"}
