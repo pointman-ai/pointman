@@ -249,8 +249,10 @@ def title(row) -> str:
         return row["name"]
 
 
-def listed(conn, workspace_id: int) -> list:
-    return conn.execute("SELECT * FROM workflows WHERE workspace_id = ? ORDER BY name", (workspace_id,)).fetchall()
+def listed(conn, workspace_id: int, archived: bool = False) -> list:
+    """The workspace's workflows by name: those that aren't archived, or (`archived`) those that are."""
+    return conn.execute(f"""SELECT * FROM workflows WHERE workspace_id = ? AND archived_at IS {'NOT ' if archived else ''}NULL
+                            ORDER BY name""", (workspace_id,)).fetchall()
 
 
 def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, person: bool,
@@ -265,6 +267,8 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     w = parse(text, sent=True)
     text = w.text
     row = get(conn, workspace_id, name)
+    if row is not None and row["archived_at"] is not None:
+        raise Refused(f"{name} is archived: restore it first")
     if revision is not None and (row["revision"] if row else 0) != revision:
         raise Stale(row["revision"] if row else 0)
     now = db.now()
@@ -283,12 +287,14 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
         if row is not None:
             from . import needs
             needs.clear(conn, workspace_id, f"workflows/{name}/draft", "workflows")
+            if row["enabled"]:
+                _tell_switched(conn, row, member_id, f"revision {rev} on" if on else "off", on=on)
         conn.execute("""UPDATE workflows SET enabled = ?, enabled_by = ?, live_revision = ?, failures = 0
                         WHERE id = ?""", (on, member_id if on else None, rev if on else None, wid))
         return {"id": wid, "revision": rev, "on": on, "draft": False, "live": rev if on else None,
                 "warnings": w.warnings}
     on = bool(row and row["enabled"])
-    person_row = conn.execute("SELECT handle FROM members WHERE id = ?", (row["enabled_by"],)).fetchone() if on else None
+    person_row = board_person(conn, row["enabled_by"]) if on else None
     if person_row:
         from . import needs
         needs.put_one(conn, workspace_id, "workflows", {
@@ -567,6 +573,105 @@ def start(conn, row, event: dict, *, member_id: int, request_id: str | None, now
     return run_id, True
 
 
+# ------------------------------------------------------------------------------------------- on, off, archived
+
+
+class Refused(Exception):
+    """Not now (409): it's archived, or the revision was turned down."""
+
+
+def board_person(conn, member_id: int | None):
+    """The person who hears about a workflow `member_id` switched on (their Needs you): themselves, or an agent's
+    person (oauth.person_of), since Needs you is people's. Their members row, or None."""
+    if member_id is None:
+        return None
+    from . import board, oauth
+    return board.member(conn, oauth.person_of(conn, member_id))
+
+
+def _tell_switched(conn, row, by: int, what: str, *, on: bool = False) -> None:
+    """Workflow `row` was on as someone, and `by` switched it `what` ("off", "revision 6 on", "off: archived"): their
+    person hears in Needs you, unless that's `by` (FLOW-28: a tricked agent can't quietly stop the canary)."""
+    from . import board, needs
+
+    was = board_person(conn, row["enabled_by"])
+    if was is None or was["id"] == by:
+        return
+    who = board.member(conn, by)
+    needs.put_one(conn, row["workspace_id"], "workflows", {
+        "id": f"workflows/{row['name']}/switched", "state": "done", "app": "workflows",
+        "title": f"Workflow {row['name']}: @{who['handle']} switched it {what}"[:200],
+        "msg": (f"It ran as @{board.member(conn, row['enabled_by'])['handle']}"
+                + (f"; now it runs as @{who['handle']}." if on else "; a run going on finishes."))[:500],
+        "for": [was["handle"]]}, "workflows")
+
+
+def switch(conn, row, *, on: bool, member_id: int, revision: int | None = None) -> dict | None:
+    """Inside the caller's transaction (FLOW-28; James, #general 17856 [23723]): workflow `row` switched on at
+    `revision` (the newest unless given), its runs then acting as `member_id`, an agent's as that agent; or off, which
+    stops its trigger and new starts while a run going on finishes. The revision's file must parse (Problems), and
+    its `on` line isn't read: that's a person's save's. Refused while it's archived, and for a revision a person turned
+    down; ValueError for one it hasn't. Whoever it was on as hears when it isn't them. What changed, for the audit,
+    or None when nothing did."""
+    from . import needs
+
+    row = conn.execute("SELECT * FROM workflows WHERE id = ? FOR UPDATE", (row["id"],)).fetchone()
+    if not on:
+        if not row["enabled"]:
+            return None
+        conn.execute("""UPDATE workflows SET enabled = 0, enabled_by = NULL, live_revision = NULL, updated_at = ?
+                        WHERE id = ?""", (db.now(), row["id"]))
+        _tell_switched(conn, row, member_id, "off")
+        return {"revision": row["live_revision"]}
+    if row["archived_at"] is not None:
+        raise Refused(f"{row['name']} is archived: restore it first")
+    rev = revision or row["revision"]
+    kept = conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
+                        (row["id"], rev)).fetchone()
+    if kept is None:
+        raise ValueError(f"{row['name']} has no revision {rev}: its newest is {row['revision']}")
+    if row["rejected_revision"] == rev:
+        raise Refused(f"a person turned revision {rev} down: save a new one")
+    parse(kept["text"])
+    if row["enabled"] and row["live_revision"] == rev and row["enabled_by"] == member_id:
+        return None
+    conn.execute("""UPDATE workflows SET enabled = 1, enabled_by = ?, live_revision = ?, failures = 0, updated_at = ?
+                    WHERE id = ?""", (member_id, rev, db.now(), row["id"]))
+    if rev == row["revision"]:
+        needs.clear(conn, row["workspace_id"], f"workflows/{row['name']}/draft", "workflows")   # no draft waits
+    if row["enabled"]:
+        _tell_switched(conn, row, member_id, f"revision {rev} on", on=True)
+    return {"revision": rev}
+
+
+def archive(conn, row, *, member_id: int) -> dict | None:
+    """Inside the caller's transaction (FLOW-28): archived by `member_id`, a person or an agent. Off as switch() makes
+    it (a run going on finishes), out of listed() unless archived ones are asked for, and save, switching on, asking
+    on and starting are refused until it's restored; its revisions, runs, events and name are kept. None when it
+    already is."""
+    from . import needs
+
+    row = conn.execute("SELECT * FROM workflows WHERE id = ? FOR UPDATE", (row["id"],)).fetchone()
+    if row["archived_at"] is not None:
+        return None
+    conn.execute("""UPDATE workflows SET archived_at = ?, archived_by = ?, enabled = 0, enabled_by = NULL,
+                    live_revision = NULL, updated_at = ? WHERE id = ?""", (db.now(), member_id, db.now(), row["id"]))
+    needs.clear(conn, row["workspace_id"], f"workflows/{row['name']}/draft", "workflows")
+    if row["enabled"]:
+        _tell_switched(conn, row, member_id, "off: archived")
+    return {"was_on": bool(row["enabled"]), "revision": row["live_revision"] if row["enabled"] else None}
+
+
+def restore(conn, row, *, member_id: int) -> dict | None:
+    """Inside the caller's transaction (FLOW-28): back from the archive, still off. None when it isn't archived."""
+    row = conn.execute("SELECT * FROM workflows WHERE id = ? FOR UPDATE", (row["id"],)).fetchone()
+    if row["archived_at"] is None:
+        return None
+    conn.execute("UPDATE workflows SET archived_at = NULL, archived_by = NULL, updated_at = ? WHERE id = ?",
+                 (db.now(), row["id"]))
+    return {"archived_at": row["archived_at"]}
+
+
 # ------------------------------------------------------------------------------------------- what a trigger saw
 
 
@@ -587,11 +692,12 @@ def saw(conn, row, event: dict) -> int | None:
         else:
             from . import workflow_engine
             machine = db.dumps(workflow_engine.start())
+            # it acts as whoever has it on now, to its end (FLOW-28): a later switch-on lends it nothing
             run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at,
-                                                               machine)
-                                     VALUES (?, ?, ?, 'queued', ?, ?, ?) RETURNING id""",
+                                                               machine, acts_as)
+                                     VALUES (?, ?, ?, 'queued', ?, ?, ?, ?) RETURNING id""",
                                   (row["id"], row["live_revision"] or row["revision"], db.dumps(event), now,
-                                   now, machine)).fetchone()[0]
+                                   now, machine, row["enabled_by"] or row["made_by"])).fetchone()[0]
     conn.execute("INSERT INTO workflow_events (workflow_id, event, matched, run_id, at) VALUES (?, ?, ?, ?, ?)",
                  (row["id"], db.dumps(event), matched, run_id, now))
     conn.execute("""DELETE FROM workflow_events WHERE workflow_id = ? AND (at < ? OR id <= COALESCE(

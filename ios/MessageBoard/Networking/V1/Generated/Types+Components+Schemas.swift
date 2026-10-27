@@ -2488,6 +2488,46 @@ extension Components {
                 case thread
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowRequest`.
+        internal struct ArchiveWorkflowRequest: Codable, Hashable, Sendable {
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ArchiveWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowResponse`.
+        internal struct ArchiveWorkflowResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowResponse/workflow`.
+            internal var workflow: Components.Schemas.Workflow?
+            /// Creates a new `ArchiveWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - workflow:
+            internal init(workflow: Components.Schemas.Workflow? = nil) {
+                self.workflow = workflow
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workflow
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Ask`.
         internal struct Ask: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Ask/answer`.
@@ -30124,6 +30164,46 @@ extension Components {
                 case thread
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RestoreWorkflowRequest`.
+        internal struct RestoreWorkflowRequest: Codable, Hashable, Sendable {
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RestoreWorkflowRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/RestoreWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `RestoreWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RestoreWorkflowResponse`.
+        internal struct RestoreWorkflowResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RestoreWorkflowResponse/workflow`.
+            internal var workflow: Components.Schemas.Workflow?
+            /// Creates a new `RestoreWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - workflow:
+            internal init(workflow: Components.Schemas.Workflow? = nil) {
+                self.workflow = workflow
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workflow
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RevealSecretRequest`.
         internal struct RevealSecretRequest: Codable, Hashable, Sendable {
             /// The item: its name.
@@ -33022,6 +33102,62 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case run
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest`.
+        internal struct SwitchWorkflowRequest: Codable, Hashable, Sendable {
+            /// On, or off.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest/on`.
+            internal var on: Swift.Bool?
+            /// On: the revision to make live; the newest unless set. Its file's `on` line isn't read: that's a person's save's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest/revision`.
+            internal var revision: Swift.Int32?
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `SwitchWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - on: On, or off.
+            ///   - revision: On: the revision to make live; the newest unless set. Its file's `on` line isn't read: that's a person's save's.
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                on: Swift.Bool? = nil,
+                revision: Swift.Int32? = nil,
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.on = on
+                self.revision = revision
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case on
+                case revision
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SwitchWorkflowResponse`.
+        internal struct SwitchWorkflowResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SwitchWorkflowResponse/workflow`.
+            internal var workflow: Components.Schemas.Workflow?
+            /// Creates a new `SwitchWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - workflow:
+            internal init(workflow: Components.Schemas.Workflow? = nil) {
+                self.workflow = workflow
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workflow
             }
         }
         /// - Remark: Generated from `#/components/schemas/Sync`.
@@ -40076,6 +40212,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Workflow`.
         internal struct Workflow: Codable, Hashable, Sendable {
+            /// When it was archived: off, out of ListWorkflows unless archived ones are asked for, until it's restored. Unset: it isn't.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Workflow/archivedAt`.
+            internal var archivedAt: Foundation.Date?
             /// It has a webhook secret: a new one replaces it, and the old address stops working.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/hasSecret`.
@@ -40088,7 +40228,7 @@ extension Components {
             internal var lastRun: Components.Schemas.WorkflowRunState?
             /// - Remark: Generated from `#/components/schemas/Workflow/lastRunAt`.
             internal var lastRunAt: Foundation.Date?
-            /// The revision that runs, saved on by a person; unset when it's off.
+            /// The revision that runs, switched on by a person or an agent; unset when it's off.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/liveRevision`.
             internal var liveRevision: Swift.Int32?
@@ -40100,7 +40240,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/name`.
             internal var name: Swift.String?
-            /// A person switched it on, and it runs as them. Off: a draft, or switched off.
+            /// Someone switched it on, and its runs act as them (`switched_on_by`). Off: a draft, switched off, or archived.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/on`.
             internal var on: Swift.Bool?
@@ -40112,6 +40252,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/revision`.
             internal var revision: Swift.Int32?
+            /// Who switched its live revision on (FLOW-28): its runs act as them, an agent's as that agent, never as a person. Unset when it's off.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Workflow/switchedOnBy`.
+            internal var switchedOnBy: Components.Schemas.MemberId?
             /// What its file calls it (its `name`).
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/title`.
@@ -40125,20 +40269,23 @@ extension Components {
             /// Creates a new `Workflow`.
             ///
             /// - Parameters:
+            ///   - archivedAt: When it was archived: off, out of ListWorkflows unless archived ones are asked for, until it's restored. Unset: it isn't.
             ///   - hasSecret: It has a webhook secret: a new one replaces it, and the old address stops working.
             ///   - id:
             ///   - lastRun: Its last run's state; unset before its first.
             ///   - lastRunAt:
-            ///   - liveRevision: The revision that runs, saved on by a person; unset when it's off.
+            ///   - liveRevision: The revision that runs, switched on by a person or an agent; unset when it's off.
             ///   - manual: Its live revision's manual trigger (FLOW-22): the form StartWorkflow takes, and whether you may start it.
             ///   - name: Its name, given when it's first saved: how people, links and routes name it.
-            ///   - on: A person switched it on, and it runs as them. Off: a draft, or switched off.
+            ///   - on: Someone switched it on, and its runs act as them (`switched_on_by`). Off: a draft, switched off, or archived.
             ///   - rejectedRevision: A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits. A draft waits while `revision` isn't `live_revision` and isn't this.
             ///   - revision: Its newest revision, which may be an agent's draft.
+            ///   - switchedOnBy: Who switched its live revision on (FLOW-28): its runs act as them, an agent's as that agent, never as a person. Unset when it's off.
             ///   - title: What its file calls it (its `name`).
             ///   - trigger: What starts it; unspecified when its file no longer parses.
             ///   - updatedAt:
             internal init(
+                archivedAt: Foundation.Date? = nil,
                 hasSecret: Swift.Bool? = nil,
                 id: Components.Schemas.WorkflowId? = nil,
                 lastRun: Components.Schemas.WorkflowRunState? = nil,
@@ -40149,10 +40296,12 @@ extension Components {
                 on: Swift.Bool? = nil,
                 rejectedRevision: Swift.Int32? = nil,
                 revision: Swift.Int32? = nil,
+                switchedOnBy: Components.Schemas.MemberId? = nil,
                 title: Swift.String? = nil,
                 trigger: Components.Schemas.WorkflowTriggerKind? = nil,
                 updatedAt: Foundation.Date? = nil
             ) {
+                self.archivedAt = archivedAt
                 self.hasSecret = hasSecret
                 self.id = id
                 self.lastRun = lastRun
@@ -40163,11 +40312,13 @@ extension Components {
                 self.on = on
                 self.rejectedRevision = rejectedRevision
                 self.revision = revision
+                self.switchedOnBy = switchedOnBy
                 self.title = title
                 self.trigger = trigger
                 self.updatedAt = updatedAt
             }
             internal enum CodingKeys: String, CodingKey {
+                case archivedAt
                 case hasSecret
                 case id
                 case lastRun
@@ -40178,6 +40329,7 @@ extension Components {
                 case on
                 case rejectedRevision
                 case revision
+                case switchedOnBy
                 case title
                 case trigger
                 case updatedAt
@@ -40869,6 +41021,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRun`.
         internal struct WorkflowRun: Codable, Hashable, Sendable {
+            /// Who it acts as (FLOW-28): whoever had its workflow switched on when it was queued, to its end, so a later switch-on lends a queued run none of its authority.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRun/actsAs`.
+            internal var actsAs: Components.Schemas.MemberId?
             /// Why it failed.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/error`.
@@ -40916,6 +41072,7 @@ extension Components {
             /// Creates a new `WorkflowRun`.
             ///
             /// - Parameters:
+            ///   - actsAs: Who it acts as (FLOW-28): whoever had its workflow switched on when it was queued, to its end, so a later switch-on lends a queued run none of its authority.
             ///   - error: Why it failed.
             ///   - event: The event it runs with: free JSON, as WorkflowEvent's.
             ///   - id:
@@ -40930,6 +41087,7 @@ extension Components {
             ///   - waiting: What it waits on, while it's waiting: the soonest of its parked branches.
             ///   - wires: Each value that crossed a wire, in order: a graph's run (FLOW-10).
             internal init(
+                actsAs: Components.Schemas.MemberId? = nil,
                 error: Swift.String? = nil,
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 id: Components.Schemas.WorkflowRunId? = nil,
@@ -40944,6 +41102,7 @@ extension Components {
                 waiting: Components.Schemas.WorkflowRunWait? = nil,
                 wires: [Components.Schemas.WorkflowGraphWireValue]? = nil
             ) {
+                self.actsAs = actsAs
                 self.error = error
                 self.event = event
                 self.id = id
@@ -40959,6 +41118,7 @@ extension Components {
                 self.wires = wires
             }
             internal enum CodingKeys: String, CodingKey {
+                case actsAs
                 case error
                 case event
                 case id

@@ -40302,6 +40302,21 @@ internal enum Operations {
                 }
             }
             internal var path: Operations.ListWorkflows.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// The archived ones instead.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/GET/query/archived`.
+                internal var archived: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - archived: The archived ones instead.
+                internal init(archived: Swift.Bool? = nil) {
+                    self.archived = archived
+                }
+            }
+            internal var query: Operations.ListWorkflows.Input.Query
             /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/GET/header`.
             internal struct Headers: Sendable, Hashable {
                 internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListWorkflows.AcceptableContentType>]
@@ -40318,12 +40333,15 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             internal init(
                 path: Operations.ListWorkflows.Input.Path,
+                query: Operations.ListWorkflows.Input.Query = .init(),
                 headers: Operations.ListWorkflows.Input.Headers = .init()
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }
@@ -40563,7 +40581,7 @@ internal enum Operations {
             }
         }
     }
-    /// Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
+    /// Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's owners only (FLOW-28; James, #general 17856 [23723]). Audited.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/workflows/{workflow}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/delete(deleteWorkflow)`.
@@ -41445,6 +41463,150 @@ internal enum Operations {
             }
         }
     }
+    /// Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions, runs and events are kept, and its name stays taken. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:archive/post(archiveWorkflow)`.
+    internal enum ArchiveWorkflow {
+        internal static let id: Swift.String = "archiveWorkflow"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/path/workflow`.
+                internal var workflow: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - workflow:
+                internal init(
+                    workspace: Swift.String,
+                    workflow: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.workflow = workflow
+                }
+            }
+            internal var path: Operations.ArchiveWorkflow.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveWorkflow.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveWorkflow.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ArchiveWorkflow.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ArchiveWorkflowRequest)
+            }
+            internal var body: Operations.ArchiveWorkflow.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ArchiveWorkflow.Input.Path,
+                headers: Operations.ArchiveWorkflow.Input.Headers = .init(),
+                body: Operations.ArchiveWorkflow.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:archive/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ArchiveWorkflowResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ArchiveWorkflowResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ArchiveWorkflow.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ArchiveWorkflow.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ArchiveWorkflowResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:archive/post(archiveWorkflow)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ArchiveWorkflow.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ArchiveWorkflow.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
@@ -41877,6 +42039,150 @@ internal enum Operations {
             }
         }
     }
+    /// Bring an archived workflow back, still off. Who may: as for archiving. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:restore/post(restoreWorkflow)`.
+    internal enum RestoreWorkflow {
+        internal static let id: Swift.String = "restoreWorkflow"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/path/workflow`.
+                internal var workflow: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - workflow:
+                internal init(
+                    workspace: Swift.String,
+                    workflow: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.workflow = workflow
+                }
+            }
+            internal var path: Operations.RestoreWorkflow.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RestoreWorkflow.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RestoreWorkflow.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.RestoreWorkflow.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.RestoreWorkflowRequest)
+            }
+            internal var body: Operations.RestoreWorkflow.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.RestoreWorkflow.Input.Path,
+                headers: Operations.RestoreWorkflow.Input.Headers = .init(),
+                body: Operations.RestoreWorkflow.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:restore/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.RestoreWorkflowResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.RestoreWorkflowResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RestoreWorkflow.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RestoreWorkflow.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// RestoreWorkflowResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:restore/post(restoreWorkflow)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.RestoreWorkflow.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.RestoreWorkflow.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
@@ -42122,6 +42428,150 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.StartWorkflow.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever it was on as before is told when it isn't them. Audited, with who and which revision.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:switch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:switch/post(switchWorkflow)`.
+    internal enum SwitchWorkflow {
+        internal static let id: Swift.String = "switchWorkflow"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/path/workflow`.
+                internal var workflow: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - workflow:
+                internal init(
+                    workspace: Swift.String,
+                    workflow: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.workflow = workflow
+                }
+            }
+            internal var path: Operations.SwitchWorkflow.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SwitchWorkflow.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SwitchWorkflow.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SwitchWorkflow.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SwitchWorkflowRequest)
+            }
+            internal var body: Operations.SwitchWorkflow.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SwitchWorkflow.Input.Path,
+                headers: Operations.SwitchWorkflow.Input.Headers = .init(),
+                body: Operations.SwitchWorkflow.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:switch/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SwitchWorkflowResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SwitchWorkflowResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SwitchWorkflow.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SwitchWorkflow.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// SwitchWorkflowResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:switch/post(switchWorkflow)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SwitchWorkflow.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SwitchWorkflow.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):

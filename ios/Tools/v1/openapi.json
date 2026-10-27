@@ -1372,6 +1372,29 @@
     },
     "type": "object"
    },
+   "ArchiveWorkflowRequest": {
+    "properties": {
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowRef",
+      "description": "The workflow: its id or name."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "workflow"
+    ],
+    "type": "object"
+   },
+   "ArchiveWorkflowResponse": {
+    "properties": {
+     "workflow": {
+      "$ref": "#/components/schemas/Workflow"
+     }
+    },
+    "type": "object"
+   },
    "Ask": {
     "properties": {
      "answer": {
@@ -16531,6 +16554,29 @@
     },
     "type": "object"
    },
+   "RestoreWorkflowRequest": {
+    "properties": {
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowRef",
+      "description": "The workflow: its id or name."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "workflow"
+    ],
+    "type": "object"
+   },
+   "RestoreWorkflowResponse": {
+    "properties": {
+     "workflow": {
+      "$ref": "#/components/schemas/Workflow"
+     }
+    },
+    "type": "object"
+   },
    "RevealSecretRequest": {
     "properties": {
      "secret": {
@@ -18141,6 +18187,38 @@
      },
      "run": {
       "$ref": "#/components/schemas/Run"
+     }
+    },
+    "type": "object"
+   },
+   "SwitchWorkflowRequest": {
+    "properties": {
+     "on": {
+      "description": "On, or off.",
+      "type": "boolean"
+     },
+     "revision": {
+      "description": "On: the revision to make live; the newest unless set. Its file's `on` line isn't read: that's a person's save's.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowRef",
+      "description": "The workflow: its id or name."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "workflow"
+    ],
+    "type": "object"
+   },
+   "SwitchWorkflowResponse": {
+    "properties": {
+     "workflow": {
+      "$ref": "#/components/schemas/Workflow"
      }
     },
     "type": "object"
@@ -22147,6 +22225,11 @@
    "Workflow": {
     "description": "One of the workspace's workflows: whether it's on, what starts it, its revisions and its last run. Its file says all of it, so it changes only by saving the file.",
     "properties": {
+     "archivedAt": {
+      "description": "When it was archived: off, out of ListWorkflows unless archived ones are asked for, until it's restored. Unset: it isn't.",
+      "format": "date-time",
+      "type": "string"
+     },
      "hasSecret": {
       "description": "It has a webhook secret: a new one replaces it, and the old address stops working.",
       "type": "boolean"
@@ -22163,7 +22246,7 @@
       "type": "string"
      },
      "liveRevision": {
-      "description": "The revision that runs, saved on by a person; unset when it's off.",
+      "description": "The revision that runs, switched on by a person or an agent; unset when it's off.",
       "format": "int32",
       "type": "integer"
      },
@@ -22176,7 +22259,7 @@
       "type": "string"
      },
      "on": {
-      "description": "A person switched it on, and it runs as them. Off: a draft, or switched off.",
+      "description": "Someone switched it on, and its runs act as them (`switched_on_by`). Off: a draft, switched off, or archived.",
       "type": "boolean"
      },
      "rejectedRevision": {
@@ -22188,6 +22271,10 @@
       "description": "Its newest revision, which may be an agent's draft.",
       "format": "int32",
       "type": "integer"
+     },
+     "switchedOnBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who switched its live revision on (FLOW-28): its runs act as them, an agent's as that agent, never as a person. Unset when it's off."
      },
      "title": {
       "description": "What its file calls it (its `name`).",
@@ -22568,6 +22655,10 @@
    "WorkflowRun": {
     "description": "One run of a workflow: how far it is, what it waits on, each action as it ran, and every wire and node as the graph runner took them.",
     "properties": {
+     "actsAs": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who it acts as (FLOW-28): whoever had its workflow switched on when it was queued, to its end, so a later switch-on lends a queued run none of its authority."
+     },
      "error": {
       "description": "Why it failed.",
       "type": "string"
@@ -36111,6 +36202,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "The archived ones instead.",
+      "in": "query",
+      "name": "archived",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -36164,7 +36264,7 @@
       "description": "DeleteWorkflowResponse"
      }
     },
-    "summary": "Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.",
+    "summary": "Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's owners only (FLOW-28; James, #general 17856 [23723]). Audited.",
     "tags": [
      "WorkflowService"
     ]
@@ -36468,6 +36568,55 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace}/workflows/{workflow}:archive": {
+   "post": {
+    "operationId": "archiveWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ArchiveWorkflowRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ArchiveWorkflowResponse"
+        }
+       }
+      },
+      "description": "ArchiveWorkflowResponse"
+     }
+    },
+    "summary": "Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions, runs and events are kept, and its name stays taken. Audited.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace}/workflows/{workflow}:propose": {
    "post": {
     "operationId": "proposeWorkflow",
@@ -36615,6 +36764,55 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace}/workflows/{workflow}:restore": {
+   "post": {
+    "operationId": "restoreWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RestoreWorkflowRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RestoreWorkflowResponse"
+        }
+       }
+      },
+      "description": "RestoreWorkflowResponse"
+     }
+    },
+    "summary": "Bring an archived workflow back, still off. Who may: as for archiving. Audited.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace}/workflows/{workflow}:save": {
    "post": {
     "operationId": "saveWorkflow",
@@ -36708,6 +36906,55 @@
      }
     },
     "summary": "Start a workflow by hand (FLOW-22): one that's on, whose trigger is manual, by one of its starters or the workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its event names who started it. The same request_id again answers the run the first made.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/workflows/{workflow}:switch": {
+   "post": {
+    "operationId": "switchWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SwitchWorkflowRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SwitchWorkflowResponse"
+        }
+       }
+      },
+      "description": "SwitchWorkflowResponse"
+     }
+    },
+    "summary": "Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever it was on as before is told when it isn't them. Audited, with who and which revision.",
     "tags": [
      "WorkflowService"
     ]

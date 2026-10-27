@@ -14,10 +14,12 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class ListWorkflowsRequest(_message.Message):
-    __slots__ = ("workspace",)
+    __slots__ = ("workspace", "archived")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    archived: bool
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., archived: _Optional[bool] = ...) -> None: ...
 
 class ListWorkflowsResponse(_message.Message):
     __slots__ = ("workflows",)
@@ -313,3 +315,49 @@ class StartWorkflowResponse(_message.Message):
     RUN_FIELD_NUMBER: _ClassVar[int]
     run: _workflows_pb2.WorkflowRun
     def __init__(self, run: _Optional[_Union[_workflows_pb2.WorkflowRun, _Mapping]] = ...) -> None: ...
+
+class SwitchWorkflowRequest(_message.Message):
+    __slots__ = ("workspace", "workflow", "on", "revision")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    ON_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    workflow: _workflows_pb2.WorkflowRef
+    on: bool
+    revision: int
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., on: _Optional[bool] = ..., revision: _Optional[int] = ...) -> None: ...
+
+class SwitchWorkflowResponse(_message.Message):
+    __slots__ = ("workflow",)
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    workflow: _workflows_pb2.Workflow
+    def __init__(self, workflow: _Optional[_Union[_workflows_pb2.Workflow, _Mapping]] = ...) -> None: ...
+
+class ArchiveWorkflowRequest(_message.Message):
+    __slots__ = ("workspace", "workflow")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    workflow: _workflows_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+
+class ArchiveWorkflowResponse(_message.Message):
+    __slots__ = ("workflow",)
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    workflow: _workflows_pb2.Workflow
+    def __init__(self, workflow: _Optional[_Union[_workflows_pb2.Workflow, _Mapping]] = ...) -> None: ...
+
+class RestoreWorkflowRequest(_message.Message):
+    __slots__ = ("workspace", "workflow")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    workflow: _workflows_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+
+class RestoreWorkflowResponse(_message.Message):
+    __slots__ = ("workflow",)
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    workflow: _workflows_pb2.Workflow
+    def __init__(self, workflow: _Optional[_Union[_workflows_pb2.Workflow, _Mapping]] = ...) -> None: ...

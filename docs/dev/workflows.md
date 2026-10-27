@@ -114,14 +114,17 @@ show the last 50 per workflow, and a run's log step by step.
   and shows what each step would do without doing it. The editor builds `where` by clicking a real event's fields,
   and the events that didn't match are the ones it needs (loupe, [18293]).
 - **A step that fails** is tried 3 times, a minute apart. Then the run fails, and the workflow's owner hears once.
+- **Switched off** (or archived), its trigger stops and nothing new starts: a run queued but not started ends
+  failed ("switched off before it started"), and a run going finishes, as whoever it acts as, since stopping it could
+  cut a call's job off halfway (a deploy); its log says it was switched off meanwhile (boardsmith, [23746]).
 
 ## Who, and what stops it going wrong
 
 | Rule | Why |
 |---|---|
-| The workflow acts as the person who last saved it on, and runs the revision they saved | It can do nothing they can't |
-| Only a person switches it on or off. An agent's save is a draft beside it: one that's on keeps running the person's revision, and they're told in Needs you. An agent asks a person to switch its draft on (`ask-on`): @board's card shows what each step would do, and the person's own tap switches that revision on, as them | Agents propose, people enable; a tricked agent can't change or stop the canary |
-| Guests read workflows; only members save, delete, make secrets or give senders' keys | Guests can't rewire it |
+| A run acts as whoever had its workflow switched on when it was queued, to its end, and runs the revision live then (FLOW-28) | It can do nothing they can't, and a later switch-on lends a queued run nothing |
+| A person or an agent switches it on or off (`SwitchWorkflow`, FLOW-28; James, #general 17856 [23723]), audited with who and which revision; an agent's switch-on runs as that agent, never as a person. A save switches nothing for an agent: it's a draft beside the live revision, and whoever it runs as is told in Needs you. A person's save still switches it with its `on` line, and an agent may still ask a person to switch its draft on (`ask-on`), whose tap switches it on as them. A revision a person turned down isn't switched on. Whoever it was on as hears in Needs you when someone else switches it (an agent's person, for an agent) | No agent puts a workflow live with a person's authority; a tricked agent can't quietly stop the canary |
+| Guests read workflows; only members and agents save, switch, archive or make secrets; only the workspace's owners delete one, once it's archived and no run of it is going | Guests can't rewire it; nothing's deleted in one step |
 | The event is data, never instructions | A webhook's body can't steer an agent |
 | A secret address or signature for each webhook; the secret shown once, replaceable | Strangers can't fire it |
 | A workflow ignores the posts and events in threads its own runs posted in | Workflows can't loop on their own wakes |
@@ -158,8 +161,19 @@ show the last 50 per workflow, and a run's log step by step.
   within a day answer the first run. Each new run is audited (`workflow.start`, with the inputs), and its inputs
   are kept with it: never a secret. `GetWorkflow`'s
   `manual` gives the inputs, the starters and `can_start` for the caller, so the apps can show a Start form.
+- `SwitchWorkflow` (FLOW-28; `POST …/workflows/{workflow}:switch {on, revision?}`, MCP `switch_workflow`,
+  `/workflows switch`): on at a revision, the newest unless named, once its file parses (its `on` line isn't read),
+  as the caller, a person or an agent; or off. 409 while it's archived or for a revision a person turned down, 422
+  for one it hasn't. Audited (`workflow.switch_on`, `workflow.switch_off`, with the revision). `Workflow` says who
+  it's on as (`switched_on_by`) and each `WorkflowRun` who it acts as (`acts_as`).
+- `ArchiveWorkflow`, `RestoreWorkflow` (`:archive`, `:restore`; MCP `archive_workflow`, `restore_workflow`), for
+  people and agents: archived, it's off (as above), out of `ListWorkflows` unless `archived` is asked for, and save,
+  switch-on, ask-on and starts are refused (409) until it's restored, still off; its webhook address answers 404. Its
+  revisions, runs, events and name are kept. Both audited. `DeleteWorkflow` is the workspace's owners' only (403
+  for everyone else), and only once it's archived (409) with no run going.
 - MCP: `list_workflows`, `get_workflow`, `save_workflow` (an agent's is a draft), `propose_workflow` (sends the card
-  to a person), `test_workflow`.
+  to a person), `test_workflow`, `start_workflow`, `switch_workflow`, `archive_workflow`,
+  `restore_workflow`.
 - `pointman workflows edit` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows-edit)) edits a file here; the rest
   are the API's calls (`workflows list|get|save|test|propose|rekey`, `workflow-runs list`) and `/workflows …`.
   Neither saves as a person by itself: `edit` takes `--token` or `$POINTMAN_TOKEN`, so an agent's edit is a

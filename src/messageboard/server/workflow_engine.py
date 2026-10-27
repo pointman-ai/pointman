@@ -515,6 +515,23 @@ def _closed(conn, run, row, flow, event, state: str, why: str, node: str | None 
     _close(conn, run, e, state, why)
 
 
+def _switched_off(conn, run, flow) -> bool:
+    """Its workflow is off (FLOW-28; boardsmith, #general 17856 [23746]): a run that hasn't started doesn't, and one
+    going finishes, as whoever it acts as, since stopping it could cut a call's job off halfway (a deploy). Its log
+    says so, once. Whether it ended."""
+    if run["state"] == "queued" and not (db.loads(run["machine"], {}) or {}).get("started"):
+        _end(conn, run, "failed", "the workflow was switched off before it started")
+        return True
+    trigger, kind = next(((n["id"], n["kind"]) for n in flow.graph["nodes"] if n["kind"].startswith("trigger.")),
+                         ("trigger", None))
+    if not conn.execute("""SELECT 1 FROM workflow_runs WHERE id = ? AND CAST(log AS jsonb) @> '[{"off": 1}]'""",
+                        (run["id"],)).fetchone():
+        conn.execute("""UPDATE workflow_runs SET log = (CAST(log AS jsonb) || CAST(? AS jsonb))::text WHERE id = ?""",
+                     (db.dumps([{"id": trigger, "kind": kind, "at": db.now(), "off": 1,
+                                 "did": "the workflow was switched off meanwhile: this run finishes"}]), run["id"]))
+    return False
+
+
 def advance(conn, rid: int) -> int:
     """Run graph run `rid`'s tokens, one node a transaction, until it waits, ends or a node's retry is due later: how
     many nodes it took."""
@@ -526,8 +543,10 @@ def advance(conn, rid: int) -> int:
             if run is None or run["state"] not in ("queued", "running", "waiting"):
                 return taken
             row, flow, event = _load(conn, run)
-            if row is None or not row["enabled"]:
-                _end(conn, run, "failed", "the workflow was switched off")
+            if row is None:
+                _end(conn, run, "failed", "the workflow was deleted")
+                return taken
+            if not row["enabled"] and _switched_off(conn, run, flow):
                 return taken
             due = conn.execute("""SELECT * FROM workflow_waits WHERE run_id = ? AND until IS NOT NULL AND until <= ?
                                   ORDER BY until, id""", (rid, db.now())).fetchall()
@@ -568,7 +587,7 @@ def advance(conn, rid: int) -> int:
                 got = e.step(failing=str(err))
             except (Limit, Unfit) as err:
                 _closed(conn, run, row, flow, event, "failed", str(err), getattr(err, "node", None))
-                _failed(conn, row, flow, str(err))
+                _failed(conn, row, flow, str(err), run)
                 return taken + 1
             except Exception as err:  # noqa: BLE001 - an action's own failure: tried again, then its failed exit
                 why = f"{type(err).__name__}: {err}"
@@ -594,7 +613,7 @@ def advance(conn, rid: int) -> int:
                     return taken
                 if "fail" in got:
                     _close(conn, run, e, "failed", got["fail"])
-                    _failed(conn, row, flow, got["fail"])
+                    _failed(conn, row, flow, got["fail"], run)
                     return taken
                 _save(conn, run, e)
                 if "wait" in got:
@@ -711,7 +730,7 @@ def _called(conn, run, row, flow, event, wait, *, gave: dict | None = None, why:
         return
     run = conn.execute("SELECT * FROM workflow_runs WHERE id = ?", (run["id"],)).fetchone()
     _close(conn, run, _engine(conn, row, flow, run, event), "failed", f"{nid}: {why}")
-    _failed(conn, row, flow, f"{nid}: {why}")
+    _failed(conn, row, flow, f"{nid}: {why}", run)
 
 
 def _took(conn, run, row, flow, event, wait) -> None:

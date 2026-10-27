@@ -539,6 +539,28 @@ def test_a_call_runs_its_command_as_the_person_and_goes_on_with_its_answer(cve):
     assert f"answered (job {job['id']})" in [e.get("did") for e in run["log"]] and waits(cve, rid) == []
 
 
+def test_switched_off_a_run_waiting_on_its_call_finishes_and_one_not_started_doesnt(cve):
+    """FLOW-28 (boardsmith, #general 17856 [23746]): off stops the trigger and new starts, never a run going, whose
+    call may be a deploy halfway; it finishes as whoever it acts as, and its log says it was switched off."""
+    conn, james = cve["conn"], board.member_by_handle(cve["conn"], "james")["id"]
+    save(cve, "scan", scan())
+    rid = fire(cve, "scan", {})
+    job = job_of(cve, rid)
+    with db.transaction(conn):
+        queued = wf.saw(conn, wf.get(conn, 1, "scan"), {})
+        assert wf.switch(conn, wf.get(conn, 1, "scan"), on=False, member_id=james) == {"revision": 1}
+        assert wf.saw(conn, wf.get(conn, 1, "scan"), {}) is None                     # its trigger stopped
+    report(cve, job["id"], "done", result={"new": 1, "open": 1, "items": ["CVE-2026-9"], "text": "1 new"})
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)
+    run = run_of(cve, rid)
+    assert run["state"] == "done" and run["acts_as"] == james, (run["error"], run["log"])
+    assert [text(b) for b in bodies(cve, "security")] == ["CVE-2026-9", "1 new, 1 open"]
+    assert [e["did"] for e in run["log"] if e.get("off")] == ["the workflow was switched off meanwhile: this run finishes"]
+    assert (run_of(cve, queued)["state"], run_of(cve, queued)["error"]) == (
+        "failed", "the workflow was switched off before it started")
+
+
 def test_a_calls_job_that_fails_goes_out_of_failed_with_why_or_fails_the_run(cve):
     save(cve, "scan", scan())
     rid = fire(cve, "scan", {})

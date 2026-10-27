@@ -2026,6 +2026,10 @@ ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS nodes text NOT NULL DEFAULT '
 -- a run started by hand (StartWorkflow, FLOW-22): who started it, and the request_id a retry sends again
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS started_by bigint;
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS request_id text;
+-- FLOW-28: archived workflows (off, out of the list, kept), and who each run acts as, pinned when it's queued
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS archived_at double precision;
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS archived_by bigint;
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS acts_as bigint;
 CREATE INDEX IF NOT EXISTS workflow_runs_request ON workflow_runs(workflow_id, started_by, request_id)
     WHERE request_id IS NOT NULL;
 -- a workflow is referenced by its id alone, pointman://workflow/flow_N (MB-657; shipwright, 22629 [23006]): what text

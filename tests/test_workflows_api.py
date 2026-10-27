@@ -233,9 +233,11 @@ def test_hook_intake_is_capped_and_wrong_addresses_are_limited(env):
     assert codes[0] == 404 and 429 in codes, codes
 
 
-def test_only_a_person_deletes_one(env):
+def test_only_an_owner_deletes_one_once_its_archived(env):
     put(env, "james", "canary", CANARY)
     assert env["c"].delete(f"{URL}/canary", headers=env["scene"]).status_code == 403
+    assert env["c"].delete(f"{URL}/canary", headers=env["james"]).status_code == 409        # archive it first
+    assert env["c"].post(f"{URL}/canary:archive", headers=env["scene"], json={}).status_code == 200
     assert env["c"].delete(f"{URL}/canary", headers=env["james"]).json() == {}
     assert rows(env, "SELECT * FROM workflows") == [] and rows(env, "SELECT * FROM workflow_revisions") == []
 

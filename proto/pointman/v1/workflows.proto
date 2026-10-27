@@ -56,13 +56,13 @@ message Workflow {
   string name = 2 [(google.api.field_behavior) = IMMUTABLE];
   // What its file calls it (its `name`).
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = OUTPUT_ONLY];
-  // A person switched it on, and it runs as them. Off: a draft, or switched off.
+  // Someone switched it on, and its runs act as them (`switched_on_by`). Off: a draft, switched off, or archived.
   bool on = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What starts it; unspecified when its file no longer parses.
   WorkflowTriggerKind trigger = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its newest revision, which may be an agent's draft.
   int32 revision = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // The revision that runs, saved on by a person; unset when it's off.
+  // The revision that runs, switched on by a person or an agent; unset when it's off.
   optional int32 live_revision = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // It has a webhook secret: a new one replaces it, and the old address stops working.
   bool has_secret = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -75,6 +75,12 @@ message Workflow {
   optional int32 rejected_revision = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its live revision's manual trigger (FLOW-22): the form StartWorkflow takes, and whether you may start it.
   optional WorkflowManualStart manual = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who switched its live revision on (FLOW-28): its runs act as them, an agent's as that agent, never as a person.
+  // Unset when it's off.
+  MemberId switched_on_by = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When it was archived: off, out of ListWorkflows unless archived ones are asked for, until it's restored. Unset:
+  // it isn't.
+  optional google.protobuf.Timestamp archived_at = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // A manual trigger as StartWorkflow reads it (FLOW-22; James, #general 17856 [23670]): its inputs, its starters, and
@@ -413,6 +419,9 @@ message WorkflowRun {
   repeated WorkflowGraph.WireValue wires = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What each node did, each time it was reached: a graph's run (FLOW-10).
   repeated WorkflowGraph.NodeOutcome nodes = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who it acts as (FLOW-28): whoever had its workflow switched on when it was queued, to its end, so a later
+  // switch-on lends a queued run none of its authority.
+  MemberId acts_as = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;

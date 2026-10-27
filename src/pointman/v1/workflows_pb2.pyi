@@ -59,7 +59,7 @@ class WorkflowRef(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class Workflow(_message.Message):
-    __slots__ = ("id", "name", "title", "on", "trigger", "revision", "live_revision", "has_secret", "updated_at", "last_run", "last_run_at", "rejected_revision", "manual")
+    __slots__ = ("id", "name", "title", "on", "trigger", "revision", "live_revision", "has_secret", "updated_at", "last_run", "last_run_at", "rejected_revision", "manual", "switched_on_by", "archived_at")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -73,6 +73,8 @@ class Workflow(_message.Message):
     LAST_RUN_AT_FIELD_NUMBER: _ClassVar[int]
     REJECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     MANUAL_FIELD_NUMBER: _ClassVar[int]
+    SWITCHED_ON_BY_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_AT_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.WorkflowId
     name: str
     title: str
@@ -86,7 +88,9 @@ class Workflow(_message.Message):
     last_run_at: _timestamp_pb2.Timestamp
     rejected_revision: int
     manual: WorkflowManualStart
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., rejected_revision: _Optional[int] = ..., manual: _Optional[_Union[WorkflowManualStart, _Mapping]] = ...) -> None: ...
+    switched_on_by: _ids_pb2.MemberId
+    archived_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., rejected_revision: _Optional[int] = ..., manual: _Optional[_Union[WorkflowManualStart, _Mapping]] = ..., switched_on_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class WorkflowManualStart(_message.Message):
     __slots__ = ("inputs", "starters", "can_start")
@@ -386,7 +390,7 @@ class WorkflowEvent(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowEventId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., matched: _Optional[bool] = ..., run: _Optional[_Union[_ids_pb2.WorkflowRunId, _Mapping]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class WorkflowRun(_message.Message):
-    __slots__ = ("id", "state", "step", "revision", "started_at", "updated_at", "error", "skipped", "waiting", "log", "event", "wires", "nodes")
+    __slots__ = ("id", "state", "step", "revision", "started_at", "updated_at", "error", "skipped", "waiting", "log", "event", "wires", "nodes", "acts_as")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[WorkflowRun.State]
@@ -439,6 +443,7 @@ class WorkflowRun(_message.Message):
     EVENT_FIELD_NUMBER: _ClassVar[int]
     WIRES_FIELD_NUMBER: _ClassVar[int]
     NODES_FIELD_NUMBER: _ClassVar[int]
+    ACTS_AS_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.WorkflowRunId
     state: WorkflowRun.State
     step: int
@@ -452,4 +457,5 @@ class WorkflowRun(_message.Message):
     event: _struct_pb2.Struct
     wires: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.WireValue]
     nodes: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.NodeOutcome]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowRunId, _Mapping]] = ..., state: _Optional[_Union[WorkflowRun.State, str]] = ..., step: _Optional[int] = ..., revision: _Optional[int] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., skipped: _Optional[int] = ..., waiting: _Optional[_Union[WorkflowRun.Wait, _Mapping]] = ..., log: _Optional[_Iterable[_Union[WorkflowRun.Ran, _Mapping]]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., wires: _Optional[_Iterable[_Union[WorkflowGraph.WireValue, _Mapping]]] = ..., nodes: _Optional[_Iterable[_Union[WorkflowGraph.NodeOutcome, _Mapping]]] = ...) -> None: ...
+    acts_as: _ids_pb2.MemberId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowRunId, _Mapping]] = ..., state: _Optional[_Union[WorkflowRun.State, str]] = ..., step: _Optional[int] = ..., revision: _Optional[int] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., skipped: _Optional[int] = ..., waiting: _Optional[_Union[WorkflowRun.Wait, _Mapping]] = ..., log: _Optional[_Iterable[_Union[WorkflowRun.Ran, _Mapping]]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., wires: _Optional[_Iterable[_Union[WorkflowGraph.WireValue, _Mapping]]] = ..., nodes: _Optional[_Iterable[_Union[WorkflowGraph.NodeOutcome, _Mapping]]] = ..., acts_as: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...

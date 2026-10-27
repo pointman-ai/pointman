@@ -88,7 +88,8 @@ def test_a_workflow_saved_read_and_listed(env, conn):  # noqa: F811
     assert got["linked"]["members"][0]["kind"] == "KIND_PERSON"
     first = c.get(f"{FLOWS}/canary", headers=james, params={"revision": 1}).json()
     assert first["file"]["savedBy"] == {"value": member_id(conn, "scene")}
-    assert first["linked"]["members"][0]["kind"] == "KIND_AGENT"
+    # who saved it, beside who switched it on (FLOW-28's switchedOnBy)
+    assert {m["handle"]: m["kind"] for m in first["linked"]["members"]} == {"james": "KIND_PERSON", "scene": "KIND_AGENT"}
     assert c.get(f"{FLOWS}/canary", headers=james, params={"revision": 99}).status_code == 404
     listed = c.get(FLOWS, headers=scene)
     assert listed.status_code == 200, listed.text
@@ -139,9 +140,10 @@ def test_a_workflow_tried_proposed_rekeyed_and_deleted(env, conn):  # noqa: F811
     assert conn.execute("SELECT sender_key FROM workflows WHERE name = 'canary'").fetchone()[0]
     assert c.patch(key, headers=james, json={}).json() == {"senderKey": {}}
     assert not conn.execute("SELECT sender_key FROM workflows WHERE name = 'canary'").fetchone()[0]
-    # deleting is a person's
+    # deleting is an owner's, once it's archived (FLOW-28)
     r = c.delete(f"{FLOWS}/canary", headers=scene)
     assert r.status_code == 403 and "people" in r.text
+    assert c.post(f"{FLOWS}/canary:archive", headers=james, json={}).status_code == 200
     assert c.delete(f"{FLOWS}/{flow}", headers=james).status_code == 200
     assert c.get(f"{FLOWS}/canary", headers=james).status_code == 404
 

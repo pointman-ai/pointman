@@ -4,7 +4,7 @@
 //   ListWorkflows            GET    /v1/workspaces/{workspace}/workflows
 //   GetWorkflow              GET    /v1/workspaces/{workspace}/workflows/{workflow}            (?revision=)
 //   SaveWorkflow             POST   /v1/workspaces/{workspace}/workflows/{workflow}:save
-//   DeleteWorkflow           DELETE /v1/workspaces/{workspace}/workflows/{workflow}            (a person's)
+//   DeleteWorkflow           DELETE /v1/workspaces/{workspace}/workflows/{workflow}            (an owner's)
 //   TestWorkflow             POST   /v1/workspaces/{workspace}/workflows/{workflow}:test
 //   ProposeWorkflow          POST   /v1/workspaces/{workspace}/workflows/{workflow}:propose
 //   RekeyWorkflow            POST   /v1/workspaces/{workspace}/workflows/{workflow}:rekey
@@ -17,6 +17,9 @@
 //   UpdateWorkflowLayout     PATCH  /v1/workspaces/{workspace}/workflows/{workflow}/layout
 //   RejectWorkflow           POST   /v1/workspaces/{workspace}/workflows/{workflow}:reject  (a person's)
 //   StartWorkflow            POST   /v1/workspaces/{workspace}/workflows/{workflow}:start
+//   SwitchWorkflow           POST   /v1/workspaces/{workspace}/workflows/{workflow}:switch
+//   ArchiveWorkflow          POST   /v1/workspaces/{workspace}/workflows/{workflow}:archive
+//   RestoreWorkflow          POST   /v1/workspaces/{workspace}/workflows/{workflow}:restore
 //
 // Webhooks still deliver to /v1/hooks/w/…, the address RekeyWorkflow gives: a sender's body is its own.
 syntax = "proto3";
@@ -53,7 +56,8 @@ service WorkflowService {
   // draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
   rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse);
 
-  // Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
+  // Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's
+  // owners only (FLOW-28; James, #general 17856 [23723]). Audited.
   rpc DeleteWorkflow(DeleteWorkflowRequest) returns (DeleteWorkflowResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -128,10 +132,26 @@ service WorkflowService {
   // workspace's owners and admins, with its inputs. Audited; the run acts as whoever switched the workflow on, and its
   // event names who started it. The same request_id again answers the run the first made.
   rpc StartWorkflow(StartWorkflowRequest) returns (StartWorkflowResponse);
+
+  // Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's
+  // named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a
+  // revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever
+  // it was on as before is told when it isn't them. Audited, with who and which revision.
+  rpc SwitchWorkflow(SwitchWorkflowRequest) returns (SwitchWorkflowResponse);
+
+  // Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived
+  // ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions,
+  // runs and events are kept, and its name stays taken. Audited.
+  rpc ArchiveWorkflow(ArchiveWorkflowRequest) returns (ArchiveWorkflowResponse);
+
+  // Bring an archived workflow back, still off. Who may: as for archiving. Audited.
+  rpc RestoreWorkflow(RestoreWorkflowRequest) returns (RestoreWorkflowResponse);
 }
 
 message ListWorkflowsRequest {
   WorkspaceId workspace = 1;
+  // The archived ones instead.
+  bool archived = 2;
 }
 
 message ListWorkflowsResponse {
@@ -368,4 +388,38 @@ message StartWorkflowRequest {
 
 message StartWorkflowResponse {
   WorkflowRun run = 1;
+}
+
+message SwitchWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // On, or off.
+  bool on = 3;
+  // On: the revision to make live; the newest unless set. Its file's `on` line isn't read: that's a person's save's.
+  optional int32 revision = 4 [(buf.validate.field).int32.gte = 1];
+}
+
+message SwitchWorkflowResponse {
+  Workflow workflow = 1;
+}
+
+message ArchiveWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+}
+
+message ArchiveWorkflowResponse {
+  Workflow workflow = 1;
+}
+
+message RestoreWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+}
+
+message RestoreWorkflowResponse {
+  Workflow workflow = 1;
 }

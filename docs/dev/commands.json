@@ -1391,8 +1391,8 @@
     },
     {
       "name": "workflows",
-      "usage": "/workflows list · /workflows get <workflow> [flags] · /workflows save <workflow> [flags] · /workflows delete <workflow> · /workflows test <workflow> [flags] · /workflows propose <workflow> --person <member id or handle> · /workflows rekey <workflow> · /workflows validate [flags] · /workflows reject <workflow> [flags] · /workflows start <workflow> [flags]",
-      "summary": "workflows: list, get, save, delete, test, propose, rekey, validate, reject, start",
+      "usage": "/workflows list [flags] · /workflows get <workflow> [flags] · /workflows save <workflow> [flags] · /workflows delete <workflow> · /workflows test <workflow> [flags] · /workflows propose <workflow> --person <member id or handle> · /workflows rekey <workflow> · /workflows validate [flags] · /workflows reject <workflow> [flags] · /workflows start <workflow> [flags] · /workflows switch <workflow> [flags] · /workflows archive <workflow> · /workflows restore <workflow>",
+      "summary": "workflows: list, get, save, delete, test, propose, rekey, validate, reject, start, switch, archive, restore",
       "verbs": [
         "list",
         "get",
@@ -1403,7 +1403,10 @@
         "rekey",
         "validate",
         "reject",
-        "start"
+        "start",
+        "switch",
+        "archive",
+        "restore"
       ],
       "thread": false,
       "typed": true

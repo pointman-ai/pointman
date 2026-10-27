@@ -130,6 +130,10 @@ def workflow_pb(out: WorkflowOut, row=None, x: Call | None = None) -> workflows_
         w.rejected_revision = row["rejected_revision"]
     if row is not None and x is not None and (m := live_manual(x.c, row)) is not None:
         w.manual.CopyFrom(manual_pb(x, m))
+    if row is not None and row["enabled"] and row["enabled_by"] is not None:
+        w.switched_on_by.value = encode("member", row["enabled_by"])
+    if row is not None and row["archived_at"] is not None:
+        w.archived_at.CopyFrom(at(row["archived_at"]))
     return w
 
 
@@ -162,6 +166,8 @@ def run_pb(r, c=None) -> workflows_pb2.WorkflowRun:
                       state=word(WorkflowRun.State, "STATE_", q.state), step=q.step, revision=q.revision,
                       started_at=stamp(q.started_at), updated_at=stamp(q.updated_at), skipped=q.skipped,
                       event=struct(q.event))
+    if r["acts_as"] is not None:
+        run.acts_as.value = encode("member", r["acts_as"])
     if q.error:
         run.error = q.error
     if q.waiting:   # {ask, step}, {reply, from, after, until, step} or {until, step}: workflow_runs.do
@@ -204,7 +210,7 @@ def page_of(page, prefix: str, default: int, most: int) -> tuple[int, int | None
 def ListWorkflows(req: svc.ListWorkflowsRequest, x: Call) -> svc.ListWorkflowsResponse:
     # (v1.list_workflows is this, without the rows' ids)
     return svc.ListWorkflowsResponse(workflows=[workflow_pb(v1.workflow_out(x.c, r), r, x)
-                                                for r in wf.listed(x.c, x.w.id)])
+                                                for r in wf.listed(x.c, x.w.id, archived=req.archived)])
 
 
 def node_pb(n: dict) -> workflows_pb2.WorkflowGraph.Node:
@@ -396,8 +402,9 @@ def StartWorkflow(req: svc.StartWorkflowRequest, x: Call) -> svc.StartWorkflowRe
     row = v1.named(x.c, x.w, name)
     m = live_manual(x.c, row)
     if m is None:
-        raise ApiError(409, "conflict", f"{name} isn't started by hand: "
-                                        + ("it's off" if not row["enabled"] else "its trigger isn't manual"))
+        raise ApiError(409, "conflict", f"{name} isn't started by hand: " + (
+            "it's archived" if row["archived_at"] is not None else "it's off" if not row["enabled"]
+            else "its trigger isn't manual"))
     if not may_start(x, m):
         who = ", ".join(f"@{h}" for h in m["starters"]) or "no one listed"
         raise ApiError(403, "forbidden", f"@{x.p.handle} can't start {name}: its starters are {who}, and the "
@@ -420,6 +427,56 @@ def StartWorkflow(req: svc.StartWorkflowRequest, x: Call) -> svc.StartWorkflowRe
                                             "a minute") from None
     run = x.c.execute("SELECT * FROM workflow_runs WHERE id = ?", (run_id,)).fetchone()
     return svc.StartWorkflowResponse(run=run_pb(run, x.c))
+
+
+def SwitchWorkflow(req: svc.SwitchWorkflowRequest, x: Call) -> svc.SwitchWorkflowResponse:
+    """On or off (FLOW-28), as the caller, a person or an agent: on, its runs act as them. Audited, with who and which
+    revision."""
+    if x.w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read workflows; members and agents switch them")
+    name = name_of(x, req.workflow)
+    row = v1.named(x.c, x.w, name)
+    try:
+        with core_db.transaction(x.c):
+            did = wf.switch(x.c, row, on=req.on, member_id=x.p.member_id,
+                            revision=req.revision if req.HasField("revision") else None)
+            if did is not None:
+                audit.by(x.c, x.p, "workflow.switch_on" if req.on else "workflow.switch_off", f"flow_{row['id']}", did,
+                         workspace_id=x.w.id)
+    except wf.Problems as e:
+        raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
+    except ValueError as e:
+        raise ApiError(422, "invalid_request", f"revision: {e}") from None
+    except wf.Refused as e:
+        raise ApiError(409, "conflict", str(e)) from None
+    row = wf.get(x.c, x.w.id, name)
+    return svc.SwitchWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row, x))
+
+
+def ArchiveWorkflow(req: svc.ArchiveWorkflowRequest, x: Call) -> svc.ArchiveWorkflowResponse:
+    """Archived (FLOW-28), by a person or an agent: off, out of the list, kept. Audited."""
+    if x.w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read workflows; members and agents archive them")
+    name = name_of(x, req.workflow)
+    row = v1.named(x.c, x.w, name)
+    with core_db.transaction(x.c):
+        if (did := wf.archive(x.c, row, member_id=x.p.member_id)) is not None:
+            audit.by(x.c, x.p, "workflow.archive", f"flow_{row['id']}", did, workspace_id=x.w.id)
+    row = wf.get(x.c, x.w.id, name)
+    return svc.ArchiveWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row, x))
+
+
+def RestoreWorkflow(req: svc.RestoreWorkflowRequest, x: Call) -> svc.RestoreWorkflowResponse:
+    """Back from the archive, still off (FLOW-28). Who may: as for archiving. Audited."""
+    if x.w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read workflows; members and agents restore them")
+    name = name_of(x, req.workflow)
+    row = v1.named(x.c, x.w, name)
+    with core_db.transaction(x.c):
+        if wf.restore(x.c, row, member_id=x.p.member_id) is not None:
+            audit.by(x.c, x.p, "workflow.restore", f"flow_{row['id']}", None, workspace_id=x.w.id)
+    row = wf.get(x.c, x.w.id, name)
+    return svc.RestoreWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row, x))
 
 
 def node_kinds() -> list:
@@ -500,4 +557,5 @@ def UpdateWorkflowLayout(req: svc.UpdateWorkflowLayoutRequest, x: Call) -> svc.U
 IMPLS = {f"WorkflowService.{fn.__name__}": fn for fn in (
     ListWorkflows, GetWorkflow, SaveWorkflow, DeleteWorkflow, TestWorkflow, ProposeWorkflow, RekeyWorkflow,
     UpdateWorkflowSenderKey, ListWorkflowEvents, ListWorkflowRuns, GetWorkflowSchema, ValidateWorkflow,
-    GetWorkflowLayout, UpdateWorkflowLayout, RejectWorkflow, StartWorkflow)}
+    GetWorkflowLayout, UpdateWorkflowLayout, RejectWorkflow, StartWorkflow, SwitchWorkflow, ArchiveWorkflow,
+    RestoreWorkflow)}

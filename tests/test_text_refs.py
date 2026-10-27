@@ -227,7 +227,8 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     ok(save(c, james, "ci", CI.replace("on = true", "on = false")))
     ok(save(c, scene, "ci", CI))
     assert "on" not in summary("ci") and "draft" not in summary("ci")
-    # deleted: it and its runs are missing, with no summary
+    # deleted (archived first, FLOW-28): it and its runs are missing, with no summary
+    ok(c.post(f"{FLOWS}/say:archive", json={}, headers=james))
     assert c.delete(f"{FLOWS}/say", headers=james).status_code == 200
     got = read(c, james, p)
     assert [(r["written"], r["state"]) for r in got["activity"]["refs"] if r["state"] != "STATE_OPEN"] == [

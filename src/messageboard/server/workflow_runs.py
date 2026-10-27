@@ -3,7 +3,9 @@
 file said it at the revision the run started on.
 
 - **Who it acts as:** @board posts and opens panes, as auto mode does (project_auto.py), naming the workflow; a
-  workflow runs only while a person has it switched on, and acts for them.
+  workflow runs only while someone has it switched on, and each run acts for whoever had it on when it was queued
+  (`acts_as`, FLOW-28): a person, or an agent, never a person an agent switched it on for. Switched off, its trigger
+  and starts stop, and a run already going finishes.
 - **The actions** (`perform`): post, wake, ask, wait, Needs you, a panel, stop, their inputs resolved by the runner.
 - **A wake** is @board's post @mentioning the agent, the event fenced below it as data, never instructions. It's
   marked as the workflow's (meta `workflow`), so the loop guard doesn't count it (waking.py), and a board-event
@@ -82,15 +84,17 @@ def _end(conn, run, state: str, why: str | None) -> None:
         conn.execute("UPDATE workflows SET failures = 0 WHERE id = ?", (run["workflow_id"],))
 
 
-def _failed(conn, row, flow: wf.Workflow, why: str) -> None:
-    """A run failed: its person hears in Needs you, and FAIL_LIMIT in a row switch the workflow off."""
+def _failed(conn, row, flow: wf.Workflow, why: str, run=None) -> None:
+    """A run failed: its person hears in Needs you (an agent's person, for one it acted as), and FAIL_LIMIT in a row
+    switch the workflow off."""
     n = conn.execute("UPDATE workflows SET failures = failures + 1 WHERE id = ? RETURNING failures",
                      (row["id"],)).fetchone()[0]
     off = n >= FAIL_LIMIT
     if off:
         conn.execute("UPDATE workflows SET enabled = 0 WHERE id = ?", (row["id"],))
-    person = row["enabled_by"] or row["made_by"]
-    handle = board.member(conn, person)["handle"] if person else None
+    person = wf.board_person(conn, (run["acts_as"] if run is not None else None) or row["enabled_by"]
+                             or row["made_by"])
+    handle = person["handle"] if person else None
     if handle:
         title = f"Workflow {flow.name} " + ("switched itself off" if off else "failed")
         msg = f"{n} failed in a row; the last: {why}" if off else why
@@ -150,7 +154,7 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
 
     ws = row["workspace_id"]
     me = board_member(conn)
-    person = row["enabled_by"] or row["made_by"]
+    person = run["acts_as"] or row["enabled_by"] or row["made_by"]     # pinned when it was queued (FLOW-28)
     # `trigger`: a board event's wake counts for the loop guard (board.py's pending items), a webhook's doesn't
     mark = {"workflow": {"id": row["id"], "run": run["id"], "step": node, "trigger": flow.trigger.get("kind")}}
 
@@ -368,9 +372,12 @@ def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) 
                                               f"{row['revision']} now). Ask again for the new one.",
                    thread_id=thread, reply_to=message_id)
         return
-    conn.execute("""UPDATE workflows SET enabled = 1, enabled_by = ?, live_revision = ?, failures = 0, updated_at = ?
-                    WHERE id = ?""", (member_id, row["revision"], db.now(), row["id"]))
-    needs.clear(conn, row["workspace_id"], f"workflows/{row['name']}/draft", "workflows")
+    try:
+        wf.switch(conn, row, on=True, member_id=member_id, revision=row["revision"])
+    except (wf.Refused, wf.Problems, ValueError) as e:
+        board.post(conn, m["channel_id"], me, f"Not switched on: {str(e)[:300]}", thread_id=thread,
+                   reply_to=message_id)
+        return
     board.post(conn, m["channel_id"], me, f"Switched on: {row['name']} revision {row['revision']} runs as "
                                           f"@{who['handle']}.", thread_id=thread, reply_to=message_id)
 

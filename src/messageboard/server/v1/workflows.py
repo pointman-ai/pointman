@@ -116,6 +116,8 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except wf.Stale as e:
         raise ApiError(409, "conflict", str(e), {"ETag": str(e.revision)}, more={"revision": e.revision}) from None
+    except wf.Refused as e:
+        raise ApiError(409, "conflict", str(e)) from None
     response.headers["ETag"] = str(out["revision"])
     return WorkflowSaved(name=name, revision=out["revision"], on=out["on"], draft=out["draft"],
                          live_revision=out["live"], saved=True)
@@ -124,11 +126,21 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
 @router.delete("/workspaces/{ws}/workflows/{name}", status_code=204, tags=["workflows"])
 def delete_workflow(name: str, w: Workspace = Depends(workspace), p=Depends(actor),
                     c: sqlite3.Connection = Depends(conn)):
-    """Delete a workflow, its revisions, what its trigger saw and its runs. A person's to do."""
-    person_only(p, w, "a member deletes a workflow")
-    named(c, w, name)
+    """Delete a workflow, its revisions, what its trigger saw and its runs: an archived one, by the workspace's owners
+    only (FLOW-28; James, #general 17856 [23723]), and not while a run of it is still going. Audited."""
+    from .. import audit
+
+    if p.kind != "human" or w.role != "owner":
+        raise ApiError(403, "forbidden", "only the workspace's owners delete a workflow; archive it instead")
+    row = named(c, w, name)
+    if row["archived_at"] is None:
+        raise ApiError(409, "conflict", f"{name} isn't archived: archive it first")
+    if c.execute("SELECT 1 FROM workflow_runs WHERE workflow_id = ? AND state IN ('queued', 'running', 'waiting')",
+                 (row["id"],)).fetchone():
+        raise ApiError(409, "conflict", f"a run of {name} is still going: wait for it to finish")
     with core_db.transaction(c):
         wf.remove(c, w.id, name)
+        audit.by(c, p, "workflow.delete", f"flow_{row['id']}", {"name": name}, workspace_id=w.id)
     return Response(status_code=204)
 
 
@@ -164,6 +176,8 @@ def ask_on(name: str, body: WorkflowAskOnIn, w: Workspace = Depends(workspace), 
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read workflows; members and agents ask")
     row = named(c, w, name)
+    if row["archived_at"] is not None:
+        raise ApiError(409, "conflict", f"{name} is archived: restore it first")
     person = board.member_by_handle(c, body.person.removeprefix("@").lower())
     role = c.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
                      (w.id, person["id"])).fetchone() if person else None
@@ -270,6 +284,8 @@ async def workflow_hook(wid: int, secret: str, request: Request, c: sqlite3.Conn
     if row is None or not wf.secret_ok(row, secret, ctx.derive):
         limited(here, *WRONG_ADDRESSES, "deliveries to a wrong address")
         raise not_found("workflow")
+    if row["archived_at"] is not None:
+        raise not_found("workflow")         # archived (FLOW-28): its address starts nothing
     trigger = wf.parse(await asyncio.to_thread(wf.live_text, c, row)).trigger
     if trigger.get("kind") not in ("webhook", "canary"):
         raise not_found("workflow")

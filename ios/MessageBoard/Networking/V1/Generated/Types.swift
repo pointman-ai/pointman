@@ -1426,7 +1426,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/get(getWorkflow)`.
     func getWorkflow(_ input: Operations.GetWorkflow.Input) async throws -> Operations.GetWorkflow.Output
-    /// Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
+    /// Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's owners only (FLOW-28; James, #general 17856 [23723]). Audited.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/workflows/{workflow}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/delete(deleteWorkflow)`.
@@ -1456,6 +1456,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/senderKey`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/senderKey/patch(updateWorkflowSenderKey)`.
     func updateWorkflowSenderKey(_ input: Operations.UpdateWorkflowSenderKey.Input) async throws -> Operations.UpdateWorkflowSenderKey.Output
+    /// Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions, runs and events are kept, and its name stays taken. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:archive/post(archiveWorkflow)`.
+    func archiveWorkflow(_ input: Operations.ArchiveWorkflow.Input) async throws -> Operations.ArchiveWorkflow.Output
     /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
@@ -1471,6 +1476,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:rekey/post(rekeyWorkflow)`.
     func rekeyWorkflow(_ input: Operations.RekeyWorkflow.Input) async throws -> Operations.RekeyWorkflow.Output
+    /// Bring an archived workflow back, still off. Who may: as for archiving. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:restore/post(restoreWorkflow)`.
+    func restoreWorkflow(_ input: Operations.RestoreWorkflow.Input) async throws -> Operations.RestoreWorkflow.Output
     /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
@@ -1481,6 +1491,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:start`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:start/post(startWorkflow)`.
     func startWorkflow(_ input: Operations.StartWorkflow.Input) async throws -> Operations.StartWorkflow.Output
+    /// Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever it was on as before is told when it isn't them. Audited, with who and which revision.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:switch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:switch/post(switchWorkflow)`.
+    func switchWorkflow(_ input: Operations.SwitchWorkflow.Input) async throws -> Operations.SwitchWorkflow.Output
     /// A dry run: what each step would do with an event, doing none of it.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.
@@ -5550,10 +5565,12 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/get(listWorkflows)`.
     internal func listWorkflows(
         path: Operations.ListWorkflows.Input.Path,
+        query: Operations.ListWorkflows.Input.Query = .init(),
         headers: Operations.ListWorkflows.Input.Headers = .init()
     ) async throws -> Operations.ListWorkflows.Output {
         try await listWorkflows(Operations.ListWorkflows.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -5572,7 +5589,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Delete a workflow, its revisions, what its trigger saw and its runs. Only a person.
+    /// Delete a workflow, its revisions, what its trigger saw and its runs: one that's archived, by the workspace's owners only (FLOW-28; James, #general 17856 [23723]). Audited.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/workflows/{workflow}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/delete(deleteWorkflow)`.
@@ -5658,6 +5675,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Archive a workflow (FLOW-28), as a person or an agent: it's switched off and leaves ListWorkflows unless archived ones are asked for, and it can't be switched on, saved, proposed or started until it's restored. Its revisions, runs and events are kept, and its name stays taken. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:archive/post(archiveWorkflow)`.
+    internal func archiveWorkflow(
+        path: Operations.ArchiveWorkflow.Input.Path,
+        headers: Operations.ArchiveWorkflow.Input.Headers = .init(),
+        body: Operations.ArchiveWorkflow.Input.Body
+    ) async throws -> Operations.ArchiveWorkflow.Output {
+        try await archiveWorkflow(Operations.ArchiveWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their "Switch it on" runs it as them. The file must say `on = true`.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
@@ -5703,6 +5735,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Bring an archived workflow back, still off. Who may: as for archiving. Audited.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:restore/post(restoreWorkflow)`.
+    internal func restoreWorkflow(
+        path: Operations.RestoreWorkflow.Input.Path,
+        headers: Operations.RestoreWorkflow.Input.Headers = .init(),
+        body: Operations.RestoreWorkflow.Input.Body
+    ) async throws -> Operations.RestoreWorkflow.Output {
+        try await restoreWorkflow(Operations.RestoreWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Save a workflow's file, making it if the name is new, checked whole: every problem with where it is. Only a person's save switches it on or off, and with `on = true` that revision then runs, as them. An agent's save is a draft that switches nothing: one that's on keeps running the revision a person saved, and that person is told.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:save`.
@@ -5728,6 +5775,21 @@ extension APIProtocol {
         body: Operations.StartWorkflow.Input.Body
     ) async throws -> Operations.StartWorkflow.Output {
         try await startWorkflow(Operations.StartWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Switch a workflow on or off (FLOW-28), as a person or an agent. On makes a revision live, the newest unless one's named, once it validates, and its runs then act as you: an agent's as that agent, never as a person. Refused for a revision a person turned down, and while it's archived. Off stops it: a run going on fails as switched off. Whoever it was on as before is told when it isn't them. Audited, with who and which revision.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:switch`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:switch/post(switchWorkflow)`.
+    internal func switchWorkflow(
+        path: Operations.SwitchWorkflow.Input.Path,
+        headers: Operations.SwitchWorkflow.Input.Headers = .init(),
+        body: Operations.SwitchWorkflow.Input.Body
+    ) async throws -> Operations.SwitchWorkflow.Output {
+        try await switchWorkflow(Operations.SwitchWorkflow.Input(
             path: path,
             headers: headers,
             body: body
