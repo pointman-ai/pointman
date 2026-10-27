@@ -52,7 +52,7 @@ pub fn groups() -> Vec<Group> {
     let mut out: Vec<Group> = vec![];
     for s in services() {
         let mine: Vec<&str> = s.methods.iter().map(|d| words(d).0).collect();
-        for d in s.methods.iter().filter(|d| !app_only(d)) {
+        for d in s.methods.iter().filter(|d| commanded(d)) {
             let name = words(d).0;
             match out.iter_mut().find(|g| g.name == name) {
                 Some(g) => g.doors.push(d),
@@ -97,6 +97,12 @@ pub fn app_only(d: &Door) -> bool {
         parts.len() >= want.len() && want.iter().zip(&parts).all(|(w, p)| w == p || (*w == "*" && !p.is_empty()))
     };
     d.callers.iter().all(|c| c == "people") && NEVER.iter().any(|n| under(n))
+}
+
+/// Whether a method has a command: not one an app alone makes, and not one on the caller's own machine, which core
+/// takes from an agent's session (`from_machine`, TYPES-14: an MCP tool only; `secrets share|add` are hand verbs).
+pub fn commanded(d: &Door) -> bool {
+    !app_only(d) && !d.from_machine
 }
 
 /// `cli` with a command for each group (`posts`) and, under it, one for each method (`posts create`); a group clap
@@ -862,7 +868,7 @@ mod tests {
         let mut checked = vec![];
         for s in theirs["services"].as_array().unwrap() {
             for m in s["methods"].as_array().unwrap() {
-                if app_only(door(m["cli"].as_str().unwrap())) {
+                if !commanded(door(m["cli"].as_str().unwrap())) {
                     continue;
                 }
                 let words: Vec<&str> = m["cli"].as_str().unwrap().split(' ').collect();
@@ -914,7 +920,7 @@ mod tests {
             }
         }
         let all: Vec<&str> =
-            services().iter().flat_map(|s| &s.methods).filter(|d| !app_only(d)).map(|d| d.cli.as_str()).collect();
+            services().iter().flat_map(|s| &s.methods).filter(|d| commanded(d)).map(|d| d.cli.as_str()).collect();
         assert_eq!(checked, all);
         assert!(checked.len() > 250, "{}", checked.len());
         // every command takes --json, but for none of its own fields
