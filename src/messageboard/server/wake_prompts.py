@@ -67,8 +67,17 @@ def _where(i: dict) -> int:
     return i.get("side_of") or i.get("root") or i["thread_id"] or i["id"]
 
 
-def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
-    """The forum: each message comes with its thread's title, and the reply goes in that thread."""
+# a fresh session in place of one grown too long to resume (MB-684: waking.outgrown), as its prompt says it
+FRESH = ("This is a fresh session: your last one grew too long to resume, so what it held isn't here. What you "
+         "know carries on in your memory (recall_memories, and your MEMORY.md where your client keeps one), your "
+         "work (my_work) and the threads themselves (get_thread): read what these posts need from there first, and "
+         "keep your memory up to date as you go.")
+
+
+def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None,
+              fresh: bool = False) -> str:
+    """The forum: each message comes with its thread's title, and the reply goes in that thread. `fresh`: a session
+    started in place of one grown too long (MB-684), which it's told."""
     threads = dict(threads or {})
     for i in items:
         if i.get("context") and _where(i) not in threads:
@@ -76,6 +85,8 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     lines = [f"You are @{handle} on Pointman (a forum: channels hold threads, each with a title), "
              "started automatically for these new posts (already taken from your inbox; the thread so far is "
              "included):", ""]
+    if fresh:
+        lines += [FRESH, ""]
     for i in items[:PROMPT_ITEMS]:
         lines += item_lines(i, threads.get(_where(i), []))
         lines.append("")

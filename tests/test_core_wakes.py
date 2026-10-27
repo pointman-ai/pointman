@@ -688,6 +688,41 @@ def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
     assert [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")] == [("scene", "S-open")]
 
 
+def test_a_session_grown_too_long_is_not_resumed(core):
+    """MB-684 (James, thread 7937 [23874]): a run that ends above ROTATE_AT tokens of context, as its node says, and
+    the agent's next wake starts a fresh session, told where what it knew is; under it, the session is resumed."""
+    from messageboard.server import db, wake_prompts
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        thread(c, james, ch, "One", "@scene one")
+        wake = command(ws)
+        sid = wake["params"]["session"]["id"]
+        assert c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac,
+                       json={"status": "done", "context_tokens": waking.ROTATE_AT}).status_code == 200
+        thread(c, james, ch, "Two", "@scene two")
+        cmd = command(ws)
+        assert cmd["params"]["session"] == {"id": sid, "how": "resume"}, queue(core, cmd)    # at it, not above
+        assert wake_prompts.FRESH not in cmd["params"]["prompt"]
+        c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac,
+                json={"status": "done", "context_tokens": waking.ROTATE_AT + 1})
+        thread(c, james, ch, "Three", "@scene three")
+        cmd = command(ws)
+        fresh = cmd["params"]["session"]
+        assert fresh["how"] == "new" and fresh["id"] != sid, queue(core, cmd)
+        assert wake_prompts.FRESH in cmd["params"]["prompt"]
+        # a run that didn't say (a client that doesn't) leaves the fresh session to be resumed
+        c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
+        thread(c, james, ch, "Four", "@scene four")
+        cmd = command(ws)
+        assert cmd["params"]["session"] == {"id": fresh["id"], "how": "resume"}, queue(core, cmd)
+    conn = db.connect(core["data"] / "board.db")
+    assert conn.execute("SELECT session_id FROM agent_sessions WHERE handle = 'scene'").fetchone()[0] == fresh["id"]
+    assert c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac,
+                   json={"context_tokens": -1}).status_code == 422
+
+
 def test_the_agents_own_session_takes_its_posts_through_its_channel(core):
     """Its session's channel (pointman-channel, on the agent's own token) attaches as the agent itself, not a
     session member of its own, and reads the agent's inbox; while it's attached, core's waker sends the agent

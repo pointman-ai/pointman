@@ -131,11 +131,13 @@ pub struct Seen {
     pub background: usize,
     /// its turn is over: a result since its last step
     pub idle: bool,
+    /// the context its last model call read (MB-684), reported at the run's end
+    pub context: Option<u64>,
 }
 
 impl Seen {
     pub fn new(spec: &'static dyn ClientSpec) -> Seen {
-        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false }
+        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false, context: None }
     }
 
     /// One line of the stream. True when what it's doing changed (worth telling core).
@@ -157,6 +159,7 @@ impl Seen {
                     self.idle = true;
                 }
                 Event::Background { tasks } => self.background = tasks,
+                Event::Context { tokens } => self.context = Some(tokens),
                 // the account's limits are read from its log as the run ends ([`ClientSpec::last_limits`])
                 Event::Started { .. } | Event::Limit { .. } | Event::Turn { .. } | Event::PermissionRequest { .. } => {}
             }
@@ -959,6 +962,8 @@ impl Runs {
             let mut moves = meta.moves;
             // the session's running cost as its last part said, and the session (for what the run cost)
             let (mut total, mut session): (Option<f64>, Option<String>) = (None, None);
+            // the context its session had at its last call, whichever part made it (MB-684)
+            let mut context: Option<u64> = None;
             let mut retried = false;
             let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
@@ -967,6 +972,7 @@ impl Runs {
             let ending = loop {
                 let seen = me.part(spec, run_id, &mut keeper, &open, &input, &mut told, out.as_ref()).await;
                 input.part.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // its turn's end no longer goes in
+                context = seen.context.or(context);
                 let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
                 let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
                 if !p("exit").exists() && seen.result.is_none() && tail.is_empty() {
@@ -1061,6 +1067,9 @@ impl Runs {
                 None => info!("run {run_id} {status}"),
             }
             let mut body = json!({"status": status, "summary": summary, "error": error, "cost_usd": cost});
+            if let Some(tokens) = context {
+                body["context_tokens"] = tokens.into();
+            }
             // stopped at its account's limit (where it moved, every account it had): core says so in the thread
             let now =
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -1717,6 +1726,19 @@ mod tests {
         bad.take(r#"{"type":"result","is_error":true,"result":"API Error: 529"}"#);
         assert_eq!(bad.ending(false, "").2.as_deref(), Some("API Error: 529"));
         assert_eq!(Seen::new(&crate::claude::Claude).ending(false, "boom").2.as_deref(), Some("boom"));
+    }
+
+    /// MB-684: the context its last call read is what the run's end reports, not its first's.
+    #[test]
+    fn its_last_calls_context_is_kept() {
+        let mut seen = Seen::new(&crate::claude::Claude);
+        assert_eq!(seen.context, None);
+        for read in [120_000, 205_000] {
+            seen.take(&format!(
+                r#"{{"type":"assistant","message":{{"content":[],"usage":{{"input_tokens":5,"cache_read_input_tokens":{read}}}}},"parent_tool_use_id":null}}"#
+            ));
+        }
+        assert_eq!(seen.context, Some(205_005));
     }
 
     #[test]

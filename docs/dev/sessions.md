@@ -382,6 +382,13 @@ yet; then the rest, and the Python waker retires agent by agent.
   the trigger's (the run's record, and its 👀); the node keys sessions by handle. Every post handed to
   an agent says `[id] why from @author in #channel › “Thread title” (thread N)`: in the typed line,
   the wake prompt and the channel's items alike.
+- **Until it grows too long** (MB-684; James, thread 7937 [23874]): a `claude -p` run's end
+  (`PATCH /v1/node/runs/{id}`) says `context_tokens`, its last model call's input, cache reads and cache
+  writes. When the last run of the agent's session that said it ended above `waking.ROTATE_AT` (200,000),
+  its next wake is `how: "new"` with a new id, kept as its one session from then on, and its prompt opens
+  by saying so and where what it knew is (recall_memories, MEMORY.md, my_work, get_thread). Every model
+  call re-reads the whole session, so a long one costs that much each call. Resident sessions, and
+  clients that don't say it, carry on as before.
 - **One run at a time:** while an agent's run goes, posts from any thread go into it (`agent.prompt`
   with that run). After it, an open session gets `agent.prompt` with a new run; otherwise `agent.wake`
   resumes the session.

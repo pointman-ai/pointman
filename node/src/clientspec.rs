@@ -121,6 +121,9 @@ pub enum Event {
     Limit { info: Value },
     /// How many background tasks it has going now.
     Background { tasks: usize },
+    /// The context its last model call read: its input, cache reads and cache writes (MB-684). A run's last is
+    /// what its session has grown to, and core starts a fresh session after one that ended too long.
+    Context { tokens: u64 },
     /// One of its turns ended (Codex's): why it failed, if it did.
     Turn { failed: Option<String> },
     /// Its run's end.
