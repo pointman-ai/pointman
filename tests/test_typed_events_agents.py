@@ -221,7 +221,7 @@ def test_who_controls_a_pane(core):  # noqa: F811
         said = e["paneControlled"]
         assert (said["pane"], said["machine"], said["extension"]) == (
             {"id": pid}, core["studio"], {"id": "cam"})
-        assert said["by"] == {"id": members(page)["james"], "name": "james"} and said["device"] == "iPhone"
+        assert said["by"] == {"id": members(page)["james"], "name": "james"} and said["device"] == core["iphone"]
         assert said["until"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until)) and "reason" not in said
         # it closes: nobody controls it now, and why
         assert ok(c.delete(f"{URL}/{pid}", headers=james)) == {}

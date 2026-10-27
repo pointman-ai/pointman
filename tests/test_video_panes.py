@@ -86,7 +86,7 @@ def made(c, tmp_path) -> dict:
     finally:
         conn.close()
     return {"c": c, "data": tmp_path, "james": james, "k": k, "fp": fp, "mac": make_token(tmp_path, "mac", "agent"),
-            "studio": studio}
+            "studio": studio, "iphone": {"id": r.json()["device"]["id"], "name": "iphone"}}
 
 
 def video_open(core, **over) -> tuple[dict, dict]:
