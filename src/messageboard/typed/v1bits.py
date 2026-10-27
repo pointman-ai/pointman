@@ -143,3 +143,57 @@ def link(x, resp):
         from .convert import linked
         resp.linked.CopyFrom(linked(x, resp))
     return resp
+
+
+# ---------------------------------------------------------------- refs a request names, as core's (until typed/refs.py)
+# TYPES-14's calls take Refs (TYPES-20): these turn each into core's number or name, and back. typed/refs.py replaces
+# them once it lands.
+
+
+def member_number(c: sqlite3.Connection, ref) -> int:
+    """A MemberRef, by its id or its handle (or both, when they agree), as the member's number."""
+    name = ref.name.lstrip("@").lower()
+    row = c.execute("SELECT id, handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone() \
+        if ref.id else c.execute("SELECT id, handle FROM members WHERE handle = ?", (name,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", f"nobody here is {'@' + name if name else ref.id} (list_available lists who's "
+                                         "here)")
+    if ref.id and name and row["handle"] != name:
+        raise ApiError(422, "invalid_request", f"{ref.id} is @{row['handle']}, not @{name}")
+    return row["id"]
+
+
+def member_ref(c: sqlite3.Connection, member_id: int) -> refs_pb2.MemberRef:
+    """A member as an answer names one: both its id and its handle."""
+    row = c.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()
+    return refs_pb2.MemberRef(id=f"mem_{member_id}", name=row["handle"] if row else "")
+
+
+def channel_number(c: sqlite3.Connection, ref, member_id: int) -> int:
+    """A ChannelRef, by its id or its name (one it had before a rename too), as the channel's number."""
+    from ..server import board
+    from ..server.v1.common import decode
+
+    if ref.id:
+        return decode("channel", ref.id)
+    try:
+        return board.resolve_channel(c, "#" + ref.name, member_id)["id"]
+    except board.BoardError as e:
+        raise ApiError(404, "not_found", str(e)) from None
+
+
+def machine_name(ref) -> str:
+    """A MachineRef as the machine's name (mac-m4): core has no ids of its own for machines yet (TYPES-19)."""
+    if not ref.name:
+        raise ApiError(422, "invalid_request", "machine: by its name (mac-m4) for now: machines have no ids yet")
+    return ref.name
+
+
+def project_key(c: sqlite3.Connection, ref) -> str:
+    """A ProjectRef as its key (MB): its name, or its id's."""
+    if ref.name:
+        return ref.name.upper()
+    row = c.execute("SELECT slug FROM projects WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", f"no project {ref.id}")
+    return row["slug"].upper()
