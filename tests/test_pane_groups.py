@@ -184,7 +184,7 @@ def test_a_named_machine_opens_just_that_one(core):
         assert next_of(studio, "command")["params"]["pane"] == out["id"]
         # a pane that isn't declared all opens on one machine, as ever
         one = c.post(URL, headers=james, json={**LIVE, "open": "runs"}).json()["pane"]
-        assert one["machine"] == {"id": "air"} and "group" not in one
+        assert one["machine"] == core["machines"]["air"] and "group" not in one
         assert next_of(air, "command")["params"]["pane"] == one["id"]
         # a machine that doesn't run it: 409, as for any pane
         assert c.post(URL, headers=james, json={**LIVE, "machine": {"name": "nixos"}}).status_code == 409
@@ -227,7 +227,7 @@ def test_an_away_node_with_a_snapshot_joins_as_away(soon, core):
             assert one["state"] == "STATE_AWAY" and one["snapshot"]["blocks"] == blocks("air") and "group" not in one
         # every node away: the first away one answers, and the group is what each last showed
         out = c.post(URL, headers=james, json=LIVE).json()["pane"]
-        assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == {"id": "air"}
+        assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == core["machines"]["air"]
         assert [(g["machine"]["name"], g["state"]) for g in out["group"]] == [("air", "STATE_AWAY"),
                                                                               ("studio", "STATE_AWAY")]
 

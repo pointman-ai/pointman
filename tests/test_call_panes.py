@@ -296,7 +296,7 @@ def test_a_pane_the_catalogue_doesnt_know_opens_as_its_node_says(core):
     neither closes."""
     c, james, k, fp = core["c"], core["james"], core["k"], core["fp"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
-        body, asked = call_open(core, extension="github", open="huddle")
+        body, asked = call_open(core, extension={"id": "github"}, open="huddle")
         pid = c.post(URL, headers=james, json={**body, "signed": sign(k, fp, **asked)}).json()["pane"]["id"]
         assert rows(core, "SELECT format FROM panes") == [{"format": "video"}]
         next_of(node, "command")
@@ -305,7 +305,7 @@ def test_a_pane_the_catalogue_doesnt_know_opens_as_its_node_says(core):
         eventually(lambda: rows(core, "SELECT format FROM panes") == [{"format": "call"}])
         assert c.app.state.ctx.streams.panes.live[int(pid[5:])].expects == "call"
 
-        body, asked = call_open(core, extension="github", open="huddle")
+        body, asked = call_open(core, extension={"id": "github"}, open="huddle")
         pid = c.post(URL, headers=james, json={**body, "signed": sign(k, fp, **asked)}).json()["pane"]["id"]
         next_of(node, "command")
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "x"})

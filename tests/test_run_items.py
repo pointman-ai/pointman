@@ -48,7 +48,7 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
         got = runs[f"run_{run}"].get("item")
         if got is None:
             return None
-        summary = next(t for t in listed["linked"]["tasks"] if t["id"] == got["item"]["task"])
+        summary = next(t for t in listed["linked"]["tasks"] if t["id"] == got["item"]["id"])
         return {**summary, "how": got["how"]}
 
     run = run_in(general, thread, thread)

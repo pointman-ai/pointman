@@ -333,7 +333,7 @@ def test_the_traces_list_has_a_row_per_thread_with_its_totals(core):
     want = EXPECTED["waterfalls"]
     for n, key in ((core["a"], "900"), (core["b"], "901")):
         r = rows[n]
-        assert r["state"] == "STATE_DONE" and r["machines"] == [{"name": "studio"}]
+        assert r["state"] == "STATE_DONE" and [m["name"] for m in r["machines"]] == ["studio"]
         assert {k: int(v) for k, v in r["totals"].items() if k != "costUsd"} == {
             "ms": want[key]["totals"]["ms"], "tokens": want[key]["totals"]["tokens"],
             "tokensCached": want[key]["totals"]["tokens_cached"], "llmCalls": want[key]["totals"]["llm_calls"],

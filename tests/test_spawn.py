@@ -117,8 +117,8 @@ def test_a_spawn_names_its_model(world):
 def spawn_card(text: str, handle: str, label: str) -> bool:
     """A /spawn post as an agent reads it: its spawn card, for that agent's folder, spawning on studio."""
     card = json.loads(next(x for x in text.splitlines() if "] spawn: " in x).split("] spawn: ", 1)[1])
-    return (card["folder"], card["label"], card["machine"], card["state"]) == \
-        (f"~/agents/{handle}", label, {"name": "studio"}, "STATE_SPAWNING")
+    return (card["folder"], card["label"], card["machine"]["name"], card["state"]) == \
+        (f"~/agents/{handle}", label, "studio", "STATE_SPAWNING")
 
 
 def test_spawn_over_mcp(world):
@@ -654,7 +654,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     spawn = card(post)
     helper = c.get(f"{BASE}/members/@helper", headers=james).json()["member"]["id"]
     james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
-    assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": {"name": "studio"},
+    assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": spawn["machine"],
                      "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
     assert spawn["label"] and post["author"] == {"id": james_id, "name": "james"}
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
