@@ -494,7 +494,10 @@ def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) 
                    thread_id=thread, reply_to=message_id)
         return
     try:
-        wf.switch(conn, row, on=True, member_id=member_id, revision=row["revision"])
+        did = wf.switch(conn, row, on=True, member_id=member_id, revision=row["revision"])
+        if did is not None:     # as SwitchWorkflow's: an owner's tap is how an agent's robot draft goes live
+            audit.record(conn, member_id, "workflow.switch_on", f"flow_{row['id']}", did,
+                         workspace_id=row["workspace_id"])
     except (wf.Refused, wf.Problems, ValueError) as e:
         board.post(conn, m["channel_id"], me, f"Not switched on: {str(e)[:300]}", thread_id=thread,
                    reply_to=message_id)
