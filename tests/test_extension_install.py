@@ -299,3 +299,26 @@ def test_a_new_scope_reaches_the_nodes_connected_already(env):  # noqa: F811
             conn.close()
         cmd = n.command()
         assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "blender")
+
+
+def test_install_provisions_a_non_posting_extensions_robot_before_its_first_command(env):
+    """A person can grant a named secret before running a command, even if its id names an agent."""
+    from messageboard.server import admin, db
+
+    c, mac = env["client"], env["mac"]
+    james = app_token(env["data"], "james", "iPhone")
+    conn = db.connect(env["data"] / "board.db")
+    assert conn.execute("SELECT id FROM members WHERE extension = 'blender'").fetchone() is None
+    admin.upsert_member(conn, "blender")
+    assert c.post("/v1/node/agent/heartbeat", headers=mac,
+                  json={"info": {"hostname": "studio", "detected": ["blender"]}}).status_code == 200
+    ask = {"nodes": [{"value": "studio"}]}
+    assert c.post(f"{WS}/extensions/blender:install", json=ask, headers=james).status_code == 200
+    robot = conn.execute("SELECT id, handle, kind FROM members WHERE extension = 'blender'").fetchone()
+    assert robot is not None and robot["handle"] == "blender-ext" and robot["kind"] == "robot"
+    assert conn.execute("SELECT 1 FROM workspace_members WHERE workspace_id = 1 AND member_id = ?",
+                        (robot["id"],)).fetchone()
+    assert conn.execute("SELECT COUNT(*) FROM tokens WHERE member_id = ?", (robot["id"],)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM vault_access WHERE member_id = ?", (robot["id"],)).fetchone()[0] == 0
+    assert c.post(f"{WS}/extensions/blender:install", json=ask, headers=james).status_code == 200
+    assert conn.execute("SELECT id FROM members WHERE extension = 'blender'").fetchone()[0] == robot["id"]
