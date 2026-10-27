@@ -210,5 +210,22 @@ async def wait(x: Call, *, address: str, pattern: str, timeout: int = 30) -> dic
     return await drive(x, address, "wait", {"pattern": pattern, "timeout": timeout}, timeout) | {"timeout": timeout}
 
 
+async def SendTerminal(req: terminals_service_pb2.SendTerminalRequest, x: Call):
+    got = await send(x, address=req.address, text=req.text if req.HasField("text") else None, keys=list(req.keys))
+    return terminals_service_pb2.SendTerminalResponse(screen=got["text"])
+
+
+async def ReadTerminal(req: terminals_service_pb2.ReadTerminalRequest, x: Call):
+    got = await read(x, address=req.address, lines=req.lines if req.HasField("lines") else 40)
+    return terminals_service_pb2.ReadTerminalResponse(screen=got["text"])
+
+
+async def WaitTerminal(req: terminals_service_pb2.WaitTerminalRequest, x: Call):
+    timeout = req.timeout.ToTimedelta().total_seconds() if req.HasField("timeout") else 30
+    got = await wait(x, address=req.address, pattern=req.pattern, timeout=max(1, round(timeout)))
+    return terminals_service_pb2.WaitTerminalResponse(seen=got["matched"], screen=got["text"])
+
+
 IMPLS = {**{f"QuestionService.{fn.__name__}": fn for fn in (GetQuestion, AnswerQuestion)},
-         **{f"TerminalService.{fn.__name__}": fn for fn in (CreateTerminal, ListTerminals, DeleteTerminal)}}
+         **{f"TerminalService.{fn.__name__}": fn for fn in (CreateTerminal, ListTerminals, DeleteTerminal, SendTerminal,
+                                                            ReadTerminal, WaitTerminal)}}

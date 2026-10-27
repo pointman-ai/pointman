@@ -15,13 +15,12 @@ from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_
 
 from ..server import audit, board, db, deliveries, design
 from ..server.v1 import files as v1_files
-from ..server.v1.common import ApiError, decode, encode
+from ..server.v1.common import ApiError, encode
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
-from . import convert, jobparams
+from . import convert, jobparams, refs
 from .posts import posts_pb
 from .routes import Call
-from .v1bits import (channel_number, checked, duration, json_value, link, machine_name, member_number, members, page,
-                     paged, paged_in_order, seconds, stamp, word)
+from .v1bits import checked, duration, json_value, link, members, page, paged, paged_in_order, seconds, stamp, word
 
 File, Kind = files_pb2.File, files_pb2.FileKind
 
@@ -370,14 +369,14 @@ async def send(x: Call, *, path: str, to: str, into: str | None = None, thread_i
 async def ShareFile(req: files_service_pb2.ShareFileRequest, x: Call):
     """share_file: posted by the Mac from its watched folder (share), or sent node to node from the caller's machine
     (send) with `to_agent` or `to_machine`."""
-    where = {"thread_id": decode("thread", req.thread.id) if req.HasField("thread") else None,
-             "channel_id": channel_number(x.c, req.channel, x.p.member_id) if req.HasField("channel") else None,
+    where = {"thread_id": refs.number(req.thread.id) if req.HasField("thread") else None,
+             "channel_id": refs.number(req.channel.id) if req.HasField("channel") else None,
              "title": req.title if req.HasField("title") else None, "text": req.text,
              "wait": seconds(req.wait) if req.HasField("wait") else 60}
     out = files_service_pb2.ShareFileResponse()
     if req.HasField("to_agent") or req.HasField("to_machine"):
-        to = "@" + x.c.execute("SELECT handle FROM members WHERE id = ?", (member_number(x.c, req.to_agent),)).fetchone()[0] \
-            if req.HasField("to_agent") else machine_name(req.to_machine)
+        refs.fill(req, x)   # (a delivery goes to @handle or a machine's name)
+        to = "@" + req.to_agent.name if req.HasField("to_agent") else req.to_machine.name
         got = await send(x, path=req.path, to=to, into=req.into if req.HasField("into") else None, **where)
         out.online = True
         out.job.id = encode("job", got["delivery"])

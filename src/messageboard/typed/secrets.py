@@ -17,11 +17,10 @@ from ..server import board, db, secret_requests, vault
 from ..server.v1 import secrets as v1_sec
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
-from . import jobparams
+from . import jobparams, refs
 from .permissions import signed
 from .routes import Call
-from .v1bits import (channel_number, checked, handle_of, link, member_number, member_ref, members, paged_in_order,
-                     seconds, stamp, value)
+from .v1bits import link, checked, handle_of, members, paged_in_order, seconds, stamp, value
 
 Secret, SecretVersion, SignIn = secrets_pb2.Secret, secrets_pb2.SecretVersion, secrets_pb2.SignIn
 
@@ -428,14 +427,10 @@ def wait_of(req, default: float = 30) -> float:
     return seconds(req.wait) if req.HasField("wait") else default
 
 
-def unsealed_pb(names) -> list[refs_pb2.MachineRef]:
-    return [refs_pb2.MachineRef(name=m) for m in names]
-
-
 async def ShareSecret(req: secrets_service_pb2.ShareSecretRequest, x: Call):
-    got = await share(x, path=req.path, to=[member_number(x.c, r) for r in req.to],
-                      thread_id=decode("thread", req.thread.id) if req.HasField("thread") else None,
-                      channel_id=channel_number(x.c, req.channel, x.p.member_id) if req.HasField("channel") else None,
+    got = await share(x, path=req.path, to=[refs.number(r.id) for r in req.to],
+                      thread_id=refs.number(req.thread.id) if req.HasField("thread") else None,
+                      channel_id=refs.number(req.channel.id) if req.HasField("channel") else None,
                       title=req.title if req.HasField("title") else None, text=req.text, keys=list(req.keys),
                       expires_hours=seconds(req.expires_in) / 3600 if req.HasField("expires_in") else None,
                       wait=wait_of(req))
@@ -444,40 +439,45 @@ async def ShareSecret(req: secrets_service_pb2.ShareSecretRequest, x: Call):
         out.job.id = encode("job", got["job"])
         return link(x, out)
     out.post.id = encode("post", got["post"])
-    out.to.extend(member_ref(x.c, m) for m in got["recipients"])
-    out.unsealed.extend(unsealed_pb(got["unsealed"]))
+    out.to.extend(refs_pb2.MemberRef(id=encode("member", m)) for m in got["recipients"])
+    out.unsealed.extend(refs_pb2.MachineRef(name=m) for m in got["unsealed"])
     return link(x, out)
 
 
 async def StoreSecret(req: secrets_service_pb2.StoreSecretRequest, x: Call):
-    name = (req.secret.name or req.secret.id).strip()
-    people = [member_number(x.c, r) for r in req.access]
+    refs.fill(req, x)   # (the vault keeps items by name)
+    name = req.secret.name.strip()
+    people = [refs.number(r.id) for r in req.access]
     out = secrets_service_pb2.StoreSecretResponse()
     if not req.HasField("path"):
         give(x.c, name, people, x.p)
     else:
         got = await store(x, name=name, path=req.path, keys=list(req.keys), access=people,
                           expires_hours=seconds(req.expires_in) / 3600 if req.HasField("expires_in") else None,
-                          note=req.note, thread_id=decode("thread", req.thread.id) if req.HasField("thread") else None,
+                          note=req.note, thread_id=refs.number(req.thread.id) if req.HasField("thread") else None,
                           wait=wait_of(req))
         if not got["done"]:
             out.job.id = encode("job", got["job"])
         else:
             out.stored.id = encode("secret", got["secret"])
-            out.unsealed.extend(unsealed_pb(got["unsealed"]))
+            out.unsealed.extend(refs_pb2.MachineRef(name=m) for m in got["unsealed"])
             out.saved_before.extend((got["before"] or (None, []))[1])
     item, _ = one(x.c, v1_sec.get_secret(name, 20, w=x.w, p=x.p, c=x.c))   # its last few uses
     out.secret.CopyFrom(item)
     return link(x, out)
 
 
-def secret_named(req) -> int | str:
-    """SaveSecret's and UseSecret's secret: a vault item by its name (its current version), or a version by its id."""
-    return decode("secret", req.share.id) if req.HasField("share") else (req.item.name or req.item.id)
+def secret_named(req, x) -> int | str:
+    """SaveSecret's and UseSecret's secret: a version by its number, or a vault item by its name (its current
+    version), as find() takes them."""
+    if req.HasField("share"):
+        return refs.number(req.share.id)
+    refs.fill(req, x)
+    return req.item.name
 
 
 async def SaveSecret(req: secrets_service_pb2.SaveSecretRequest, x: Call):
-    got = await save(x, secret=secret_named(req), path=req.path, overwrite=req.overwrite, wait=wait_of(req))
+    got = await save(x, secret=secret_named(req, x), path=req.path, overwrite=req.overwrite, wait=wait_of(req))
     out = secrets_service_pb2.SaveSecretResponse(share=refs_pb2.SecretVersionRef(id=encode("secret", got["secret"])))
     if got["done"]:
         out.saved = got["said"]
@@ -487,7 +487,7 @@ async def SaveSecret(req: secrets_service_pb2.SaveSecretRequest, x: Call):
 
 
 async def UseSecret(req: secrets_service_pb2.UseSecretRequest, x: Call):
-    got = await use(x, secret=secret_named(req), wait=wait_of(req))
+    got = await use(x, secret=secret_named(req, x), wait=wait_of(req))
     out = secrets_service_pb2.UseSecretResponse(ticket=got["ticket"], machine=refs_pb2.MachineRef(name=got["machine"]),
                                                 sets=got["sets"] or [], expires_at=stamp(got["expires_at"]))
     return link(x, out)

@@ -11,8 +11,9 @@ from pointman.v1 import blocks_pb2, common_pb2, refs_pb2, panes_pb2, panes_servi
 from ..server import board, db, pane_agents, sessions, terminals
 from ..server import panes as relay
 from ..server.v1 import panes as v1_panes
-from ..server.v1.common import ApiError
+from ..server.v1.common import ApiError, encode
 from ..server.v1.models import LayoutIn, LayoutOut, NewPane, PaneControlIn
+from . import refs
 from .blocks import block_pb, handles, plain
 from .permissions import signed
 from .routes import Call
@@ -301,8 +302,8 @@ def open_pane(x: Call, *, device: str | None = None, at: str | None = None, spli
                                                  tab=new_tab, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
-    return {"address": address, "version": version, "handle": handle, "device": on, "open_now": seen(x, person, on),
-            "spec": spec}
+    return {"address": address, "version": version, "person": person, "handle": handle, "device": on,
+            "open_now": seen(x, person, on), "spec": spec}
 
 
 def move_pane(x: Call, *, address: str, to: str, split: str = "h") -> dict:
@@ -313,7 +314,7 @@ def move_pane(x: Call, *, address: str, to: str, split: str = "h") -> dict:
         version = pane_agents.move_pane(x.c, x.p, person, ws, place, to_place, split=split, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
-    return {"version": version, "handle": handle}
+    return {"version": version, "person": person, "handle": handle}
 
 
 def close_pane(x: Call, *, address: str) -> dict:
@@ -324,7 +325,7 @@ def close_pane(x: Call, *, address: str) -> dict:
         version = pane_agents.close_pane(x.c, x.p, person, ws, place, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
-    return {"version": version, "handle": handle}
+    return {"version": version, "person": person, "handle": handle}
 
 
 def set_pane(x: Call, *, address: str, state: dict) -> dict:
@@ -336,7 +337,8 @@ def set_pane(x: Call, *, address: str, state: dict) -> dict:
         version, now = pane_agents.update_pane(x.c, x.p, person, ws, place, state, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
-    return {"version": version, "state": now, "handle": handle, "device": on, "open_now": seen(x, person, on)}
+    return {"version": version, "state": now, "person": person, "handle": handle, "device": on,
+            "open_now": seen(x, person, on)}
 
 
 def shell_of(x: Call, ws: int, person: int, place: dict) -> dict | None:
@@ -364,7 +366,7 @@ def read_layout(x: Call) -> dict:
     devices = pane_agents.devices_of(x.c, person)
     if not devices:
         version, layout = pane_agents.current(x.c, person, ws)
-        return {"handle": handle, "version": version, "panes": panes_of(pane_agents.places(layout)),
+        return {"person": person, "handle": handle, "version": version, "panes": panes_of(pane_agents.places(layout)),
                 "open_now": seen(x, person, None)}
     now, shared, out = open_now(x, person), None, []
     for d in devices:
@@ -375,8 +377,110 @@ def read_layout(x: Call) -> dict:
         shared = d if d["share_panes"] else shared
         version, layout = pane_agents.current(x.c, person, ws, d)
         out.append(one | {"version": version, "panes": panes_of(pane_agents.places(layout, d)), "same_as": None})
-    return {"handle": handle, "devices": out}
+    return {"person": person, "handle": handle, "devices": out}
+
+
+# AgentPaneService: the calls over these workers. A layout keeps a pane's project by its key, its machine by its name and
+# its agent by handle, so each fills its request's names first (refs.fill).
+
+AXIS = {Layout.Split.AXIS_H: "h", Layout.Split.AXIS_V: "v"}
+
+
+def split_of(req) -> str:
+    return AXIS.get(req.split, "h") if req.HasField("split") else "h"
+
+
+def device_of(req) -> str | None:
+    """The device an agent names, as pane_agents.pick takes it: its id, or its name (refs leaves an agent's device by
+    name for the call, since only it knows whose devices)."""
+    return (req.device.id or req.device.name) if req.HasField("device") else None
+
+
+def device_ref(d: dict | None) -> refs_pb2.DeviceRef | None:
+    return refs_pb2.DeviceRef(id=f"dev_{d['id']}", name=d["slug"]) if d else None
+
+
+def person_ref(person: int) -> refs_pb2.MemberRef:
+    return refs_pb2.MemberRef(id=encode("member", person))
+
+
+def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
+    refs.fill(req, x)
+    shell = None
+    if req.HasField("shell"):
+        shell = {"machine": req.shell.machine.name, "folder": req.shell.folder if req.shell.HasField("folder") else None}
+        if req.shell.HasField("command"):
+            shell["command"] = req.shell.command
+    got = open_pane(
+        x, device=device_of(req), at=req.at if req.HasField("at") else None, split=split_of(req),
+        new_tab=req.new_tab if req.HasField("new_tab") else None,
+        extension=req.extension.id if req.HasField("extension") else None, pane=req.open or "view",
+        target=json_format.MessageToDict(req.target) if req.HasField("target") else None,
+        thread_id=refs.number(req.thread.id) if req.HasField("thread") else None,
+        terminal_of=req.terminal_of.name if req.HasField("terminal_of") else None,
+        project=req.project.name if req.HasField("project") else None,
+        list_=panes_service_pb2.PaneList.Name(req.list).removeprefix("PANE_LIST_").lower() if req.list else None,
+        page=req.page or None, shell=shell, machine=req.machine.name if req.HasField("machine") else None)
+    out = panes_service_pb2.OpenPaneResponse(address=got["address"], version=got["version"],
+                                             person=person_ref(got["person"]), open_now=got["open_now"])
+    if got["device"]:
+        out.device.CopyFrom(device_ref(got["device"]))
+    return link(x, out)
+
+
+def MovePane(req: panes_service_pb2.MovePaneRequest, x: Call):
+    got = move_pane(x, address=req.address, to=req.to, split=split_of(req))
+    return link(x, panes_service_pb2.MovePaneResponse(version=got["version"], person=person_ref(got["person"])))
+
+
+def ClosePane(req: panes_service_pb2.ClosePaneRequest, x: Call):
+    got = close_pane(x, address=req.address)
+    return link(x, panes_service_pb2.ClosePaneResponse(version=got["version"], person=person_ref(got["person"])))
+
+
+def SetPane(req: panes_service_pb2.SetPaneRequest, x: Call):
+    got = set_pane(x, address=req.address, state=json_format.MessageToDict(req.state))
+    out = panes_service_pb2.SetPaneResponse(state=struct(got["state"] or {}), version=got["version"],
+                                            person=person_ref(got["person"]), open_now=got["open_now"])
+    if got["device"]:
+        out.device.CopyFrom(device_ref(got["device"]))
+    return link(x, out)
+
+
+def placed_pb(place: dict) -> panes_service_pb2.PlacedPane:
+    """A pane as an agent sees it: where, what (how it opens), where it's at and who opened it; never its content."""
+    what = {k: v for k, v in place.items() if k not in ("address", "tab", "front", "state", "opened_by", "ref", "shell")}
+    out = panes_service_pb2.PlacedPane(address=place["address"], tab=place["tab"], front=place["front"], pane=struct(what))
+    if place.get("state"):
+        out.state.CopyFrom(struct(place["state"]))
+    if place.get("opened_by"):
+        out.opened_by.name = place["opened_by"].lstrip("@")
+    if (sh := place.get("shell")) is not None:
+        out.shell.open = sh["open"]
+        if sh["driver"]:
+            out.shell.driver.name = sh["driver"].lstrip("@")
+            out.shell.mode = sh["mode"] or ""
+    return out
+
+
+def ReadPaneLayout(req: panes_service_pb2.ReadPaneLayoutRequest, x: Call):
+    got = read_layout(x)
+    out = panes_service_pb2.ReadPaneLayoutResponse(person=person_ref(got["person"]))
+    if "devices" not in got:
+        out.version, out.open_now = got["version"], got["open_now"]
+        out.panes.extend(placed_pb(pl) for pl in got["panes"])
+        return link(x, out)
+    for one in got["devices"]:
+        d = one["device"]
+        screen = out.screens.add(device=device_ref(d), open_now=one["open"], shares=bool(d["share_panes"]))
+        if one["same_as"] is not None:
+            screen.same_as.CopyFrom(device_ref(one["same_as"]))
+            continue
+        screen.version = one["version"]
+        screen.panes.extend(placed_pb(pl) for pl in one["panes"])
+    return link(x, out)
 
 
 IMPLS = {**{f"PaneService.{fn.__name__}": fn for fn in (CreatePane, ListPanes, GetPane, DeletePane, ControlPane)},
-         **{f"PaneLayoutService.{fn.__name__}": fn for fn in (GetPaneLayout, UpdatePaneLayout)}}
+         **{f"PaneLayoutService.{fn.__name__}": fn for fn in (GetPaneLayout, UpdatePaneLayout)},
+         **{f"AgentPaneService.{fn.__name__}": fn for fn in (OpenPane, MovePane, ClosePane, SetPane, ReadPaneLayout)}}
