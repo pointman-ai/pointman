@@ -180,6 +180,9 @@ stay off core. (A server of its own wouldn't do: a live session's servers are fi
   crop of the newest full-size frame instead, up to 1280 px: at 1280 px a retina 12 pt line is about 11 px tall, so
   zooming in may be the only way to read small text (voicelab, [22582]). At most once every 2 s per agent; no live
   share answers "nothing is shared".
+- It's NodeToolService.Look in proto/pointman/node/v1/node_tools.proto (TYPES-14): named, described and taking its
+  inputs as core's tools do (doors.py's `node_tools`), served from node/src/node_tools.rs's table. Its answer is
+  each share's `caption: …` line with its picture right after it.
 
 **Agents on another machine** (VOICE-23, VOICE-28): the frames chosen for a turn go with that turn's `say` over
 the direct node-to-node stream, as `Say.shown` (`[{caption, jpeg?}]`) on the relay frame, and `look` asks the
