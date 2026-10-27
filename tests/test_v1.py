@@ -1456,6 +1456,7 @@ def test_secrets_names_and_access_never_values(env):
 
 def test_machines_approved_by_their_fingerprint(env):
     c, james, mac = env["client"], env["james"], env["mac"]
+    machine_ref(env)   # core has heard of it (TYPES-19)
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public})
     m = next(k for k in ok(c.get("/v1/workspaces/ws_1/machines", headers=james))["machines"]
