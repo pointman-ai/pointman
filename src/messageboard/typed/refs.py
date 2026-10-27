@@ -198,8 +198,10 @@ def refs_in(msg, path: str = "") -> list[tuple[str, str, object]]:
 # ---------------------------------------------------------------- in and out
 
 
-# A request's Ref that may name what isn't there yet, by name alone: the ask for a vault item, its first version.
-MAY_BE_NEW = {("pointman.v1.AskSecretRequest", "secret"), ("pointman.v1.CreateSecretVersionRequest", "secret")}
+# A request's Ref that may name what isn't there yet, by name alone: the ask for a vault item, its first version, a
+# machine you add (its call makes it, and refuses a name one has: 409).
+MAY_BE_NEW = {("pointman.v1.AskSecretRequest", "secret"), ("pointman.v1.CreateSecretVersionRequest", "secret"),
+              ("pointman.v1.CreateMyMachineRequest", "my_machine.machine")}
 
 
 def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
