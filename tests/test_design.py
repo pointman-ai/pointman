@@ -33,16 +33,16 @@ def test_a_design_shared_with_its_link_opens_in_claude(env):  # noqa: F811
                  headers=james).json()["id"]
 
     def share(link):
-        text, err = call(c, scene, "share_file", path="designs/settings.png", thread_id=tid, text="v1",
-                         link=link, wait_seconds=0)
+        text, err = call(c, scene, "share_file", path="designs/settings.png", thread=f"thr_{tid}", text="v1",
+                         link=link, wait="0")
         assert not err, text
         return c.get("/api/requests", headers=james).json()[0]
 
     req = share("https://claude.ai/design/p/0f3c")
     assert req["params"]["link"] == {"url": "https://claude.ai/design/p/0f3c", "label": "Open in Claude"}
-    text, err = call(c, scene, "share_file", path="designs/settings.png", thread_id=tid, link="http://x.y/z",
-                     wait_seconds=0)
-    assert err and "https://" in text
+    text, err = call(c, scene, "share_file", path="designs/settings.png", thread=f"thr_{tid}", link="http://x.y/z",
+                     wait="0")
+    assert err and "https://" in text, text
 
     # the Mac publishes it for that request: the link goes on the version
     sha = upload(c, mac, PNG, "image/png")

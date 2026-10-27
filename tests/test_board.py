@@ -286,12 +286,12 @@ def test_mcp_tools(env):
     assert err
 
     # share_file queues a publish request for the Mac, posting as the agent that asked, in a thread
-    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread_id=num(tid), text="v4", wait_seconds=0)
-    assert not err and "request" in text
+    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread=tid, text="v4", wait="0")
+    assert not err and line(text, "job").startswith("job_") and "post:" not in text, text   # queued for the Mac
     req = c.get("/api/requests", headers=james).json()[0]
     assert req["params"]["path"] == "scene/work/v4.png" and req["created_by"] == "scene"
     assert req["params"]["thread_id"] == num(tid)
-    _, err = call(c, scene, "share_file", path="scene/work/v4.png", wait_seconds=0)
+    _, err = call(c, scene, "share_file", path="scene/work/v4.png", wait="0")
     assert err                                 # nowhere to post it
 
     # syncs: set up, listed, stopped
@@ -304,7 +304,7 @@ def test_mcp_tools(env):
     assert "sync:\n  id: " + sid + "\n  path: scene/renders" in text
     text, err = call(c, scene, "delete_sync", sync=sid)
     assert not err and text == "Done." and call(c, scene, "list_syncs")[0] == "None."
-    _, err = call(c, scene, "share_file", path="/etc/passwd", channel="#general", wait_seconds=0)
+    _, err = call(c, scene, "share_file", path="/etc/passwd", channel="general", wait="0")
     assert err
 
 
