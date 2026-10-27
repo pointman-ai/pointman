@@ -598,11 +598,12 @@ struct NeedRecord: Codable, Hashable, Identifiable {
 
     var isDone: Bool { state == "done" }
 
-    /// the machine it's on: core's node, else the id's first segment, unless it's core's or an agent's
+    /// the machine it's on: core's node, else the id's first segment, unless it's core's, an agent's or a workflow's
+    /// (core's `workflows/<name>…`, which no node sends: MB-677)
     var machine: String? {
         if let node { return node }
         let first = id.prefix { $0 != "/" }
-        return first.isEmpty || first == "core" || first == "agents" ? nil : String(first)
+        return first.isEmpty || first == "core" || first == "agents" || WorkflowRefs.workflow(of: self) != nil ? nil : String(first)
     }
 
     /// the agent it's about: one that raised it (`agents/<handle>/…`), or whose session on a machine is blocked or
