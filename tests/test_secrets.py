@@ -409,4 +409,7 @@ def test_a_ticket_never_starts_with_a_hyphen(monkeypatch):
     class Conn:
         def execute(self, sql, params=()):
             return self
+
+        def fetchone(self):           # the machine's number (TYPES-19)
+            return (1,)
     assert vault.ticket(Conn(), 1, 1, "studio") == "OMXY0WayXRcDaqBcnPvXmtA0"
