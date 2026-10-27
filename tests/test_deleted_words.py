@@ -135,8 +135,8 @@ def test_the_start_clears_the_words_of_memories_and_notes_deleted_before(env):
         ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
         ws = conn.execute("SELECT id FROM workspaces").fetchone()[0]
         # as they were left before: a forgotten memory, a closed thread note, a deleted file note and its post
-        gone_memory = memory.remember(conn, ids["scene"], ws, "the wumbleton plan", "fact")
-        live_memory = memory.remember(conn, ids["scene"], ws, "the frobisk plan", "fact")
+        gone_memory = memory.create(conn, ids["scene"], ws, "the wumbleton plan", "fact")
+        live_memory = memory.create(conn, ids["scene"], ws, "the frobisk plan", "fact")
         conn.execute("UPDATE memories SET deleted = 1 WHERE id = ?", (gone_memory,))
         conn.execute("""INSERT INTO memories (workspace_id, member_id, kind, body, refs, created_at, updated_at, board,
                                               about, thread_id, deleted)

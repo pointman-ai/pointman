@@ -617,11 +617,11 @@ mod tests {
 
     #[test]
     fn what_the_node_doesnt_know_is_skipped() {
-        assert!(note("pane.patch", serde_json::json!({"pane": {"value": "p"}, "patch": []})).unwrap().is_none());
+        assert!(note("pane.patch", serde_json::json!({"pane": {"id": "p"}, "patch": []})).unwrap().is_none());
         assert!(call("things.nobody.made", serde_json::json!({})).unwrap().is_none());
-        let n = note("progress", serde_json::json!({"id": {"value": "r"}, "added_in_2027": 1, "fraction": 0.5})).unwrap();
+        let n = note("progress", serde_json::json!({"command": {"id": "r"}, "added_in_2027": 1, "fraction": 0.5})).unwrap();
         assert!(matches!(n, Some(Note::Progress(p)) if p.fraction == Some(0.5)));
-        let r: OutputRequest = decode(serde_json::json!({"id": {"value": "r"}, "role": "ROLE_FUTURE"})).unwrap();
+        let r: OutputRequest = decode(serde_json::json!({"command": {"id": "r"}, "role": "ROLE_FUTURE"})).unwrap();
         assert_eq!(r.role.to_i32(), 0, "an enum value it doesn't know reads as unspecified");
         // both in one message, and the rest kept (TYPES-22)
         let r: OutputRequest =

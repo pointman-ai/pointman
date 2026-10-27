@@ -459,6 +459,10 @@ fn hello(d: &Obj) -> Option<frame::Kind> {
     if let Some(v) = given(d, "calls") {
         h.calls = v.as_array()?.iter().map(|c| Some(id!(CallRef, text(c)?))).collect::<Option<_>>()?;
     }
+    // the run steps it holds (FLOW-37)
+    if let Some(v) = given(d, "run_steps") {
+        h.run_steps = v.as_array()?.iter().map(|j| Some(id!(JobRef, text(j)?))).collect::<Option<_>>()?;
+    }
     Some(h.into())
 }
 
@@ -1036,6 +1040,9 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
             if !h.calls.is_empty() {
                 o.insert("calls".into(), h.calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().into());
             }
+            if !h.run_steps.is_empty() {
+                o.insert("run_steps".into(), h.run_steps.iter().map(|j| j.id.as_str()).collect::<Vec<_>>().into());
+            }
             out
         }
         K::AppHello(h) => {
@@ -1511,6 +1518,7 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
             version: h.version.into(),
             offer: offer_pb(h.kinds, h.extensions, h.clients).into(),
             calls: h.calls.iter().take(64).map(|c| id!(CallRef, c.clone())).collect(),
+            run_steps: h.run_steps.iter().take(1024).map(|j| id!(JobRef, format!("job_{j}"))).collect(),
             ..Default::default()
         }
     }
@@ -1667,6 +1675,15 @@ mod tests {
         let back = today(&f).unwrap();
         assert_eq!(back["calls"], json!(["call_7", "call_9"]));
         assert_eq!(serde_json::to_value(typed(&back).unwrap()).unwrap(), serde_json::to_value(&f).unwrap());
+
+        // the run steps it holds (FLOW-37), as the fixture has them
+        let c = case("hello.json", "node holding run steps");
+        let offer = offer_of(&c["today"]);
+        let mut holding = Hello::new("studio", "studio", &offer);
+        holding.run_steps = vec![812, 815];
+        let mut want = c["typed"].clone();
+        want["nodeHello"]["version"] = VERSION.into();
+        assert_eq!(serde_json::to_value(frame(pb::NodeHelloFrame::from(&holding))).unwrap(), want);
 
         let c = case("update.json", "update");
         let offer = offer_of(&c["today"]);

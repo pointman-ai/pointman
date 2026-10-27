@@ -800,7 +800,7 @@ def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(w
 
 @router.delete("/workspaces/{ws}/extensions/{ext}", tags=["extensions"],
                responses={204: {"description": "an MCP server, removed"}})
-def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
+def delete_extension(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
                      c: sqlite3.Connection = Depends(conn)) -> dict:
     """Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the

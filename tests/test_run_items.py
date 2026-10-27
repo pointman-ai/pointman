@@ -64,7 +64,7 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
                for e in said.get("events", []))
     # in an item's own thread: that item, whatever it changes
     own = ok(c.post(f"{base}/tasks/MB-3:discuss", headers=james))["task"]["work"]["thread"]["id"]
-    projects = number(ok(c.get(f"{base}/threads/{own}", headers=james))["thread"]["channel"])
+    projects = number(ok(c.get(f"{base}/threads/{own}", headers=james))["thread"]["channel"]["id"])
     there = run_in(projects, int(own[4:]), None)
     assert (item(there)["ref"], item(there)["how"]) == ("MB-3", "HOW_THREAD")
     # a run with no item in sight has none

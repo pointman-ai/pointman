@@ -70,7 +70,7 @@ def _where(i: dict) -> int:
 # a fresh session in place of one grown too long to resume (MB-684: waking.outgrown), as its prompt says it
 FRESH = ("This is a fresh session: your last one grew too long to resume, so what it held isn't here. What you "
          "know carries on in your memory (recall_memories, and your MEMORY.md where your client keeps one), your "
-         "work (my_work) and the threads themselves (get_thread): read what these posts need from there first, and "
+         "work (list_tasks) and the threads themselves (get_thread): read what these posts need from there first, and "
          "keep your memory up to date as you go.")
 
 

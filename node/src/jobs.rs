@@ -102,6 +102,8 @@ pub struct Ctx {
     pub deliveries: Option<Arc<crate::deliveries::Deliveries>>,
     /// A secret shown on a person's device, signed there (`secret.reveal`).
     pub reveals: Option<Arc<crate::reveal::Reveals>>,
+    /// A workflow's `run` step: a script as its robot, with only its granted secrets (`workflow.run`).
+    pub run_steps: Option<Arc<crate::workflow_run::RunSteps>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -195,6 +197,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
             None => missing(),
         };
     }
+    if crate::workflow_run::is_run_step_kind(&cmd.kind) {
+        return match &ctx.run_steps {
+            Some(r) => r.perform(cmd).await,
+            None => missing(),
+        };
+    }
     if crate::register::is_register_kind(&cmd.kind) {
         return match &ctx.register {
             Some(r) => r.perform(cmd).await,
@@ -282,6 +290,8 @@ fn start(ctx: &Ctx, running: &Running, seen: &Arc<Mutex<Seen>>, cmd: Command) {
     // `mcp.changed` holds its agents' posts until their sessions have the new servers (mcp_records.rs): taken here,
     // as the job is taken, so a post core sent after it can't go in first; let go as the job ends, however it ends
     let held = ctx.mcp_servers.as_ref().filter(|_| crate::mcp_records::is_mcp_kind(&kind)).map(|m| m.hold(&cmd));
+    // a run step is held until its end is reported, so a hello in between tells core it's still here (FLOW-37)
+    let step = crate::workflow_run::is_run_step_kind(&kind).then(|| ctx.stream.hold_run_step(id));
     let job = {
         let ctx = ctx.clone();
         tokio::spawn(async move {
@@ -294,6 +304,7 @@ fn start(ctx: &Ctx, running: &Running, seen: &Arc<Mutex<Seen>>, cmd: Command) {
     let stream = ctx.stream.clone();
     let (running, seen) = (running.clone(), seen.clone());
     tokio::spawn(async move {
+        let _step = step;
         let out = match job.await {
             Ok(out) => out,
             Err(e) if e.is_cancelled() => return, // the cancel reports it
@@ -429,6 +440,7 @@ mod tests {
             mcp_servers: None,
             deliveries: None,
             reveals: None,
+            run_steps: None,
         }
     }
 
@@ -480,6 +492,62 @@ mod tests {
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("the board:"), "{}", out.message);
         std::fs::remove_dir_all(std::env::temp_dir().join(format!("pointman-node-jobs-{}", std::process::id()))).ok();
+    }
+
+    /// A run step is held from when it's taken until its end is reported, so a hello in between names it and core
+    /// neither fails it nor sends it again (FLOW-37).
+    #[tokio::test]
+    async fn a_run_step_is_held_until_its_end_is_reported() {
+        let ctx = ctx(); // no run steps here: it fails at once, and its report waits for the stream
+        let held = |s: &Stream| -> Value {
+            let hello: Value = serde_json::from_str(&s.hello("studio", "studio").0).unwrap();
+            hello["nodeHello"].get("runSteps").cloned().unwrap_or(json!([]))
+        };
+        let step = Command {
+            id: 812,
+            kind: crate::workflow_run::KIND.into(),
+            params: json!({}),
+            machine: Some("studio".into()),
+            created_at: None,
+            created_by: None,
+        };
+        let (running, seen) = (Running::default(), Arc::new(Mutex::new(Seen::new(10))));
+        start(&ctx, &running, &seen, step);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(held(&ctx.stream), json!([{"id": "job_812"}]), "ended, its report not in yet");
+        // core takes its report: no longer held
+        let mut frames = ctx.stream.connect_for_test();
+        let s = ctx.stream.clone();
+        let reported = tokio::spawn(async move {
+            while let Some(frame) = frames.recv().await {
+                let f = Stream::today_for_test(&frame);
+                if f["t"] == "call" {
+                    s.answer_for_test(f["id"].as_u64().unwrap(), 200, &json!({}));
+                    return f;
+                }
+            }
+            Value::Null
+        });
+        let f = tokio::time::timeout(Duration::from_secs(5), reported).await.unwrap().unwrap();
+        assert_eq!((f["method"].as_str(), f["path"].as_str()), (Some("PATCH"), Some("/v1/node/requests/812")));
+        for _ in 0..40 {
+            if held(&ctx.stream) == json!([]) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(held(&ctx.stream), json!([]));
+        // a node_ping is never held
+        let ping = Command {
+            id: 9,
+            kind: "node_ping".into(),
+            params: json!({}),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
+        start(&ctx, &running, &seen, ping);
+        assert_eq!(held(&ctx.stream), json!([]));
     }
 
     /// The fixture's ping, as core sends it: it waits its 1.5 s, and answers as the fixture's does.

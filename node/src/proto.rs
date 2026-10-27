@@ -89,6 +89,8 @@ pub struct Hello<'a> {
     pub clients: &'a [crate::clients::Installed],
     /// The calls it hosts now (VOICE-16): core ends its machine's other live calls.
     pub calls: Vec<String>,
+    /// The run steps (workflow.run jobs) it holds now (FLOW-37): core fails its others, never sending one again.
+    pub run_steps: Vec<i64>,
 }
 
 impl<'a> Hello<'a> {
@@ -102,6 +104,7 @@ impl<'a> Hello<'a> {
             extensions: &offer.extensions,
             clients: &offer.clients,
             calls: vec![],
+            run_steps: vec![],
         }
     }
 }

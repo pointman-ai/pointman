@@ -386,7 +386,7 @@ yet; then the rest, and the Python waker retires agent by agent.
   (`PATCH /v1/node/runs/{id}`) says `context_tokens`, its last model call's input, cache reads and cache
   writes. When the last run of the agent's session that said it ended above `waking.ROTATE_AT` (200,000),
   its next wake is `how: "new"` with a new id, kept as its one session from then on, and its prompt opens
-  by saying so and where what it knew is (recall_memories, MEMORY.md, my_work, get_thread). Every model
+  by saying so and where what it knew is (recall_memories, MEMORY.md, list_tasks, get_thread). Every model
   call re-reads the whole session, so a long one costs that much each call. Resident sessions, and
   clients that don't say it, carry on as before.
 - **One run at a time:** while an agent's run goes, posts from any thread go into it (`agent.prompt`

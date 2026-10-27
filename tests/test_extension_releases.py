@@ -547,7 +547,7 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
         {"id": "extension/github", "kind": "extension", "name": "GitHub", "version": "0.2.0", "state": "ok"}]})
     assert r.status_code < 300, r.text
     menu = [x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()["commands"] if x["name"] == "github"]
-    assert len(menu) == 1 and menu[0]["extension"] == "github"
+    assert len(menu) == 1 and menu[0]["extension"] == {"id": "github"}
     assert [v["name"] for v in menu[0]["verbs"]] == ["get", "add"]       # the API's get (run), the extension's add
     assert menu[0]["verbs"][-1]["form"] == "account"
     assert menu[0]["args"][0]["choices"] == ["get", "add"]

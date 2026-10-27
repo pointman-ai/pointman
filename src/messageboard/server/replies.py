@@ -152,7 +152,7 @@ def read(conn, member_id: int, root_id: int, through: int | None = None) -> None
                  (through or side_last(conn, root_id), member_id, root_id))
 
 
-def read_thread(conn, member_id: int, thread_id: int) -> None:
+def read_sides(conn, member_id: int, thread_id: int) -> None:
     """The whole thread read: every side thread in it they follow, up to its newest reply."""
     conn.execute(f"""UPDATE side_follows f SET last_read_id = {db.greatest("COALESCE(f.last_read_id, 0)", "r.side_last_id")}
                      FROM messages r WHERE f.member_id = ? AND r.id = f.root_id

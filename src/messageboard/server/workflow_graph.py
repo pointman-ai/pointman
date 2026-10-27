@@ -29,6 +29,17 @@ MAX_TEXT = 4000                  # a literal's text, at most (a post, an agent's
 MAX_OPTIONS = 6
 MAX_WAIT_MINUTES = 7 * 24 * 60
 CALL_MINUTES = 10                # how long a call waits for its job's answer, unless its timeout_minutes says
+RUN_MINUTES = 10                 # how long a run step's script may run, unless its timeout_minutes says (FLOW-37)
+MAX_RUN_MINUTES = 24 * 60
+MAX_SCRIPT = 48 * 1024           # a run step's script, in bytes: real code, inline in the owner-saved file
+MAX_SECRETS = 20
+SHELLS = ("bash", "python3")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")       # a run step's secret: an env var of its name
+FIXED_ENV = ("PATH", "HOME", "LANG", "TZ")                  # the script's own env, with POINTMAN_*: never a secret's
+# nor what changes how bash or python3 starts: a file it reads first, its options, its trace prompt, python3's own and
+# the libraries the loader takes (the node refuses them too: node/src/workflow_run.rs's reserved)
+STARTUP_ENV = ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4")
+STARTUP_PREFIXES = ("PYTHON", "LD_", "DYLD_")
 COMMAND = re.compile(r"[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*")   # an extension's command: <extension>.<verb>
 ID = re.compile(r"[a-z0-9_]{1,64}")
 RUN_AS = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9_-]{0,63}")    # a member's handle (a robot's: FLOW-29)
@@ -79,14 +90,15 @@ class Port:
     literal_only: bool = False   # who is woken or asked: never a wire or a {{ }} ref
     by: bool = False             # wait.from: a literal, or a wire from an ask's `by`
     help: str = ""
+    verbatim: bool = False       # a run step's script: kept as written, never read for {{ refs }}
 
     @property
     def order(self) -> bool:
         return self.type == ORDER
 
 
-def i(name, type, help="", *, req=False, lit=False, by=False) -> Port:          # noqa: A002 - the spec's word
-    return Port(name, type, False, req, lit, by, help)
+def i(name, type, help="", *, req=False, lit=False, by=False, verbatim=False) -> Port:  # noqa: A002 - the spec's
+    return Port(name, type, False, req, lit, by, help, verbatim)
 
 
 def o(name, type, help="") -> Port:                                            # noqa: A002
@@ -231,6 +243,24 @@ CATALOG: dict[str, Kind] = {
          o("why", "text", "failed: why (its error, its machine off, or no answer in time)")),
         "Run an extension's command on a machine, and wait for its answer",
         {"kind": "cve.scan", "params": {"project": "MB"}}, answers=True),
+    "run": action((
+        i("machine", "text", "where it runs: a machine, written in the file", req=True, lit=True),
+        i("shell", "text", "bash (the default) or python3, written in the file", lit=True),
+        i("script", "text", f"the script, written in the file as it runs (at most {MAX_SCRIPT // 1024} KB): never "
+                            "a ref or a wire", req=True, lit=True, verbatim=True),
+        i("secrets", "list", "vault items' names, each given as an env var of its name, only while the workflow's "
+                             "robot is granted it: written in the file", lit=True),
+        i("input", "record", "given to it as JSON on stdin"),
+        i("timeout_minutes", "number", f"how long it may run (default {RUN_MINUTES}), then it's killed and failed",
+          lit=True)),
+        (o("done", ORDER, "it exited 0"),
+         o("answer", "record", "stdout as a JSON object; each top-level field is an output too, by its name"),
+         o("text", "text", "stdout, when it isn't a JSON object"), o("code", "number", "its exit code"),
+         o("why", "text", "failed: why (its exit code and stderr's end, its timeout, a secret it isn't granted, its "
+                          "machine off)")),
+        "Run a script on a machine as the workflow's robot, with only the secrets it's granted (a workflow with "
+        "run_as only)", {"machine": "nixos", "script": "echo '{\"days\": 30}'", "secrets": ["MIXPANEL_SA_SECRET"]},
+        answers=True),
     "field": Kind((i("record", "record", "a JSON object", req=True),
                    i("path", "text", "where in it: a.b.c", req=True),
                    i("as", "text", "the type it gives: text, number, bool, handle, post, time, record or list (a list of "
@@ -412,7 +442,7 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
                 say("E_FIELD", at, f"{n['kind']} has no field {key}.",
                     f"Did you mean {nearest(key, [p.name for p in data_ins])}?" if data_ins else "Take it out.")
                 continue
-            texts = ref_texts(v)
+            texts = [] if port.verbatim else ref_texts(v)
             has_ref = any("{{" in t for t in texts)
             nested = not isinstance(v, str)
             if has_ref and (port.literal_only or port.by):
@@ -685,10 +715,13 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
         def given(key: str) -> bool:
             return key in w or f"{nid}.{key}" in wired
 
-        for key, v in w.items():
-            if isinstance(v, str) and len(v) > MAX_TEXT:
-                bad(key, f"{key} is {len(v)} characters; at most {MAX_TEXT}.", "Shorten it.")
         kind = n["kind"]
+        for key, v in w.items():
+            if (kind, key) == ("run", "script"):
+                if isinstance(v, str) and len(v.encode()) > MAX_SCRIPT:
+                    bad(key, f"script is {len(v.encode())} bytes; at most {MAX_SCRIPT}.", "Shorten it.")
+            elif isinstance(v, str) and len(v) > MAX_TEXT:
+                bad(key, f"{key} is {len(v)} characters; at most {MAX_TEXT}.", "Shorten it.")
         if k.trigger and "where" in w:
             said: list[str] = []
             _conditions(w["where"], f"{nid}.where", lambda at, m: said.append(m), steps_before=None)
@@ -805,6 +838,32 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
                                                                           "cve.scan.")
             if (machine := lit("machine")) is not None and not machine.strip():
                 bad("machine", "An empty machine.", "Name the machine, or leave machine out for any.")
+        elif kind == "run":
+            if (machine := lit("machine")) is not None and not machine.strip():
+                bad("machine", "An empty machine.", "Name the machine it runs on, like nixos.")
+            if (shell := lit("shell")) is not None and shell not in SHELLS:
+                bad("shell", f"{shell!r} isn't a shell it runs.", f"One of {', '.join(SHELLS)}.")
+            if (script := lit("script")) is not None and not script.strip():
+                bad("script", "An empty script.", "Write the script out in the file.")
+            names = lit("secrets")
+            for name in names or []:
+                if not (isinstance(name, str) and ENV_NAME.fullmatch(name)):
+                    bad("secrets", f"{json.dumps(name, ensure_ascii=False)[:80]} can't be an env var's name.",
+                        "Name vault items of letters, digits and _, like MIXPANEL_SA_SECRET.")
+                elif name in FIXED_ENV or name.startswith("POINTMAN_"):
+                    bad("secrets", f"{name} is the script's own: PATH, HOME, LANG, TZ and POINTMAN_* are set for it.",
+                        "Store the secret under another name.")
+                elif name in STARTUP_ENV or name.startswith(STARTUP_PREFIXES):
+                    bad("secrets", f"{name} changes how bash or python3 starts: BASH_ENV, ENV, SHELLOPTS, BASHOPTS, "
+                                   "PS4, PYTHON*, LD_* and DYLD_* are never a secret's.",
+                        "Store the secret under another name.")
+            if names and len(set(map(json.dumps, names))) != len(names):
+                bad("secrets", "A secret is named twice.", "Name each once.")
+            if names and len(names) > MAX_SECRETS:
+                bad("secrets", f"{len(names)} secrets; at most {MAX_SECRETS}.", "Split the step.")
+            m = lit("timeout_minutes")
+            if m is not None and not (isinstance(m, int) and 1 <= m <= MAX_RUN_MINUTES):
+                bad("timeout_minutes", f"{m} minutes.", f"A whole number, 1 to {MAX_RUN_MINUTES} (a day).")
         for key in ("minutes", "timeout_minutes"):
             if (kind, key) in (("ask", "minutes"), ("wait", "minutes"), ("call", "timeout_minutes")) and \
                     (m := lit(key)) is not None and not (isinstance(m, int) and 1 <= m <= MAX_WAIT_MINUTES):
@@ -826,8 +885,10 @@ def wires(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
         p = k.out(fp) if k else None
         out.append({"from": frm, "to": to, "data": bool(p and not p.order), "derived": False})
     for n in graph.get("nodes") or []:
+        k = ports_of(n, catalog)
+        verbatim = {p.name for p in k.ins if p.verbatim} if k else set()
         for key, v in (n.get("with") or {}).items():
-            for t in ref_texts(v):           # in records and lists too (FLOW-30)
+            for t in [] if key in verbatim else ref_texts(v):           # in records and lists too (FLOW-30)
                 for m in TEMPLATE.finditer(t):
                     if REF.fullmatch(m.group(1)):
                         out.append({"from": m.group(1), "to": f"{n['id']}.{key}", "data": True, "derived": True})
@@ -910,6 +971,12 @@ def read_steps(steps: dict, catalog: dict[str, Kind] = CATALOG) -> Read:
 
 def _checked(got: Read, catalog: dict[str, Kind]) -> Read:
     got.problems += validate(got.graph, catalog)
+    if not got.run_as:
+        for n in got.graph.get("nodes") or []:
+            if n.get("kind") == "run":
+                got.problems.append(problem(
+                    "E_RUN_AS", n["id"], "A run step runs only in a workflow that runs as a robot.",
+                    "Add run_as = \"<the extension's robot>\" at the top, or take the step out."))
     return got
 
 
@@ -1098,8 +1165,12 @@ def expand(sl: dict, catalog: dict[str, Kind] = CATALOG, problems: list[dict] | 
         types = {p.name: p.type for p in k.ins} if k else {}
         w: dict = {}
         data: list[list[str]] = []
+        verbatim = {p.name for p in k.ins if p.verbatim} if k else set()
         for key, v in (s.get("with") or {}).items():
             key = RENAMED.get((kind, key), key)
+            if key in verbatim:         # a run step's script, as written
+                w[key] = v
+                continue
             whole = TEMPLATE.fullmatch(v.strip()) if isinstance(v, str) else None
             bare = isinstance(v, str) and (kind, key) in POST_REF_FIELDS and re.fullmatch(r"steps\.\w+\.\w+", v)
             src = source(whole.group(1)) if whole else (source(v) if bare else None)
@@ -1419,6 +1490,10 @@ def _example(kind: str, catalog: dict[str, Kind]) -> dict:
                   ("nudge", "post", {"channel": "#security", "text": "New: {{ foreach.item }}"})],
                  [["t.fire", "call.in"], ["call.done", "foreach.in"], ["call.items", "foreach.list"],
                   ["foreach.each", "nudge.in"], ["nudge.done", "foreach.next"]])
+    if kind == "run":
+        return g([schedule, ("refresh", kind, w), ("say", "post", {"channel": "#gtm", "text": "{{ refresh.days }} days"}),
+                  ("oops", "post", {"channel": "#gtm", "text": "The refresh failed: {{ refresh.why }}"})],
+                 [["t.fire", "refresh.in"], ["refresh.done", "say.in"], ["refresh.failed", "oops.in"]])
     if kind == "field":
         return g([hook, ("field", kind, w), ("say", "post", {"channel": "#eng", "text": "PR: {{ field.value }}"})],
                  [["t.fire", "say.in"], ["t.event", "field.record"]])
@@ -1429,5 +1504,6 @@ def _example(kind: str, catalog: dict[str, Kind]) -> dict:
 
 
 def example(kind: str, catalog: dict[str, Kind] = CATALOG) -> str:
-    """The schema's example for `kind`: a small graph file that uses it, which validates and dry-runs."""
-    return dump(f"Example: {kind}", False, _example(kind, catalog))
+    """The schema's example for `kind`: a small graph file that uses it, which validates and dry-runs (a run step's
+    as a robot's, release's: FLOW-37)."""
+    return dump(f"Example: {kind}", False, _example(kind, catalog), "release" if kind == "run" else None)

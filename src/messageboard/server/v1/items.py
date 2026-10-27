@@ -12,7 +12,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 
-from .. import audit
+from .. import answer, audit
 from .. import db as core_db
 from .. import projects as pj
 from .. import refs as refs_, text_refs
@@ -126,6 +126,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict], reader: int | None = None
     """In a fixed number of queries, however many items."""
     if not rows:
         return []
+    answer.items(rows)     # (for a typed answer's: answer.py)
     ids = [r["id"] for r in rows]
     people: dict[int, dict[str, list[str]]] = {}
     for r in c.execute(f"""SELECT p.item_id, p.role, m.handle FROM item_people p JOIN members m ON m.id = p.member_id
