@@ -54,7 +54,7 @@ struct ProfileView: View {
                 Section { header(p.member) }
                 Section {
                     if let text = p.member.description, !text.isEmpty {
-                        Text(text).textSelection(.enabled)
+                        MessageText(text: text)                    // as a post's words: @people, refs and links open (MB-691)
                     } else {
                         Text(isMe ? "Say what you focus on, what you can do and what you're working on."
                                   : "No description yet.").foregroundStyle(.secondary)
