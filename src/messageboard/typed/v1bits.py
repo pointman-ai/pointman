@@ -8,7 +8,7 @@ import sqlite3
 import pydantic
 from google.protobuf import json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import ids_pb2, people_pb2
+from pointman.v1 import refs_pb2, people_pb2
 
 from ..server.v1.common import ApiError
 from .convert import member_kind
@@ -49,7 +49,7 @@ def value(enum_type, word_: str | None, prefix: str = "KIND_") -> int:
     return enum_type.Value(name) if name in enum_type.keys() else 0
 
 
-def members(c: sqlite3.Connection, handles) -> tuple[dict[str, ids_pb2.MemberId], list[people_pb2.MemberSummary]]:
+def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRef], list[people_pb2.MemberSummary]]:
     """Members by handle (/v1 names people by handle; the types by MemberId), with what a pill draws of each."""
     wanted = sorted({h.lstrip("@") for h in handles if h})
     if not wanted:
@@ -58,7 +58,7 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, ids_pb2.MemberId]
                      wanted).fetchall()
     ids, out = {}, []
     for r in rows:
-        mid = ids_pb2.MemberId(value=f"mem_{r['id']}")
+        mid = refs_pb2.MemberRef(id=f"mem_{r['id']}")
         ids[r["handle"]] = mid
         out.append(people_pb2.MemberSummary(id=mid, handle=r["handle"], name=r["name"] or r["handle"],
                                             kind=member_kind(r["kind"])))
@@ -81,7 +81,7 @@ def handle_of(c: sqlite3.Connection, ref) -> str | None:
     if kind == "handle":
         return ref.handle.lstrip("@").lower()
     if kind == "id":
-        row = c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.value.split("_", 1)[1]),)).fetchone()
+        row = c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
         return row["handle"] if row else None
     return None
 

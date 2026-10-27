@@ -29,10 +29,10 @@ from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from google.type import date_pb2 as google_dot_type_dot_date__pb2
 from pointman.v1 import blocks_pb2 as pointman_dot_v1_dot_blocks__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17pointman/v1/today.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\x1a\x18pointman/v1/blocks.proto\x1a\x15pointman/v1/ids.proto\"\xdf\x02\n\x04Todo\x12%\n\x02id\x18\x01 \x01(\x0b\x32\x13.pointman.v1.TodoIdB\x04\xe2\x41\x01\x08\x12&\n\x04text\x18\x02 \x01(\tB\x18\xe2\x41\x01\x02\xbaH\x11r\x0f\x18\xf4\x03\x32\n^[^\\r\\n]*$\x12\x45\n\x04link\x18\x03 \x01(\tB2\xbaH/r-\x18\xd0\x0f\x32(^((messageboard|pointman|https)://\\S+)?$H\x00\x88\x01\x01\x12\x16\n\x08position\x18\x04 \x01(\x01\x42\x04\xe2\x41\x01\x03\x12\x34\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x36\n\x07\x64one_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01:&\xea\x41#\n\x10pointman.ai/Todo\x12\x0fme/todos/{todo}B\x07\n\x05_linkB\n\n\x08_done_at\"\x89\x01\n\x07TodoDay\x12$\n\x03\x64\x61y\x18\x01 \x01(\x0b\x32\x11.google.type.DateB\x04\xe2\x41\x01\x08\x12\x12\n\x04\x64one\x18\x02 \x01(\x05\x42\x04\xe2\x41\x01\x03\x12\x12\n\x04open\x18\x03 \x01(\x05\x42\x04\xe2\x41\x01\x03:0\xea\x41-\n\x13pointman.ai/TodoDay\x12\x16me/todoDays/{todo_day}\"\xd0\x01\n\x05Today\x12\x1e\n\x03\x64\x61y\x18\x01 \x01(\x0b\x32\x11.google.type.Date\x12*\n\x07version\x18\x02 \x01(\x0b\x32\x14.pointman.v1.EventIdH\x00\x88\x01\x01\x12+\n\x08sections\x18\x03 \x03(\x0b\x32\x19.pointman.v1.TodaySection:B\xea\x41?\n\x11pointman.ai/Today\x12\x1cworkspaces/{workspace}/today*\x05today2\x05todayB\n\n\x08_version\"\xce\x02\n\x0cTodaySection\x12r\n\x02id\x18\x01 \x01(\tBf\xe2\x41\x01\x08\xbaH_r]2[^(rings|needs_you|todos|done|pinned|ext:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63})$\x12\x12\n\x05title\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\"\n\x06\x62locks\x18\x03 \x03(\x0b\x32\x12.pointman.v1.Block\x12)\n\x04pane\x18\x04 \x01(\x0b\x32\x16.pointman.v1.TodayPaneH\x01\x88\x01\x01:T\xea\x41Q\n\x18pointman.ai/TodaySection\x12\x35workspaces/{workspace}/today/sections/{today_section}B\x08\n\x06_titleB\x07\n\x05_pane\"\x92\x01\n\tTodayPane\x12+\n\textension\x18\x01 \x01(\x0b\x32\x18.pointman.v1.ExtensionId\x12/\n\x04pane\x18\x02 \x01(\tB!\xbaH\x1er\x1c\x32\x1a^[a-z0-9][a-z0-9_-]{0,63}$\x12\'\n\x06target\x18\x03 \x01(\x0b\x32\x17.google.protobuf.Struct\"k\n\x0eTodayAvailable\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05title\x18\x02 \x01(\t\x12\x30\n\textension\x18\x03 \x01(\x0b\x32\x18.pointman.v1.ExtensionIdH\x00\x88\x01\x01\x42\x0c\n\n_extensionb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17pointman/v1/today.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\x1a\x18pointman/v1/blocks.proto\x1a\x16pointman/v1/refs.proto\"\xe6\x02\n\x04Todo\x12,\n\x02id\x18\x01 \x01(\tB \xe2\x41\x01\x08\xbaH\x19r\x14\x32\x12^todo_[1-9][0-9]*$\xd8\x01\x01\x12&\n\x04text\x18\x02 \x01(\tB\x18\xe2\x41\x01\x02\xbaH\x11r\x0f\x18\xf4\x03\x32\n^[^\\r\\n]*$\x12\x45\n\x04link\x18\x03 \x01(\tB2\xbaH/r-\x18\xd0\x0f\x32(^((messageboard|pointman|https)://\\S+)?$H\x00\x88\x01\x01\x12\x16\n\x08position\x18\x04 \x01(\x01\x42\x04\xe2\x41\x01\x03\x12\x34\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x36\n\x07\x64one_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01:&\xea\x41#\n\x10pointman.ai/Todo\x12\x0fme/todos/{todo}B\x07\n\x05_linkB\n\n\x08_done_at\"\x89\x01\n\x07TodoDay\x12$\n\x03\x64\x61y\x18\x01 \x01(\x0b\x32\x11.google.type.DateB\x04\xe2\x41\x01\x08\x12\x12\n\x04\x64one\x18\x02 \x01(\x05\x42\x04\xe2\x41\x01\x03\x12\x12\n\x04open\x18\x03 \x01(\x05\x42\x04\xe2\x41\x01\x03:0\xea\x41-\n\x13pointman.ai/TodoDay\x12\x16me/todoDays/{todo_day}\"\xd1\x01\n\x05Today\x12\x1e\n\x03\x64\x61y\x18\x01 \x01(\x0b\x32\x11.google.type.Date\x12+\n\x07version\x18\x02 \x01(\x0b\x32\x15.pointman.v1.EventRefH\x00\x88\x01\x01\x12+\n\x08sections\x18\x03 \x03(\x0b\x32\x19.pointman.v1.TodaySection:B\xea\x41?\n\x11pointman.ai/Today\x12\x1cworkspaces/{workspace}/today*\x05today2\x05todayB\n\n\x08_version\"\xce\x02\n\x0cTodaySection\x12r\n\x02id\x18\x01 \x01(\tBf\xe2\x41\x01\x08\xbaH_r]2[^(rings|needs_you|todos|done|pinned|ext:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63})$\x12\x12\n\x05title\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\"\n\x06\x62locks\x18\x03 \x03(\x0b\x32\x12.pointman.v1.Block\x12)\n\x04pane\x18\x04 \x01(\x0b\x32\x16.pointman.v1.TodayPaneH\x01\x88\x01\x01:T\xea\x41Q\n\x18pointman.ai/TodaySection\x12\x35workspaces/{workspace}/today/sections/{today_section}B\x08\n\x06_titleB\x07\n\x05_pane\"\x93\x01\n\tTodayPane\x12,\n\textension\x18\x01 \x01(\x0b\x32\x19.pointman.v1.ExtensionRef\x12/\n\x04pane\x18\x02 \x01(\tB!\xbaH\x1er\x1c\x32\x1a^[a-z0-9][a-z0-9_-]{0,63}$\x12\'\n\x06target\x18\x03 \x01(\x0b\x32\x17.google.protobuf.Struct\"l\n\x0eTodayAvailable\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05title\x18\x02 \x01(\t\x12\x31\n\textension\x18\x03 \x01(\x0b\x32\x19.pointman.v1.ExtensionRefH\x00\x88\x01\x01\x42\x0c\n\n_extensionb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,7 +40,7 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.today_pb2', _gl
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_TODO'].fields_by_name['id']._loaded_options = None
-  _globals['_TODO'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_TODO'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\031r\0242\022^todo_[1-9][0-9]*$\330\001\001'
   _globals['_TODO'].fields_by_name['text']._loaded_options = None
   _globals['_TODO'].fields_by_name['text']._serialized_options = b'\342A\001\002\272H\021r\017\030\364\0032\n^[^\\r\\n]*$'
   _globals['_TODO'].fields_by_name['link']._loaded_options = None
@@ -69,16 +69,16 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_TODAYSECTION']._serialized_options = b'\352AQ\n\030pointman.ai/TodaySection\0225workspaces/{workspace}/today/sections/{today_section}'
   _globals['_TODAYPANE'].fields_by_name['pane']._loaded_options = None
   _globals['_TODAYPANE'].fields_by_name['pane']._serialized_options = b'\272H\036r\0342\032^[a-z0-9][a-z0-9_-]{0,63}$'
-  _globals['_TODO']._serialized_start=266
-  _globals['_TODO']._serialized_end=617
-  _globals['_TODODAY']._serialized_start=620
-  _globals['_TODODAY']._serialized_end=757
-  _globals['_TODAY']._serialized_start=760
-  _globals['_TODAY']._serialized_end=968
-  _globals['_TODAYSECTION']._serialized_start=971
-  _globals['_TODAYSECTION']._serialized_end=1305
-  _globals['_TODAYPANE']._serialized_start=1308
-  _globals['_TODAYPANE']._serialized_end=1454
-  _globals['_TODAYAVAILABLE']._serialized_start=1456
-  _globals['_TODAYAVAILABLE']._serialized_end=1563
+  _globals['_TODO']._serialized_start=267
+  _globals['_TODO']._serialized_end=625
+  _globals['_TODODAY']._serialized_start=628
+  _globals['_TODODAY']._serialized_end=765
+  _globals['_TODAY']._serialized_start=768
+  _globals['_TODAY']._serialized_end=977
+  _globals['_TODAYSECTION']._serialized_start=980
+  _globals['_TODAYSECTION']._serialized_end=1314
+  _globals['_TODAYPANE']._serialized_start=1317
+  _globals['_TODAYPANE']._serialized_end=1464
+  _globals['_TODAYAVAILABLE']._serialized_start=1466
+  _globals['_TODAYAVAILABLE']._serialized_end=1574
 # @@protoc_insertion_point(module_scope)

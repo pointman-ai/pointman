@@ -4,7 +4,7 @@ terminals, answered whole, is paged here."""
 
 from __future__ import annotations
 
-from pointman.v1 import common_pb2, ids_pb2, terminals_pb2, terminals_service_pb2
+from pointman.v1 import common_pb2, refs_pb2, terminals_pb2, terminals_service_pb2
 
 from ..server.v1 import terminals as v1_term
 from ..server.v1.models import NewTerminal, QuestionAnswer
@@ -17,7 +17,7 @@ Question, Terminal = terminals_pb2.Question, terminals_pb2.Terminal
 
 def question_pb(c, q) -> tuple[terminals_pb2.Question, common_pb2.Linked]:
     ids, summaries = members(c, [q.answered_by])
-    out = Question(id=ids_pb2.QuestionId(value=q.id), text=q.text, kind=value(Question.Kind, q.kind),
+    out = Question(id=q.id, text=q.text, kind=value(Question.Kind, q.kind),
                    options=[Question.Option(key=o.key, label=o.label) for o in q.options],
                    state=value(Question.State, q.state, "STATE_"))
     if q.answered_by in ids:
@@ -28,12 +28,12 @@ def question_pb(c, q) -> tuple[terminals_pb2.Question, common_pb2.Linked]:
         if getattr(q, name) is not None:
             setattr(out, name, getattr(q, name))
     if q.machine is not None:
-        out.machine.value = q.machine
+        out.machine.name = q.machine
     return out, common_pb2.Linked(members=summaries)
 
 
 def terminal_pb(t, ids) -> terminals_pb2.Terminal:
-    out = Terminal(id=ids_pb2.TerminalId(value=t.id), machine=ids_pb2.MachineId(value=t.machine), kind=value(Terminal.Kind, t.kind),
+    out = Terminal(id=t.id, machine=refs_pb2.MachineRef(name=t.machine), kind=value(Terminal.Kind, t.kind),
                    opened_at=stamp(t.opened_at))
     if t.handle in ids:
         out.agent.CopyFrom(ids[t.handle])
@@ -42,24 +42,24 @@ def terminal_pb(t, ids) -> terminals_pb2.Terminal:
             setattr(out, name, getattr(t, name))
     if t.device is not None:
         out.device.CopyFrom(Terminal.Device(name=t.device.name, current=t.device.current,
-                                            **({"id": ids_pb2.DeviceId(value=t.device.id)} if t.device.id else {})))
+                                            **({"id": refs_pb2.DeviceRef(id=t.device.id)} if t.device.id else {})))
     return out
 
 
 def GetQuestion(req: terminals_service_pb2.GetQuestionRequest, x: Call):
-    q, linked = question_pb(x.c, v1_term.get_question(req.question.value, w=x.w, p=x.p, c=x.c))
+    q, linked = question_pb(x.c, v1_term.get_question(req.question.id, w=x.w, p=x.p, c=x.c))
     return link(x, terminals_service_pb2.GetQuestionResponse(question=q, linked=linked))
 
 
 def AnswerQuestion(req: terminals_service_pb2.AnswerQuestionRequest, x: Call):
     body = checked(QuestionAnswer, key=req.key, signed=signed(req.signed) if req.HasField("signed") else None)
-    q, linked = question_pb(x.c, v1_term.answer_question(req.question.value, body, x.request, w=x.w, p=x.p, c=x.c))
+    q, linked = question_pb(x.c, v1_term.answer_question(req.question.id, body, x.request, w=x.w, p=x.p, c=x.c))
     return link(x, terminals_service_pb2.AnswerQuestionResponse(question=q, linked=linked))
 
 
 def CreateTerminal(req: terminals_service_pb2.CreateTerminalRequest, x: Call):
     one = lambda name: getattr(req, name) if req.HasField(name) else None   # noqa: E731
-    body = checked(NewTerminal, machine=req.machine.value, kind=word(req.kind, Terminal.Kind),
+    body = checked(NewTerminal, machine=req.machine.name, kind=word(req.kind, Terminal.Kind),
                    handle=handle_of(x.c, req.agent) if req.HasField("agent") else None,
                    folder=one("folder"), command=one("command"), cols=req.cols, rows=req.rows,
                    sealed_key=req.sealed_key, open_id=one("open_id"),
@@ -87,7 +87,7 @@ def ListTerminals(req: terminals_service_pb2.ListTerminalsRequest, x: Call):
 
 
 def DeleteTerminal(req: terminals_service_pb2.DeleteTerminalRequest, x: Call):
-    v1_term.close_terminal(req.terminal.value, x.request, w=x.w, p=x.p, c=x.c)
+    v1_term.close_terminal(req.terminal.id, x.request, w=x.w, p=x.p, c=x.c)
     return terminals_service_pb2.DeleteTerminalResponse()
 
 

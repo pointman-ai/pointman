@@ -6,7 +6,7 @@ from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -90,11 +90,11 @@ class Usage(_message.Message):
         RUNS_FIELD_NUMBER: _ClassVar[int]
         TIME_FIELD_NUMBER: _ClassVar[int]
         FAILED_FIELD_NUMBER: _ClassVar[int]
-        agent: _ids_pb2.MemberId
+        agent: _refs_pb2.MemberRef
         runs: int
         time: _duration_pb2.Duration
         failed: int
-        def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., runs: _Optional[int] = ..., time: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., failed: _Optional[int] = ...) -> None: ...
+        def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., runs: _Optional[int] = ..., time: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., failed: _Optional[int] = ...) -> None: ...
     class Messages(_message.Message):
         __slots__ = ("flows", "posts_by_day", "posts_by_time")
         class FlowsEntry(_message.Message):
@@ -254,11 +254,11 @@ class TelemetryEvent(_message.Message):
     agent: str
     by: str
     how: str
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     folder: str
-    thread: _ids_pb2.ThreadId
+    thread: _refs_pb2.ThreadRef
     old: str
-    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., what: _Optional[_Union[TelemetryEvent.What, str]] = ..., agent: _Optional[str] = ..., by: _Optional[str] = ..., how: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., old: _Optional[str] = ...) -> None: ...
+    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., what: _Optional[_Union[TelemetryEvent.What, str]] = ..., agent: _Optional[str] = ..., by: _Optional[str] = ..., how: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., old: _Optional[str] = ...) -> None: ...
 
 class Timing(_message.Message):
     __slots__ = ("id", "name", "took", "origin", "detail", "at", "device", "app", "build", "member")
@@ -272,7 +272,7 @@ class Timing(_message.Message):
     APP_FIELD_NUMBER: _ClassVar[int]
     BUILD_FIELD_NUMBER: _ClassVar[int]
     MEMBER_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TimingId
+    id: str
     name: str
     took: _duration_pb2.Duration
     origin: str
@@ -281,5 +281,5 @@ class Timing(_message.Message):
     device: str
     app: TimingApp
     build: str
-    member: _ids_pb2.MemberId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TimingId, _Mapping]] = ..., name: _Optional[str] = ..., took: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., origin: _Optional[str] = ..., detail: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[str] = ..., app: _Optional[_Union[TimingApp, str]] = ..., build: _Optional[str] = ..., member: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
+    member: _refs_pb2.MemberRef
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., took: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., origin: _Optional[str] = ..., detail: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[str] = ..., app: _Optional[_Union[TimingApp, str]] = ..., build: _Optional[str] = ..., member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...

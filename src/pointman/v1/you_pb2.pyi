@@ -5,8 +5,8 @@ from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -26,7 +26,7 @@ class Me(_message.Message):
     AVATAR_URL_FIELD_NUMBER: _ClassVar[int]
     WORKSPACES_FIELD_NUMBER: _ClassVar[int]
     APP_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.MemberId
+    id: str
     kind: _people_pb2.Member.Kind
     handle: str
     name: str
@@ -34,7 +34,7 @@ class Me(_message.Message):
     avatar_url: str
     workspaces: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Workspace]
     app: App
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., avatar_url: _Optional[str] = ..., workspaces: _Optional[_Iterable[_Union[_conversations_pb2.Workspace, _Mapping]]] = ..., app: _Optional[_Union[App, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., avatar_url: _Optional[str] = ..., workspaces: _Optional[_Iterable[_Union[_conversations_pb2.Workspace, _Mapping]]] = ..., app: _Optional[_Union[App, _Mapping]] = ...) -> None: ...
 
 class Avatar(_message.Message):
     __slots__ = ("image", "url")
@@ -102,13 +102,13 @@ class App(_message.Message):
     LAST_USED_AT_FIELD_NUMBER: _ClassVar[int]
     CURRENT_FIELD_NUMBER: _ClassVar[int]
     DEVICE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.AppId
+    id: str
     name: str
     created_at: _timestamp_pb2.Timestamp
     last_used_at: _timestamp_pb2.Timestamp
     current: bool
     device: bool
-    def __init__(self, id: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ..., name: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., current: _Optional[bool] = ..., device: _Optional[bool] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., current: _Optional[bool] = ..., device: _Optional[bool] = ...) -> None: ...
 
 class MyMachine(_message.Message):
     __slots__ = ("machine", "created_at", "app", "last_seen_at")
@@ -116,8 +116,8 @@ class MyMachine(_message.Message):
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     APP_FIELD_NUMBER: _ClassVar[int]
     LAST_SEEN_AT_FIELD_NUMBER: _ClassVar[int]
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     created_at: _timestamp_pb2.Timestamp
-    app: _ids_pb2.AppId
+    app: _refs_pb2.AppRef
     last_seen_at: _timestamp_pb2.Timestamp
-    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., app: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., app: _Optional[_Union[_refs_pb2.AppRef, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...

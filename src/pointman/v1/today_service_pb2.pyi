@@ -2,8 +2,8 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.type import date_pb2 as _date_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import today_pb2 as _today_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -36,8 +36,8 @@ class CreateTodoRequest(_message.Message):
     TODO_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
     todo: _today_pb2.Todo
-    after: _ids_pb2.TodoId
-    def __init__(self, todo: _Optional[_Union[_today_pb2.Todo, _Mapping]] = ..., after: _Optional[_Union[_ids_pb2.TodoId, _Mapping]] = ...) -> None: ...
+    after: _refs_pb2.TodoRef
+    def __init__(self, todo: _Optional[_Union[_today_pb2.Todo, _Mapping]] = ..., after: _Optional[_Union[_refs_pb2.TodoRef, _Mapping]] = ...) -> None: ...
 
 class CreateTodoResponse(_message.Message):
     __slots__ = ("todo",)
@@ -53,13 +53,13 @@ class UpdateTodoRequest(_message.Message):
     DONE_FIELD_NUMBER: _ClassVar[int]
     BEFORE_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
-    todo: _ids_pb2.TodoId
+    todo: _refs_pb2.TodoRef
     changes: _today_pb2.Todo
     update_mask: _field_mask_pb2.FieldMask
     done: bool
-    before: _ids_pb2.TodoId
-    after: _ids_pb2.TodoId
-    def __init__(self, todo: _Optional[_Union[_ids_pb2.TodoId, _Mapping]] = ..., changes: _Optional[_Union[_today_pb2.Todo, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ..., done: _Optional[bool] = ..., before: _Optional[_Union[_ids_pb2.TodoId, _Mapping]] = ..., after: _Optional[_Union[_ids_pb2.TodoId, _Mapping]] = ...) -> None: ...
+    before: _refs_pb2.TodoRef
+    after: _refs_pb2.TodoRef
+    def __init__(self, todo: _Optional[_Union[_refs_pb2.TodoRef, _Mapping]] = ..., changes: _Optional[_Union[_today_pb2.Todo, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ..., done: _Optional[bool] = ..., before: _Optional[_Union[_refs_pb2.TodoRef, _Mapping]] = ..., after: _Optional[_Union[_refs_pb2.TodoRef, _Mapping]] = ...) -> None: ...
 
 class UpdateTodoResponse(_message.Message):
     __slots__ = ("todo",)
@@ -70,8 +70,8 @@ class UpdateTodoResponse(_message.Message):
 class DeleteTodoRequest(_message.Message):
     __slots__ = ("todo",)
     TODO_FIELD_NUMBER: _ClassVar[int]
-    todo: _ids_pb2.TodoId
-    def __init__(self, todo: _Optional[_Union[_ids_pb2.TodoId, _Mapping]] = ...) -> None: ...
+    todo: _refs_pb2.TodoRef
+    def __init__(self, todo: _Optional[_Union[_refs_pb2.TodoRef, _Mapping]] = ...) -> None: ...
 
 class DeleteTodoResponse(_message.Message):
     __slots__ = ()
@@ -99,11 +99,11 @@ class GetTodayRequest(_message.Message):
     TZ_FIELD_NUMBER: _ClassVar[int]
     SECTIONS_FIELD_NUMBER: _ClassVar[int]
     AVAILABLE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     tz: str
     sections: _containers.RepeatedScalarFieldContainer[str]
     available: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., tz: _Optional[str] = ..., sections: _Optional[_Iterable[str]] = ..., available: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., tz: _Optional[str] = ..., sections: _Optional[_Iterable[str]] = ..., available: _Optional[bool] = ...) -> None: ...
 
 class GetTodayResponse(_message.Message):
     __slots__ = ("today", "available", "linked")
@@ -122,12 +122,12 @@ class InputTodaySectionRequest(_message.Message):
     TZ_FIELD_NUMBER: _ClassVar[int]
     BLOCK_FIELD_NUMBER: _ClassVar[int]
     INPUT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     today_section: str
     tz: str
     block: str
     input: TodayInput
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., today_section: _Optional[str] = ..., tz: _Optional[str] = ..., block: _Optional[str] = ..., input: _Optional[_Union[TodayInput, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., today_section: _Optional[str] = ..., tz: _Optional[str] = ..., block: _Optional[str] = ..., input: _Optional[_Union[TodayInput, _Mapping]] = ...) -> None: ...
 
 class InputTodaySectionResponse(_message.Message):
     __slots__ = ("today_section", "linked")

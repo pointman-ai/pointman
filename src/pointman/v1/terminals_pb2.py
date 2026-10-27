@@ -22,13 +22,14 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1bpointman/v1/terminals.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\"\xe5\x05\n\x08Question\x12)\n\x02id\x18\x01 \x01(\x0b\x32\x17.pointman.v1.QuestionIdB\x04\xe2\x41\x01\x08\x12\x0c\n\x04text\x18\x02 \x01(\t\x12(\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Question.Kind\x12-\n\x07options\x18\x04 \x03(\x0b\x32\x1c.pointman.v1.Question.Option\x12\x30\n\x05state\x18\x05 \x01(\x0e\x32\x1b.pointman.v1.Question.StateB\x04\xe2\x41\x01\x03\x12\x35\n\x0b\x61nswered_by\x18\x06 \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x19\n\x06\x61nswer\x18\x07 \x01(\tB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12:\n\x0b\x61nswered_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\x12,\n\x07machine\x18\t \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x03\x88\x01\x01\x12\x11\n\x04pane\x18\n \x01(\tH\x04\x88\x01\x01\x1a$\n\x06Option\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\t\"D\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x13\n\x0fKIND_PERMISSION\x10\x01\x12\x11\n\rKIND_QUESTION\x10\x02\"R\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_OPEN\x10\x01\x12\x12\n\x0eSTATE_ANSWERED\x10\x02\x12\x0e\n\nSTATE_GONE\x10\x03:F\xea\x41\x43\n\x14pointman.ai/Question\x12+workspaces/{workspace}/questions/{question}B\x0e\n\x0c_answered_byB\t\n\x07_answerB\x0e\n\x0c_answered_atB\n\n\x08_machineB\x07\n\x05_pane\"\xaf\x05\n\x08Terminal\x12)\n\x02id\x18\x01 \x01(\x0b\x32\x17.pointman.v1.TerminalIdB\x04\xe2\x41\x01\x08\x12\'\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineId\x12(\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Terminal.Kind\x12)\n\x05\x61gent\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x88\x01\x01\x12\x13\n\x06\x66older\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x14\n\x07\x63ommand\x18\x06 \x01(\tH\x02\x88\x01\x01\x12\x33\n\topened_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x37\n\x06\x64\x65vice\x18\x08 \x01(\x0b\x32\x1c.pointman.v1.Terminal.DeviceB\x04\xe2\x41\x01\x03H\x03\x88\x01\x01\x1aV\n\x06\x44\x65vice\x12&\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.DeviceIdH\x00\x88\x01\x01\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\x0f\n\x07\x63urrent\x18\x03 \x01(\x08\x42\x05\n\x03_id\">\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x10\n\x0cKIND_SESSION\x10\x01\x12\x0e\n\nKIND_SHELL\x10\x02\"U\n\nDriverMode\x12\x1b\n\x17\x44RIVER_MODE_UNSPECIFIED\x10\x00\x12\x14\n\x10\x44RIVER_MODE_READ\x10\x01\x12\x14\n\x10\x44RIVER_MODE_TYPE\x10\x02:F\xea\x41\x43\n\x14pointman.ai/Terminal\x12+workspaces/{workspace}/terminals/{terminal}B\x08\n\x06_agentB\t\n\x07_folderB\n\n\x08_commandB\t\n\x07_device\"\xaa\x02\n\x0fTerminalSummary\x12#\n\x02id\x18\x01 \x01(\x0b\x32\x17.pointman.v1.TerminalId\x12\'\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineId\x12(\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Terminal.Kind\x12)\n\x05\x61gent\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x88\x01\x01\x12\x13\n\x06\x66older\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x0c\n\x04live\x18\x06 \x01(\x08\x12\x31\n\x06\x64\x65vice\x18\x07 \x01(\x0b\x32\x1c.pointman.v1.Terminal.DeviceH\x02\x88\x01\x01\x42\x08\n\x06_agentB\t\n\x07_folderB\t\n\x07_deviceb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1bpointman/v1/terminals.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xe7\x05\n\x08Question\x12)\n\x02id\x18\x01 \x01(\tB\x1d\xe2\x41\x01\x08\xbaH\x16r\x11\x32\x0f^q_[1-9][0-9]*$\xd8\x01\x01\x12\x0c\n\x04text\x18\x02 \x01(\t\x12(\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Question.Kind\x12-\n\x07options\x18\x04 \x03(\x0b\x32\x1c.pointman.v1.Question.Option\x12\x30\n\x05state\x18\x05 \x01(\x0e\x32\x1b.pointman.v1.Question.StateB\x04\xe2\x41\x01\x03\x12\x36\n\x0b\x61nswered_by\x18\x06 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x19\n\x06\x61nswer\x18\x07 \x01(\tB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12:\n\x0b\x61nswered_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\x12-\n\x07machine\x18\t \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x03\x88\x01\x01\x12\x11\n\x04pane\x18\n \x01(\tH\x04\x88\x01\x01\x1a$\n\x06Option\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\t\"D\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x13\n\x0fKIND_PERMISSION\x10\x01\x12\x11\n\rKIND_QUESTION\x10\x02\"R\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_OPEN\x10\x01\x12\x12\n\x0eSTATE_ANSWERED\x10\x02\x12\x0e\n\nSTATE_GONE\x10\x03:F\xea\x41\x43\n\x14pointman.ai/Question\x12+workspaces/{workspace}/questions/{question}B\x0e\n\x0c_answered_byB\t\n\x07_answerB\x0e\n\x0c_answered_atB\n\n\x08_machineB\x07\n\x05_pane\"\xb7\x05\n\x08Terminal\x12,\n\x02id\x18\x01 \x01(\tB \xe2\x41\x01\x08\xbaH\x19r\x14\x32\x12^term_[1-9][0-9]*$\xd8\x01\x01\x12(\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRef\x12(\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Terminal.Kind\x12*\n\x05\x61gent\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12\x13\n\x06\x66older\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x14\n\x07\x63ommand\x18\x06 \x01(\tH\x02\x88\x01\x01\x12\x33\n\topened_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x37\n\x06\x64\x65vice\x18\x08 \x01(\x0b\x32\x1c.pointman.v1.Terminal.DeviceB\x04\xe2\x41\x01\x03H\x03\x88\x01\x01\x1aY\n\x06\x44\x65vice\x12)\n\x02id\x18\x01 \x01(\tB\x18\xbaH\x15r\x13\x32\x11^dev_[1-9][0-9]*$H\x00\x88\x01\x01\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\x0f\n\x07\x63urrent\x18\x03 \x01(\x08\x42\x05\n\x03_id\">\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x10\n\x0cKIND_SESSION\x10\x01\x12\x0e\n\nKIND_SHELL\x10\x02\"U\n\nDriverMode\x12\x1b\n\x17\x44RIVER_MODE_UNSPECIFIED\x10\x00\x12\x14\n\x10\x44RIVER_MODE_READ\x10\x01\x12\x14\n\x10\x44RIVER_MODE_TYPE\x10\x02:F\xea\x41\x43\n\x14pointman.ai/Terminal\x12+workspaces/{workspace}/terminals/{terminal}B\x08\n\x06_agentB\t\n\x07_folderB\n\n\x08_commandB\t\n\x07_device\"\xb1\x02\n\x0fTerminalSummary\x12(\n\x02id\x18\x01 \x01(\tB\x1c\xbaH\x19r\x14\x32\x12^term_[1-9][0-9]*$\xd8\x01\x01\x12(\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRef\x12(\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Terminal.Kind\x12*\n\x05\x61gent\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12\x13\n\x06\x66older\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x0c\n\x04live\x18\x06 \x01(\x08\x12\x31\n\x06\x64\x65vice\x18\x07 \x01(\x0b\x32\x1c.pointman.v1.Terminal.DeviceH\x02\x88\x01\x01\x42\x08\n\x06_agentB\t\n\x07_folderB\t\n\x07_deviceb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,7 +37,7 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.terminals_pb2',
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_QUESTION'].fields_by_name['id']._loaded_options = None
-  _globals['_QUESTION'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_QUESTION'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\026r\0212\017^q_[1-9][0-9]*$\330\001\001'
   _globals['_QUESTION'].fields_by_name['state']._loaded_options = None
   _globals['_QUESTION'].fields_by_name['state']._serialized_options = b'\342A\001\003'
   _globals['_QUESTION'].fields_by_name['answered_by']._loaded_options = None
@@ -47,30 +48,34 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_QUESTION'].fields_by_name['answered_at']._serialized_options = b'\342A\001\003'
   _globals['_QUESTION']._loaded_options = None
   _globals['_QUESTION']._serialized_options = b'\352AC\n\024pointman.ai/Question\022+workspaces/{workspace}/questions/{question}'
+  _globals['_TERMINAL_DEVICE'].fields_by_name['id']._loaded_options = None
+  _globals['_TERMINAL_DEVICE'].fields_by_name['id']._serialized_options = b'\272H\025r\0232\021^dev_[1-9][0-9]*$'
   _globals['_TERMINAL'].fields_by_name['id']._loaded_options = None
-  _globals['_TERMINAL'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_TERMINAL'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\031r\0242\022^term_[1-9][0-9]*$\330\001\001'
   _globals['_TERMINAL'].fields_by_name['opened_at']._loaded_options = None
   _globals['_TERMINAL'].fields_by_name['opened_at']._serialized_options = b'\342A\001\003'
   _globals['_TERMINAL'].fields_by_name['device']._loaded_options = None
   _globals['_TERMINAL'].fields_by_name['device']._serialized_options = b'\342A\001\003'
   _globals['_TERMINAL']._loaded_options = None
   _globals['_TERMINAL']._serialized_options = b'\352AC\n\024pointman.ai/Terminal\022+workspaces/{workspace}/terminals/{terminal}'
-  _globals['_QUESTION']._serialized_start=161
-  _globals['_QUESTION']._serialized_end=902
-  _globals['_QUESTION_OPTION']._serialized_start=576
-  _globals['_QUESTION_OPTION']._serialized_end=612
-  _globals['_QUESTION_KIND']._serialized_start=614
-  _globals['_QUESTION_KIND']._serialized_end=682
-  _globals['_QUESTION_STATE']._serialized_start=684
-  _globals['_QUESTION_STATE']._serialized_end=766
-  _globals['_TERMINAL']._serialized_start=905
-  _globals['_TERMINAL']._serialized_end=1592
-  _globals['_TERMINAL_DEVICE']._serialized_start=1239
-  _globals['_TERMINAL_DEVICE']._serialized_end=1325
-  _globals['_TERMINAL_KIND']._serialized_start=1327
-  _globals['_TERMINAL_KIND']._serialized_end=1389
-  _globals['_TERMINAL_DRIVERMODE']._serialized_start=1391
-  _globals['_TERMINAL_DRIVERMODE']._serialized_end=1476
-  _globals['_TERMINALSUMMARY']._serialized_start=1595
-  _globals['_TERMINALSUMMARY']._serialized_end=1893
+  _globals['_TERMINALSUMMARY'].fields_by_name['id']._loaded_options = None
+  _globals['_TERMINALSUMMARY'].fields_by_name['id']._serialized_options = b'\272H\031r\0242\022^term_[1-9][0-9]*$\330\001\001'
+  _globals['_QUESTION']._serialized_start=191
+  _globals['_QUESTION']._serialized_end=934
+  _globals['_QUESTION_OPTION']._serialized_start=608
+  _globals['_QUESTION_OPTION']._serialized_end=644
+  _globals['_QUESTION_KIND']._serialized_start=646
+  _globals['_QUESTION_KIND']._serialized_end=714
+  _globals['_QUESTION_STATE']._serialized_start=716
+  _globals['_QUESTION_STATE']._serialized_end=798
+  _globals['_TERMINAL']._serialized_start=937
+  _globals['_TERMINAL']._serialized_end=1632
+  _globals['_TERMINAL_DEVICE']._serialized_start=1276
+  _globals['_TERMINAL_DEVICE']._serialized_end=1365
+  _globals['_TERMINAL_KIND']._serialized_start=1367
+  _globals['_TERMINAL_KIND']._serialized_end=1429
+  _globals['_TERMINAL_DRIVERMODE']._serialized_start=1431
+  _globals['_TERMINAL_DRIVERMODE']._serialized_end=1516
+  _globals['_TERMINALSUMMARY']._serialized_start=1635
+  _globals['_TERMINALSUMMARY']._serialized_end=1940
 # @@protoc_insertion_point(module_scope)

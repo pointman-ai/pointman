@@ -87,19 +87,19 @@ def linked_names(linked) -> dict[str, str]:
     """Each linked id's text, as it's shown: what it is, then its id."""
     out = {}
     for m in linked.members:
-        out[m.id.value] = f"@{m.handle} ({m.id.value})"
+        out[m.id] = f"@{m.handle} ({m.id})"
     for c in linked.channels:
         if c.HasField("name") and c.name:
-            out[c.id.value] = f"#{c.name} ({c.id.value})"
+            out[c.id] = f"#{c.name} ({c.id})"
     for t in linked.threads:
-        out[t.id.value] = f"“{t.title}” ({t.id.value})"
+        out[t.id] = f"“{t.title}” ({t.id})"
     for f in linked.files:
-        out[f.id.value] = f"{f.name} ({f.id.value})"
+        out[f.id] = f"{f.name} ({f.id})"
     for p in linked.projects:
-        out[p.id.value] = f"{p.key} ({p.id.value})"
+        out[p.id] = f"{p.key} ({p.id})"
     for x in [*linked.epics, *linked.tasks]:
         state = f" · {x.state.name}" if x.HasField("state") and x.state.name else ""
-        out[x.id.value] = f"{x.ref} “{x.title}”{state} ({x.id.value})"
+        out[x.id] = f"{x.ref} “{x.title}”{state} ({x.id})"
     return out
 
 
@@ -156,7 +156,7 @@ def item(msg, names: dict, depth: int, skip: tuple = ()) -> list[str]:
 def block(b, names: dict, depth: int) -> list[str]:
     """A post's block: its id and words (a text block), or its family as compact JSON."""
     pad = INDENT * depth
-    head = f"[{b.id.value}]" if b.HasField("id") else ""
+    head = f"[{b.id}]" if b.HasField("id") else ""
     family = b.WhichOneof("family")
     if family == "text":
         words = ("#" * max(1, b.text.heading.level) + " " if b.text.HasField("heading") else "") + b.text.markdown

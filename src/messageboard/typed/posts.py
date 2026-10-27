@@ -7,7 +7,7 @@ Every one agents may make is an MCP tool at /next/mcp (typed/mcp.py, TYPES-7).""
 
 from __future__ import annotations
 
-from pointman.v1 import conversations_pb2, ids_pb2, posts_service_pb2
+from pointman.v1 import conversations_pb2, refs_pb2, posts_service_pb2
 
 from ..server import board, decisions, ext_commands, node_binding, robots, thread_status
 from ..server import db as core_db
@@ -20,29 +20,29 @@ from .convert import stamp  # noqa: F401  (posts.stamp, as step 1 had it)
 from .routes import Call
 
 
-def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None,
+def post_pb(q, about: dict[int, refs_pb2.ObjectRef] | None = None, rows: list | None = None,
             by_handle: dict[str, int] | None = None) -> conversations_pb2.Post:
     """Today's PostOut as a Post: its ids, author, times, what it links (its own item too), and its blocks, its
     `rows`, the drawn ones filled in from its records (`by_handle`: members' ids by handle, for who asked, answered
     or tapped)."""
-    out = conversations_pb2.Post(id=ids_pb2.PostId(value=q.id), thread=ids_pb2.ThreadId(value=q.thread),
-                                 author=ids_pb2.MemberId(value=q.author.id), created_at=stamp(q.created_at))
+    out = conversations_pb2.Post(id=q.id, thread=refs_pb2.ThreadRef(id=q.thread),
+                                 author=refs_pb2.MemberRef(id=q.author.id), created_at=stamp(q.created_at))
     if q.edited_at:
         out.edited_at.CopyFrom(stamp(q.edited_at))
     if getattr(q, "reply_to", None):
-        out.reply_to.value = q.reply_to
+        out.reply_to.id = q.reply_to
     if getattr(q, "side_of", None):
-        out.side_of.value = q.side_of
+        out.side_of.id = q.side_of
     out.also_in_thread = bool(getattr(q, "also_in_thread", False))
     if q.machine:
-        out.machine.value = q.machine
+        out.machine.name = q.machine
     for i in q.items if about else []:   # its own task first, then those it's given or its words name (MB-618)
         o = about.get(convert.number(i.id))
         if o is not None and o.HasField("task"):   # tasks only: an epic or project is in its words' refs
             out.tasks.append(o.task)
     out.links.extend(q.links or [])   # pages outside Pointman (EXT-83)
     if getattr(q, "call", None):         # a call's card, or what was shown in it (VOICE-16)
-        out.call.value = q.call
+        out.call.id = q.call
     if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])
@@ -85,7 +85,7 @@ def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivit
 def item_key(task) -> str:
     """A TaskRef as /v1 takes an item: its ref, or today's item_412 for task_412 (ids get their prefixes at the
     switch)."""
-    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.value.split("_", 1)[1]
+    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.split("_", 1)[1]
 
 
 def handle_of(x: Call, ref, field: str) -> str:
@@ -93,10 +93,10 @@ def handle_of(x: Call, ref, field: str) -> str:
     kind = ref.WhichOneof("kind")
     if kind == "handle":
         return ref.handle.lstrip("@").lower()
-    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(ref.id.value),)).fetchone() \
+    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(ref.id),)).fetchone() \
         if kind == "id" else None
     if row is None:
-        raise ApiError(422, "invalid_request", f"{field}: {ref.id.value} isn't anyone here" if kind
+        raise ApiError(422, "invalid_request", f"{field}: {ref.id} isn't anyone here" if kind
                        else f"{field}: each is a handle or an id")
     return row["handle"]
 
@@ -155,7 +155,7 @@ def node_post(req: posts_service_pb2.CreatePostRequest, x: Call) -> str | None:
         return None
     if not req.HasField("as_extension"):
         raise ApiError(403, "forbidden", "a node posts only for an extension it runs: as_extension names it")
-    ext = req.as_extension.value
+    ext = req.as_extension.id
     machine = node_binding.machine_of(x.c, x.p.token_id)
     if not machine or machine not in ext_commands.machines_running(x.c, ext):
         raise ApiError(403, "forbidden", f"as_extension: {machine or 'this node'} isn't running {ext}")
@@ -171,13 +171,13 @@ def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_servi
         raise ApiError(422, "invalid_request", "an extension's post is words, never a slash command")
     then = extras(x, req)
     body = checked(NewPost, text=text, files=[f"file_{a}" for a, _ in attachments],
-                   reply_to=req.reply_to.value if req.HasField("reply_to") else None,
-                   side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
+                   reply_to=req.reply_to.id if req.HasField("reply_to") else None,
+                   side_of=req.side_of.id if req.HasField("side_of") else None, side=req.side,
                    also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
     author = robots.extension_robot(x.c, x.w.id, ext) if ext else None   # its own robot (EXT-83)
     if ext:
         robots.face(x.c, getattr(x.ctx, "storage", None), x.w.id, ext)    # with its face (EXT-85)
-    q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
+    q = v1_conv.post_reply(req.thread.id, body, x.request, req.request_id if req.HasField("request_id") else None,
                            x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
                            author=author)
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
@@ -202,8 +202,8 @@ def ListPosts(req: posts_service_pb2.ListPostsRequest, x: Call) -> posts_service
         if req.elsewhere:
             raise ApiError(422, "invalid_request", "elsewhere: a task's posts, not a thread's")
         order = "newest" if req.order == posts_service_pb2.ListPostsRequest.ORDER_NEWEST else "oldest"
-        page = v1_conv.list_posts(req.thread.value, after, limit, order,
-                                  req.side_of.value if req.HasField("side_of") else None,
+        page = v1_conv.list_posts(req.thread.id, after, limit, order,
+                                  req.side_of.id if req.HasField("side_of") else None,
                                   w=x.w, p=x.p, c=x.c, x=x.ctx)
         qs = page.items
     posts, activity = posts_pb(x.c, qs)
@@ -215,13 +215,13 @@ def ListPosts(req: posts_service_pb2.ListPostsRequest, x: Call) -> posts_service
 
 
 def GetPost(req: posts_service_pb2.GetPostRequest, x: Call) -> posts_service_pb2.GetPostResponse:
-    q = v1_conv.get_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx).post
+    q = v1_conv.get_post(req.post.id, w=x.w, p=x.p, c=x.c, x=x.ctx).post
     [post], [activity] = posts_pb(x.c, [q])
     return posts_service_pb2.GetPostResponse(post=post, activity=activity, linked=convert.linked(x, post, activity))
 
 
 def DeletePost(req: posts_service_pb2.DeletePostRequest, x: Call) -> posts_service_pb2.DeletePostResponse:
-    v1_conv.delete_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx)
+    v1_conv.delete_post(req.post.id, w=x.w, p=x.p, c=x.c, x=x.ctx)
     return posts_service_pb2.DeletePostResponse()
 
 
@@ -243,11 +243,11 @@ def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_ser
         raise ApiError(422, "invalid_request", "block.id: a new block's id is core's: leave it out")
 
     def edit(tree):
-        where, at = blockrows.place(tree, req.after.value, "block to put it after") if req.HasField("after") else (tree, -1)
+        where, at = blockrows.place(tree, req.after.id, "block to put it after") if req.HasField("after") else (tree, -1)
         where.insert(at + 1, blockrows.as_dicts([req.block])[0])
         return tree
 
-    post, linked = changed(x, req.post.value, edit)
+    post, linked = changed(x, req.post.id, edit)
     return posts_service_pb2.CreateBlockResponse(post=post, linked=linked)
 
 
@@ -258,41 +258,41 @@ def UpdateBlock(req: posts_service_pb2.UpdateBlockRequest, x: Call) -> posts_ser
         raise ApiError(422, "invalid_request", "block.id: which block: its id")
 
     def edit(tree):
-        where, at = blockrows.place(tree, req.block.id.value)
+        where, at = blockrows.place(tree, req.block.id)
         where[at] = blockrows.kept_children(where[at], blockrows.as_dicts([req.block])[0])
         return tree
 
-    post, linked = changed(x, req.post.value, edit)
+    post, linked = changed(x, req.post.id, edit)
     return posts_service_pb2.UpdateBlockResponse(post=post, linked=linked)
 
 
 def DeleteBlock(req: posts_service_pb2.DeleteBlockRequest, x: Call) -> posts_service_pb2.DeleteBlockResponse:
     def edit(tree):
-        where, at = blockrows.place(tree, req.block.value)
+        where, at = blockrows.place(tree, req.block.id)
         del where[at]
         if not tree:
             raise ApiError(422, "invalid_request", "block: it's the post's last: delete the post instead")
         return tree
 
-    post, linked = changed(x, req.post.value, edit)
+    post, linked = changed(x, req.post.id, edit)
     return posts_service_pb2.DeleteBlockResponse(post=post, linked=linked)
 
 
 def MoveBlock(req: posts_service_pb2.MoveBlockRequest, x: Call) -> posts_service_pb2.MoveBlockResponse:
     """A block put after another (into that one's list), or first among its own."""
     def edit(tree):
-        where, at = blockrows.place(tree, req.block.value)
+        where, at = blockrows.place(tree, req.block.id)
         moving = where.pop(at)
         if req.HasField("after"):
-            if req.after.value == req.block.value or blockrows.find([moving], req.after.value) is not None:
+            if req.after.id == req.block.id or blockrows.find([moving], req.after.id) is not None:
                 raise ApiError(422, "invalid_request", "after: a block can't go after itself or inside itself")
-            where, at = blockrows.place(tree, req.after.value, "block to put it after")
+            where, at = blockrows.place(tree, req.after.id, "block to put it after")
             where.insert(at + 1, moving)
         else:
             where.insert(0, moving)
         return tree
 
-    post, linked = changed(x, req.post.value, edit)
+    post, linked = changed(x, req.post.id, edit)
     return posts_service_pb2.MoveBlockResponse(post=post, linked=linked)
 
 

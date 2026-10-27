@@ -6,7 +6,7 @@ from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import github_pb2 as _github_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -110,7 +110,7 @@ class Package(_message.Message):
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     PANES_FIELD_NUMBER: _ClassVar[int]
     DETECT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ExtensionId
+    id: str
     name: str
     version: str
     summary: str
@@ -121,7 +121,7 @@ class Package(_message.Message):
     source: Package.Source
     panes: _containers.RepeatedCompositeFieldContainer[Package.Pane]
     detect: Package.Detect
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., detect: _Optional[_Union[Package.Detect, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., detect: _Optional[_Union[Package.Detect, _Mapping]] = ...) -> None: ...
 
 class PackageVersion(_message.Message):
     __slots__ = ("version", "state", "added", "persona_changed")
@@ -211,8 +211,8 @@ class Extension(_message.Message):
         ALL_FIELD_NUMBER: _ClassVar[int]
         MACHINES_FIELD_NUMBER: _ClassVar[int]
         all: bool
-        machines: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
-        def __init__(self, all: _Optional[bool] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
+        machines: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+        def __init__(self, all: _Optional[bool] = ..., machines: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ...) -> None: ...
     class SignInState(_message.Message):
         __slots__ = ("per", "signed_in", "machines")
         class Per(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -228,8 +228,8 @@ class Extension(_message.Message):
         MACHINES_FIELD_NUMBER: _ClassVar[int]
         per: Extension.SignInState.Per
         signed_in: bool
-        machines: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
-        def __init__(self, per: _Optional[_Union[Extension.SignInState.Per, str]] = ..., signed_in: _Optional[bool] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
+        machines: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+        def __init__(self, per: _Optional[_Union[Extension.SignInState.Per, str]] = ..., signed_in: _Optional[bool] = ..., machines: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ...) -> None: ...
     class OnNode(_message.Message):
         __slots__ = ("node", "machine", "via", "version", "state", "how", "status", "events")
         class Via(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -255,15 +255,15 @@ class Extension(_message.Message):
         HOW_FIELD_NUMBER: _ClassVar[int]
         STATUS_FIELD_NUMBER: _ClassVar[int]
         EVENTS_FIELD_NUMBER: _ClassVar[int]
-        node: _ids_pb2.NodeId
-        machine: _ids_pb2.MachineId
+        node: _refs_pb2.NodeRef
+        machine: _refs_pb2.MachineRef
         via: Extension.OnNode.Via
         version: str
         state: str
         how: str
         status: _struct_pb2.Struct
         events: _containers.MessageMap[str, _struct_pb2.Struct]
-        def __init__(self, node: _Optional[_Union[_ids_pb2.NodeId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., via: _Optional[_Union[Extension.OnNode.Via, str]] = ..., version: _Optional[str] = ..., state: _Optional[str] = ..., how: _Optional[str] = ..., status: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., events: _Optional[_Mapping[str, _struct_pb2.Struct]] = ...) -> None: ...
+        def __init__(self, node: _Optional[_Union[_refs_pb2.NodeRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., via: _Optional[_Union[Extension.OnNode.Via, str]] = ..., version: _Optional[str] = ..., state: _Optional[str] = ..., how: _Optional[str] = ..., status: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., events: _Optional[_Mapping[str, _struct_pb2.Struct]] = ...) -> None: ...
     class Files(_message.Message):
         __slots__ = ("extensions", "open_with", "preview")
         EXTENSIONS_FIELD_NUMBER: _ClassVar[int]
@@ -302,10 +302,10 @@ class Extension(_message.Message):
         CLIENT_FIELD_NUMBER: _ClassVar[int]
         MODEL_FIELD_NUMBER: _ClassVar[int]
         description: str
-        clients: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ExtensionId]
-        client: _ids_pb2.ExtensionId
+        clients: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ExtensionRef]
+        client: _refs_pb2.ExtensionRef
         model: str
-        def __init__(self, description: _Optional[str] = ..., clients: _Optional[_Iterable[_Union[_ids_pb2.ExtensionId, _Mapping]]] = ..., client: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., model: _Optional[str] = ...) -> None: ...
+        def __init__(self, description: _Optional[str] = ..., clients: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., client: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -332,7 +332,7 @@ class Extension(_message.Message):
     MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
     PROFILE_FIELD_NUMBER: _ClassVar[int]
     NPM_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ExtensionId
+    id: str
     name: str
     version: str
     summary: str
@@ -349,8 +349,8 @@ class Extension(_message.Message):
     state: Extension.State
     sign_in: Extension.SignInState
     nodes: _containers.RepeatedCompositeFieldContainer[Extension.OnNode]
-    could_add: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
-    agents: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    could_add: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+    agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     outputs: _containers.RepeatedScalarFieldContainer[str]
     files: _containers.RepeatedCompositeFieldContainer[Extension.Files]
     links: _containers.RepeatedCompositeFieldContainer[Extension.Link]
@@ -358,7 +358,7 @@ class Extension(_message.Message):
     mcp_server: McpServer
     profile: Extension.Profile
     npm: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., kind: _Optional[_Union[Extension.Kind, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., runs_in: _Optional[_Union[Extension.RunsIn, str]] = ..., adds: _Optional[_Iterable[_Union[Extension.Adds, str]]] = ..., state: _Optional[_Union[Extension.State, str]] = ..., sign_in: _Optional[_Union[Extension.SignInState, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[Extension.OnNode, _Mapping]]] = ..., could_add: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., outputs: _Optional[_Iterable[str]] = ..., files: _Optional[_Iterable[_Union[Extension.Files, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[Extension.Link, _Mapping]]] = ..., github: _Optional[_Union[Extension.GithubDetail, _Mapping]] = ..., mcp_server: _Optional[_Union[McpServer, _Mapping]] = ..., profile: _Optional[_Union[Extension.Profile, _Mapping]] = ..., npm: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., kind: _Optional[_Union[Extension.Kind, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., runs_in: _Optional[_Union[Extension.RunsIn, str]] = ..., adds: _Optional[_Iterable[_Union[Extension.Adds, str]]] = ..., state: _Optional[_Union[Extension.State, str]] = ..., sign_in: _Optional[_Union[Extension.SignInState, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[Extension.OnNode, _Mapping]]] = ..., could_add: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., outputs: _Optional[_Iterable[str]] = ..., files: _Optional[_Iterable[_Union[Extension.Files, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[Extension.Link, _Mapping]]] = ..., github: _Optional[_Union[Extension.GithubDetail, _Mapping]] = ..., mcp_server: _Optional[_Union[McpServer, _Mapping]] = ..., profile: _Optional[_Union[Extension.Profile, _Mapping]] = ..., npm: _Optional[str] = ...) -> None: ...
 
 class ExtensionSummary(_message.Message):
     __slots__ = ("id", "name", "state", "version", "update")
@@ -367,12 +367,12 @@ class ExtensionSummary(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     UPDATE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ExtensionId
+    id: str
     name: str
     state: Extension.State
     version: str
     update: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., state: _Optional[_Union[Extension.State, str]] = ..., version: _Optional[str] = ..., update: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., state: _Optional[_Union[Extension.State, str]] = ..., version: _Optional[str] = ..., update: _Optional[str] = ...) -> None: ...
 
 class McpServer(_message.Message):
     __slots__ = ("name", "transport", "url", "command", "args", "oauth", "headers", "env", "scope", "agents", "signed_in")
@@ -409,7 +409,7 @@ class McpServer(_message.Message):
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     SIGNED_IN_FIELD_NUMBER: _ClassVar[int]
-    name: _ids_pb2.ExtensionId
+    name: _refs_pb2.ExtensionRef
     transport: McpServer.Transport
     url: str
     command: str
@@ -418,9 +418,9 @@ class McpServer(_message.Message):
     headers: _containers.ScalarMap[str, str]
     env: _containers.ScalarMap[str, str]
     scope: Extension.Scope
-    agents: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
-    signed_in: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
-    def __init__(self, name: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., transport: _Optional[_Union[McpServer.Transport, str]] = ..., url: _Optional[str] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ..., oauth: _Optional[bool] = ..., headers: _Optional[_Mapping[str, str]] = ..., env: _Optional[_Mapping[str, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., signed_in: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
+    agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    signed_in: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+    def __init__(self, name: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., transport: _Optional[_Union[McpServer.Transport, str]] = ..., url: _Optional[str] = ..., command: _Optional[str] = ..., args: _Optional[_Iterable[str]] = ..., oauth: _Optional[bool] = ..., headers: _Optional[_Mapping[str, str]] = ..., env: _Optional[_Mapping[str, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., signed_in: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ...) -> None: ...
 
 class AgentExtension(_message.Message):
     __slots__ = ("name", "kind")
@@ -444,9 +444,9 @@ class ExtensionJob(_message.Message):
     __slots__ = ("machine", "job")
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     JOB_FIELD_NUMBER: _ClassVar[int]
-    machine: _ids_pb2.MachineId
-    job: _ids_pb2.JobId
-    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    job: _refs_pb2.JobRef
+    def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ...) -> None: ...
 
 class Dependency(_message.Message):
     __slots__ = ("id", "kind", "required", "why", "version", "state", "tier", "action", "name", "machines", "added", "jobs", "error", "repo")
@@ -494,7 +494,7 @@ class Dependency(_message.Message):
     JOBS_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     REPO_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ExtensionId
+    id: str
     kind: str
     required: bool
     why: str
@@ -503,9 +503,9 @@ class Dependency(_message.Message):
     tier: str
     action: Dependency.Action
     name: str
-    machines: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
+    machines: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
     added: bool
     jobs: _containers.RepeatedCompositeFieldContainer[ExtensionJob]
     error: str
     repo: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., kind: _Optional[str] = ..., required: _Optional[bool] = ..., why: _Optional[str] = ..., version: _Optional[str] = ..., state: _Optional[_Union[Dependency.State, str]] = ..., tier: _Optional[str] = ..., action: _Optional[_Union[Dependency.Action, str]] = ..., name: _Optional[str] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., added: _Optional[bool] = ..., jobs: _Optional[_Iterable[_Union[ExtensionJob, _Mapping]]] = ..., error: _Optional[str] = ..., repo: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., required: _Optional[bool] = ..., why: _Optional[str] = ..., version: _Optional[str] = ..., state: _Optional[_Union[Dependency.State, str]] = ..., tier: _Optional[str] = ..., action: _Optional[_Union[Dependency.Action, str]] = ..., name: _Optional[str] = ..., machines: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., added: _Optional[bool] = ..., jobs: _Optional[_Iterable[_Union[ExtensionJob, _Mapping]]] = ..., error: _Optional[str] = ..., repo: _Optional[str] = ...) -> None: ...

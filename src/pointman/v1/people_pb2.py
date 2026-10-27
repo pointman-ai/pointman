@@ -26,10 +26,10 @@ from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior_
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/people.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\"\xc6\x07\n\x06Member\x12\'\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x04\xe2\x41\x01\x08\x12,\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Member.KindB\x04\xe2\x41\x01\x03\x12\x14\n\x06handle\x18\x03 \x01(\tB\x04\xe2\x41\x01\x03\x12\x12\n\x04name\x18\x04 \x01(\tB\x04\xe2\x41\x01\x03\x12\x1e\n\x0b\x64\x65scription\x18\x05 \x01(\tB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12,\n\x04role\x18\x06 \x01(\x0e\x32\x18.pointman.v1.Member.RoleB\x04\xe2\x41\x01\x03\x12\x14\n\x06online\x18\t \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x32\n\x07machine\x18\x08 \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12;\n\x0clast_seen_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\x12;\n\x0c\x64\x65spawned_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x03\x88\x01\x01\x12\x1d\n\navatar_url\x18\x0c \x01(\tB\x04\xe2\x41\x01\x03H\x04\x88\x01\x01\x12\x35\n\x07session\x18\r \x01(\x0b\x32\x19.pointman.v1.AgentSessionB\x04\xe2\x41\x01\x03H\x05\x88\x01\x01\x12\x17\n\nunlock_all\x18\x0e \x01(\x08H\x06\x88\x01\x01\x12\x36\n\textension\x18\x0f \x01(\x0b\x32\x18.pointman.v1.ExtensionIdB\x04\xe2\x41\x01\x03H\x07\x88\x01\x01\"M\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_PERSON\x10\x01\x12\x0e\n\nKIND_AGENT\x10\x02\x12\x0e\n\nKIND_ROBOT\x10\x03\"m\n\x04Role\x12\x14\n\x10ROLE_UNSPECIFIED\x10\x00\x12\x0f\n\x0bROLE_MEMBER\x10\x01\x12\x0e\n\nROLE_OWNER\x10\x02\x12\x0e\n\nROLE_ADMIN\x10\x03\x12\x0e\n\nROLE_GUEST\x10\x04\x12\x0e\n\nROLE_AGENT\x10\x05:@\xea\x41=\n\x12pointman.ai/Member\x12\'workspaces/{workspace}/members/{member}B\x0e\n\x0c_descriptionB\n\n\x08_machineB\x0f\n\r_last_seen_atB\x0f\n\r_despawned_atB\r\n\x0b_avatar_urlB\n\n\x08_sessionB\r\n\x0b_unlock_allB\x0c\n\n_extensionJ\x04\x08\x07\x10\x08R\x06\x61vatar\"\xd7\x02\n\x0c\x41gentSession\x12,\n\x07machine\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x88\x01\x01\x12\x13\n\x06\x66older\x18\x02 \x01(\tH\x01\x88\x01\x01\x12\x11\n\x04open\x18\x03 \x01(\x08H\x02\x88\x01\x01\x12*\n\x06parent\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x03\x88\x01\x01\x12$\n\x05\x61gent\x18\x05 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12\x17\n\nsession_id\x18\x06 \x01(\tH\x04\x88\x01\x01:L\xea\x41I\n\x18pointman.ai/AgentSession\x12-workspaces/{workspace}/agents/{agent}/sessionB\n\n\x08_machineB\t\n\x07_folderB\x07\n\x05_openB\t\n\x07_parentB\r\n\x0b_session_id\"o\n\tMemberRef\x12#\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x00\x12\x35\n\x06handle\x18\x02 \x01(\tB#\xbaH r\x1e\x32\x1c^@?[a-z0-9][a-z0-9_-]{0,63}$H\x00\x42\x06\n\x04kind\"\xae\x01\n\rMemberSummary\x12!\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Member.Kind\x12\x0e\n\x06handle\x18\x03 \x01(\t\x12\x0c\n\x04name\x18\x04 \x01(\t\x12\x17\n\navatar_url\x18\x06 \x01(\tH\x00\x88\x01\x01\x42\r\n\x0b_avatar_urlJ\x04\x08\x05\x10\x06R\x06\x61vatar\"\xcc\x05\n\x06\x44\x65vice\x12\'\n\x02id\x18\x01 \x01(\x0b\x32\x15.pointman.v1.DeviceIdB\x04\xe2\x41\x01\x08\x12\x1d\n\x04name\x18\x03 \x01(\tB\x0f\xe2\x41\x02\x02\x05\xbaH\x07r\x02\x18@\xd8\x01\x01\x12,\n\x04kind\x18\x04 \x01(\x0e\x32\x18.pointman.v1.Device.KindB\x04\xe2\x41\x01\x05\x12\x19\n\x0b\x66ingerprint\x18\x05 \x01(\tB\x04\xe2\x41\x01\x03\x12.\n\x05state\x18\x06 \x01(\x0e\x32\x19.pointman.v1.Device.StateB\x04\xe2\x41\x01\x03\x12\x1e\n\x0b\x61pproved_by\x18\x07 \x01(\tB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x34\n\ncreated_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x1d\n\x03key\x18\t \x01(\tB\x10\xe2\x41\x02\x02\x05\xbaH\x08r\x03\x18\xc8\x01\xd8\x01\x01\x12\x15\n\x07\x63urrent\x18\n \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x13\n\x06shares\x18\x0b \x01(\x08H\x01\x88\x01\x01\x12.\n\x08roots_on\x18\x0c \x03(\x0b\x32\x16.pointman.v1.MachineIdB\x04\xe2\x41\x01\x03\x12*\n\x03\x61pp\x18\r \x01(\x0b\x32\x12.pointman.v1.AppIdB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\"Q\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_MOBILE\x10\x01\x12\x10\n\x0cKIND_DESKTOP\x10\x02\x12\x10\n\x0cKIND_MACHINE\x10\x03\"S\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n\rSTATE_WAITING\x10\x01\x12\x0e\n\nSTATE_ROOT\x10\x02\x12\x10\n\x0cSTATE_JOINED\x10\x03:,\xea\x41)\n\x12pointman.ai/Device\x12\x13me/devices/{device}B\x0e\n\x0c_approved_byB\t\n\x07_sharesB\x06\n\x04_appJ\x04\x08\x02\x10\x03R\x05ownerb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/people.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xcc\x07\n\x06Member\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^mem_[1-9][0-9]*$\xd8\x01\x01\x12,\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Member.KindB\x04\xe2\x41\x01\x03\x12\x14\n\x06handle\x18\x03 \x01(\tB\x04\xe2\x41\x01\x03\x12\x12\n\x04name\x18\x04 \x01(\tB\x04\xe2\x41\x01\x03\x12\x1e\n\x0b\x64\x65scription\x18\x05 \x01(\tB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12,\n\x04role\x18\x06 \x01(\x0e\x32\x18.pointman.v1.Member.RoleB\x04\xe2\x41\x01\x03\x12\x14\n\x06online\x18\t \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x33\n\x07machine\x18\x08 \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12;\n\x0clast_seen_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\x12;\n\x0c\x64\x65spawned_at\x18\x0b \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x03\x88\x01\x01\x12\x1d\n\navatar_url\x18\x0c \x01(\tB\x04\xe2\x41\x01\x03H\x04\x88\x01\x01\x12\x35\n\x07session\x18\r \x01(\x0b\x32\x19.pointman.v1.AgentSessionB\x04\xe2\x41\x01\x03H\x05\x88\x01\x01\x12\x17\n\nunlock_all\x18\x0e \x01(\x08H\x06\x88\x01\x01\x12\x37\n\textension\x18\x0f \x01(\x0b\x32\x19.pointman.v1.ExtensionRefB\x04\xe2\x41\x01\x03H\x07\x88\x01\x01\"M\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_PERSON\x10\x01\x12\x0e\n\nKIND_AGENT\x10\x02\x12\x0e\n\nKIND_ROBOT\x10\x03\"m\n\x04Role\x12\x14\n\x10ROLE_UNSPECIFIED\x10\x00\x12\x0f\n\x0bROLE_MEMBER\x10\x01\x12\x0e\n\nROLE_OWNER\x10\x02\x12\x0e\n\nROLE_ADMIN\x10\x03\x12\x0e\n\nROLE_GUEST\x10\x04\x12\x0e\n\nROLE_AGENT\x10\x05:@\xea\x41=\n\x12pointman.ai/Member\x12\'workspaces/{workspace}/members/{member}B\x0e\n\x0c_descriptionB\n\n\x08_machineB\x0f\n\r_last_seen_atB\x0f\n\r_despawned_atB\r\n\x0b_avatar_urlB\n\n\x08_sessionB\r\n\x0b_unlock_allB\x0c\n\n_extensionJ\x04\x08\x07\x10\x08R\x06\x61vatar\"\xda\x02\n\x0c\x41gentSession\x12-\n\x07machine\x18\x01 \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x00\x88\x01\x01\x12\x13\n\x06\x66older\x18\x02 \x01(\tH\x01\x88\x01\x01\x12\x11\n\x04open\x18\x03 \x01(\x08H\x02\x88\x01\x01\x12+\n\x06parent\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x03\x88\x01\x01\x12%\n\x05\x61gent\x18\x05 \x01(\x0b\x32\x16.pointman.v1.MemberRef\x12\x17\n\nsession_id\x18\x06 \x01(\tH\x04\x88\x01\x01:L\xea\x41I\n\x18pointman.ai/AgentSession\x12-workspaces/{workspace}/agents/{agent}/sessionB\n\n\x08_machineB\t\n\x07_folderB\x07\n\x05_openB\t\n\x07_parentB\r\n\x0b_session_id\"\xb4\x01\n\rMemberSummary\x12\'\n\x02id\x18\x01 \x01(\tB\x1b\xbaH\x18r\x13\x32\x11^mem_[1-9][0-9]*$\xd8\x01\x01\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.Member.Kind\x12\x0e\n\x06handle\x18\x03 \x01(\t\x12\x0c\n\x04name\x18\x04 \x01(\t\x12\x17\n\navatar_url\x18\x06 \x01(\tH\x00\x88\x01\x01\x42\r\n\x0b_avatar_urlJ\x04\x08\x05\x10\x06R\x06\x61vatar\"\xaf\x06\n\x06\x44\x65vice\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^dev_[1-9][0-9]*$\xd8\x01\x01\x12\x1e\n\x05label\x18\x03 \x01(\tB\x0f\xe2\x41\x02\x02\x05\xbaH\x07r\x02\x18@\xd8\x01\x01\x12,\n\x04kind\x18\x04 \x01(\x0e\x32\x18.pointman.v1.Device.KindB\x04\xe2\x41\x01\x05\x12\x19\n\x0b\x66ingerprint\x18\x05 \x01(\tB\x04\xe2\x41\x01\x03\x12.\n\x05state\x18\x06 \x01(\x0e\x32\x19.pointman.v1.Device.StateB\x04\xe2\x41\x01\x03\x12\x43\n\x0b\x61pproved_by\x18\x07 \x01(\tB)\xe2\x41\x01\x03\xbaH\"r 2\x1e^[0-9A-F]{4}(-[0-9A-F]{4}){3}$H\x00\x88\x01\x01\x12\x34\n\ncreated_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x1d\n\x03key\x18\t \x01(\tB\x10\xe2\x41\x02\x02\x05\xbaH\x08r\x03\x18\xc8\x01\xd8\x01\x01\x12\x15\n\x07\x63urrent\x18\n \x01(\x08\x42\x04\xe2\x41\x01\x03\x12\x35\n\x04name\x18\x0e \x01(\tB\'\xe2\x41\x01\x03\xbaH r\x1b\x32\x19^[a-z0-9][a-z0-9-]{0,63}$\xd8\x01\x01\x12\x13\n\x06shares\x18\x0b \x01(\x08H\x01\x88\x01\x01\x12/\n\x08roots_on\x18\x0c \x03(\x0b\x32\x17.pointman.v1.MachineRefB\x04\xe2\x41\x01\x03\x12+\n\x03\x61pp\x18\r \x01(\x0b\x32\x13.pointman.v1.AppRefB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\"Q\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_MOBILE\x10\x01\x12\x10\n\x0cKIND_DESKTOP\x10\x02\x12\x10\n\x0cKIND_MACHINE\x10\x03\"S\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n\rSTATE_WAITING\x10\x01\x12\x0e\n\nSTATE_ROOT\x10\x02\x12\x10\n\x0cSTATE_JOINED\x10\x03:,\xea\x41)\n\x12pointman.ai/Device\x12\x13me/devices/{device}B\x0e\n\x0c_approved_byB\t\n\x07_sharesB\x06\n\x04_appJ\x04\x08\x02\x10\x03R\x05ownerb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,7 +37,7 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.people_pb2', _g
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_MEMBER'].fields_by_name['id']._loaded_options = None
-  _globals['_MEMBER'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_MEMBER'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\030r\0232\021^mem_[1-9][0-9]*$\330\001\001'
   _globals['_MEMBER'].fields_by_name['kind']._loaded_options = None
   _globals['_MEMBER'].fields_by_name['kind']._serialized_options = b'\342A\001\003'
   _globals['_MEMBER'].fields_by_name['handle']._loaded_options = None
@@ -66,12 +66,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_MEMBER']._serialized_options = b'\352A=\n\022pointman.ai/Member\022\'workspaces/{workspace}/members/{member}'
   _globals['_AGENTSESSION']._loaded_options = None
   _globals['_AGENTSESSION']._serialized_options = b'\352AI\n\030pointman.ai/AgentSession\022-workspaces/{workspace}/agents/{agent}/session'
-  _globals['_MEMBERREF'].fields_by_name['handle']._loaded_options = None
-  _globals['_MEMBERREF'].fields_by_name['handle']._serialized_options = b'\272H r\0362\034^@?[a-z0-9][a-z0-9_-]{0,63}$'
+  _globals['_MEMBERSUMMARY'].fields_by_name['id']._loaded_options = None
+  _globals['_MEMBERSUMMARY'].fields_by_name['id']._serialized_options = b'\272H\030r\0232\021^mem_[1-9][0-9]*$\330\001\001'
   _globals['_DEVICE'].fields_by_name['id']._loaded_options = None
-  _globals['_DEVICE'].fields_by_name['id']._serialized_options = b'\342A\001\010'
-  _globals['_DEVICE'].fields_by_name['name']._loaded_options = None
-  _globals['_DEVICE'].fields_by_name['name']._serialized_options = b'\342A\002\002\005\272H\007r\002\030@\330\001\001'
+  _globals['_DEVICE'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\030r\0232\021^dev_[1-9][0-9]*$\330\001\001'
+  _globals['_DEVICE'].fields_by_name['label']._loaded_options = None
+  _globals['_DEVICE'].fields_by_name['label']._serialized_options = b'\342A\002\002\005\272H\007r\002\030@\330\001\001'
   _globals['_DEVICE'].fields_by_name['kind']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['kind']._serialized_options = b'\342A\001\005'
   _globals['_DEVICE'].fields_by_name['fingerprint']._loaded_options = None
@@ -79,35 +79,35 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_DEVICE'].fields_by_name['state']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['state']._serialized_options = b'\342A\001\003'
   _globals['_DEVICE'].fields_by_name['approved_by']._loaded_options = None
-  _globals['_DEVICE'].fields_by_name['approved_by']._serialized_options = b'\342A\001\003'
+  _globals['_DEVICE'].fields_by_name['approved_by']._serialized_options = b'\342A\001\003\272H\"r 2\036^[0-9A-F]{4}(-[0-9A-F]{4}){3}$'
   _globals['_DEVICE'].fields_by_name['created_at']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['created_at']._serialized_options = b'\342A\001\003'
   _globals['_DEVICE'].fields_by_name['key']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['key']._serialized_options = b'\342A\002\002\005\272H\010r\003\030\310\001\330\001\001'
   _globals['_DEVICE'].fields_by_name['current']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['current']._serialized_options = b'\342A\001\003'
+  _globals['_DEVICE'].fields_by_name['name']._loaded_options = None
+  _globals['_DEVICE'].fields_by_name['name']._serialized_options = b'\342A\001\003\272H r\0332\031^[a-z0-9][a-z0-9-]{0,63}$\330\001\001'
   _globals['_DEVICE'].fields_by_name['roots_on']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['roots_on']._serialized_options = b'\342A\001\003'
   _globals['_DEVICE'].fields_by_name['app']._loaded_options = None
   _globals['_DEVICE'].fields_by_name['app']._serialized_options = b'\342A\001\003'
   _globals['_DEVICE']._loaded_options = None
   _globals['_DEVICE']._serialized_options = b'\352A)\n\022pointman.ai/Device\022\023me/devices/{device}'
-  _globals['_MEMBER']._serialized_start=187
-  _globals['_MEMBER']._serialized_end=1153
-  _globals['_MEMBER_KIND']._serialized_start=767
-  _globals['_MEMBER_KIND']._serialized_end=844
-  _globals['_MEMBER_ROLE']._serialized_start=846
-  _globals['_MEMBER_ROLE']._serialized_end=955
-  _globals['_AGENTSESSION']._serialized_start=1156
-  _globals['_AGENTSESSION']._serialized_end=1499
-  _globals['_MEMBERREF']._serialized_start=1501
-  _globals['_MEMBERREF']._serialized_end=1612
-  _globals['_MEMBERSUMMARY']._serialized_start=1615
-  _globals['_MEMBERSUMMARY']._serialized_end=1789
-  _globals['_DEVICE']._serialized_start=1792
-  _globals['_DEVICE']._serialized_end=2508
-  _globals['_DEVICE_KIND']._serialized_start=2248
-  _globals['_DEVICE_KIND']._serialized_end=2329
-  _globals['_DEVICE_STATE']._serialized_start=2331
-  _globals['_DEVICE_STATE']._serialized_end=2414
+  _globals['_MEMBER']._serialized_start=188
+  _globals['_MEMBER']._serialized_end=1160
+  _globals['_MEMBER_KIND']._serialized_start=774
+  _globals['_MEMBER_KIND']._serialized_end=851
+  _globals['_MEMBER_ROLE']._serialized_start=853
+  _globals['_MEMBER_ROLE']._serialized_end=962
+  _globals['_AGENTSESSION']._serialized_start=1163
+  _globals['_AGENTSESSION']._serialized_end=1509
+  _globals['_MEMBERSUMMARY']._serialized_start=1512
+  _globals['_MEMBERSUMMARY']._serialized_end=1692
+  _globals['_DEVICE']._serialized_start=1695
+  _globals['_DEVICE']._serialized_end=2510
+  _globals['_DEVICE_KIND']._serialized_start=2250
+  _globals['_DEVICE_KIND']._serialized_end=2331
+  _globals['_DEVICE_STATE']._serialized_start=2333
+  _globals['_DEVICE_STATE']._serialized_end=2416
 # @@protoc_insertion_point(module_scope)

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from google.protobuf import json_format
 
-from pointman.v1 import common_pb2, ids_pb2, themes_pb2, themes_service_pb2
+from pointman.v1 import common_pb2, refs_pb2, themes_pb2, themes_service_pb2
 
 from ..server.v1 import themes as v1_themes
 from ..server.v1.common import ApiError, not_found
@@ -15,7 +15,7 @@ from .v1bits import checked, members, paged, stamp
 
 
 def theme_pb(t) -> themes_pb2.Theme:
-    return themes_pb2.Theme(id=ids_pb2.ThemeId(value=t.id), toml=t.toml, updated_at=stamp(t.updated_at))
+    return themes_pb2.Theme(id=t.id, toml=t.toml, updated_at=stamp(t.updated_at))
 
 
 def listed(c, q, req_page=None) -> themes_service_pb2.ListThemesResponse:
@@ -50,8 +50,8 @@ def ListThemes(req: themes_service_pb2.ListThemesRequest, x: Call) -> themes_ser
 
 async def UpdateTheme(req: themes_service_pb2.UpdateThemeRequest, x: Call) -> themes_service_pb2.UpdateThemeResponse:
     body = checked(ThemeIn, version=req.version, toml=req.toml)
-    q = await saved(x.c, v1_themes.put_theme(req.theme.value, body, x.request, p=x.p, c=x.c))
-    theme = next((t for t in q.themes if t.id == req.theme.value), None)
+    q = await saved(x.c, v1_themes.put_theme(req.theme.id, body, x.request, p=x.p, c=x.c))
+    theme = next((t for t in q.themes if t.id == req.theme.id), None)
     if theme is None:
         raise not_found("theme")
     ids, summaries = members(x.c, [q.updated_by])
@@ -60,7 +60,7 @@ async def UpdateTheme(req: themes_service_pb2.UpdateThemeRequest, x: Call) -> th
 
 
 async def DeleteTheme(req: themes_service_pb2.DeleteThemeRequest, x: Call) -> themes_service_pb2.DeleteThemeResponse:
-    q = await saved(x.c, v1_themes.delete_theme(req.theme.value, checked(ThemeDeleteIn, version=req.version),
+    q = await saved(x.c, v1_themes.delete_theme(req.theme.id, checked(ThemeDeleteIn, version=req.version),
                                                 x.request, p=x.p, c=x.c))
     return themes_service_pb2.DeleteThemeResponse(version=q.version)
 

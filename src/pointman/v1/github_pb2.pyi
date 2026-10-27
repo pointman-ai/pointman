@@ -4,7 +4,7 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -42,11 +42,11 @@ class GithubFollow(_message.Message):
     REPO_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.GithubFollowId
+    id: str
     repo: str
-    channel: _ids_pb2.ChannelId
+    channel: _refs_pb2.ChannelRef
     created_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.GithubFollowId, _Mapping]] = ..., repo: _Optional[str] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., repo: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class GithubInstallation(_message.Message):
     __slots__ = ("id", "account", "account_kind", "repos", "suspended", "created_at")
@@ -72,13 +72,13 @@ class GithubInstallation(_message.Message):
     REPOS_FIELD_NUMBER: _ClassVar[int]
     SUSPENDED_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.GithubInstallationId
+    id: str
     account: str
     account_kind: GithubInstallation.AccountKind
     repos: GithubInstallation.Repos
     suspended: bool
     created_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.GithubInstallationId, _Mapping]] = ..., account: _Optional[str] = ..., account_kind: _Optional[_Union[GithubInstallation.AccountKind, str]] = ..., repos: _Optional[_Union[GithubInstallation.Repos, str]] = ..., suspended: _Optional[bool] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., account: _Optional[str] = ..., account_kind: _Optional[_Union[GithubInstallation.AccountKind, str]] = ..., repos: _Optional[_Union[GithubInstallation.Repos, str]] = ..., suspended: _Optional[bool] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class GithubConnectLinks(_message.Message):
     __slots__ = ("install_url", "connect_url")
@@ -97,8 +97,8 @@ class GithubRepo(_message.Message):
     repo: str
     private: bool
     account: str
-    followed_in: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ChannelId]
-    def __init__(self, repo: _Optional[str] = ..., private: _Optional[bool] = ..., account: _Optional[str] = ..., followed_in: _Optional[_Iterable[_Union[_ids_pb2.ChannelId, _Mapping]]] = ...) -> None: ...
+    followed_in: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ChannelRef]
+    def __init__(self, repo: _Optional[str] = ..., private: _Optional[bool] = ..., account: _Optional[str] = ..., followed_in: _Optional[_Iterable[_Union[_refs_pb2.ChannelRef, _Mapping]]] = ...) -> None: ...
 
 class GithubLink(_message.Message):
     __slots__ = ("repo", "kind", "state", "title", "number", "checks", "sha", "additions", "deletions", "changed_files", "show")

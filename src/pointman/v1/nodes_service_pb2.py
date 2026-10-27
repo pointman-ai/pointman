@@ -24,12 +24,12 @@ _sym_db = _symbol_database.Default()
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import nodes_pb2 as pointman_dot_v1_dot_nodes__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/nodes_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x17pointman/v1/nodes.proto\x1a\x19pointman/v1/options.proto\"g\n\x10ListNodesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListNodesResponse\x12 \n\x05nodes\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Node\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"j\n\x13ListMachinesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x88\x01\n\x14ListMachinesResponse\x12&\n\x08machines\x18\x01 \x03(\x0b\x32\x14.pointman.v1.Machine\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x96\x01\n\x15\x41pproveMachineRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12/\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x06\xbaH\x03\xc8\x01\x01\x12\x1f\n\x0b\x66ingerprint\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\"d\n\x16\x41pproveMachineResponse\x12%\n\x07machine\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Machine\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"t\n\x14RejectMachineRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12/\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x06\xbaH\x03\xc8\x01\x01\"\x17\n\x15RejectMachineResponse\"\xaf\x01\n\x11ListHealthRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12,\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x88\x01\x01\x12\x0b\n\x03\x61ll\x18\x03 \x01(\x08\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\n\n\x08_machine\"\x83\x01\n\x12ListHealthResponse\x12#\n\x06health\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Health\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x9b\x02\n\x10\x46ixHealthRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12<\n\x05\x66ixes\x18\x02 \x03(\x0b\x32!.pointman.v1.FixHealthRequest.FixB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x64\x1a\x9b\x01\n\x03\x46ix\x12/\n\x07machine\x18\x01 \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x04part\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x12:\n\x06\x61\x63tion\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Health.ActionB\x0e\xbaH\x0b\x82\x01\x08\x10\x01\x18\x01\x18\x02\x18\x03\x12\r\n\x05\x66orce\x18\x04 \x01(\x08\"^\n\x11\x46ixHealthResponse\x12$\n\x04jobs\x18\x01 \x03(\x0b\x32\x16.pointman.v1.HealthJob\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"{\n\x12\x43heckHealthRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12,\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x88\x01\x01\x42\n\n\x08_machine\"`\n\x13\x43heckHealthResponse\x12$\n\x04jobs\x18\x01 \x03(\x0b\x32\x16.pointman.v1.HealthJob\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2b\n\x0bNodeService\x12S\n\tListNodes\x12\x1d.pointman.v1.ListNodesRequest\x1a\x1e.pointman.v1.ListNodesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xad\x02\n\x0eMachineService\x12Z\n\x0cListMachines\x12 .pointman.v1.ListMachinesRequest\x1a!.pointman.v1.ListMachinesResponse\"\x05\x92\xf4\x18\x01\x01\x12`\n\x0e\x41pproveMachine\x12\".pointman.v1.ApproveMachineRequest\x1a#.pointman.v1.ApproveMachineResponse\"\x05\x92\xf4\x18\x01\x01\x12]\n\rRejectMachine\x12!.pointman.v1.RejectMachineRequest\x1a\".pointman.v1.RejectMachineResponse\"\x05\x92\xf4\x18\x01\x01\x32\x97\x02\n\rHealthService\x12V\n\nListHealth\x12\x1e.pointman.v1.ListHealthRequest\x1a\x1f.pointman.v1.ListHealthResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tFixHealth\x12\x1d.pointman.v1.FixHealthRequest\x1a\x1e.pointman.v1.FixHealthResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Y\n\x0b\x43heckHealth\x12\x1f.pointman.v1.CheckHealthRequest\x1a .pointman.v1.CheckHealthResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/nodes_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x17pointman/v1/nodes.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"h\n\x10ListNodesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListNodesResponse\x12 \n\x05nodes\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Node\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"k\n\x13ListMachinesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x88\x01\n\x14ListMachinesResponse\x12&\n\x08machines\x18\x01 \x03(\x0b\x32\x14.pointman.v1.Machine\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x98\x01\n\x15\x41pproveMachineRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x30\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x06\xbaH\x03\xc8\x01\x01\x12\x1f\n\x0b\x66ingerprint\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\"d\n\x16\x41pproveMachineResponse\x12%\n\x07machine\x18\x01 \x01(\x0b\x32\x14.pointman.v1.Machine\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"v\n\x14RejectMachineRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x30\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x06\xbaH\x03\xc8\x01\x01\"\x17\n\x15RejectMachineResponse\"\xb1\x01\n\x11ListHealthRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x00\x88\x01\x01\x12\x0b\n\x03\x61ll\x18\x03 \x01(\x08\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\n\n\x08_machine\"\x83\x01\n\x12ListHealthResponse\x12#\n\x06health\x18\x01 \x03(\x0b\x32\x13.pointman.v1.Health\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x9d\x02\n\x10\x46ixHealthRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12<\n\x05\x66ixes\x18\x02 \x03(\x0b\x32!.pointman.v1.FixHealthRequest.FixB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x64\x1a\x9c\x01\n\x03\x46ix\x12\x30\n\x07machine\x18\x01 \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x04part\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x12:\n\x06\x61\x63tion\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Health.ActionB\x0e\xbaH\x0b\x82\x01\x08\x10\x01\x18\x01\x18\x02\x18\x03\x12\r\n\x05\x66orce\x18\x04 \x01(\x08\"^\n\x11\x46ixHealthResponse\x12$\n\x04jobs\x18\x01 \x03(\x0b\x32\x16.pointman.v1.HealthJob\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"}\n\x12\x43heckHealthRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x00\x88\x01\x01\x42\n\n\x08_machine\"`\n\x13\x43heckHealthResponse\x12$\n\x04jobs\x18\x01 \x03(\x0b\x32\x16.pointman.v1.HealthJob\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2b\n\x0bNodeService\x12S\n\tListNodes\x12\x1d.pointman.v1.ListNodesRequest\x1a\x1e.pointman.v1.ListNodesResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x32\xad\x02\n\x0eMachineService\x12Z\n\x0cListMachines\x12 .pointman.v1.ListMachinesRequest\x1a!.pointman.v1.ListMachinesResponse\"\x05\x92\xf4\x18\x01\x01\x12`\n\x0e\x41pproveMachine\x12\".pointman.v1.ApproveMachineRequest\x1a#.pointman.v1.ApproveMachineResponse\"\x05\x92\xf4\x18\x01\x01\x12]\n\rRejectMachine\x12!.pointman.v1.RejectMachineRequest\x1a\".pointman.v1.RejectMachineResponse\"\x05\x92\xf4\x18\x01\x01\x32\x97\x02\n\rHealthService\x12V\n\nListHealth\x12\x1e.pointman.v1.ListHealthRequest\x1a\x1f.pointman.v1.ListHealthResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tFixHealth\x12\x1d.pointman.v1.FixHealthRequest\x1a\x1e.pointman.v1.FixHealthResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12Y\n\x0b\x43heckHealth\x12\x1f.pointman.v1.CheckHealthRequest\x1a .pointman.v1.CheckHealthResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -64,40 +64,40 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_HEALTHSERVICE'].methods_by_name['FixHealth']._serialized_options = b'\222\364\030\003\001\002\003'
   _globals['_HEALTHSERVICE'].methods_by_name['CheckHealth']._loaded_options = None
   _globals['_HEALTHSERVICE'].methods_by_name['CheckHealth']._serialized_options = b'\222\364\030\003\001\002\003'
-  _globals['_LISTNODESREQUEST']._serialized_start=178
-  _globals['_LISTNODESREQUEST']._serialized_end=281
-  _globals['_LISTNODESRESPONSE']._serialized_start=283
-  _globals['_LISTNODESRESPONSE']._serialized_end=410
-  _globals['_LISTMACHINESREQUEST']._serialized_start=412
-  _globals['_LISTMACHINESREQUEST']._serialized_end=518
-  _globals['_LISTMACHINESRESPONSE']._serialized_start=521
-  _globals['_LISTMACHINESRESPONSE']._serialized_end=657
-  _globals['_APPROVEMACHINEREQUEST']._serialized_start=660
-  _globals['_APPROVEMACHINEREQUEST']._serialized_end=810
-  _globals['_APPROVEMACHINERESPONSE']._serialized_start=812
-  _globals['_APPROVEMACHINERESPONSE']._serialized_end=912
-  _globals['_REJECTMACHINEREQUEST']._serialized_start=914
-  _globals['_REJECTMACHINEREQUEST']._serialized_end=1030
-  _globals['_REJECTMACHINERESPONSE']._serialized_start=1032
-  _globals['_REJECTMACHINERESPONSE']._serialized_end=1055
-  _globals['_LISTHEALTHREQUEST']._serialized_start=1058
-  _globals['_LISTHEALTHREQUEST']._serialized_end=1233
-  _globals['_LISTHEALTHRESPONSE']._serialized_start=1236
-  _globals['_LISTHEALTHRESPONSE']._serialized_end=1367
-  _globals['_FIXHEALTHREQUEST']._serialized_start=1370
-  _globals['_FIXHEALTHREQUEST']._serialized_end=1653
-  _globals['_FIXHEALTHREQUEST_FIX']._serialized_start=1498
-  _globals['_FIXHEALTHREQUEST_FIX']._serialized_end=1653
-  _globals['_FIXHEALTHRESPONSE']._serialized_start=1655
-  _globals['_FIXHEALTHRESPONSE']._serialized_end=1749
-  _globals['_CHECKHEALTHREQUEST']._serialized_start=1751
-  _globals['_CHECKHEALTHREQUEST']._serialized_end=1874
-  _globals['_CHECKHEALTHRESPONSE']._serialized_start=1876
-  _globals['_CHECKHEALTHRESPONSE']._serialized_end=1972
-  _globals['_NODESERVICE']._serialized_start=1974
-  _globals['_NODESERVICE']._serialized_end=2072
-  _globals['_MACHINESERVICE']._serialized_start=2075
-  _globals['_MACHINESERVICE']._serialized_end=2376
-  _globals['_HEALTHSERVICE']._serialized_start=2379
-  _globals['_HEALTHSERVICE']._serialized_end=2658
+  _globals['_LISTNODESREQUEST']._serialized_start=179
+  _globals['_LISTNODESREQUEST']._serialized_end=283
+  _globals['_LISTNODESRESPONSE']._serialized_start=285
+  _globals['_LISTNODESRESPONSE']._serialized_end=412
+  _globals['_LISTMACHINESREQUEST']._serialized_start=414
+  _globals['_LISTMACHINESREQUEST']._serialized_end=521
+  _globals['_LISTMACHINESRESPONSE']._serialized_start=524
+  _globals['_LISTMACHINESRESPONSE']._serialized_end=660
+  _globals['_APPROVEMACHINEREQUEST']._serialized_start=663
+  _globals['_APPROVEMACHINEREQUEST']._serialized_end=815
+  _globals['_APPROVEMACHINERESPONSE']._serialized_start=817
+  _globals['_APPROVEMACHINERESPONSE']._serialized_end=917
+  _globals['_REJECTMACHINEREQUEST']._serialized_start=919
+  _globals['_REJECTMACHINEREQUEST']._serialized_end=1037
+  _globals['_REJECTMACHINERESPONSE']._serialized_start=1039
+  _globals['_REJECTMACHINERESPONSE']._serialized_end=1062
+  _globals['_LISTHEALTHREQUEST']._serialized_start=1065
+  _globals['_LISTHEALTHREQUEST']._serialized_end=1242
+  _globals['_LISTHEALTHRESPONSE']._serialized_start=1245
+  _globals['_LISTHEALTHRESPONSE']._serialized_end=1376
+  _globals['_FIXHEALTHREQUEST']._serialized_start=1379
+  _globals['_FIXHEALTHREQUEST']._serialized_end=1664
+  _globals['_FIXHEALTHREQUEST_FIX']._serialized_start=1508
+  _globals['_FIXHEALTHREQUEST_FIX']._serialized_end=1664
+  _globals['_FIXHEALTHRESPONSE']._serialized_start=1666
+  _globals['_FIXHEALTHRESPONSE']._serialized_end=1760
+  _globals['_CHECKHEALTHREQUEST']._serialized_start=1762
+  _globals['_CHECKHEALTHREQUEST']._serialized_end=1887
+  _globals['_CHECKHEALTHRESPONSE']._serialized_start=1889
+  _globals['_CHECKHEALTHRESPONSE']._serialized_end=1985
+  _globals['_NODESERVICE']._serialized_start=1987
+  _globals['_NODESERVICE']._serialized_end=2085
+  _globals['_MACHINESERVICE']._serialized_start=2088
+  _globals['_MACHINESERVICE']._serialized_end=2389
+  _globals['_HEALTHSERVICE']._serialized_start=2392
+  _globals['_HEALTHSERVICE']._serialized_end=2671
 # @@protoc_insertion_point(module_scope)

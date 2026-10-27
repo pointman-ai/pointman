@@ -4,7 +4,7 @@ from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.type import date_pb2 as _date_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -78,22 +78,22 @@ class Profile(_message.Message):
         __slots__ = ("channel", "posts")
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
         POSTS_FIELD_NUMBER: _ClassVar[int]
-        channel: _ids_pb2.ChannelId
+        channel: _refs_pb2.ChannelRef
         posts: int
-        def __init__(self, channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., posts: _Optional[int] = ...) -> None: ...
+        def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., posts: _Optional[int] = ...) -> None: ...
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     POSTS_FIELD_NUMBER: _ClassVar[int]
     THREADS_FIELD_NUMBER: _ClassVar[int]
     FIRST_POST_AT_FIELD_NUMBER: _ClassVar[int]
     LAST_POST_AT_FIELD_NUMBER: _ClassVar[int]
     CHANNELS_FIELD_NUMBER: _ClassVar[int]
-    member: _ids_pb2.MemberId
+    member: _refs_pb2.MemberRef
     posts: int
     threads: int
     first_post_at: _timestamp_pb2.Timestamp
     last_post_at: _timestamp_pb2.Timestamp
     channels: _containers.RepeatedCompositeFieldContainer[Profile.ChannelPosts]
-    def __init__(self, member: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., posts: _Optional[int] = ..., threads: _Optional[int] = ..., first_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channels: _Optional[_Iterable[_Union[Profile.ChannelPosts, _Mapping]]] = ...) -> None: ...
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., posts: _Optional[int] = ..., threads: _Optional[int] = ..., first_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channels: _Optional[_Iterable[_Union[Profile.ChannelPosts, _Mapping]]] = ...) -> None: ...
 
 class ApiCall(_message.Message):
     __slots__ = ("day", "method", "route", "caller", "kind", "count", "last_at")
@@ -123,10 +123,10 @@ class AuditEvent(_message.Message):
     TARGET_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     at: _timestamp_pb2.Timestamp
-    by: _ids_pb2.MemberId
+    by: _refs_pb2.MemberRef
     by_kind: TokenKind
-    app: _ids_pb2.AppId
+    app: _refs_pb2.AppRef
     action: str
-    target: str
+    target: _refs_pb2.ObjectRef
     detail: _struct_pb2.Struct
-    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., by_kind: _Optional[_Union[TokenKind, str]] = ..., app: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ..., action: _Optional[str] = ..., target: _Optional[str] = ..., detail: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., by_kind: _Optional[_Union[TokenKind, str]] = ..., app: _Optional[_Union[_refs_pb2.AppRef, _Mapping]] = ..., action: _Optional[str] = ..., target: _Optional[_Union[_refs_pb2.ObjectRef, _Mapping]] = ..., detail: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...

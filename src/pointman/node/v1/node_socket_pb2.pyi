@@ -1,4 +1,5 @@
 from google.protobuf import struct_pb2 as _struct_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import stream_pb2 as _stream_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -21,10 +22,10 @@ class SocketEmptyRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class SocketHandleRequest(_message.Message):
-    __slots__ = ("handle",)
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
-    handle: str
-    def __init__(self, handle: _Optional[str] = ...) -> None: ...
+    __slots__ = ("agent",)
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    agent: _refs_pb2.MemberRef
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class SocketNodeHealthAnswer(_message.Message):
     __slots__ = ("ok", "parts")
@@ -176,19 +177,19 @@ class SocketSessionListAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., sessions: _Optional[_Iterable[_Union[SocketSessionSummary, _Mapping]]] = ...) -> None: ...
 
 class SocketSessionSummary(_message.Message):
-    __slots__ = ("handle", "pane", "state", "since")
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("agent", "pane", "state", "since")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
-    handle: str
+    agent: _refs_pb2.MemberRef
     pane: str
     state: str
     since: float
-    def __init__(self, handle: _Optional[str] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ..., since: _Optional[float] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ..., since: _Optional[float] = ...) -> None: ...
 
 class SocketSessionStartRequest(_message.Message):
-    __slots__ = ("handle", "folder", "argv", "env", "label")
+    __slots__ = ("agent", "folder", "argv", "env", "label")
     class EnvEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -196,17 +197,17 @@ class SocketSessionStartRequest(_message.Message):
         key: str
         value: str
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     ARGV_FIELD_NUMBER: _ClassVar[int]
     ENV_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
-    handle: str
+    agent: _refs_pb2.MemberRef
     folder: str
     argv: _containers.RepeatedScalarFieldContainer[str]
     env: _containers.ScalarMap[str, str]
     label: str
-    def __init__(self, handle: _Optional[str] = ..., folder: _Optional[str] = ..., argv: _Optional[_Iterable[str]] = ..., env: _Optional[_Mapping[str, str]] = ..., label: _Optional[str] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., argv: _Optional[_Iterable[str]] = ..., env: _Optional[_Mapping[str, str]] = ..., label: _Optional[str] = ...) -> None: ...
 
 class SocketSessionStartAnswer(_message.Message):
     __slots__ = ("ok", "pane", "state", "existing", "question", "hooked")
@@ -235,12 +236,12 @@ class SocketSessionStatusAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
 
 class SocketSessionPromptRequest(_message.Message):
-    __slots__ = ("handle", "text")
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("agent", "text")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    handle: str
+    agent: _refs_pb2.MemberRef
     text: str
-    def __init__(self, handle: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class SocketSessionPromptAnswer(_message.Message):
     __slots__ = ("ok", "state")
@@ -305,8 +306,8 @@ class SocketHookReport(_message.Message):
     def __init__(self, event: _Optional[str] = ..., session_id: _Optional[str] = ..., seq: _Optional[int] = ..., cwd: _Optional[str] = ..., source: _Optional[str] = ..., reason: _Optional[str] = ..., notification: _Optional[str] = ..., message: _Optional[str] = ..., error: _Optional[str] = ..., error_text: _Optional[str] = ..., tool: _Optional[str] = ..., subagent: _Optional[str] = ..., pane: _Optional[str] = ..., pid: _Optional[int] = ...) -> None: ...
 
 class SocketAgentMoveRequest(_message.Message):
-    __slots__ = ("handle", "session_id", "model", "mcp", "mcp_servers", "mcp_records", "permissions", "fresh", "folder")
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("agent", "session_id", "model", "mcp", "mcp_servers", "mcp_records", "permissions", "fresh", "folder")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     MCP_FIELD_NUMBER: _ClassVar[int]
@@ -315,7 +316,7 @@ class SocketAgentMoveRequest(_message.Message):
     PERMISSIONS_FIELD_NUMBER: _ClassVar[int]
     FRESH_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
-    handle: str
+    agent: _refs_pb2.MemberRef
     session_id: str
     model: str
     mcp: str
@@ -324,7 +325,7 @@ class SocketAgentMoveRequest(_message.Message):
     permissions: _containers.RepeatedScalarFieldContainer[str]
     fresh: bool
     folder: str
-    def __init__(self, handle: _Optional[str] = ..., session_id: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[str] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Union[_struct_pb2.ListValue, _Mapping]] = ..., permissions: _Optional[_Iterable[str]] = ..., fresh: _Optional[bool] = ..., folder: _Optional[str] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session_id: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[str] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Union[_struct_pb2.ListValue, _Mapping]] = ..., permissions: _Optional[_Iterable[str]] = ..., fresh: _Optional[bool] = ..., folder: _Optional[str] = ...) -> None: ...
 
 class SocketAgentMoveInNodeAnswer(_message.Message):
     __slots__ = ("ok", "machine", "state", "pane")
@@ -333,10 +334,10 @@ class SocketAgentMoveInNodeAnswer(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
     ok: bool
-    machine: str
+    machine: _refs_pb2.MachineRef
     state: str
     pane: str
-    def __init__(self, ok: _Optional[bool] = ..., machine: _Optional[str] = ..., state: _Optional[str] = ..., pane: _Optional[str] = ...) -> None: ...
+    def __init__(self, ok: _Optional[bool] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., state: _Optional[str] = ..., pane: _Optional[str] = ...) -> None: ...
 
 class SocketAgentMoveCheckAnswer(_message.Message):
     __slots__ = ("ok", "machine", "session_id", "folder", "state", "pid", "servers", "left_out")
@@ -349,32 +350,32 @@ class SocketAgentMoveCheckAnswer(_message.Message):
     SERVERS_FIELD_NUMBER: _ClassVar[int]
     LEFT_OUT_FIELD_NUMBER: _ClassVar[int]
     ok: bool
-    machine: str
+    machine: _refs_pb2.MachineRef
     session_id: str
     folder: str
     state: str
     pid: int
     servers: _containers.RepeatedScalarFieldContainer[str]
     left_out: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, ok: _Optional[bool] = ..., machine: _Optional[str] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., state: _Optional[str] = ..., pid: _Optional[int] = ..., servers: _Optional[_Iterable[str]] = ..., left_out: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, ok: _Optional[bool] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., state: _Optional[str] = ..., pid: _Optional[int] = ..., servers: _Optional[_Iterable[str]] = ..., left_out: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SocketAgentMoveStatusAnswer(_message.Message):
-    __slots__ = ("ok", "handle", "state", "new_pane", "why", "steps", "machine")
+    __slots__ = ("ok", "agent", "state", "new_pane", "why", "steps", "machine")
     OK_FIELD_NUMBER: _ClassVar[int]
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     NEW_PANE_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     STEPS_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     ok: bool
-    handle: str
+    agent: _refs_pb2.MemberRef
     state: str
     new_pane: str
     why: str
     steps: _containers.RepeatedCompositeFieldContainer[SocketMoveStep]
-    machine: str
-    def __init__(self, ok: _Optional[bool] = ..., handle: _Optional[str] = ..., state: _Optional[str] = ..., new_pane: _Optional[str] = ..., why: _Optional[str] = ..., steps: _Optional[_Iterable[_Union[SocketMoveStep, _Mapping]]] = ..., machine: _Optional[str] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, ok: _Optional[bool] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[str] = ..., new_pane: _Optional[str] = ..., why: _Optional[str] = ..., steps: _Optional[_Iterable[_Union[SocketMoveStep, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class SocketMoveStep(_message.Message):
     __slots__ = ("at", "text")
@@ -395,20 +396,20 @@ class SocketAgentMoveCancelAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., cancelled: _Optional[bool] = ..., state: _Optional[str] = ...) -> None: ...
 
 class SocketAgentRestartRequest(_message.Message):
-    __slots__ = ("handles", "dry_run", "outdated")
-    HANDLES_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("agents", "dry_run", "outdated")
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
     DRY_RUN_FIELD_NUMBER: _ClassVar[int]
     OUTDATED_FIELD_NUMBER: _ClassVar[int]
-    handles: _containers.RepeatedScalarFieldContainer[str]
+    agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     dry_run: bool
     outdated: bool
-    def __init__(self, handles: _Optional[_Iterable[str]] = ..., dry_run: _Optional[bool] = ..., outdated: _Optional[bool] = ...) -> None: ...
+    def __init__(self, agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., dry_run: _Optional[bool] = ..., outdated: _Optional[bool] = ...) -> None: ...
 
 class SocketAgentRestartCancelRequest(_message.Message):
-    __slots__ = ("handles",)
-    HANDLES_FIELD_NUMBER: _ClassVar[int]
-    handles: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, handles: _Optional[_Iterable[str]] = ...) -> None: ...
+    __slots__ = ("agents",)
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
+    agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    def __init__(self, agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ...) -> None: ...
 
 class SocketAgentRestartAnswer(_message.Message):
     __slots__ = ("ok", "build", "dry_run", "sessions")
@@ -423,20 +424,20 @@ class SocketAgentRestartAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., build: _Optional[str] = ..., dry_run: _Optional[bool] = ..., sessions: _Optional[_Iterable[_Union[SocketRestartPlan, _Mapping]]] = ...) -> None: ...
 
 class SocketRestartPlan(_message.Message):
-    __slots__ = ("handle", "pane", "state", "will", "why", "current")
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("agent", "pane", "state", "will", "why", "current")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     WILL_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     CURRENT_FIELD_NUMBER: _ClassVar[int]
-    handle: str
+    agent: _refs_pb2.MemberRef
     pane: str
     state: str
     will: str
     why: str
     current: bool
-    def __init__(self, handle: _Optional[str] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ..., will: _Optional[str] = ..., why: _Optional[str] = ..., current: _Optional[bool] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ..., will: _Optional[str] = ..., why: _Optional[str] = ..., current: _Optional[bool] = ...) -> None: ...
 
 class SocketAgentRestartStatusAnswer(_message.Message):
     __slots__ = ("ok", "build", "restarts")
@@ -449,22 +450,22 @@ class SocketAgentRestartStatusAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., build: _Optional[str] = ..., restarts: _Optional[_Iterable[_Union[SocketRestartState, _Mapping]]] = ...) -> None: ...
 
 class SocketRestartState(_message.Message):
-    __slots__ = ("handle", "state", "waiting_on", "pane", "why", "asked", "at")
-    HANDLE_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("agent", "state", "waiting_on", "pane", "why", "asked", "at")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     WAITING_ON_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     ASKED_FIELD_NUMBER: _ClassVar[int]
     AT_FIELD_NUMBER: _ClassVar[int]
-    handle: str
+    agent: _refs_pb2.MemberRef
     state: str
     waiting_on: str
     pane: str
     why: str
     asked: float
     at: float
-    def __init__(self, handle: _Optional[str] = ..., state: _Optional[str] = ..., waiting_on: _Optional[str] = ..., pane: _Optional[str] = ..., why: _Optional[str] = ..., asked: _Optional[float] = ..., at: _Optional[float] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[str] = ..., waiting_on: _Optional[str] = ..., pane: _Optional[str] = ..., why: _Optional[str] = ..., asked: _Optional[float] = ..., at: _Optional[float] = ...) -> None: ...
 
 class SocketAgentRestartCancelAnswer(_message.Message):
     __slots__ = ("ok", "cancelled")
@@ -479,10 +480,10 @@ class SocketExtCallRequest(_message.Message):
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PARAMS_FIELD_NUMBER: _ClassVar[int]
-    extension: str
+    extension: _refs_pb2.ExtensionRef
     kind: str
     params: _struct_pb2.Value
-    def __init__(self, extension: _Optional[str] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class SocketExtCallAnswer(_message.Message):
     __slots__ = ("ok", "result")
@@ -499,12 +500,12 @@ class SocketExtWaitRequest(_message.Message):
     KEY_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
     TIMEOUT_FIELD_NUMBER: _ClassVar[int]
-    extension: str
+    extension: _refs_pb2.ExtensionRef
     event: str
     key: str
     since: float
     timeout: float
-    def __init__(self, extension: _Optional[str] = ..., event: _Optional[str] = ..., key: _Optional[str] = ..., since: _Optional[float] = ..., timeout: _Optional[float] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., event: _Optional[str] = ..., key: _Optional[str] = ..., since: _Optional[float] = ..., timeout: _Optional[float] = ...) -> None: ...
 
 class SocketExtWaitAnswer(_message.Message):
     __slots__ = ("ok", "data", "timeout")

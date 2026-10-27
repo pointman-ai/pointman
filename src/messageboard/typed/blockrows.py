@@ -25,7 +25,7 @@ from collections import defaultdict
 
 from google.protobuf import json_format
 
-from pointman.v1 import blocks_pb2, ids_pb2
+from pointman.v1 import blocks_pb2, refs_pb2
 
 from ..server import board, charts, decisions, post_blocks
 from ..server import db as core_db
@@ -120,8 +120,8 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         family = b.WhichOneof("family")
         if family is None:
             raise ApiError(422, "invalid_request", f"{where}: a block is one of its families: text, chart, list, …")
-        if b.HasField("id") and b.id.value in kept:   # one of its own cards, which stays: today's check sees a stand-in
-            b.empty.CopyFrom(B.Empty(title=kept[b.id.value]))
+        if b.HasField("id") and b.id in kept:   # one of its own cards, which stays: today's check sees a stand-in
+            b.empty.CopyFrom(B.Empty(title=kept[b.id]))
             family = "empty"
         if family in NOT_HERE:
             raise ApiError(422, "invalid_request", f"{where}: {NOT_HERE[family]}")
@@ -157,12 +157,12 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         raise ApiError(422, "invalid_request", "blocks: a post needs words (a text block) or files")
     attachments = []
     for f, where in files:
-        asset = file_row(x.c, x.ctx, x.w, x.p, f.file.value)["id"]
+        asset = file_row(x.c, x.ctx, x.w, x.p, f.file.id)["id"]
         version = None
         if f.HasField("version"):
-            version = convert.number(f.version.value)
+            version = convert.number(f.version.id)
             if x.c.execute("SELECT 1 FROM versions WHERE id = ? AND asset_id = ?", (version, asset)).fetchone() is None:
-                raise ApiError(422, "invalid_request", f"{where}.version: not one of {f.file.value}'s versions")
+                raise ApiError(422, "invalid_request", f"{where}.version: not one of {f.file.id}'s versions")
         if (asset, version) not in attachments:
             attachments.append((asset, version))
     if len(attachments) > MAX_FILES:
@@ -190,7 +190,7 @@ def chart_wrong(shown) -> str:
         try:
             block_dict(b)
         except charts.ChartError as e:
-            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.value}: {e.message}"
+            return f"{where}.spec{'.' + e.path if e.path else ''}: {e.code.id}: {e.message}"
     return "blocks: a chart doesn't check"
 
 
@@ -215,18 +215,18 @@ def write(c, mid: int, blocks) -> None:
     given: set[int] = set()
     for b, where in walk(blocks):
         if b.HasField("id"):
-            n = convert.number(b.id.value)
+            n = convert.number(b.id)
             if n not in old:
-                raise ApiError(422, "invalid_request", f"{where}.id: {b.id.value} isn't one of this post's blocks: "
+                raise ApiError(422, "invalid_request", f"{where}.id: {b.id} isn't one of this post's blocks: "
                                                        "leave a new block's id out")
             if n in given:
-                raise ApiError(422, "invalid_request", f"{where}.id: {b.id.value} is given twice")
+                raise ApiError(422, "invalid_request", f"{where}.id: {b.id} is given twice")
             given.add(n)
 
     def put(b, parent: int | None, slot: str, position: int) -> None:
         family = b.WhichOneof("family")
         if b.HasField("id"):
-            n = convert.number(b.id.value)
+            n = convert.number(b.id)
             c.execute("UPDATE post_blocks SET parent_id = ?, slot = ?, position = ?, family = ?, body = ? WHERE id = ?",
                       (parent, slot, position, family, stored(b), n))
         else:
@@ -255,7 +255,7 @@ def read(c, mids) -> dict[int, list[blocks_pb2.Block]]:
 
     def block(r) -> blocks_pb2.Block:
         b = json_format.ParseDict(json.loads(r["body"]), B.Block())
-        b.id.value = f"block_{r['id']}"
+        b.id = f"block_{r['id']}"
         for slot, children, _ in kids(b):
             children.extend(block(k) for k in under[(r["message_id"], r["id"], slot)])
         return b
@@ -279,10 +279,10 @@ def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
 
 def files_block(attached) -> blocks_pb2.Block:
     """A post's attachments (asset_id, version_id, in order) as its files block, a pinned version kept."""
-    refs = [B.Files.FileRef(file=ids_pb2.FileId(value=f"file_{a['asset_id']}")) for a in attached]
+    refs = [B.Files.FileRef(file=refs_pb2.FileRef(id=f"file_{a['asset_id']}")) for a in attached]
     for ref, a in zip(refs, attached):
         if a["version_id"] is not None:
-            ref.version.value = f"ver_{a['version_id']}"
+            ref.version.id = f"ver_{a['version_id']}"
     return B.Block(files=B.Files(files=refs))
 
 
@@ -314,8 +314,8 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
 
 def redrawn(was, blocks) -> bool:
     """A change to chart blocks alone: the same blocks in the same places, and the only ones that differ charts."""
-    old = {b.id.value: (where, stored(b), b.WhichOneof("family")) for b, where in walk(was)}
-    new = {b.id.value if b.HasField("id") else None: (where, stored(b), b.WhichOneof("family"))
+    old = {b.id: (where, stored(b), b.WhichOneof("family")) for b, where in walk(was)}
+    new = {b.id if b.HasField("id") else None: (where, stored(b), b.WhichOneof("family"))
            for b, where in walk(blocks)}
     if set(old) != set(new) or any(old[k][0] != new[k][0] for k in old):
         return False
@@ -421,12 +421,12 @@ def keep_drawn(was, blocks) -> dict[str, str]:
     """The drawn blocks a change keeps, by id, each put back as its row keeps it. They're core's: a change may move
     one, and send it back as it reads (or as its row keeps it), but making, changing or leaving one out is a 422
     saying how it changes instead. A new one is refused by check()."""
-    before = {b.id.value: b for b, _ in walk(was) if drawn(b)}
+    before = {b.id: b for b, _ in walk(was) if drawn(b)}
     kept: dict[str, str] = {}
     for b, where in walk(blocks):
-        if not (b.HasField("id") and b.id.value in before):
+        if not (b.HasField("id") and b.id in before):
             continue
-        old, kind = before[b.id.value], drawn(before[b.id.value])
+        old, kind = before[b.id], drawn(before[b.id])
         sent, read_as = B.Block(), B.Block()
         sent.CopyFrom(b)
         read_as.CopyFrom(old)
@@ -434,7 +434,7 @@ def keep_drawn(was, blocks) -> dict[str, str]:
         read_as.ClearField("id")
         if sent != read_as and sent != marker(kind):
             raise ApiError(422, "invalid_request", f"{where}: {THROUGH[kind]}")
-        ident = ids_pb2.BlockId(value=b.id.value)
+        ident = refs_pb2.BlockRef(id=b.id)
         b.CopyFrom(marker(kind))
         b.id.CopyFrom(ident)
         kept[ident.value] = kind
@@ -443,7 +443,7 @@ def keep_drawn(was, blocks) -> dict[str, str]:
     return kept
 
 
-def member_of(by_handle: dict[str, int], handle: str | None) -> ids_pb2.MemberId | None:
+def member_of(by_handle: dict[str, int], handle: str | None) -> refs_pb2.MemberRef | None:
     n = by_handle.get((handle or "").lstrip("@").lower())
     return convert.member(n) if n is not None else None
 
@@ -487,22 +487,22 @@ ANSWER_STATES = {"running": B.ExtensionAnswer.STATE_RUNNING, "done": B.Extension
 
 def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.ExtensionAnswer:
     """A post's extension answer as ext_commands.py keeps it (meta's `extension`) as its block."""
-    out = B.ExtensionAnswer(extension=ids_pb2.ExtensionId(value=e.get("id") or ""), name=e.get("name") or "",
+    out = B.ExtensionAnswer(extension=refs_pb2.ExtensionRef(id=e.get("id") or ""), name=e.get("name") or "",
                             command=e.get("command") or "", state=ANSWER_STATES.get(e.get("status"), 0),
                             problems=[str(p) for p in e.get("problems") or []])
     if e.get("machine"):
-        out.machine.value = e["machine"]
+        out.machine.name = e["machine"]
     for name, handle in (("asked_by", e.get("asked_by")), ("tapped_by", e.get("tapped_by"))):
         if handle and handle.lower() in by_handle:
             getattr(out, name).value = f"mem_{by_handle[handle.lower()]}"
     if e.get("error"):
         out.error = str(e["error"])
     if e.get("job"):
-        out.job.value = f"job_{e['job']}"
+        out.job.id = f"job_{e['job']}"
     if e.get("tapped"):
         out.tapped = str(e["tapped"])
     if e.get("asked_on"):
-        out.asked_on.value = f"dev_{e['asked_on']}"
+        out.asked_on.id = f"dev_{e['asked_on']}"
     if isinstance(e.get("pane"), dict):
         out.pane.open, out.pane.at = str(e["pane"].get("open") or ""), str(e["pane"].get("at") or "")
     return out
@@ -512,7 +512,7 @@ def ask_of(kind: str, q, by_handle) -> blocks_pb2.Ask:
     if kind == "choice" and q.decision:
         return decision_ask(q.decision, by_handle)
     if kind == "question" and q.question:
-        return question_ask(q.question, ids_pb2.MemberId(value=q.author.id), by_handle)
+        return question_ask(q.question, refs_pb2.MemberRef(id=q.author.id), by_handle)
     if kind == "permission" and q.permission:
         return permission_ask(q.permission, by_handle)
     if kind == "secret" and q.secret_request:
@@ -532,7 +532,7 @@ def answered(out: blocks_pb2.Ask, by_handle, by: str | None) -> blocks_pb2.Ask.A
 def decision_ask(d, by_handle) -> blocks_pb2.Ask:
     """/v1's DecisionOut as an Ask: its options, state, who asked and decides, and the answer."""
     out = B.Ask(state=DECISION.get(d.status, B.Ask.STATE_UNSPECIFIED),
-                decides=[ids_pb2.MemberId(value=m) for m in d.for_],
+                decides=[refs_pb2.MemberRef(id=m) for m in d.for_],
                 choice=B.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
     if (m := member_of(by_handle, d.asker)) is not None:
         out.asker.CopyFrom(m)
@@ -544,19 +544,19 @@ def decision_ask(d, by_handle) -> blocks_pb2.Ask:
         if d.answer.choice is not None:
             a.choice = d.answer.choice
         if d.answer.post:
-            a.post.value = d.answer.post
+            a.post.id = d.answer.post
         a.how = HOW.get(d.answer.how, B.Ask.Answer.HOW_UNSPECIFIED)
     return out
 
 
-def question_ask(qq, author: ids_pb2.MemberId, by_handle) -> blocks_pb2.Ask:
+def question_ask(qq, author: refs_pb2.MemberRef, by_handle) -> blocks_pb2.Ask:
     """/v1's QuestionOut (a pane waiting on an answer) as an Ask: asked by the post's agent, with what answering it
     names (its id, machine and pane); its answer the option chosen, from 1, with its label."""
     out = B.Ask(state=QUESTION.get(qq.state, B.Ask.STATE_UNSPECIFIED), asker=author, question=B.Ask.Question(
         text=qq.text, options=[B.Ask.Question.Option(key=o.key, label=o.label) for o in qq.options],
-        id=ids_pb2.QuestionId(value=qq.id), kind=QUESTION_KINDS.get(qq.kind, B.Ask.Question.KIND_UNSPECIFIED)))
+        id=qq.id, kind=QUESTION_KINDS.get(qq.kind, B.Ask.Question.KIND_UNSPECIFIED)))
     if qq.machine:
-        out.question.machine.value = qq.machine
+        out.question.machine.name = qq.machine
     if qq.pane:
         out.question.pane = qq.pane
     if qq.answered_by or qq.answer is not None:
@@ -575,8 +575,8 @@ def permission_ask(pp, by_handle) -> blocks_pb2.Ask:
     """/v1's Permission as an Ask, with what approving it names: approved, added or failed is answered (its result
     says which, its device who signed), declined declined."""
     out = B.Ask(state=PERMISSION.get(pp.state, B.Ask.STATE_UNSPECIFIED), permission=B.Ask.Permission(
-        rule=pp.rule, list=pp.list, machine=ids_pb2.MachineId(value=pp.machine), why=pp.why,
-        id=ids_pb2.PermissionId(value=pp.id), file=pp.file))
+        rule=pp.rule, list=pp.list, machine=refs_pb2.MachineRef(name=pp.machine), why=pp.why,
+        id=pp.id, file=pp.file))
     for name in ("result", "device"):
         if getattr(pp, name):
             setattr(out.permission, name, getattr(pp, name))
@@ -606,7 +606,7 @@ def spawn_pb(sp, by_handle) -> blocks_pb2.Spawn:
     if (m := member_of(by_handle, sp.handle)) is not None:
         out.agent.CopyFrom(m)
     if sp.machine:
-        out.machine.value = sp.machine
+        out.machine.name = sp.machine
     for name, value in (("client", sp.type), ("label", sp.label), ("folder", sp.dir), ("task", sp.task),
                         ("note", sp.note)):
         if value is not None:
@@ -689,7 +689,7 @@ def made(c, mid: int, shown=(), given=None) -> None:
         blocks, _ = composed(r, meta, attached, None, shown)
     else:
         blocks = [B.Block.FromString(b.SerializeToString()) for b in given]
-        named = {convert.number(f.file.value) for b, _ in walk(blocks) if b.WhichOneof("family") == "files"
+        named = {convert.number(f.file.id) for b, _ in walk(blocks) if b.WhichOneof("family") == "files"
                  for f in b.files.files}
         if linked := [a for a in attached if a["asset_id"] not in named]:
             blocks.append(files_block(linked))
@@ -722,7 +722,7 @@ def rewrite(c, mid: int, shown) -> None:
         "permission" if c.execute("SELECT 1 FROM permission_requests WHERE message_id = ?", (mid,)).fetchone() else None
     new, _ = composed(r, meta, attached, card, shown)
     old = read(c, [mid]).get(mid, [])
-    used = {b.id.value for b, _ in walk(new) if b.HasField("id")}
+    used = {b.id for b, _ in walk(new) if b.HasField("id")}
 
     def slot(b) -> str | None:
         return drawn(b) or ("files" if own_files(b) else None)
@@ -732,13 +732,13 @@ def rewrite(c, mid: int, shown) -> None:
         if slot(b) is not None:
             spare.setdefault(slot(b), b)
     for o, n in zip([b for b in old if slot(b) is None], [b for b in new if slot(b) is None]):
-        if not n.HasField("id") and o.WhichOneof("family") == n.WhichOneof("family") and o.id.value not in used:
+        if not n.HasField("id") and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
             n.id.CopyFrom(o.id)
-            used.add(o.id.value)
+            used.add(o.id)
     for n in new:
-        if slot(n) in spare and not n.HasField("id") and spare[slot(n)].id.value not in used:
+        if slot(n) in spare and not n.HasField("id") and spare[slot(n)].id not in used:
             n.id.CopyFrom(spare.pop(slot(n)).id)
-            used.add(n.id.value)
+            used.add(n.id)
     write(c, mid, new)
 
 
@@ -777,7 +777,7 @@ def shown_today(c, rows) -> dict[int, list[dict]]:
     """Posts' display blocks (shown_of's) as today's block dicts, by post (messages rows: id, body)."""
     mids = [r["id"] for r in rows]
     blocks = read(c, mids)
-    named = {i.who.value for bs in blocks.values() for b, _ in walk(bs) if b.WhichOneof("family") == "list"
+    named = {i.who.id for bs in blocks.values() for b, _ in walk(bs) if b.WhichOneof("family") == "list"
              for i in b.list.items if i.HasField("who")}   # a list item's avatar, a timeline event's who
     ids = sorted(convert.number(m) for m in named if m)
     handles = {f"mem_{r[0]}": r[1] for r in c.execute(
@@ -843,7 +843,7 @@ def unfiled(c, asset_id: int) -> None:
     for r in c.execute(f"SELECT id, body FROM post_blocks WHERE family = 'files' AND {core_db.contains('body')}",
                        (f'%"{core_db.like_escape(name)}"%',)).fetchall():
         b = json_format.ParseDict(json.loads(r["body"]), B.Block())
-        kept = [f for f in b.files.files if f.file.value != name]
+        kept = [f for f in b.files.files if f.file.id != name]
         if len(kept) == len(b.files.files):
             continue
         if kept:

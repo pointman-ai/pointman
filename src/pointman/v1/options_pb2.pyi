@@ -50,6 +50,8 @@ V1_FORM_FIELD_NUMBER: _ClassVar[int]
 v1_form: _descriptor.FieldDescriptor
 SET_BY_FIELD_NUMBER: _ClassVar[int]
 set_by: _descriptor.FieldDescriptor
+V1_KEY_FIELD_NUMBER: _ClassVar[int]
+v1_key: _descriptor.FieldDescriptor
 PLACE_FIELD_NUMBER: _ClassVar[int]
 place: _descriptor.FieldDescriptor
 STRICT_FIELD_NUMBER: _ClassVar[int]

@@ -3,7 +3,7 @@ route functions (server/v1/people.py's nodes and machines, server/v1/health.py).
 
 from __future__ import annotations
 
-from pointman.v1 import ids_pb2, nodes_pb2, nodes_service_pb2 as svc
+from pointman.v1 import refs_pb2, nodes_pb2, nodes_service_pb2 as svc
 
 from ..server.v1 import health as v1_health, people as v1_people
 from ..server.v1.models import HealthCheck, HealthFix, MachineDecision
@@ -16,15 +16,15 @@ Node = nodes_pb2.Node
 
 def node_pb(c, n) -> nodes_pb2.Node:
     """Today's NodeOut as a Node."""
-    out = Node(id=ids_pb2.NodeId(value=n.id), name=n.name, online=n.online, opens=n.opens,
+    out = Node(id=n.id, name=n.name, online=n.online, opens=n.opens,
                via=enum(Node.Via, n.via), kinds=n.kinds)
     if n.machine:
-        out.machine.value = n.machine
+        out.machine.name = n.machine
     for f in ("platform", "version", "disk_free_gb"):
         put(out, f, getattr(n, f))
     put(out, "last_seen_at", stamp(n.last_seen_at))
     for e in n.extensions:
-        ext = out.extensions.add(id=ids_pb2.ExtensionId(value=str(e.get("id"))))
+        ext = out.extensions.add(id=str(e.get("id")))
         put(ext, "version", e.get("version"))
         put(ext, "state", e.get("state"))
         for f in e.get("credentials") or []:
@@ -50,7 +50,7 @@ def node_pb(c, n) -> nodes_pb2.Node:
     for s in n.sessions:
         rs = out.sessions.add(state=enum(Node.ResidentSession.State, s.state))
         if s.handle in agents:
-            rs.agent.value = agents[s.handle]
+            rs.agent.id = agents[s.handle]
         put(rs, "state_since", stamp(s.state_since))
     for u in n.usage:
         su = out.usage.add(who=u.who, agent=u.agent, scratch_partial=u.scratch_partial)
@@ -70,7 +70,7 @@ def ListNodes(req: svc.ListNodesRequest, x: Call) -> svc.ListNodesResponse:
 
 def machine_pb(c, k) -> nodes_pb2.Machine:
     """Today's MachineKeyOut as a Machine."""
-    out = nodes_pb2.Machine(name=ids_pb2.MachineId(value=k.machine), state=enum(nodes_pb2.Machine.State, k.status),
+    out = nodes_pb2.Machine(name=refs_pb2.MachineRef(name=k.machine), state=enum(nodes_pb2.Machine.State, k.status),
                             fingerprint=k.fingerprint, devices=k.devices)
     put(out, "approved_fingerprint", k.approved_fingerprint)
     put(out, "sent_at", stamp(k.sent_at))
@@ -87,21 +87,21 @@ def ListMachines(req: svc.ListMachinesRequest, x: Call) -> svc.ListMachinesRespo
 
 
 def ApproveMachine(req: svc.ApproveMachineRequest, x: Call) -> svc.ApproveMachineResponse:
-    k = v1_people.approve_machine(req.machine.value, body(MachineDecision, fingerprint=req.fingerprint),
+    k = v1_people.approve_machine(req.machine.name, body(MachineDecision, fingerprint=req.fingerprint),
                                   w=x.w, p=x.p, c=x.c)
     m = machine_pb(x.c, k)
     return svc.ApproveMachineResponse(machine=m, linked=linked(x, m))
 
 
 def RejectMachine(req: svc.RejectMachineRequest, x: Call) -> svc.RejectMachineResponse:
-    v1_people.reject_machine(req.machine.value, w=x.w, p=x.p, c=x.c)
+    v1_people.reject_machine(req.machine.name, w=x.w, p=x.p, c=x.c)
     return svc.RejectMachineResponse()
 
 
 def health_pb(c, n) -> nodes_pb2.Health:
     """Today's NodeHealthOut as a Health."""
     H = nodes_pb2.Health
-    out = H(machine=ids_pb2.MachineId(value=n.machine), stale=n.stale, summary=n.summary)
+    out = H(machine=refs_pb2.MachineRef(name=n.machine), stale=n.stale, summary=n.summary)
     put(out, "reported_at", stamp(n.reported_at))
     people = member_ids(c, [q.for_ for q in n.parts if q.for_])
     for q in n.parts:
@@ -110,14 +110,14 @@ def health_pb(c, n) -> nodes_pb2.Health:
         for f in ("parent", "name", "version", "latest", "why", "want", "pending"):
             put(part, f, getattr(q, f))
         if q.for_ and q.for_.lstrip("@").lower() in people:
-            part.person.id.value = people[q.for_.lstrip("@").lower()]
+            part.person.id = people[q.for_.lstrip("@").lower()]
     return out
 
 
 def jobs_pb(jobs) -> list[nodes_pb2.HealthJob]:
     out = []
     for j in jobs:
-        h = nodes_pb2.HealthJob(job=ids_pb2.JobId(value=j.job), machine=ids_pb2.MachineId(value=j.machine),
+        h = nodes_pb2.HealthJob(job=refs_pb2.JobRef(id=j.job), machine=refs_pb2.MachineRef(name=j.machine),
                                 action=enum(nodes_pb2.Health.Action, j.action))
         put(h, "part", j.part)
         out.append(h)
@@ -125,7 +125,7 @@ def jobs_pb(jobs) -> list[nodes_pb2.HealthJob]:
 
 
 def ListHealth(req: svc.ListHealthRequest, x: Call) -> svc.ListHealthResponse:
-    got = v1_health.health(x.request, machine=req.machine.value if req.HasField("machine") else None, all=req.all,
+    got = v1_health.health(x.request, machine=req.machine.name if req.HasField("machine") else None, all=req.all,
                            w=x.w, p=x.p, c=x.c)
     got, nxt = page(got, req.page, key=lambda n: n.machine)
     health = [health_pb(x.c, n) for n in got]
@@ -133,14 +133,14 @@ def ListHealth(req: svc.ListHealthRequest, x: Call) -> svc.ListHealthResponse:
 
 
 def FixHealth(req: svc.FixHealthRequest, x: Call) -> svc.FixHealthResponse:
-    b = body(HealthFix, items=[{"machine": f.machine.value, "part": f.part,
+    b = body(HealthFix, items=[{"machine": f.machine.name, "part": f.part,
                                 "action": word(nodes_pb2.Health.Action, f.action), "force": f.force}
                                for f in req.fixes])
     return svc.FixHealthResponse(jobs=jobs_pb(v1_health.health_fix(b, x.request, w=x.w, p=x.p, c=x.c)))
 
 
 def CheckHealth(req: svc.CheckHealthRequest, x: Call) -> svc.CheckHealthResponse:
-    b = body(HealthCheck, machine=req.machine.value if req.HasField("machine") else None)
+    b = body(HealthCheck, machine=req.machine.name if req.HasField("machine") else None)
     return svc.CheckHealthResponse(jobs=jobs_pb(v1_health.health_check(b, w=x.w, p=x.p, c=x.c)))
 
 

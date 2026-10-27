@@ -605,7 +605,7 @@ class Pane:
     def __init__(self, ext: Extension, request: types.PaneOpenRequest):
         self._ext = ext
         self.request = request
-        self.id = request.pane.value if request.pane else ""
+        self.id = request.pane.id if request.pane else ""
         self.open = request.open                                  # which of the manifest's [[panes]]
         self.target: dict = request.target or {}                  # what to show: {"url": …}, {"item": "MB-286"}
         self.context = request.context or types.PaneContext()     # what the person is looking at
@@ -924,7 +924,7 @@ class Extension:
 
     def _initialize(self, p: dict) -> dict:
         req = self.initialize = types.InitializeRequest.from_json(p)
-        self.node = {"protocol": int(req.protocol), "node": req.node, "machine": req.machine.value if req.machine
+        self.node = {"protocol": int(req.protocol), "node": req.node, "machine": req.machine.name if req.machine
                      else "", "work_dir": req.work_dir, "state_dir": req.state_dir, "config_dir": req.config_dir,
                      "roots": list(req.roots)}
         self.settings = self._with_defaults(req.settings or {})
@@ -968,7 +968,7 @@ class Extension:
 
     def _cancel(self, p: dict) -> dict:
         req = types.CommandCancelRequest.from_json(p)
-        job = self._jobs.get(req.id.value if req.id else "")
+        job = self._jobs.get(req.id if req.id else "")
         if job:
             job._cancel.set()
         return types.CommandCancelResponse(found=job is not None).to_json()
@@ -1042,7 +1042,7 @@ class Extension:
         except ValueError as e:
             self._reply_error(rid, str(e))
             return
-        pid = req.pane.value if req.pane else ""
+        pid = req.pane.id if req.pane else ""
         if method == "pane.open":
             opener = self._openers.get(req.open)
             with self._panes_lock:

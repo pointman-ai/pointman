@@ -22,13 +22,13 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/themes.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\"\x9e\x01\n\x05Theme\x12&\n\x02id\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ThemeIdB\x04\xe2\x41\x01\x08\x12\x0c\n\x04toml\x18\x02 \x01(\t\x12\x34\n\nupdated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03:)\xea\x41&\n\x11pointman.ai/Theme\x12\x11me/themes/{theme}b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/themes.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x01\n\x05Theme\x12\x30\n\x02id\x18\x01 \x01(\tB$\xe2\x41\x01\x08\xbaH\x1dr\x18\x32\x16^[a-z][a-z0-9-]{1,31}$\xd8\x01\x01\x12\x0c\n\x04toml\x18\x02 \x01(\t\x12\x34\n\nupdated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03:)\xea\x41&\n\x11pointman.ai/Theme\x12\x11me/themes/{theme}b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,11 +36,11 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.themes_pb2', _g
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_THEME'].fields_by_name['id']._loaded_options = None
-  _globals['_THEME'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_THEME'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\035r\0302\026^[a-z][a-z0-9-]{1,31}$\330\001\001'
   _globals['_THEME'].fields_by_name['updated_at']._loaded_options = None
   _globals['_THEME'].fields_by_name['updated_at']._serialized_options = b'\342A\001\003'
   _globals['_THEME']._loaded_options = None
   _globals['_THEME']._serialized_options = b'\352A&\n\021pointman.ai/Theme\022\021me/themes/{theme}'
-  _globals['_THEME']._serialized_start=158
-  _globals['_THEME']._serialized_end=316
+  _globals['_THEME']._serialized_start=164
+  _globals['_THEME']._serialized_end=332
 # @@protoc_insertion_point(module_scope)

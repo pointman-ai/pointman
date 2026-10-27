@@ -5,8 +5,8 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.type import date_pb2 as _date_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import usage_pb2 as _usage_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -21,10 +21,10 @@ class GetUsageRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     DAYS_FIELD_NUMBER: _ClassVar[int]
     TZ_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     days: int
     tz: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., days: _Optional[int] = ..., tz: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., tz: _Optional[int] = ...) -> None: ...
 
 class GetUsageResponse(_message.Message):
     __slots__ = ("usage", "linked")
@@ -39,10 +39,10 @@ class GetTelemetryRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     DAYS_FIELD_NUMBER: _ClassVar[int]
     TZ_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     days: int
     tz: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., days: _Optional[int] = ..., tz: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., tz: _Optional[int] = ...) -> None: ...
 
 class GetTelemetryResponse(_message.Message):
     __slots__ = ("telemetry",)
@@ -54,9 +54,9 @@ class UpdateTelemetryLayoutRequest(_message.Message):
     __slots__ = ("workspace", "panels")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PANELS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     panels: _containers.RepeatedCompositeFieldContainer[_usage_pb2.PanelPlace]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., panels: _Optional[_Iterable[_Union[_usage_pb2.PanelPlace, _Mapping]]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., panels: _Optional[_Iterable[_Union[_usage_pb2.PanelPlace, _Mapping]]] = ...) -> None: ...
 
 class UpdateTelemetryLayoutResponse(_message.Message):
     __slots__ = ("telemetry_layout",)
@@ -71,12 +71,12 @@ class ListTelemetryEventsRequest(_message.Message):
     FROM_DAY_FIELD_NUMBER: _ClassVar[int]
     TO_DAY_FIELD_NUMBER: _ClassVar[int]
     TZ_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     events: str
     from_day: _date_pb2.Date
     to_day: _date_pb2.Date
     tz: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., events: _Optional[str] = ..., from_day: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., to_day: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., tz: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., events: _Optional[str] = ..., from_day: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., to_day: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., tz: _Optional[int] = ...) -> None: ...
 
 class ListTelemetryEventsResponse(_message.Message):
     __slots__ = ("telemetry_events",)
@@ -104,12 +104,12 @@ class RecordTimingsRequest(_message.Message):
     APP_FIELD_NUMBER: _ClassVar[int]
     BUILD_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     device: str
     app: _usage_pb2.TimingApp
     build: str
     items: _containers.RepeatedCompositeFieldContainer[RecordTimingsRequest.Item]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., device: _Optional[str] = ..., app: _Optional[_Union[_usage_pb2.TimingApp, str]] = ..., build: _Optional[str] = ..., items: _Optional[_Iterable[_Union[RecordTimingsRequest.Item, _Mapping]]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., device: _Optional[str] = ..., app: _Optional[_Union[_usage_pb2.TimingApp, str]] = ..., build: _Optional[str] = ..., items: _Optional[_Iterable[_Union[RecordTimingsRequest.Item, _Mapping]]] = ...) -> None: ...
 
 class RecordTimingsResponse(_message.Message):
     __slots__ = ()
@@ -121,11 +121,11 @@ class ListTimingsRequest(_message.Message):
     NAME_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     name: str
     since: _timestamp_pb2.Timestamp
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., name: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., name: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListTimingsResponse(_message.Message):
     __slots__ = ("timings", "linked", "page")

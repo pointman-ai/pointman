@@ -25,12 +25,12 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import themes_pb2 as pointman_dot_v1_dot_themes__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/themes_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/themes.proto\";\n\x11ListThemesRequest\x12&\n\x04page\x18\x01 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x96\x02\n\x12ListThemesResponse\x12\"\n\x06themes\x18\x01 \x03(\x0b\x32\x12.pointman.v1.Theme\x12\x0f\n\x07version\x18\x02 \x01(\x05\x12\x33\n\nupdated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12.\n\nupdated_by\x18\x04 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x01\x88\x01\x01\x12#\n\x06linked\x18\x05 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x06 \x01(\x0b\x32\x15.pointman.v1.PageInfoB\r\n\x0b_updated_atB\r\n\x0b_updated_by\"v\n\x12UpdateThemeRequest\x12+\n\x05theme\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ThemeIdB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x07version\x18\x02 \x01(\x05\x42\x07\xbaH\x04\x1a\x02(\x00\x12\x19\n\x04toml\x18\x03 \x01(\tB\x0b\xbaH\x08r\x06\x10\x01\x18\x80\x80\x04\"n\n\x13UpdateThemeResponse\x12!\n\x05theme\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Theme\x12\x0f\n\x07version\x18\x02 \x01(\x05\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"[\n\x12\x44\x65leteThemeRequest\x12+\n\x05theme\x18\x01 \x01(\x0b\x32\x14.pointman.v1.ThemeIdB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x07version\x18\x02 \x01(\x05\x42\x07\xbaH\x04\x1a\x02(\x00\"&\n\x13\x44\x65leteThemeResponse\x12\x0f\n\x07version\x18\x01 \x01(\x05\x32\x96\x02\n\x0cThemeService\x12T\n\nListThemes\x12\x1e.pointman.v1.ListThemesRequest\x1a\x1f.pointman.v1.ListThemesResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0bUpdateTheme\x12\x1f.pointman.v1.UpdateThemeRequest\x1a .pointman.v1.UpdateThemeResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0b\x44\x65leteTheme\x12\x1f.pointman.v1.DeleteThemeRequest\x1a .pointman.v1.DeleteThemeResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/themes_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x18pointman/v1/themes.proto\";\n\x11ListThemesRequest\x12&\n\x04page\x18\x01 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x97\x02\n\x12ListThemesResponse\x12\"\n\x06themes\x18\x01 \x03(\x0b\x32\x12.pointman.v1.Theme\x12\x0f\n\x07version\x18\x02 \x01(\x05\x12\x33\n\nupdated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12/\n\nupdated_by\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x01\x88\x01\x01\x12#\n\x06linked\x18\x05 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x06 \x01(\x0b\x32\x15.pointman.v1.PageInfoB\r\n\x0b_updated_atB\r\n\x0b_updated_by\"w\n\x12UpdateThemeRequest\x12,\n\x05theme\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThemeRefB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x07version\x18\x02 \x01(\x05\x42\x07\xbaH\x04\x1a\x02(\x00\x12\x19\n\x04toml\x18\x03 \x01(\tB\x0b\xbaH\x08r\x06\x10\x01\x18\x80\x80\x04\"n\n\x13UpdateThemeResponse\x12!\n\x05theme\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Theme\x12\x0f\n\x07version\x18\x02 \x01(\x05\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"\\\n\x12\x44\x65leteThemeRequest\x12,\n\x05theme\x18\x01 \x01(\x0b\x32\x15.pointman.v1.ThemeRefB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x07version\x18\x02 \x01(\x05\x42\x07\xbaH\x04\x1a\x02(\x00\"&\n\x13\x44\x65leteThemeResponse\x12\x0f\n\x07version\x18\x01 \x01(\x05\x32\x96\x02\n\x0cThemeService\x12T\n\nListThemes\x12\x1e.pointman.v1.ListThemesRequest\x1a\x1f.pointman.v1.ListThemesResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0bUpdateTheme\x12\x1f.pointman.v1.UpdateThemeRequest\x1a .pointman.v1.UpdateThemeResponse\"\x05\x92\xf4\x18\x01\x01\x12W\n\x0b\x44\x65leteTheme\x12\x1f.pointman.v1.DeleteThemeRequest\x1a .pointman.v1.DeleteThemeResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -53,18 +53,18 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_THEMESERVICE'].methods_by_name['UpdateTheme']._serialized_options = b'\222\364\030\001\001'
   _globals['_THEMESERVICE'].methods_by_name['DeleteTheme']._loaded_options = None
   _globals['_THEMESERVICE'].methods_by_name['DeleteTheme']._serialized_options = b'\222\364\030\001\001'
-  _globals['_LISTTHEMESREQUEST']._serialized_start=213
-  _globals['_LISTTHEMESREQUEST']._serialized_end=272
-  _globals['_LISTTHEMESRESPONSE']._serialized_start=275
-  _globals['_LISTTHEMESRESPONSE']._serialized_end=553
-  _globals['_UPDATETHEMEREQUEST']._serialized_start=555
-  _globals['_UPDATETHEMEREQUEST']._serialized_end=673
-  _globals['_UPDATETHEMERESPONSE']._serialized_start=675
-  _globals['_UPDATETHEMERESPONSE']._serialized_end=785
-  _globals['_DELETETHEMEREQUEST']._serialized_start=787
-  _globals['_DELETETHEMEREQUEST']._serialized_end=878
-  _globals['_DELETETHEMERESPONSE']._serialized_start=880
-  _globals['_DELETETHEMERESPONSE']._serialized_end=918
-  _globals['_THEMESERVICE']._serialized_start=921
-  _globals['_THEMESERVICE']._serialized_end=1199
+  _globals['_LISTTHEMESREQUEST']._serialized_start=214
+  _globals['_LISTTHEMESREQUEST']._serialized_end=273
+  _globals['_LISTTHEMESRESPONSE']._serialized_start=276
+  _globals['_LISTTHEMESRESPONSE']._serialized_end=555
+  _globals['_UPDATETHEMEREQUEST']._serialized_start=557
+  _globals['_UPDATETHEMEREQUEST']._serialized_end=676
+  _globals['_UPDATETHEMERESPONSE']._serialized_start=678
+  _globals['_UPDATETHEMERESPONSE']._serialized_end=788
+  _globals['_DELETETHEMEREQUEST']._serialized_start=790
+  _globals['_DELETETHEMEREQUEST']._serialized_end=882
+  _globals['_DELETETHEMERESPONSE']._serialized_start=884
+  _globals['_DELETETHEMERESPONSE']._serialized_end=922
+  _globals['_THEMESERVICE']._serialized_start=925
+  _globals['_THEMESERVICE']._serialized_end=1203
 # @@protoc_insertion_point(module_scope)

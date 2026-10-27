@@ -24,11 +24,11 @@ _sym_db = _symbol_database.Default()
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/relays_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\"s\n\x15RegisterRelaysRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x0b\x65ndpoint_id\x18\x02 \x01(\tB\x18\xbaH\x15r\x10\x32\x0e^[0-9a-f]{64}$\xc8\x01\x01\"<\n\x16RegisterRelaysResponse\x12\"\n\x06relays\x18\x01 \x03(\x0b\x32\x12.pointman.v1.Relay2p\n\x0cRelayService\x12`\n\x0eRegisterRelays\x12\".pointman.v1.RegisterRelaysRequest\x1a#.pointman.v1.RegisterRelaysResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/relays_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"t\n\x15RegisterRelaysRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12-\n\x0b\x65ndpoint_id\x18\x02 \x01(\tB\x18\xbaH\x15r\x10\x32\x0e^[0-9a-f]{64}$\xc8\x01\x01\"<\n\x16RegisterRelaysResponse\x12\"\n\x06relays\x18\x01 \x03(\x0b\x32\x12.pointman.v1.Relay2p\n\x0cRelayService\x12`\n\x0eRegisterRelays\x12\".pointman.v1.RegisterRelaysRequest\x1a#.pointman.v1.RegisterRelaysResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -39,10 +39,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_REGISTERRELAYSREQUEST'].fields_by_name['endpoint_id']._serialized_options = b'\272H\025r\0202\016^[0-9a-f]{64}$\310\001\001'
   _globals['_RELAYSERVICE'].methods_by_name['RegisterRelays']._loaded_options = None
   _globals['_RELAYSERVICE'].methods_by_name['RegisterRelays']._serialized_options = b'\222\364\030\001\001'
-  _globals['_REGISTERRELAYSREQUEST']._serialized_start=161
-  _globals['_REGISTERRELAYSREQUEST']._serialized_end=276
-  _globals['_REGISTERRELAYSRESPONSE']._serialized_start=278
-  _globals['_REGISTERRELAYSRESPONSE']._serialized_end=338
-  _globals['_RELAYSERVICE']._serialized_start=340
-  _globals['_RELAYSERVICE']._serialized_end=452
+  _globals['_REGISTERRELAYSREQUEST']._serialized_start=162
+  _globals['_REGISTERRELAYSREQUEST']._serialized_end=278
+  _globals['_REGISTERRELAYSRESPONSE']._serialized_start=280
+  _globals['_REGISTERRELAYSRESPONSE']._serialized_end=340
+  _globals['_RELAYSERVICE']._serialized_start=342
+  _globals['_RELAYSERVICE']._serialized_end=454
 # @@protoc_insertion_point(module_scope)
