@@ -28,6 +28,7 @@ from pointman.v1 import options_pb2
 
 from ..server import node_binding
 from ..server.v1.common import ApiError, Workspace, caller, conn, workspace
+from . import refs
 from .doors import descriptors, doors
 from .jsonout import as_json
 
@@ -227,8 +228,8 @@ def endpoint(desc, door: dict, fn: Callable):
         def call():
             # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field:
             # Call.w is None
-            w = workspace(req.workspace.id, p=p, c=c) if "workspace" in fields else None
-            return fn(req, Call(request, c, w, p))
+            w = workspace(refs.workspace_key(c, p, req.workspace), p=p, c=c) if "workspace" in fields else None
+            return refs.called(fn, req, Call(request, c, w, p))
 
         if inspect.iscoroutinefunction(fn):   # an async implementation (a long poll), on the event loop
             out = await call()

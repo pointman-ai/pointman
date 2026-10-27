@@ -32,7 +32,7 @@ from pointman.v1 import options_pb2
 from ..server import audit, board, sessions
 from ..server.v1 import common as v1_common, conversations as v1_conv
 from ..server.v1.models import NewDM
-from . import text
+from . import refs, text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
 
@@ -323,11 +323,11 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
             try:
                 x = Call(http_request(context, core), conn, w, p)
                 if inspect.iscoroutinefunction(impl):   # an async implementation (a long poll), on the event loop
-                    out = await impl(req, x)
+                    out = await refs.called(impl, req, x)
                 else:
                     # a sync one in a worker thread, as typed/routes.py runs it: its reads never hold up the loop, and
                     # one that waits on the loop can (RunCommand's /config update: shipwright, thread 20439 [20921])
-                    out = await anyio.to_thread.run_sync(impl, req, x)
+                    out = await anyio.to_thread.run_sync(refs.called, impl, req, x)
                     if inspect.isawaitable(out):
                         out = await out
                 after(conn, p, context, name, req, out)
