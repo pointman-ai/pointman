@@ -1138,7 +1138,7 @@ def test_bs_agent_cant_arrange_as_persons_panes(walls, a_thread):
     made(walls["c"].patch("/v1/workspaces/ws_1/layout", headers=walls["ada"], json={"version": 0, "windows": [
         {"tabs": [{"title": "Tab 1", "root": {"pane": {"kind": "thread", "thread": a_thread["thread"]}}}], "tab": 0}]}))
     open_run(walls["data"], "bob", a_thread["n"])
-    text, _ = call(walls["c"], walls["bob"], "read_layout")
+    text, _ = call(walls["c"], walls["bob"], "read_pane_layout")
     assert a_thread["thread"] not in text, text
     call(walls["c"], walls["bob"], "open_pane", project="ZEB", new_tab="Mine")
     assert made(walls["c"].get("/v1/workspaces/ws_1/layout", headers=walls["ada"]))["layout"]["version"] == 1
