@@ -60,7 +60,7 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
    difference stops it with the row named.
 
 A SQLite board names machines, agents and vault items in columns that TYPES-19 replaced with
-their numbers, so today's core refuses it at step 1, before anything is copied. To bring one
+their numbers, so today's core stops at the first such column (step 3), and nothing is kept. To bring one
 across, migrate it with a core from before TYPES-19, then upgrade: the new core's first start
 moves the names to numbers.
 
