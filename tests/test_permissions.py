@@ -11,6 +11,7 @@ import pytest
 
 from messageboard.server import board, db
 from messageboard.server.v1 import permissions as v1permissions
+from tests.test_approvals import machine
 from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, event, next_of, rows, sign, stream  # noqa: F401  (core: a fixture)
@@ -32,12 +33,19 @@ def sql(core, statement, args=()):
         cx.close()
 
 
+@pytest.fixture(autouse=True)
+def studio(core):
+    """studio, the machine every test here names, as core has heard of it (its node's report makes it, TYPES-19):
+    {id, name}, as an answer names it."""
+    return machine(core["data"], "studio")
+
+
 def ask(core, who=None, **over):
     """scene (an agent on studio) asks for a rule in the thread: CreatePermission's answer. `over` gives fields in
     standard JSON (list=None leaves the list out: the agent's own session's rule)."""
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking (cc @editor)",
-            "thread": {"value": core["thread"]}, **over}
+            "thread": {"id": core["thread"]}, **over}
     body = {k: v for k, v in body.items() if v is not None}
     return core["c"].post(f"{NEXT}/permissions", headers=who or core["scene"], json=body)
 
@@ -46,7 +54,7 @@ def a_device(core):
     """James's phone's key, registered (CreateDevice): (its private key, its fingerprint)."""
     k, public = device_key()
     r = core["c"].post("/v1/me/devices", headers=core["james"],
-                       json={"device": {"name": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+                       json={"device": {"label": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
     assert r.status_code == 201, r.text
     return k, r.json()["device"]["fingerprint"]
 
@@ -74,17 +82,17 @@ def ok(r, status=200) -> dict:
 
 def signs(perm) -> dict:
     """What a device signs for a typed Permission (payload's fields): its card's words."""
-    return {"id": perm["id"]["value"], "rule": perm["rule"], "list": LIST_WORDS[perm["list"]]}
+    return {"id": perm["id"], "rule": perm["rule"], "list": LIST_WORDS[perm["list"]]}
 
 
 def handle(answer, member) -> str:
     """A member's handle, from the summaries a typed answer links."""
-    return next(m["handle"] for m in answer["linked"]["members"] if m["id"] == member)
+    return next(m["handle"] for m in answer["linked"]["members"] if m["id"] == member["id"])
 
 
 def permission(core, perm, who=None) -> dict:
     """GetPermission: the request as it is now."""
-    return ok(core["c"].get(f"{NEXT}/permissions/{perm['id']['value']}", headers=who or core["james"]))["permission"]
+    return ok(core["c"].get(f"{NEXT}/permissions/{perm['id']}", headers=who or core["james"]))["permission"]
 
 
 def posts(core) -> list[dict]:
@@ -95,7 +103,7 @@ def posts(core) -> list[dict]:
     for p in got["posts"]:
         text = "\n\n".join(b["text"]["markdown"] for b in p.get("blocks", []) if "text" in b)
         asked = next((b["ask"] for b in p.get("blocks", []) if "ask" in b), {})
-        out.append({"id": p["id"]["value"], "author": handle(got, p["author"]), "text": text,
+        out.append({"id": p["id"], "author": handle(got, p["author"]), "text": text,
                     "mentions": sorted(board.mentioned_handles(text)), "permission": asked.get("permission"),
                     "choice": asked.get("choice")})
     return out
@@ -103,31 +111,31 @@ def posts(core) -> list[dict]:
 
 def needs_you(core) -> list[str]:
     """The posts in James's Needs you (ListNeedsYou)."""
-    return [i["post"]["id"]["value"] for i in ok(core["c"].get(f"{NEXT}/needsYou", headers=core["james"])).get("items", [])]
+    return [i["post"]["id"] for i in ok(core["c"].get(f"{NEXT}/needsYou", headers=core["james"])).get("items", [])]
 
 
-def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(core):
+def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(core, studio):
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         made = ok(ask(core), 201)
         perm = made["permission"]
-        assert perm["id"]["value"].startswith("perm_") and handle(made, perm["askedBy"]) == "scene"
-        assert perm == {"id": perm["id"], "rule": RULE, "list": "PERMISSION_LIST_ALLOW", "machine": {"value": "studio"},
+        assert perm["id"].startswith("perm_") and handle(made, perm["askedBy"]) == "scene"
+        assert perm == {"id": perm["id"], "rule": RULE, "list": "PERMISSION_LIST_ALLOW", "machine": studio,
                         "file": FILE, "why": "the Mac's key stops asking (cc @editor)", "askedBy": perm["askedBy"],
                         "state": "STATE_OPEN"}
         created = event(app, "post.created")["event"]["postCreated"]          # the stream's EventFrame, as /v1 has it
         card, refs = created["post"], created["activity"]["refs"]
         [asked] = [b["ask"]["permission"] for b in card["blocks"]]
-        assert card["author"] == perm["askedBy"] and made["post"] == card["id"] and asked["id"] == perm["id"]
-        assert "@james" in [r["written"] for r in refs] and asked["rule"] == RULE and asked["machine"] == {"value": "studio"}
+        assert card["author"] == perm["askedBy"] and made["post"] == {"id": card["id"]} and asked["id"] == perm["id"]
+        assert "@james" in [r["written"] for r in refs] and asked["rule"] == RULE and asked["machine"] == studio
         # it asks James: in his Needs you
-        assert card["id"]["value"] in needs_you(core)
+        assert card["id"] in needs_you(core)
         assert ok(ask(core), 201)["permission"]["id"] == perm["id"]                            # the same card
         assert [p["permission"]["id"] for p in posts(core) if p["permission"]] == [perm["id"]]
         assert permission(core, perm, core["scene"]) == perm
 
-        url = f"{NEXT}/permissions/{perm['id']['value']}:approve"
+        url = f"{NEXT}/permissions/{perm['id']}:approve"
         signed = sign(k, fp, **payload(signs(perm)))
         r = c.post(url, headers=james, json={"signed": signed})
         assert r.status_code == 200, r.text
@@ -136,12 +144,12 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
         assert approved["device"] == fp
         cmd = next_of(node, "command")
         assert cmd["kind"] == "permission.add" and cmd["machine"] == "studio"
-        assert cmd["params"] == {"request": perm["id"]["value"], "rule": RULE, "list": "permissions.allow",
+        assert cmd["params"] == {"request": perm["id"], "rule": RULE, "list": "permissions.allow",
                                  "file": FILE, "thread": core["n"], "handle": "scene", "signed": signed}      # unchanged
         e = event(app, "permission.updated")["event"]
         updated = e["permissionUpdated"]
         assert updated["permission"]["state"] == "STATE_APPROVED" and updated["post"]["id"] == card["id"]
-        assert e["thread"] == {"value": core["thread"]}
+        assert e["thread"] == {"id": core["thread"]}
         assert [b["ask"]["state"] for b in updated["post"]["blocks"]] == ["STATE_ANSWERED"]   # the card, as it is now
         assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(signs(perm)))}).status_code == 409   # once
 
@@ -152,15 +160,15 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
     assert permission(core, perm)["state"] == "STATE_ADDED"
     approved = rows(core, "SELECT action, target, detail FROM audit WHERE action LIKE 'permission.%'")
-    assert [(a["action"], a["target"]) for a in approved] == [("permission.approved", perm["id"]["value"])]
+    assert [(a["action"], a["target"]) for a in approved] == [("permission.approved", perm["id"])]
     assert json.loads(approved[0]["detail"]) == {"machine": "studio", "rule": RULE, "list": "permissions.allow",
                                                  "file": FILE, "asked_by": "@scene", "device": fp}
     # core's own job: nobody lists it, asks for it, or hears a "Mac: done" push about it
     assert all(not j["kind"].startswith("permission.")
                for j in ok(c.get(f"{NEXT}/jobs", headers=james)).get("jobs", []))
     assert not [r for r in c.get("/api/requests", headers=james).json() if r["kind"].startswith("permission.")]
-    shaped = {"request": perm["id"], "rule": RULE, "list": "permissions.allow", "file": FILE,
-              "thread": {"value": core["thread"]}, "handle": "scene", "signed": signed}      # well formed, and still no
+    shaped = {"request": {"id": perm["id"]}, "rule": RULE, "list": "permissions.allow", "file": FILE,
+              "thread": {"id": core["thread"]}, "askedBy": {"name": "scene"}, "signed": signed}   # well formed, and still no
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "permission.add", "params": {"permissionAdd": shaped}}})
     assert r.status_code == 400 and "unknown kind" in r.text, r.text
     assert c.post("/api/requests", headers=james, json={"kind": "permission.add", "params": {}}).status_code == 400
@@ -171,7 +179,7 @@ def test_an_approval_must_be_signed_by_an_owners_device_for_exactly_this(core):
     k, fp = a_device(core)
     perm = ok(ask(core), 201)["permission"]
     words = signs(perm)
-    url = f"{NEXT}/permissions/{perm['id']['value']}:approve"
+    url = f"{NEXT}/permissions/{perm['id']}:approve"
     with stream(c, core["mac"], NODE) as node:
         other, _ = device_key()
         for signed, why in ((sign(k, "0000-0000-0000-0000", **payload(words)), "device"),
@@ -210,7 +218,7 @@ def test_an_approval_for_a_machine_whose_node_is_away_goes_to_it_when_it_is_back
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
     perm = ok(ask(core), 201)["permission"]
-    url = f"{NEXT}/permissions/{perm['id']['value']}:approve"
+    url = f"{NEXT}/permissions/{perm['id']}:approve"
     signed = sign(k, fp, **payload(signs(perm)))
     r = c.post(url, headers=james, json={"signed": signed})
     assert r.status_code == 200, r.text
@@ -234,7 +242,7 @@ def test_not_now_declines_it_and_tells_whoever_asked(core):
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
     perm = ok(ask(core), 201)["permission"]
-    url = f"{NEXT}/permissions/{perm['id']['value']}:decline"
+    url = f"{NEXT}/permissions/{perm['id']}:decline"
     for who in (core["scene"], core["editor"], core["mac"]):
         assert c.post(url, headers=who, json={}).status_code in (403, 404)
     with stream(c, james, APP) as app:
@@ -248,7 +256,7 @@ def test_not_now_declines_it_and_tells_whoever_asked(core):
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "not now" in reply["text"]
     assert c.post(url, headers=james, json={}).status_code == 409
     with stream(c, core["mac"], NODE):
-        r = c.post(f"{NEXT}/permissions/{perm['id']['value']}:approve", headers=james,
+        r = c.post(f"{NEXT}/permissions/{perm['id']}:approve", headers=james,
                    json={"signed": sign(k, fp, **payload(signs(perm)))})
         assert r.status_code == 409
     assert [a["action"] for a in rows(core, "SELECT action FROM audit WHERE action LIKE 'permission.%'")] \
@@ -266,7 +274,7 @@ def test_a_failed_add_says_why_and_tells_whoever_asked(core):
     k, fp = a_device(core)
     with stream(c, core["mac"], NODE) as node:
         perm = ok(ask(core), 201)["permission"]
-        c.post(f"{NEXT}/permissions/{perm['id']['value']}:approve", headers=james,
+        c.post(f"{NEXT}/permissions/{perm['id']}:approve", headers=james,
                json={"signed": sign(k, fp, **payload(signs(perm)))})
         cmd = next_of(node, "command")
         finish(node, cmd, "failed", "~/.claude/settings.json isn't JSON: not written over")
@@ -288,28 +296,29 @@ def test_what_a_request_may_ask_for(core):
     assert ask(core, list="PERMISSION_LIST_AUTO_MODE_ENVIRONMENT",
                rule="This is a dev Mac: builds and tests are fine").status_code == 201
     assert ask(core, list="PERMISSION_LIST_DENY", rule="WebFetch").status_code == 201
-    assert ask(core, thread={"value": "thr_999999"}).status_code == 404
+    assert ask(core, thread={"id": "thr_999999"}).status_code == 404
     assert ask(core, why=" ").status_code == 400
     # a person names the machine; an agent's is where it runs unless it names one
     assert ask(core, who=james).status_code == 400
-    r = ask(core, who=james, machine={"value": "nixos"})
-    assert r.status_code == 201 and r.json()["permission"]["machine"] == {"value": "nixos"}
+    r = ask(core, who=james, machine={"name": "nixos"})         # a machine whose node core hasn't heard from
+    nixos = machine(core["data"], "nixos")
+    assert r.status_code == 201 and r.json()["permission"]["machine"] == nixos, r.text
     assert handle(r.json(), r.json()["permission"]["askedBy"]) == "james"
-    assert ok(ask(core, rule="Read(~/x)", machine={"value": "nixos"}), 201)["permission"]["machine"] == {"value": "nixos"}
+    assert ok(ask(core, rule="Read(~/x)", machine={"name": "nixos"}), 201)["permission"]["machine"] == nixos
     # nor a node
     assert ask(core, who=core["mac"]).status_code == 403
 
 
-def test_an_agent_asks_through_mcp_with_a_list(core):
+def test_an_agent_asks_through_mcp_with_a_list(core, studio):
     c, james, scene = core["c"], core["james"], core["scene"]
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     text, err = call(c, scene, "create_permission", rule=RULE, why="the Mac's key stops asking",
                      thread=core["n"], list="allow")
     assert not err, text
-    assert line(text, "id").startswith("perm_") and line(text, "machine") == "studio", text
+    assert line(text, "id").startswith("perm_") and line(text, "machine") == f"studio ({studio['id']})", text
     [card] = [p for p in posts(core) if p["permission"]]
     assert card["author"] == "scene" and card["permission"]["rule"] == RULE
-    assert card["permission"]["machine"] == {"value": "studio"} and card["permission"]["list"] == "permissions.allow"
+    assert card["permission"]["machine"] == studio and card["permission"]["list"] == "permissions.allow"
     # without a list it's the per-agent grant, as before: a decision, nothing in permission_requests
     text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="merge the release PR",
                      thread=core["n"])
@@ -332,7 +341,7 @@ def in_background(fn):
     return t, out
 
 
-def test_what_a_machine_has_is_read_by_its_node(core):
+def test_what_a_machine_has_is_read_by_its_node(core, studio):
     c, james = core["c"], core["james"]
     url = f"{NEXT}/machines/studio/permissionRules"
     for who in (james, core["editor"], core["scene"]):                 # people and agents, not nodes
@@ -349,7 +358,7 @@ def test_what_a_machine_has_is_read_by_its_node(core):
         t.join(15)
         r = out["r"]
         assert r.status_code == 200, r.text
-        assert r.json() == {"machine": {"value": "studio"}, "file": FILE, "permissionRules": [
+        assert r.json() == {"machine": studio, "file": FILE, "permissionRules": [
             {"list": "PERMISSION_LIST_ALLOW", "rule": "Bash(gh pr merge:*)"},
             {"list": "PERMISSION_LIST_AUTO_MODE_ALLOW", "rule": "$defaults"}]}
         # an agent through MCP
@@ -384,12 +393,12 @@ def test_the_spec_names_what_the_apps_generate_from(core):
     """loupe's card (MB-336) is generated from these names (thread 4841 [5136], [5148])."""
     spec = core["c"].get("/v1/openapi.json").json()
     ops = {op["operationId"]: (method, path) for path, item in spec["paths"].items() for method, op in item.items()}
-    ws = "/v1/workspaces/{workspace}"
+    ws = "/v1/workspaces/{workspace.id}"     # a path holds each reference's id (TYPES-20)
     assert ops["createPermission"] == ("post", f"{ws}/permissions")
-    assert ops["getPermission"] == ("get", f"{ws}/permissions/{{permission}}")
-    assert ops["approvePermission"] == ("post", f"{ws}/permissions/{{permission}}:approve")
-    assert ops["declinePermission"] == ("post", f"{ws}/permissions/{{permission}}:decline")
-    assert ops["listPermissionRules"] == ("get", f"{ws}/machines/{{machine}}/permissionRules")
+    assert ops["getPermission"] == ("get", f"{ws}/permissions/{{permission.id}}")
+    assert ops["approvePermission"] == ("post", f"{ws}/permissions/{{permission.id}}:approve")
+    assert ops["declinePermission"] == ("post", f"{ws}/permissions/{{permission.id}}:decline")
+    assert ops["listPermissionRules"] == ("get", f"{ws}/machines/{{machine.id}}/permissionRules")
     schemas = spec["components"]["schemas"]
     assert {"Permission", "ListPermissionRulesResponse", "CreatePermissionRequest", "ApprovePermissionRequest"} \
         <= set(schemas)

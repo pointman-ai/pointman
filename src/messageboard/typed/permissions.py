@@ -1,5 +1,5 @@
 """permissions_service.proto's PermissionService in core (TYPES-5): each call is today's /v1 route underneath
-(v1/permissions.py), answered as the .proto's messages. /v1's handles become MemberIds, its list names an enum. A
+(v1/permissions.py), answered as the .proto's messages. /v1's handles become MemberRefs, its list names an enum. A
 rule for an agent's own session (CreatePermission without a list: TYPES-7) goes through
 mcp_access.request_permission: a decision on its post, with no id of its own."""
 
