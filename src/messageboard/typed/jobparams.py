@@ -65,6 +65,39 @@ def _is_ref(m) -> bool:
 ID_SHAPED = re.compile(r"^[a-z]+_[0-9]+$")     # an id's shape, which a name never has (refs.toml's rule)
 
 
+def _unmarked(v: str) -> str:
+    """A name as the wire has it: no leading @ or # (a stored handle may have one: a pane's context's `@scene`)."""
+    return v.lstrip("@#")
+
+
+def _names_unmarked(m, today: dict) -> dict:
+    """Today's JSON with each named Ref's word as the wire reads it (`_unmarked`): what comes back from the typed form
+    is compared with this, so a stored `@scene` that comes back as `scene` still fits."""
+    out = {}
+    for k, v in (today or {}).items():
+        f = _field(m, k)
+        if f is None or f.type != descriptor.FieldDescriptor.TYPE_MESSAGE or v is None:
+            out[k] = v
+            continue
+        inner = f.message_type.fields_by_name["value"] if _is_map(f) else f
+        t = inner.message_type if inner.type == descriptor.FieldDescriptor.TYPE_MESSAGE else None
+
+        def one(x):
+            if t is None or t.full_name in FREE or t.full_name.startswith("google.protobuf."):
+                return x
+            if _is_ref(t):
+                named = "name" in t.fields_by_name
+                return _unmarked(x) if named and isinstance(x, str) and not ID_SHAPED.match(x) else x
+            return _names_unmarked(t, x) if isinstance(x, dict) else x
+        if _is_map(f):
+            out[k] = {kk: one(x) for kk, x in v.items()} if isinstance(v, dict) else v
+        elif f.is_repeated:
+            out[k] = [one(x) for x in v] if isinstance(v, list) else v
+        else:
+            out[k] = one(v)
+    return out
+
+
 def _is_map(f) -> bool:
     return f.type == descriptor.FieldDescriptor.TYPE_MESSAGE and f.message_type.GetOptions().map_entry
 
@@ -127,7 +160,7 @@ def _standard_value(f, v):
             if isinstance(v, int) and not isinstance(v, bool):
                 return {"id": f"{m.GetOptions().Extensions[options_pb2.id_prefix]}_{v}"}
             if isinstance(v, str):
-                return {"id": v} if ID_SHAPED.match(v) or "name" not in m.fields_by_name else {"name": v}
+                return {"id": v} if ID_SHAPED.match(v) or "name" not in m.fields_by_name else {"name": _unmarked(v)}
             return standard(m, v) if isinstance(v, dict) else SKIP     # already typed: a test's job, a later core's
         return standard(m, v) if isinstance(v, dict) else SKIP
     if f.type == descriptor.FieldDescriptor.TYPE_ENUM:
@@ -312,8 +345,8 @@ class Unfit(ValueError):
 
 def params(kind: str, d: dict) -> dict:
     """A built-in kind's params, as core makes them: through the kind's message and its rules, then today's JSON,
-    unchanged. Ones that don't come back the same don't fit: refused under test, logged and sent as they are otherwise
-    (the wire doesn't change before the switch)."""
+    unchanged. Ones that don't come back the same (but for a name's leading @ or #, which the wire drops) don't fit:
+    refused under test, logged and sent as they are otherwise (the wire doesn't change before the switch)."""
     if not built_in(kind):
         back, fits = "an extension's command, not a built-in kind", False
     else:
@@ -321,7 +354,8 @@ def params(kind: str, d: dict) -> dict:
             typed = params_pb(kind, d)
             protovalidate.validate(typed)
             back = params_dict(typed)
-            fits = bare(back) == bare(d)
+            fits = bare(back) == bare(_names_unmarked(PARAMS.containing_type.fields_by_name[member(kind)].message_type,
+                                                       d))
         except (json_format.ParseError, protovalidate.ValidationError, ValueError, TypeError) as e:
             back, fits = repr(e), False
     if not fits:

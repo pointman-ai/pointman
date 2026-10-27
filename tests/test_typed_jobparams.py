@@ -98,6 +98,11 @@ def test_references_one_word_today_both_halves_typed():
     spawn.spawn.thread.id = "thr_5918"
     spawn.spawn.channel.id, spawn.spawn.channel.name = "ch_2", "general"
     assert jobparams.params_dict(spawn) == {"thread_id": 5918, "channel_id": 2}                # v1_form NUMBER
+    # a stored handle with its @ (a pane's context, as /v1 keeps it): the wire's name has none, and it still fits
+    ctx = {"pane": "pane_3", "extension": "resolve", "open": "timeline",
+           "context": {"agent": "@scene", "thread": "thr_5"}}
+    assert typed("pane.open", ctx)["context"]["agent"] == {"name": "scene"}
+    assert jobparams.params("pane.open", ctx) is ctx
     # already typed (a test's job, a later core's) is taken as it is
     assert typed("agent.stop", {"handle": {"id": "mem_7", "name": "scene"}}) == {"agent": {"id": "mem_7",
                                                                                            "name": "scene"}}
