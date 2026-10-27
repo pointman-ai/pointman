@@ -191,7 +191,7 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, tid, mid)["meta"]["spawn"]["status"] == "ready"
     # done with it: /despawn, as the agent that spawned it
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert not err and re.search(r'\] spawn: \{"agent":\{"value":"mem_\d+"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
+    assert not err and re.search(r'\] spawn: \{"agent":\{"id":"mem_\d+","name":"helper"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
     card = _post(c, james, tid, post_id(text))
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
     assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
@@ -663,7 +663,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
     despawned = posts()[f"post_{gone}"]
     assert (card(despawned)["agent"], card(despawned)["state"], despawned["author"]) == (
-        helper, "STATE_DESPAWNED", james_id)
+        {"id": helper, "name": "helper"}, "STATE_DESPAWNED", {"id": james_id, "name": "james"})
     # a failed one says why
     bad = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
     node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")

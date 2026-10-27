@@ -68,7 +68,7 @@ def core(tmp_path, monkeypatch):
         put_in_catalogue(tmp_path / "board.db", {"extension.toml": TRACE})
         conn = db.connect(tmp_path / "board.db")
         try:      # the machines core knows (a request names one it knows; an answer gives both halves)
-            machines = {m: {"id": f"machine_{names.machine_number(conn, m)}", "name": m} for m in ("studio", "air")}
+            machines = {m: {"id": f"machine_{names.machine_number(conn, m)}", "name": m} for m in ("studio", "air", "nixos")}
         finally:
             conn.close()
         yield {"c": c, "studio": make_token(tmp_path, "mac", "agent"), "air": make_token(tmp_path, "air", "agent"),

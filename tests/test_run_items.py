@@ -60,7 +60,7 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     assert (item(run)["ref"], item(run)["how"]) == ("MB-2", "HOW_CHANGED")
     said = since(c, james, after)
     mb2 = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["id"]
-    assert any(((e.get("runUpdated") or {}).get("run") or {}).get("item", {}).get("item") == {"task": mb2}
+    assert any(((e.get("runUpdated") or {}).get("run") or {}).get("item", {}).get("item") == {"id": mb2, "name": "MB-2"}
                for e in said.get("events", []))
     # in an item's own thread: that item, whatever it changes
     own = ok(c.post(f"{base}/tasks/MB-3:discuss", headers=james))["task"]["work"]["thread"]["id"]
