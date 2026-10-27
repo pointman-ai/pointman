@@ -128,10 +128,17 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertEqual(TraceKeep.choices(with: 730), [30, 90, 365, 730, 0], "Forever stays last")
         XCTAssertEqual(TraceKeep.stepped(90, by: 1), 365)
         XCTAssertEqual(TraceKeep.stepped(365, by: 1), 0)
-        XCTAssertEqual(TraceKeep.stepped(0, by: 1), 30, "→ on Forever goes round to the shortest")
-        XCTAssertEqual(TraceKeep.stepped(30, by: -1), 0)
+        XCTAssertEqual(TraceKeep.stepped(0, by: 1), 0, "→ at Forever stays put: no wrap into the shortest (loupe [23644])")
+        XCTAssertEqual(TraceKeep.stepped(30, by: -1), 30, "← at the shortest stays put")
         XCTAssertEqual(TraceKeep.stepped(45, by: 1), 90)
         XCTAssertEqual(TraceKeep.stepped(45, by: -1), 30)
+        XCTAssertTrue(TraceKeep.shortens(from: 90, to: 30))
+        XCTAssertTrue(TraceKeep.shortens(from: 0, to: 365), "Forever to any number deletes")
+        XCTAssertFalse(TraceKeep.shortens(from: 30, to: 90))
+        XCTAssertFalse(TraceKeep.shortens(from: 365, to: 0))
+        XCTAssertFalse(TraceKeep.shortens(from: 90, to: 90))
+        XCTAssertEqual(TraceKeep.ask(30), "Delete agents' run words older than 30 days?")
+        XCTAssertEqual(TraceKeep.ask(365), "Delete agents' run words older than 1 year?")
         XCTAssertEqual(["owner", "admin", "member", "guest", "agent", nil].map(TraceKeep.canChange), [true, true, false, false, false, false])
         XCTAssertTrue(TraceKeep.footer(canChange: false).hasSuffix(" The workspace's owners and admins change it."))
         XCTAssertFalse(TraceKeep.footer(canChange: true).contains("owners and admins"))
@@ -165,6 +172,45 @@ final class SettingsPagesTests: XCTestCase {
         let year = try await v1.setTraceDays(365, in: "ws_1")
         XCTAssertEqual(year.traceDays, 365)
         XCTAssertEqual(sent.withLock { $0 }, [#"{"changes":{"traceDays":0}}"#, #"{"changes":{"traceDays":365}}"#])
+    }
+
+    /// A shorter time deletes words for good (loupe, thread 23172 [23644]): it asks first and sends nothing until it's
+    /// confirmed; Cancel sends nothing; a longer one goes at once.
+    func testTracesKeptForAsksBeforeShortening() async throws {
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_tracekeep_ask")
+        let sent = Locked<[String]>([])
+        let days = Locked<Int>(90)
+        BoardV1.answer(api, with: Recorder { method, path, body in
+            if method == "GET", path == Typed.mePath { return (200, String(decoding: Typed.json(Typed.me(9, role: "owner", ws: 1)), as: UTF8.self)) }
+            guard path == Typed.v1("/workspaces/ws_1") else { return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#) }
+            if method == "PATCH" {
+                sent.withLock { $0.append(body) }
+                let given = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
+                days.withLock { $0 = (given?["changes"] as? [String: Any])?["traceDays"] as? Int ?? $0 }
+            }
+            let now = days.withLock { $0 }
+            return (200, #"{"workspace": {"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER", "traceDays": \#(now)}}"#)
+        })
+        let model = AppModel(api: api)
+        let keep = TraceKeepState()
+        await keep.load(api, model: model)
+        XCTAssertEqual(keep.days, 90)
+        await keep.pick(30, api: api, model: model)
+        XCTAssertEqual(keep.asking, 30, "shorter: it asks")
+        XCTAssertEqual(sent.withLock { $0 }, [], "and sends nothing yet")
+        keep.asking = nil                                               // Cancel
+        XCTAssertEqual(sent.withLock { $0 }, [])
+        XCTAssertEqual(keep.days, 90)
+        await keep.pick(30, api: api, model: model)
+        await keep.confirm(api: api, model: model)
+        XCTAssertEqual(sent.withLock { $0 }, [#"{"changes":{"traceDays":30}}"#], "confirmed: sent")
+        XCTAssertEqual(keep.days, 30)
+        XCTAssertNil(keep.asking)
+        await keep.pick(0, api: api, model: model)
+        XCTAssertNil(keep.asking, "longer: no question")
+        XCTAssertEqual(sent.withLock { $0 }.last, #"{"changes":{"traceDays":0}}"#)
+        await keep.confirm(api: api, model: model)
+        XCTAssertEqual(sent.withLock { $0 }.count, 2, "nothing waiting: confirm sends nothing")
     }
 
     /// Privacy & Security › Traces kept for, as an owner (the picker) and a member (read-only, saying who changes it),

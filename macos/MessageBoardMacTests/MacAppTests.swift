@@ -2876,7 +2876,7 @@ final class TraceKeepMacTests: XCTestCase {
             days = TraceKeep.stepped(days, by: by)
             seen.append(TraceKeep.words(days))
         }
-        XCTAssertEqual(seen, ["1 year", "Forever", "30 days", "Forever", "1 year"])
+        XCTAssertEqual(seen, ["1 year", "Forever", "Forever", "1 year", "90 days"], "→ stops at Forever, ← steps back")
         XCTAssertFalse(TraceKeep.canChange("member"), "a member's row has nothing to change: ← goes back to the sidebar")
     }
 

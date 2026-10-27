@@ -4,8 +4,9 @@ import OpenAPIRuntime
 import SwiftUI
 
 // Settings › Privacy & Security › Traces kept for by keys (MB-680; James, thread 23172 [23403]). An owner's: → into the
-// page, ↓ to the row, → a year (UpdateWorkspace sent traceDays 365), → Forever (0, sent as itself), ← back to a year, ↓ to
-// the privacy policy's link. A member's: the same row reads 90 days, → changes nothing and sends nothing, ← goes back to
+// page, ↓ to the row, → a year (UpdateWorkspace sent traceDays 365), → Forever (0, sent as itself), → again stays at
+// Forever (no wrap: loupe, [23644]); ← to a year is shorter, so it asks first (an alert): Esc cancels and sends nothing,
+// ← again and ↩ deletes, sending 365; ↓ to the privacy policy's link. A member's: the same row reads 90 days, → changes nothing and sends nothing, ← goes back to
 // the sidebar. Each against a stand-in core (TraceKeepCore). `KEYS_SMOKE_ONLY=tracekeep` runs just these; with
 // KEYS_SMOKE_SHOTS set, the page goes there as mac-tracekeep-owner and mac-tracekeep-member.
 
@@ -68,17 +69,36 @@ struct TraceKeepCore: ClientTransport {
         }
         if who == "owner" {
             var seen: [Int] = []
-            for key in ["right", "right", "left"] {
+            for key in ["right", "right", "right"] {
                 await press(key, window: window, gap: 0.8)
                 seen.append(days.withLock { $0 })
             }
+            check("Traces kept for, an owner's: ↓ to the row, → a year, → Forever (0 sent as itself), → again stays at Forever",
+                  reached == SettingsItem.traces.id && seen == [365, 0, 0]
+                  && sent.withLock { $0 } == [#"{"changes":{"traceDays":365}}"#, #"{"changes":{"traceDays":0}}"#],
+                  "keys at \(reached), days \(seen), sent \(sent.withLock { $0 })")
+            // shorter deletes words: it asks, Esc cancels, ↩ deletes
+            await press("left", window: window, gap: 0.8)
+            let asked = window.attachedSheet != nil
+            if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-tracekeep-ask.png"))
+            }
+            await press("escape", window: window.attachedSheet ?? window, gap: 0.8)
+            let cancelled = window.attachedSheet == nil && days.withLock { $0 } == 0 && sent.withLock { $0 }.count == 2
+            await press("left", window: window, gap: 0.8)
+            let askedAgain = window.attachedSheet != nil
+            await press("enter", window: window.attachedSheet ?? window, gap: 1.0)
+            let deleted = window.attachedSheet == nil && days.withLock { $0 } == 365
+                && sent.withLock { $0 }.last == #"{"changes":{"traceDays":365}}"#
+            check("Traces kept for, shorter asks first: ← asks, Esc cancels and sends nothing, ← and ↩ send a year",
+                  asked && cancelled && askedAgain && deleted,
+                  "asked \(asked), cancelled \(cancelled), asked again \(askedAgain), sent \(sent.withLock { $0 }), days \(days.withLock { $0 })")
+            if let left = window.attachedSheet { window.endSheet(left) }
             await press("down", window: window, gap: 0.6)
             let link = settingsNav.keysAt ?? "nowhere"
-            check("Traces kept for, an owner's: ↓ to the row, → a year, → Forever (0 sent as itself), ← a year again, ↓ the privacy link",
-                  reached == SettingsItem.traces.id && seen == [365, 0, 365]
-                  && sent.withLock { $0 } == [#"{"changes":{"traceDays":365}}"#, #"{"changes":{"traceDays":0}}"#, #"{"changes":{"traceDays":365}}"#]
-                  && link == SettingRefs.stop(SettingsItem.traces.id, TraceKeep.privacy),
-                  "keys at \(reached), days \(seen), sent \(sent.withLock { $0 }), then \(link)")
+            check("Traces kept for: ↓ from the row is the privacy policy's link", link == SettingRefs.stop(SettingsItem.traces.id, TraceKeep.privacy),
+                  "then \(link)")
         } else {
             await press("right", window: window, gap: 0.8)
             let after = days.withLock { $0 }
