@@ -69,7 +69,7 @@ enum PanelLayoutBridge {
     /// 7347 [7852]). What else `keeping` has (core's `opened_by`, `state`) stays while it's the same terminal.
     static func terminalSpec(_ target: TerminalTarget, keeping old: PaneLayout.Spec? = nil) -> PaneLayout.Spec {
         var t: [String: JSONValue] = ["kind": .string(target.kind.rawValue), "machine": .string(target.machine)]
-        if let h = target.handle { t["handle"] = .string(h) }
+        if let h = target.handle { t["agent"] = agentRef(h) }        // its member's id, its handle to show (TYPES-20)
         if let f = target.folder { t["folder"] = .string(f) }
         if let d = target.driver { t["driver"] = .string(d) }               // an agent's pane (thread 7347)
         if let c = target.command { t["command"] = .string(c) }             // the program it starts (EXT-16)
@@ -87,9 +87,32 @@ enum PanelLayoutBridge {
     static func terminalTarget(_ spec: PaneLayout.Spec?) -> TerminalTarget? {
         guard case .object(let t)? = spec?.raw["terminal"], let kept = t["machine"]?.string else { return nil }
         let machine = MachineNames.shared.key(stored: kept)      // a hostname kept from before reads as its id (TYPES-20)
-        if t["kind"]?.string == "session", let handle = t["handle"]?.string { return .session(handle, on: machine) }
+        if t["kind"]?.string == "session", let agent = agent(of: t) { return .session(agent.handle, on: machine) }
         return .shell(on: machine, in: t["folder"]?.string, driver: t["driver"]?.string, paneRef: spec?.raw["ref"]?.string,
                       command: t["command"]?.string)
+    }
+
+    /// An agent as a layout keeps it (TYPES-20; shipwright, thread 24392 [24509]: "store the id, show the name"): its
+    /// member's id, and its handle now to show.
+    static func agentRef(_ handle: String) -> JSONValue {
+        var ref: [String: JSONValue] = ["name": .string(handle)]
+        if let m = Directory.shared.member(handle) { ref["id"] = .string("mem_\(m.id)") }
+        return .object(ref)
+    }
+
+    /// The agent a kept terminal is a session of: by its member's id, under its handle now; a layout from before kept
+    /// only a handle, read while a member still has it. `gone`: no member has it now (renamed or removed since), so it
+    /// keeps the handle it was kept under, to say which.
+    static func agent(of t: [String: JSONValue]) -> (handle: String, gone: Bool)? {
+        if case .object(let ref)? = t["agent"] {
+            if let id = ref["id"]?.string, id.hasPrefix("mem_"), let n = Int(id.dropFirst(4)), let m = Directory.shared.member(id: n) {
+                return (m.handle, false)
+            }
+            if let name = ref["name"]?.string { return (name, Directory.shared.member(name) == nil) }
+            return nil
+        }
+        guard let handle = t["handle"]?.string else { return nil }
+        return (handle, Directory.shared.member(handle) == nil)
     }
 
     /// A layout pane as a panel's content. A thread with none named is a panel asking what goes in it.

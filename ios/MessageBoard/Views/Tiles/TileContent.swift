@@ -112,7 +112,7 @@ enum TileTitles {
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .terminal:
             guard case .object(let t)? = content.pane?.raw["terminal"] else { return content.kind.title }
-            if let h = t["handle"]?.string { return "@\(h)'s session" }
+            if let a = PanelLayoutBridge.agent(of: t) { return "@\(a.handle)'s session" + (a.gone ? " (gone)" : "") }   // TYPES-20
             let program = t["command"]?.string ?? "Shell"           // what it starts (EXT-16), as the open signs it
             return t["machine"]?.string.map { "\(program) on \(MachineNames.shared.name(MachineNames.shared.key(stored: $0)))" } ?? content.kind.title
         case .project:
@@ -166,7 +166,7 @@ extension TileTitles {
             out.append(.channel(id, name: c.isDM ? c.title : "#\(c.name ?? c.title)"))
         case .pane, .terminal:
             if case .object(let t)? = content.pane?.raw["terminal"] {
-                if let h = t["handle"]?.string { out.append(.member(h)) }
+                if let a = PanelLayoutBridge.agent(of: t), !a.gone { out.append(.member(a.handle)) }
                 machine(t["machine"]?.string.map(MachineNames.shared.key(stored:)))
             }
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { out.append(.member(by)) }
