@@ -45,7 +45,7 @@ def test_an_extensions_post_comes_from_its_robot_with_its_tasks_and_links(env): 
     body = {"thread": {"id": tid}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
             "asExtension": {"id": "spacesheep"}, "tasks": [{"name": task["ref"]}], "links": [page]}
     post = ok(c.post(f"{NEXT}/posts", headers=mac, json=body), 201)["post"]
-    assert post["links"] == [page] and post["tasks"] == [task["id"]]
+    assert post["links"] == [page] and post["tasks"] == [{"id": task["id"], "name": task["ref"]}]
     robot = ok(c.get(f"{NEXT}/members/{post['author']['id']}", headers=james))["member"]
     assert robot["handle"] == "spacesheep"
     # the same robot each time, and the task lists the post among its own
@@ -67,7 +67,7 @@ def test_anyone_may_give_a_post_tasks_and_links(env):  # noqa: F811
     post = ok(c.post(f"{NEXT}/posts", headers=scene, json={
         "thread": {"id": tid}, "blocks": [{"text": {"markdown": "Done"}}], "tasks": [{"name": task["ref"]}],
         "links": ["https://example.com/a", "https://example.com/a"]}), 201)["post"]
-    assert post["tasks"] == [task["id"]] and post["links"] == ["https://example.com/a"]   # once each
+    assert post["tasks"] == [{"id": task["id"], "name": task["ref"]}] and post["links"] == ["https://example.com/a"]   # once each
     r = c.post(f"{NEXT}/posts", headers=scene, json={
         "thread": {"id": tid}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
     assert r.status_code == 422 and "links" in r.text, r.text                               # https only

@@ -37,7 +37,7 @@ def far_call(core, agents=("cairn",)) -> str:  # noqa: F811
     """A live call on studio, its agents on nixos (cairn's registry machine)."""
     on_node(core["data"], "cairn", "nixos", "~/cairn")
     cid = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"),
-                agents=[{"handle": f"@{a}"} for a in agents])["id"]
+                agents=[{"name": a} for a in agents])["id"]
     report(core, cid, [])
     return cid
 
@@ -95,7 +95,8 @@ def test_core_refuses_the_wrong_side_an_agent_not_asked_and_a_call_not_live(core
         far.send_json(relay(cid, "cairn", "say", text="hello"))       # and what it hears the host's
         assert received(far)["reason"] == "refused"
         # a call that's starting isn't live yet
-        waiting = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"), agents=[{"name": "cairn"}])["id"]
+        waiting = start(core, thread(core), machine=machine({"data": core["data"]}, "studio"),
+                        agents=[{"name": "cairn"}])["id"]
         host.send_json(relay(waiting, "cairn", "join"))
         assert "isn't live" in received(host)["error"]
 
