@@ -259,5 +259,5 @@ def test_the_spec_names_what_the_apps_generate_from(core):
     assert ops["revealSecret"] == ("post", "/v1/workspaces/{workspace.id}/secrets/{secret.id}:reveal")
     schemas = spec["components"]["schemas"]
     asked = schemas["RevealSecretRequest"]
-    assert asked["properties"]["signed"]["allOf"][0]["$ref"].endswith("/Signed") and asked["required"] == ["signed"]
+    assert asked["properties"]["signed"]["allOf"][0]["$ref"].endswith("/Signed") and asked["required"] == ["secret", "signed"]
     assert set(schemas["RevealSecretResponse"]["properties"]) == {"sealed", "machine"}
