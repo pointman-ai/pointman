@@ -45,7 +45,7 @@ def new_post(c, headers, thread: str, text: str) -> dict:
 
 
 def new_task(c, headers, title: str, project: str = "MB") -> dict:
-    body = {"project": {"key": project}, "task": {"work": {"title": title}}}
+    body = {"project": {"name": project}, "task": {"work": {"title": title}}}
     return ok(c.post(f"{BASE}/tasks", json=body, headers=headers), 201)["task"]
 
 
@@ -99,7 +99,7 @@ def test_each_part_is_its_own_routes_answer(env):
     assert {m["handle"] for m in out["members"]["members"]} >= {"james", "scene"}
     assert out["needsYou"]["items"][0]["post"]["id"] == s["asked"]["id"]
     assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
-    assert [x["id"] for x in out["runs"]["runs"]] == [{"id": f"run_{s['run']}"}]
+    assert [x["id"] for x in out["runs"]["runs"]] == [f"run_{s['run']}"]
     assert "general" in {ch.get("name") for ch in out["channels"]["channels"]}
     assert out["projects"]["projects"][0]["key"] == "MB"
 
