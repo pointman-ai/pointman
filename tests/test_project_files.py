@@ -84,13 +84,13 @@ def test_a_file_makes_a_project_and_reads_back_the_same(env):  # noqa: F811
     assert 'title = "TOML routes"   # this one too' in text
     assert 'ref = "MB-3"' in text and 'state = "Backlog"' in text
     task = get_task(c, james, "MB-3")
-    assert task["work"]["kind"] == "feature" and task["work"]["needs"] == [{"task": get_task(c, james, "MB-2")["id"]}]
-    assert task["epic"] == get_epic(c, james, "MB-1")["id"]
+    assert task["work"]["kind"] == "feature" and task["work"]["needs"] == [{"id": get_task(c, james, "MB-2")["id"], "name": "MB-2"}]
+    assert task["epic"] == {"id": get_epic(c, james, "MB-1")["id"], "name": "MB-1"}
     assert task["work"]["doneWhen"] == ["pr.merged", "deploy.succeeded"]
     epic = get_epic(c, james, "MB-1")
     v1 = ok(c.get(f"{BASE}/milestones", headers=james, params={"project": "MB"}))["milestones"]
     assert epic["work"]["owner"] == {"id": member(env, "scene"), "name": "scene"} and [m["slug"] for m in v1] == ["v1"]
-    assert epic["milestone"] == v1[0]["id"]
+    assert epic["milestone"] == {"id": v1[0]["id"]}
     mb = get_project(c, james)
     assert mb["work"]["owner"] == {"id": member(env, "james"), "name": "james"} and mb["work"]["target"] == day("2026-11-01")
     # a project's goal is its own field; outcome is only how it closed
@@ -272,9 +272,9 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
     r = put(c, james, project)
     assert r.status_code == 200, r.text
     mb = get_project(c, james)
-    assert mb["team"] == "mb" and mb["initiative"] == ini[0]["id"]
+    assert mb["team"] == "mb" and mb["initiative"] == {"id": ini[0]["id"], "name": "engine-first"}
     task = get_task(c, james, "MB-2")
-    assert sprints(c, james, "mb") == [{"id": {"id": "sprint_1"}, "team": "mb", "name": "Sprint 2",
+    assert sprints(c, james, "mb") == [{"id": "sprint_1", "team": "mb", "name": "Sprint 2",
                                         "start": day("2026-10-19"), "finish": day("2026-11-01")}]
     assert (task["work"]["kind"], task["work"]["state"], task["sprint"]) == (
         "video", {"kind": "video", "name": "Edit", "category": "CATEGORY_ACTIVE"}, {"id": "sprint_1"})

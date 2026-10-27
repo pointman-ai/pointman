@@ -81,7 +81,7 @@ def test_themes_are_put_checked_versioned_and_reach_only_their_own_apps(env, bui
     assert got["theme"]["updatedAt"]
     now = listed(c, james)
     assert [(t["id"], t["toml"]) for t in now["themes"]] == [("mine", MINE)] and now["version"] == 1
-    assert now["updatedBy"] == {m["handle"]: m["id"] for m in now["linked"]["members"]}["james"]
+    assert now["updatedBy"] == {"id": {m["handle"]: m["id"] for m in now["linked"]["members"]}["james"], "name": "james"}
     # another device with the old version: 409, with what's there now
     stale = put(c, james, "mine", 0, MINE.replace("Mine", "Ours"))
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "conflict"
@@ -179,7 +179,7 @@ def test_a_node_keeps_the_themes_of_who_approved_its_machine(env, builtins):  # 
     assert listed(c, james)["version"] == 2
     assert not any(p.startswith("/v1/node") for p in c.get("/v1/openapi.json").json()["paths"])
     spec = c.get("/v1/openapi.json").json()["paths"]
-    assert {"get"} <= set(spec["/v1/me/themes"]) and {"patch", "delete"} <= set(spec["/v1/me/themes/{theme}"])
+    assert {"get"} <= set(spec["/v1/me/themes"]) and {"patch", "delete"} <= set(spec["/v1/me/themes/{theme.id}"])
 
 
 def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins):  # noqa: F811
