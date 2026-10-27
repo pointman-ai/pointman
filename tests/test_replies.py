@@ -206,7 +206,7 @@ def test_following_side_threads(env):
     assert put["reason"] == "REASON_MANUAL" and "latest" not in put
     again = ok(c.post(f"{W}/follows", json={"post": {"id": q2["id"]}}, headers=james), 201)["follow"]
     assert again["reason"] == "REASON_MANUAL"                                                     # twice: once
-    assert [f["post"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
+    assert [f["post"]["id"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
     assert c.post(f"{W}/follows", json={"post": {"id": a["id"]}}, headers=james).status_code == 422
     assert ok(c.delete(f"{W}/follows/{q2['id']}", headers=james)) == {}
     assert [f["post"] for f in follows(james)] == [q["id"]]

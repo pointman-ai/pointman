@@ -161,7 +161,7 @@ def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     assert side["sideOf"] == {"id": root["id"]} and not side.get("alsoInThread")
     both = new_post(c, scene, tid, f"Shown in both, about {task['ref']}", side_of={"id": root["id"]}, also_in_thread=True,
                     request_id="side-2")
-    assert both["alsoInThread"] and both["tasks"] == [task["id"]]
+    assert both["alsoInThread"] and both["tasks"] == [{"id": task["id"], "name": task["ref"]}]
     assert new_post(c, scene, tid, "again", side_of={"id": root["id"]}, request_id="side-2")["id"] == both["id"]
     main = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": tid}))
     ids = [p["id"] for p in main["posts"]]
@@ -359,7 +359,7 @@ def test_the_openapi_has_every_conversation_call(env):  # noqa: F811
         "/v1/workspaces/{workspace.id}/threads/{thread.id}/pins": {"get"},
         "/v1/workspaces/{workspace.id}/threads/{thread.id}/files": {"get"},
         "/v1/workspaces/{workspace.id}/commands": {"get"},
-        "/v1/workspaces/{workspace.id}/commands/{command.id}:run": {"post"},
+        "/v1/workspaces/{workspace.id}/commands/{command}:run": {"post"},
         "/v1/workspaces/{workspace.id}/posts:search": {"post"},
         "/v1/workspaces/{workspace.id}/posts/{post.id}/reactions": {"post"},
         "/v1/workspaces/{workspace.id}/posts/{post.id}/reactions/{emoji}": {"delete"},

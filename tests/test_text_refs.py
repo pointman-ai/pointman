@@ -155,7 +155,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
     # an edit: what it names now, and only that
     edit(c, scene, p, f"only {a['ref']} and {d['ref']} now")
-    assert post()["tasks"] == [x["id"] for x in (d, a)]
+    assert post()["tasks"] == [{"id": x["id"], "name": x["ref"]} for x in (d, a)]
     assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
     # a DM's post names it, but the task's card is the workspace's: not listed, not counted
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]

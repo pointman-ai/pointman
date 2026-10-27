@@ -229,6 +229,6 @@ def test_a_device_registered_is_its_persons_alone(env):  # noqa: F811
     start, theirs = cursor(c, james), cursor(c, editor)
     mac, phone = register(c, james, "Mac", "desktop"), register(c, james, "iPhone")
     got = of(since(c, james, start), "deviceUpdated")
-    assert [e["deviceUpdated"] for e in got] == [{"device": {"id": mac.id}}, {"device": {"id": phone.id}}]
+    assert [e["deviceUpdated"] for e in got] == [{"device": {"id": mac.id, "name": "mac"}}, {"device": {"id": phone.id, "name": "iphone"}}]
     assert all("channel" not in e for e in got)
     assert not of(since(c, editor, theirs), "deviceUpdated")
