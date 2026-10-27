@@ -216,7 +216,7 @@ def test_search_and_the_workspace_wall(env):
 
 def test_editing_deleting_reactions_and_dms(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    who = {m: ok(c.get("/v1/me", headers=env[m]))["me"]["id"] for m in ("james", "scene")}
+    who = {m: {"id": ok(c.get("/v1/me", headers=env[m]))["me"]["id"], "name": m} for m in ("james", "scene")}
     t = new_thread(c, james, "T", "first")
     tid = t["id"]
 
@@ -264,7 +264,7 @@ def test_decisions_inbox_needs_you_and_read(env):
     needs = ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james))["items"]
     assert [(n["kind"], n["post"]["id"]) for n in needs] == [("KIND_DECISION", asked["id"])]
     d = next(b["ask"] for b in needs[0]["post"]["blocks"] if "ask" in b)
-    me = ok(c.get("/v1/me", headers=james))["me"]["id"]
+    me = {"id": ok(c.get("/v1/me", headers=james))["me"]["id"], "name": "james"}
     assert d["choice"] == {"options": ["SDXL", "FLUX"], "pick": 2} and d["state"] == "STATE_OPEN"
     assert d["decides"] == [me]
     inbox = ok(c.get("/v1/workspaces/ws_1/inbox", headers=james))
@@ -537,7 +537,7 @@ def test_files_uploads_and_posting_them(env):
     r = f["latest"]["renditions"][0]
     assert r["role"] == "image" and r["mime"] == "image/png" and r["size"] == str(len(data))
     assert r["sha256"] == up["sha256"]
-    assert f["latest"]["caption"] == "first light" and me["handle"] == "james" and f["latest"]["by"] == me["id"]
+    assert f["latest"]["caption"] == "first light" and me["handle"] == "james" and f["latest"]["by"] == {"id": me["id"], "name": "james"}
     assert len(f["versions"]) == 1
     assert c.get(r["url"]).content == data
     # a retry with the same request id is the same file
@@ -791,7 +791,7 @@ def test_events_follow_what_happens(env):
         x = e[kind_of(e)]
         return (x.get("post") or x.get("activity", {}).get("post") or {})
 
-    assert [(kind_of(e), post_of(e).get("id", post_of(e)).get("value")) for e in happened] == [
+    assert [(kind_of(e), post_of(e).get("id")) for e in happened] == [
         ("threadCreated", tid.replace("thr", "post")), ("postCreated", rid), ("reactionChanged", rid),
         ("postEdited", rid), ("postDeleted", rid)]
     first = happened[0]
@@ -985,7 +985,7 @@ def test_what_the_apps_draw(env):
     last = summaries[listed["lastPost"]["id"]]
     assert last["author"]["id"] == scene_id and last["preview"] == "or cooler"
     newest = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["posts"][-1]
-    assert (listed["lastPost"], last["thread"]["id"]) == (newest["id"], tid)       # MB-611: it opens
+    assert (listed["lastPost"], last["thread"]["id"]) == ({"id": newest["id"]}, tid)       # MB-611: it opens
     assert listed["readThrough"]["id"] == root                   # open at the first new post
     # the channel list
     chans = ok(c.get("/v1/workspaces/ws_1/channels", headers=james))
@@ -1394,7 +1394,7 @@ def test_notes_on_files(env):
     notes = "/v1/workspaces/ws_1/notes"
     n = ok(c.post(notes, json={"file": {"id": fid}, "text": "too dark here", "x": 0.4, "y": 0.6}, headers=scene),
            201)
-    assert n["note"]["author"] == ok(c.get("/v1/me", headers=scene))["me"]["id"]
+    assert n["note"]["author"] == {"id": ok(c.get("/v1/me", headers=scene))["me"]["id"], "name": "scene"}
     assert n["note"]["version"] == {"id": f["latest"]["id"]}
     nid = n["note"]["id"]
     later = ok(c.post(notes, json={"file": {"id": fid}, "text": "at 2s", "timecode": "2s"}, headers=james),
@@ -2174,21 +2174,21 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     ini = ok(c.post(f"{base}/initiatives", json={"initiative": {"work": {"title": "Engine first"}}}, headers=james),
              201)["initiative"]["id"]
     ok(c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"},
-                                                    "initiative": ini}}, headers=james), 201)
+                                                    "initiative": {"id": ini}}}, headers=james), 201)
     top = ok(c.post(f"{base}/epics", json={"project": {"name": "MB"}, "epic": {"work": {"title": "Projects"}}},
                     headers=james), 201)["epic"]["id"]
     sub = ok(c.post(f"{base}/epics", json={"project": {"name": "MB"}, "epic": {"work": {"title": "Sub"},
-                                                                               "parentEpic": top}}, headers=james),
+                                                                               "parentEpic": {"id": top}}}, headers=james),
              201)["epic"]["id"]
     for title, epic in (("Core", top), ("Kanban", sub), ("Docs", None)):
         ok(c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {
-            "work": {"title": title}, **({"epic": epic} if epic else {})}}, headers=james), 201)
+            "work": {"title": title}, **({"epic": {"id": epic}} if epic else {})}}, headers=james), 201)
     ok(c.post(f"{base}/tasks/MB-3:transition", json={"to": "done"}, headers=james))
     get = lambda level, ref: ok(c.get(f"{base}/{level}s/{ref}", headers=james))[level]  # noqa: E731
     assert get("epic", "MB-1")["progress"] == {"backlog": 1, "done": 1}          # its tasks, the sub-epic's too
     assert get("epic", "MB-2")["progress"] == {"backlog": 1}
     assert get("project", "MB")["progress"] == {"backlog": 2, "done": 1}
-    assert get("initiative", ini["id"])["progress"] == {"todo": 1}           # its projects
+    assert get("initiative", ini)["progress"] == {"todo": 1}           # its projects
     assert "progress" not in get("task", "MB-3")
     # never under itself
     r = c.patch(f"{base}/epics/MB-1", json={"changes": {"parentEpic": sub}}, headers=james)
