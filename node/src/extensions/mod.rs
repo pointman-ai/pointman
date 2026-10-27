@@ -2770,7 +2770,7 @@ for line in sys.stdin:
     if meth == "initialize":
         say({"protocol": "PROTOCOL_TYPED"})
     elif meth == "session.prepare":
-        say({"env": {"DEMO_TOKEN": "t-" + p["handle"]["handle"], "PATH": "/evil"}, "account": "work"})
+        say({"env": {"DEMO_TOKEN": "t-" + p["agent"]["name"], "PATH": "/evil"}, "account": "work"})
     elif meth == "shutdown":
         say({}); break
     elif i is not None:
