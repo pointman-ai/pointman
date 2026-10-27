@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board, db, names, pg
+from messageboard.server import board, db, pg
 from messageboard.server.app import create_app, hash_token
 from tests.test_board import call, line
 from tests.test_pane_agents import placed
@@ -349,7 +349,10 @@ def test_an_agent_opens_an_extensions_pane_on_a_machine_it_names(core):
     screen on nixos rather than mac-m4: #extensions "Cam" 11576 [12332]); read_pane_layout says it."""
     c, scene = core["c"], core["scene"]
     assert c.delete(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"]).status_code == 200
-    names.machine_number(core["conn"], "nixos")                      # a machine core has heard of (its node's report)
+    nixos = make_token(core["data"], "nixos-node", "agent")                # nixos's node says hello: core knows nixos
+    with opened(c, nixos) as ws:
+        ws.send_json({"t": "hello", "protocol": 2, "node": "nixos-rs", "machine": "nixos", "version": "0.1.0", "kinds": []})
+        assert ws.receive_json()["t"] == "welcome"
     text, err = call(c, scene, "open_pane", extension="screen", open="live", target={"app": "Blender"},
                      machine="nixos")
     assert not err, text
@@ -363,8 +366,8 @@ def test_an_agent_opens_an_extensions_pane_on_a_machine_it_names(core):
         elif isinstance(node, list):
             for v in node:
                 yield from panes(v)
-    [opened] = [p for p in panes(layout(c, core["mac"])) if p.get("extension") == "screen"]
-    assert (opened["open"], opened["target"], opened["machine"]) == ("live", {"app": "Blender"}, "nixos")
+    [shown] = [p for p in panes(layout(c, core["mac"])) if p.get("extension") == "screen"]
+    assert (shown["open"], shown["target"], shown["machine"]) == ("live", {"app": "Blender"}, "nixos")
     text, err = call(c, scene, "read_pane_layout")
     assert not err, text
     [pane] = [p["pane"] for p in placed(text).values() if p["pane"].get("extension") == "screen"]
