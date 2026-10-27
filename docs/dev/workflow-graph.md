@@ -84,6 +84,7 @@ Every trigger but `trigger.manual` also has `where: any` (literal only): the v1 
 | `ask` | `person*` (literal), `text*`, `options: list*`, `thread: post`, `minutes: number` | `answered`, `timed_out` (with `minutes`), `failed` | `choice: number`, `answer`, `by: handle`, `post` |
 | `wait` | `for*` (`reply` or `time`), `reply_in: post`, `from` (literal or `ask.by`), `minutes: number` | `done`, `timed_out`, `failed` | `post` |
 | `call` | `kind*` (literal), `machine` (literal), `params: record`, `timeout_minutes: number` | `done`, `failed` | `items: list`, `answer: record`, `why`, and each top-level field of its answer by its name |
+| `run` | `machine*`, `shell`, `script*` (verbatim), `secrets: list`, `timeout_minutes: number` (literals), `input: record` | `done`, `failed` | `answer: record`, `text`, `code: number`, `why`, and each top-level field of its answer by its name |
 | `stop` | `as`, `why` | none | none |
 
 `wait.reply_in` is core's `in` field renamed: `in` is the order input's name on every node. Core's field list for `needs_you` and `wait` follows the code, not `workflows.md`, which is stale (core to fix).
@@ -100,6 +101,45 @@ restarting after a node upgrade, an install or a settings change, or with an ins
 take the job (FLOW-36): a node takes only the kinds it runs, so the job waits in the queue until the extension is
 back. Not taken by then, the job is cancelled and the call fails, saying what the machine says of the extension. A
 machine that's off, or doesn't have the extension, fails the call at once.
+
+**`run`** (FLOW-37) runs a script on a machine as the workflow's robot, with only the secrets that robot is granted:
+real code, inline in the owner-saved file, so no extension is needed to hold a grant, and no agent is woken. Only a
+workflow with `run_as` (FLOW-29) has one, and FLOW-29's gate decides what goes live: only an owner's revision runs, so
+only an owner decides what a script does.
+
+- **Fields.** `machine` (where it runs), `shell` (`bash`, the default, or `python3`), `script` (at most 48 KB) and
+  `secrets` (vault items' names) are literals written in the file. `script` is kept exactly as written: its `{{ }}`
+  are never refs (a Python f-string's are its own). Each secret is given as an env var of its name, so a name is
+  letters, digits and `_`, and never `PATH`, `HOME`, `LANG`, `TZ` or `POINTMAN_*` (an item named with `.` or `-` can't
+  be used yet). `input` is the only data in: a record, its `{{ refs }}` filled as a call's `params` are, given as JSON
+  on stdin. `timeout_minutes` is 1 to 1440, 10 by default.
+- **Queued.** As core's own `workflow.run` job, for that machine alone, as the robot, once the machine's node is
+  connected and each secret passes: an item of this workspace's vault, not revoked, granted to the robot (EXT-100's
+  grants), its newest version current and sealed for that machine. Any of these failing fails the step at once,
+  before anything is queued, saying which. The job holds the secrets' names, never their values. No one queues the
+  kind by hand (`workflow.` is core's own family, as `terminal.` is), only a node bound to the machine takes it, and
+  job lists don't show it. The audit's `workflow.script` names the robot, the workflow, its revision and node, the
+  machine, the shell, the secrets' names and the script's sha256.
+- **Secrets, for that job alone.** The node fetches them from `GET /v1/node/jobs/{job}/secrets?machine=…`, which
+  checks it all again: the node's token is bound to the job's machine, the job is running and that node took it, a
+  run still open waits on it, and the robot may use each item there now. A grant revoked since the step was queued
+  fails it there. Each seal opens only with that machine's own key, and each open is in the item's log as the robot's.
+- **Run.** The node runs it from a fresh empty folder, in its own process group, with only `PATH` (the node's own, so
+  the tools its user has are found), `HOME` and `POINTMAN_STATE_DIR` (a folder kept between runs, one per workflow on
+  each machine: `~/.local/share/message-board/workflows/flow_N`), `LANG`, `TZ=UTC`, `POINTMAN_WORKFLOW` (`flow_N`),
+  `POINTMAN_RUN` (`flowrun_N`) and the secrets. At its timeout it's killed. Every secret's value (and its JSON-escaped
+  form) is masked in stdout and stderr before anything leaves the node.
+- **Outputs.** Exit 0 goes out of `done`. stdout that's a JSON object gives `answer`, and each of its top-level fields
+  by its name; other stdout is `text` (at most 256 KB: more fails the step). `code` is its exit code. A non-zero
+  exit, its timeout or too much output goes out of `failed`, with `why` (`exit 2: ` and stderr's last 4 KB; a timeout
+  has no code), and `answer`, `text` and `code` as they were, so a script can print its JSON and still exit 2. A
+  script that failed is never run again: it may have done something (a deploy). Core waits its timeout and 2 minutes
+  more, so the node's own report comes first; a node that hasn't taken the job in 3 minutes (one from before FLOW-37
+  doesn't run them) fails it, naming the node to upgrade.
+- **Known limit: not sandboxed.** The script runs as the node's own OS user. Its environment is clean, but its
+  filesystem isn't: it can read and write whatever that user can, other workflows' state folders included. Only an
+  owner's revision runs, so only an owner's script does. Sandboxing it (bubblewrap on Linux, sandbox-exec on the Mac)
+  is FLOW-38.
 
 ### Flow
 
@@ -258,7 +298,8 @@ Every problem is `{code, at, message, fix, warning}`. `at` is a node, a port (`a
 `validate` is one function of the file and the schema in core. The apps and CLI call it over the API.
 
 A save adds one code `validate` can't give, as it reads the workspace: `E_RUN_AS` at `run_as`, a handle that isn't an
-extension's robot here (name one, or take `run_as` out; FLOW-29).
+extension's robot here (name one, or take `run_as` out; FLOW-29). Reading a file gives it too, at a `run` node, in a
+file without `run_as`: a script runs only as a robot (FLOW-37).
 
 ## 10. API (FLOW-9)
 

@@ -18,6 +18,10 @@ file said it at the revision the run started on.
 - **A call** queues its extension's command as a job, as the workflow's person, with the params its schema allows, for
   the machine it names (or any running the extension), unless no machine that can is on now; then it waits for the
   job's answer (`_call`).
+- **A run step** (FLOW-37), only in a workflow that runs as a robot, queues its script as core's own `workflow.run` job
+  for the machine it names, as the robot, once each secret it names is the robot's to use there (`script_seals`), and
+  the audit has the script's sha256 (`_script`). Its node fetches the seals for that job alone, checked again
+  (v1/secrets.py), and the job's result is the step's outputs, done or failed (workflow_engine.ran_of).
 - **An action that fails** is tried 3 times, a minute apart; then its failed exit, or the run fails, its person is
   told in Needs you, and after FAIL_LIMIT failed runs in a row the workflow switches itself off.
 - **Asking to switch one on** (`ask_on`): an agent drafts a workflow and asks a person, through @board's decision
@@ -42,6 +46,8 @@ log = logging.getLogger(__name__)
 
 TRIES = 3
 RETRY_SECONDS = 60
+RUN_KIND = "workflow.run"   # a run step's job: core's own kind (terminals.CORE_KINDS), only for the machine it names
+RUN_GRACE = 2 * 60          # how much longer than its timeout a run step waits, so the node's own report comes first
 FAIL_LIMIT = 10
 EVENT_SHOWN = 3000          # a wake's event, as JSON, at most
 
@@ -274,6 +280,11 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
             workspace_id=ws)
         return got
 
+    if kind == "run":
+        if not flow.run_as:
+            raise StepError("a run step runs only in a workflow that runs as a robot (run_as)")
+        return _script(conn, row, run, node, person, a)
+
     if kind == "stop":
         return {"stop": a.get("as") or "done", "why": a.get("why") or None, "did": "stopped"}
 
@@ -346,6 +357,75 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     says = ", ".join(f"{there} {state}" for there, state in coming.items())
     return {"wait": {"job": rid, "until": t + a["minutes"] * 60, "claim_by": t + RESTARTING},
             "did": f"{did}; {m.extension.name} isn't running yet ({says}): it has {RESTARTING // 60} min to start"}
+
+
+def script_seals(conn, ws: int, robot: int, machine: str, names: list[str]) -> list[dict] | str:
+    """Each secret a run step names, as its robot may use it on `machine` now: the item is this workspace's and not
+    revoked, the robot is granted it (EXT-100's vault.may_use_item), its newest version is current and `machine` holds a
+    seal of it. [{name, secret, version, sealed}] in the step's order, or why not, for the first that fails. Checked
+    when the step's job is queued and again when its node fetches the seals (GET /v1/node/jobs/{job}/secrets)."""
+    from . import vault
+
+    out = []
+    for name in names:
+        it = conn.execute("SELECT * FROM vault_items WHERE name = ? AND workspace_id = ? AND revoked_at IS NULL",
+                          (name, ws)).fetchone()
+        if it is None:
+            return f"{name} isn't in this workspace's vault"
+        if not vault.may_use_item(conn, name, robot):
+            who = board.member(conn, robot)
+            return f"@{who['handle'] if who else robot} isn't granted {name}: an owner grants it in the vault"
+        cur = vault.current(conn, name)
+        if cur is None or vault.expired(cur):
+            return f"{name} has no current version: store it again"
+        sealed = vault.seal_for(conn, cur["id"], machine)
+        if sealed is None:
+            return f"{machine} has no seal of {name}: store it in the vault for {machine}"
+        out.append({"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed})
+    return out
+
+
+def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
+    """A run step's job, queued inside the caller's transaction (FLOW-37): its script as core's own workflow.run, as the
+    robot the workflow runs as, for the machine it names, once that machine is on and each secret it names passes
+    script_seals there; else it fails at once, before anything is queued. The job holds the secrets' names, never
+    their values. Then it waits for the job, its timeout and RUN_GRACE, and the audit has the script's sha256."""
+    import hashlib
+
+    from ..typed import jobparams
+
+    ws, machine = row["workspace_id"], a.get("machine")
+    who = board.member(conn, robot)
+    if who is None or who["kind"] != "robot":
+        raise StepError("a run step runs only as an extension's robot")
+    if not isinstance(machine, str) or machine not in needs.online_machines(conn):
+        raise StepError(f"{machine} isn't on now: its node isn't connected, so the script can't run there")
+    names = list(a.get("secrets") or [])
+    seals = script_seals(conn, ws, robot, machine, names)
+    if isinstance(seals, str):
+        raise StepError(f"{seals}, so the script didn't run")
+    given = {} if a.get("input") is None else a["input"]
+    if not isinstance(given, dict):
+        raise StepError(f"input: {json.dumps(given, ensure_ascii=False)[:80]} isn't a record")
+    script = a.get("script") or ""
+    params = jobparams.params(RUN_KIND, {
+        "workflow": f"flow_{row['id']}", "run": f"flowrun_{run['id']}", "node": node, "shell": a.get("shell") or "bash",
+        "script": script, "secrets": names, "input": given, "timeout_minutes": a["minutes"],
+        "revision": run["revision"]})
+    t = db.now()
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+                                                updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (RUN_KIND, db.dumps(params), who["handle"], robot, machine, ws, t, t)).fetchone()[0]
+    sha = hashlib.sha256(script.encode()).hexdigest()
+    # who ran which script where, for which workflow, with which secrets (FLOW-37: the robot, the workflow, the script)
+    audit.record(conn, robot, "workflow.script", f"flow_{row['id']}", {
+        "run": f"flowrun_{run['id']}", "node": node, "job": rid, "revision": run["revision"], "machine": machine,
+        "shell": params["shell"], "script_sha256": sha, "bytes": len(script.encode()), "secrets": names},
+        workspace_id=ws)
+    with_ = ", ".join(names) or "no secrets"
+    return {"wait": {"job": rid, "until": t + a["minutes"] * 60 + RUN_GRACE, "claim_by": t + RESTARTING},
+            "did": f"queued its {params['shell']} script (sha256 {sha[:12]}) as job {rid} on {machine}, as "
+                   f"@{who['handle']}, with {with_}"}
 
 
 # ------------------------------------------------------------------------------------------- waking waits
