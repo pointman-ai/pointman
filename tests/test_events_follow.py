@@ -64,12 +64,12 @@ def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # n
     start = cursor(env)
     make_token(env["data"], "olive", "member", "human")
     [e] = since(env, start, kinds={"memberCreated", "memberUpdated"})
-    member = e["memberCreated"]["member"]
+    member = e["memberCreated"]["now"]
     assert member["handle"] == "olive" and member["kind"] == "KIND_PERSON"
     after = cursor(env)
     assert c.patch("/v1/me", json={"changes": {"name": "James B", "description": "Makes things"}},
                    headers=james).status_code == 200
-    seen = [e["memberUpdated"]["member"] for e in since(env, after, "editor", kinds={"memberUpdated"})]
+    seen = [e["memberUpdated"]["now"] for e in since(env, after, "editor", kinds={"memberUpdated"})]
     assert seen and {m["handle"] for m in seen} == {"james"}           # (a rename, then the description)
     assert seen[-1]["name"] == "James B" and seen[-1]["description"] == "Makes things"
     after = cursor(env)
@@ -77,12 +77,12 @@ def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # n
     sql(env, "UPDATE workspace_members SET role = 'admin' WHERE member_id = "
              "(SELECT id FROM members WHERE handle = 'olive')")
     [e] = since(env, after, kinds={"memberCreated", "memberUpdated"})
-    assert e["memberUpdated"]["member"]["handle"] == "olive" and e["memberUpdated"]["member"]["role"] == "ROLE_ADMIN"
+    assert e["memberUpdated"]["now"]["handle"] == "olive" and e["memberUpdated"]["now"]["role"] == "ROLE_ADMIN"
     # an agent taken away: still an event, with no member (the list leaves it out)
     after = cursor(env)
     sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
     [e] = since(env, after, kinds={"memberUpdated"})
-    assert "member" not in e["memberUpdated"] and "thread" not in e
+    assert "now" not in e["memberUpdated"] and "thread" not in e
 
 
 def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monkeypatch):
@@ -100,7 +100,7 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
         start = cursor(env)
 
         def nodes(after):
-            return [e["nodeUpdated"]["node"] for e in since(env, after, kinds={"nodeUpdated"})]
+            return [e["nodeUpdated"]["now"] for e in since(env, after, kinds={"nodeUpdated"})]
 
         hello = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.9.0",
                  "kinds": ["pane.open"], "extensions": [{"id": "github", "version": "0.1.0", "state": "running"}]}

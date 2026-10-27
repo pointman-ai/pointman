@@ -16,7 +16,7 @@ def thread(env) -> tuple[str, str]:
     c, james = env["client"], env["james"]
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
                    if ch.get("name") == "general")
-    t = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "Loft",
+    t = c.post("/v1/workspaces/ws_1/threads", json={"channel": {"id": general}, "title": "Loft",
                                                     "blocks": [{"text": {"markdown": "Too blue?"}}]},
                headers=james).json()["thread"]
     return t["id"], c.get(E, headers=james).json()["next"]["id"]

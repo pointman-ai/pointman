@@ -62,7 +62,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     on = c.get(f"{NEXT}/files/{f['id']}/posts", headers=editor)
     assert on.status_code == 200, on.text
     [where] = on.json()["filePosts"]
-    assert where["thread"]["title"] == "Loft" and where["post"]["thread"] == where["thread"]["id"]
+    assert where["thread"]["title"] == "Loft" and where["post"]["thread"] == {"id": where["thread"]["id"]}
 
     # a new version, newest first; listed by kind and by words
     data2 = png((40, 40, 200))
@@ -94,7 +94,7 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     r = c.post(f"{NEXT}/notes", headers=scene, json={"file": {"id": f["id"]}, "text": "too dark here", "x": 0.4, "y": 0.6})
     assert r.status_code == 201, r.text
     n = r.json()["note"]
-    assert n["file"] == f["id"] and n["version"] == f["latest"]["id"] and n["x"] == 0.4
+    assert n["file"] == {"id": f["id"]} and n["version"] == {"id": f["latest"]["id"]} and n["x"] == 0.4
     assert n["author"] == r.json()["linked"]["members"][0]["id"]
     later = c.post(f"{NEXT}/notes", headers=james, json={"file": {"id": f["id"]}, "text": "at 2s",
                                                          "timecode": "2s"}).json()["note"]

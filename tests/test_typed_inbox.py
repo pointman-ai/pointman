@@ -98,7 +98,7 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
         "label": "Open the thread"}))
     r = raised["needRecord"]
     assert (r["id"], r["state"], r["kind"], r["app"], r["title"]) == (
-        {"id": "agents/scene/deploy/creds"}, "STATE_BLOCKED", "KIND_AUTH", "pointman", "AWS keys for the deploy")
+        "agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman", "AWS keys for the deploy")
     assert r["action"] == {"label": "Open the thread", "open": "pointman://thread/1"} and r["alert"]
     # for the workspace's owners when it doesn't say, and the agent it's about by id, its pill beside it
     assert raised["people"] == [{"id": member(env, "james"), "name": "james"}] and r["agent"] == {"id": member(env, "scene"), "name": "scene"}

@@ -62,7 +62,7 @@ def test_posts_and_threads(env):  # noqa: F811
     ok(c.patch(f"{NEXT}/posts/{rid}", headers=scene, json={"blocks": [{"text": {"markdown": "warmer, please"}}]}))
     page = since(c, james, start)
     made = of(page, "threadCreated")[0]
-    assert made["threadCreated"]["post"]["id"] == root and made["thread"] == thr["id"]
+    assert made["threadCreated"]["post"]["id"] == root and made["thread"] == {"id": thr["id"]}
     assert made["channel"]["id"] == general(c, james) and made["workspace"] == {"id": "ws_1", "name": "james"}
     assert made["id"].startswith("evt_") and made["time"].endswith("Z")
     assert made["threadCreated"]["post"]["blocks"][0]["text"]["markdown"] == "@james too blue?"
@@ -81,12 +81,12 @@ def test_posts_and_threads(env):  # noqa: F811
     ok(c.delete(f"{NEXT}/posts/{rid}", headers=james))
     later = since(c, james, page["next"])
     gone = of(later, "postDeleted")[0]
-    assert gone["postDeleted"]["post"]["id"] == rid and gone["thread"] == thr["id"] and "counts" in gone["postDeleted"]
+    assert gone["postDeleted"]["post"]["id"] == rid and gone["thread"] == {"id": thr["id"]} and "counts" in gone["postDeleted"]
     # read in another app: the reader's own, with what they've read up to
     ok(c.patch(f"{NEXT}/threads/{thr['id']}/readState", headers=editor, json={}))
     read = of(since(c, editor, later["next"]), "threadRead")
     theirs = ok(c.get(f"{NEXT}/threads/{thr['id']}", headers=editor))["thread"]
-    assert read and read[-1]["thread"] == thr["id"] and read[-1]["threadRead"]["readThrough"] == theirs["readThrough"]
+    assert read and read[-1]["thread"] == {"id": thr["id"]} and read[-1]["threadRead"]["readThrough"] == theirs["readThrough"]
     assert "counts" in read[-1]["threadRead"] and read[-1]["threadRead"]["counts"].get("unread", 0) == 0   # (0s left out)
     assert not of(since(c, james, later["next"]), "threadRead")
     # caught up: nothing new, and the cursor holds
@@ -263,17 +263,17 @@ def test_members_joining_and_changing(env):  # noqa: F811
     make_token(env["data"], "olive", "member", "human")
     page = since(c, editor, start)
     [joined] = of(page, "memberCreated")
-    olive = joined["memberCreated"]["member"]
-    assert olive["handle"] == "olive" and olive["kind"] == "KIND_PERSON" and joined["memberCreated"]["id"] == olive["id"]
+    olive = joined["memberCreated"]["now"]
+    assert olive["handle"] == "olive" and olive["kind"] == "KIND_PERSON" and joined["memberCreated"]["member"] == {"id": olive["id"], "name": "olive"}
     ok(c.patch("/v1/me", headers=james, json={"changes": {"name": "James B", "description": "Makes things"}}))
     changed = of(since(c, editor, page["next"]), "memberUpdated")
-    assert changed and {e["memberUpdated"]["member"]["handle"] for e in changed} == {"james"}
-    assert changed[-1]["memberUpdated"]["member"]["name"] == "James B"
+    assert changed and {e["memberUpdated"]["now"]["handle"] for e in changed} == {"james"}
+    assert changed[-1]["memberUpdated"]["now"]["name"] == "James B"
     # an agent taken away: still its event, with its id and no member (the list leaves it out)
     after = since(c, editor, page["next"])["next"]
     sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
     [away] = of(since(c, editor, after), "memberUpdated")
-    assert away["memberUpdated"] == {"id": f"mem_{member_id(env, 'scene')}", "name": "scene"}
+    assert away["memberUpdated"] == {"member": {"id": f"mem_{member_id(env, 'scene')}", "name": "scene"}}
 
 
 def test_question_and_permission_cards(core):  # noqa: F811
@@ -328,7 +328,7 @@ def test_following_on_skipping_and_waiting(env):  # noqa: F811
     assert later.get("events", []) == [] and later["next"] != every["next"]
     # paging: at most `limit`, the next page after the last
     two = since(c, james, start, limit=1)
-    assert len(two["events"]) == 1 and two["next"] == two["events"][0]["id"]
+    assert len(two["events"]) == 1 and two["next"] == {"id": two["events"][0]["id"]}
     # a long poll answers as soon as something happens; batch kinds gather, a post comes at once
     timer = threading.Timer(0.5, lambda: new_post(c, scene, thr, "live"))
     timer.start()

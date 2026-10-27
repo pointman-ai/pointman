@@ -255,7 +255,7 @@ def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
     assert "side_of" not in text and "reply_to" not in text
     # a person's reply through the API stays where it says: in the thread unless side or side_of
     p = say(c, james, t["id"], "thanks", reply_to=q["id"])
-    assert "sideOf" not in p and p["replyTo"] == q["id"]
+    assert "sideOf" not in p and p["replyTo"] == {"id": q["id"]}
 
 
 def test_the_wake_prompt_steers_to_blocks_and_side_threads():

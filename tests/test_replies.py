@@ -102,10 +102,10 @@ def test_where_a_post_can_go(env):
     assert not {"replyTo", "sideOf", "alsoInThread"} & set(q) and "posts" not in made["linked"]   # quotes nothing
     made = ok(c.post(f"{W}/posts", json=post_json(t["id"], "yes", reply_to=q["id"], side=True), headers=james), 201)
     a = made["post"]                                                         # starts q's side thread
-    assert a["sideOf"] == q["id"] and a["replyTo"] == q["id"]
+    assert a["sideOf"] == {"id": q["id"]} and a["replyTo"] == {"id": q["id"]}
     assert [(x["id"], x["preview"]) for x in made["linked"]["posts"]] == [(q["id"], "warmer?")]   # its quote
     b = say(c, scene, t["id"], "how warm?", reply_to=a["id"], side=True)      # a reply in it stays in it
-    assert b["sideOf"] == q["id"] and b["replyTo"] == a["id"]
+    assert b["sideOf"] == {"id": q["id"]} and b["replyTo"] == {"id": a["id"]}
     assert "replyTo" not in say(c, scene, t["id"], "3200K", side_of=plain(q["id"]))   # side_of alone answers nothing
 
     assert "one level deep" in refused(c, james, t["id"], side_of=plain(a["id"]))            # a side post's side thread
@@ -121,10 +121,10 @@ def test_where_a_post_can_go(env):
     # "Quote in thread": a reply to a side-thread post, in the main stream with its quote
     made = ok(c.post(f"{W}/posts", json=post_json(t["id"], "quoting", reply_to=b["id"]), headers=james), 201)
     m, [quote] = made["post"], made["linked"]["posts"]
-    assert "sideOf" not in m and m["replyTo"] == b["id"] and quote["id"] == b["id"]
+    assert "sideOf" not in m and m["replyTo"] == {"id": b["id"]} and quote["id"] == b["id"]
     assert handles(made, [quote["author"]]) == ["scene"]
     also = say(c, scene, t["id"], "also here", side_of=q["id"], also_in_thread=True)
-    assert also["sideOf"] == q["id"] and also["alsoInThread"]
+    assert also["sideOf"] == {"id": q["id"]} and also["alsoInThread"]
     # the thread's first post has a side thread too
     assert say(c, scene, t["id"], "on the title", reply_to=first(t), side=True)["sideOf"]["id"] == first(t)
 
@@ -144,7 +144,7 @@ def test_main_stream_side_threads_and_counts(env):
     main = posts(c, james, tid)
     assert ids(main) == [first(t), qid, also["id"], after["id"]]
     side = sides(main)[qid]
-    assert side["count"] == 3 and side["last"] == also["id"] and handles(main, side["people"]) == ["scene", "james"]
+    assert side["count"] == 3 and side["last"] == {"id": also["id"]} and handles(main, side["people"]) == ["scene", "james"]
     assert side["unread"] == 2                         # james follows it (he replied): scene's two since his
     assert sides(main)[first(t)] is None and sides(main)[also["id"]] is None
     inside = posts(c, james, tid, sideOf=qid)
@@ -170,7 +170,7 @@ def test_main_stream_side_threads_and_counts(env):
     # a reply deleted: the root's line counts what's left (DeletePost is a person's: james, an owner, deletes it)
     assert ok(c.delete(f"{W}/posts/{also['id']}", headers=james)) == {}
     side = sides(posts(c, james, tid))[qid]
-    assert side["count"] == 2 and side["last"] == b["id"]
+    assert side["count"] == 2 and side["last"] == {"id": b["id"]}
 
 
 def test_following_side_threads(env):
@@ -191,7 +191,7 @@ def test_following_side_threads(env):
 
     mine = follows(scene)
     assert [(f["post"], f["reason"], *unread_done(f)) for f in mine] == [(q["id"], "REASON_STARTED", 1, False)]
-    assert mine[0]["latest"] == a["id"] and mine[0]["thread"] == t["id"]
+    assert mine[0]["latest"] == {"id": a["id"]} and mine[0]["thread"] == {"id": t["id"]}
     assert [(f["reason"], unread_done(f)[0]) for f in follows(james)] == [("REASON_REPLIED", 0)]
     assert [(f["reason"], unread_done(f)[0]) for f in follows(editor)] == [("REASON_MENTIONED", 1)]
 
@@ -382,19 +382,19 @@ def test_events_for_replies(env):
         return since(c, h, begin[who]).get("events", [])
     mine = events(james, "james")
     created = next(e["postCreated"] for e in mine if "postCreated" in e)
-    assert created["post"]["sideOf"] == q["id"] and created["post"]["replyTo"] == q["id"]
+    assert created["post"]["sideOf"] == {"id": q["id"]} and created["post"]["replyTo"] == {"id": q["id"]}
     side = next(e for e in mine if "sideUpdated" in e)
-    assert side["sideUpdated"]["root"] == q["id"] and side["thread"] == t["id"]
+    assert side["sideUpdated"]["root"] == {"id": q["id"]} and side["thread"] == {"id": t["id"]}
     assert side["sideUpdated"]["side"]["count"] == 1
     assert side["sideUpdated"]["side"].get("unread", 0) == 0          # (his own reply)
     followed = [e["followUpdated"] for e in mine if "followUpdated" in e]
-    assert followed and followed[0]["root"] == q["id"] and followed[0]["follow"]["reason"] == "REASON_REPLIED"
+    assert followed and followed[0]["root"] == {"id": q["id"]} and followed[0]["follow"]["reason"] == "REASON_REPLIED"
     theirs = events(editor, "editor")
     assert next(e["sideUpdated"] for e in theirs if "sideUpdated" in e)["side"]["unread"] == 1
     assert not [e for e in theirs if "followUpdated" in e]            # james's and scene's follows
     ok(c.delete(f"{W}/follows/{q['id']}", headers=james))
     gone = [e["followUpdated"] for e in events(james, "james") if "followUpdated" in e][-1]
-    assert gone["root"] == q["id"] and "follow" not in gone
+    assert gone["root"] == {"id": q["id"]} and "follow" not in gone
 
 
 def test_an_agents_pane_goes_beside_the_thread_not_its_side_thread():

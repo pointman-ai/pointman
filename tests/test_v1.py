@@ -148,7 +148,7 @@ def test_nodes(env):
     assert c.get("/v1/workspaces/ws_1/channels", headers=mac).status_code == 200
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
                    if ch["name"] == "general")
-    r = c.post("/v1/workspaces/ws_1/threads", json={"channel": general, "title": "Hi",
+    r = c.post("/v1/workspaces/ws_1/threads", json={"channel": {"id": general}, "title": "Hi",
                                                     "blocks": [{"text": {"markdown": "hi"}}]}, headers=mac)
     assert r.status_code == 403 and r.json()["error"] == {"code": "forbidden",
                                                          "message": "CreateThread is for people and agents"}
@@ -171,7 +171,7 @@ def test_threads_posts_paging_and_idempotency(env):
     assert [x["id"] for x in listed["threads"]].count(thread["id"]) == 1
     for i in range(5):
         post = new_post(c, scene, tid, f"reply {i} @james")
-    assert post["author"] == ok(c.get("/v1/me", headers=scene))["me"]["id"] and post["thread"] == thread["id"]
+    assert post["author"] == {"id": ok(c.get("/v1/me", headers=scene))["me"]["id"], "name": "scene"} and post["thread"] == {"id": thread["id"]}
     assert text_of(post) == "reply 4 @james"
     # paging: 2 at a time, oldest first, the root post first
     page = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid, "limit": 2}, headers=james))
@@ -791,13 +791,13 @@ def test_events_follow_what_happens(env):
         ("threadCreated", tid.replace("thr", "post")), ("postCreated", rid), ("reactionChanged", rid),
         ("postEdited", rid), ("postDeleted", rid)]
     first = happened[0]
-    assert text_of(first["threadCreated"]["post"]) == "Too blue?" and first["thread"] == t["id"]
+    assert text_of(first["threadCreated"]["post"]) == "Too blue?" and first["thread"] == {"id": t["id"]}
     assert first["channel"] == {"id": general, "name": "general"}
     # each event carries the post as it is now: deleted, it's gone
-    assert all("blocks" not in post_of(e) for e in happened[1:]) and happened[-1]["thread"] == t["id"]
+    assert all("blocks" not in post_of(e) for e in happened[1:]) and happened[-1]["thread"] == {"id": t["id"]}
     # editor's read is editor's alone
     mine = since(editor, start["next"])["events"]
-    assert kind_of(mine[-1]) == "threadRead" and mine[-1]["thread"] == t["id"]
+    assert kind_of(mine[-1]) == "threadRead" and mine[-1]["thread"] == {"id": t["id"]}
     assert mine[-1]["threadRead"]["readThrough"]
     # caught up: nothing new, and the cursor holds
     again = since(james, page["next"])
@@ -813,7 +813,7 @@ def test_events_follow_what_happens(env):
     assert since(editor, page["next"]).get("events", []) == []
     # paging, and a long poll answers as soon as something happens
     two = since(james, start["next"], limit=2)
-    assert len(two["events"]) == 2 and two["next"] == two["events"][-1]["id"]
+    assert len(two["events"]) == 2 and two["next"] == {"id": two["events"][-1]["id"]}
     import threading
 
     latest = since(james, start["next"], limit=500)["next"]
@@ -996,7 +996,7 @@ def test_what_the_apps_draw(env):
     assert text_of(posts[0]) == "**Too** blue?" and [s["kind"] for s in got["linked"]["files"]] == ["image"]
     assert [b["files"]["files"][0]["file"]["id"] for b in posts[0]["blocks"] if "files" in b] == [fid]
     # a reply carries what it answers (replies.md), quoted where it's shown alone: the inbox
-    assert posts[2]["replyTo"] == posts[0]["id"] and "sideOf" not in posts[2] and not posts[2].get("alsoInThread")
+    assert posts[2]["replyTo"] == {"id": posts[0]["id"]} and "sideOf" not in posts[2] and not posts[2].get("alsoInThread")
     # the inbox: unread per item, the thread's title, the total
     inbox = ok(c.get("/v1/workspaces/ws_1/inbox", headers=james))
     assert inbox["unread"] >= 2 and inbox["items"][0]["unread"]
@@ -1007,7 +1007,7 @@ def test_what_the_apps_draw(env):
     # read: nothing unread, read through the newest
     ok(c.patch(f"/v1/workspaces/ws_1/threads/{tid}/readState", json={}, headers=james))
     again = ok(c.get(f"/v1/workspaces/ws_1/threads/{tid}", headers=james))["thread"]
-    assert again.get("unread", 0) == 0 and again.get("mentions", 0) == 0 and again["readThrough"] == posts[-1]["id"]
+    assert again.get("unread", 0) == 0 and again.get("mentions", 0) == 0 and again["readThrough"] == {"id": posts[-1]["id"]}
     # the thread's media, in order, each version once
     media = ok(c.get(f"/v1/workspaces/ws_1/threads/{tid}/files", headers=scene))["threadFiles"]
     assert [(m["post"]["id"], m["file"]["id"]) for m in media] == [(root, fid)]
@@ -1389,7 +1389,7 @@ def test_notes_on_files(env):
     n = ok(c.post(notes, json={"file": {"id": fid}, "text": "too dark here", "x": 0.4, "y": 0.6}, headers=scene),
            201)
     assert n["note"]["author"] == ok(c.get("/v1/me", headers=scene))["me"]["id"]
-    assert n["note"]["version"] == f["latest"]["id"]
+    assert n["note"]["version"] == {"id": f["latest"]["id"]}
     nid = n["note"]["id"]
     later = ok(c.post(notes, json={"file": {"id": fid}, "text": "at 2s", "timecode": "2s"}, headers=james),
                201)["note"]["id"]

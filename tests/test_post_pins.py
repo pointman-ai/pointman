@@ -58,7 +58,8 @@ def thread_posts(c, headers, thr) -> dict:
 
 
 def summary(body, kind, rid) -> dict | None:
-    """The summary Linked has of `rid` (an id message), if any."""
+    """The summary Linked has of `rid` (a Ref, or its id), if any."""
+    rid = rid["id"] if isinstance(rid, dict) else rid
     return next((x for x in body.get("linked", {}).get(kind, []) if x["id"] == rid), None)
 
 

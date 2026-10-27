@@ -60,7 +60,7 @@ def test_channels_and_dms(env):  # noqa: F811
     # a channel's newest post and thread come as ids, their summaries once in Linked
     thr = new_thread(c, james, "Opening", "First words", channel=ch["id"])
     got = ok(c.get(f"{NEXT}/channels/{ch['id']}", headers=scene))
-    assert got["channel"]["latestThread"] == thr["id"] and got["channel"]["threadCount"] == 1
+    assert got["channel"]["latestThread"] == {"id": thr["id"]} and got["channel"]["threadCount"] == 1
     assert got["channel"]["unread"] == 1
     assert thr["id"] in linked_ids(got, "threads")
     assert {m["handle"] for m in got["linked"]["members"]} == {"james"}
@@ -114,7 +114,7 @@ def test_threads(env):  # noqa: F811
     tid = thr["id"]
     post = new_post(c, scene, tid, "On it @james")
     got = ok(c.get(f"{NEXT}/threads/{tid}", headers=james, params={"include_posts": "true", "limit": 5}))
-    assert got["thread"]["replies"] == 1 and got["thread"]["lastPost"] == post["id"]
+    assert got["thread"]["replies"] == 1 and got["thread"]["lastPost"] == {"id": post["id"]}
     assert got["thread"]["unread"] == 1 and got["thread"]["mentions"] == 1
     assert [p["id"] for p in got["posts"]][-1] == post["id"] and len(got["activity"]) == len(got["posts"])
     assert "pins" not in got
@@ -158,7 +158,7 @@ def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     tid = new_thread(c, james, "Side threads", "Root")["id"]
     root = new_post(c, james, tid, "A question")
     side = new_post(c, scene, tid, "In its side thread", side_of=root["id"])
-    assert side["sideOf"] == root["id"] and not side.get("alsoInThread")
+    assert side["sideOf"] == {"id": root["id"]} and not side.get("alsoInThread")
     both = new_post(c, scene, tid, f"Shown in both, about {task['ref']}", side_of=root["id"], also_in_thread=True,
                     request_id="side-2")
     assert both["alsoInThread"] and both["tasks"] == [task["id"]]
@@ -234,7 +234,7 @@ def test_decisions(env):  # noqa: F811
     r = ok(c.post(f"{NEXT}/decisions/{first}:answer", headers=james, json={"choice": 2}))
     assert r["ask"]["state"] == "STATE_ANSWERED" and r["ask"]["choice"] == {"options": ["SDXL", "FLUX"], "pick": 2}
     assert r["ask"]["answer"]["choice"] == 2 and r["ask"]["answer"]["text"] == "FLUX"
-    assert r["ask"]["answer"]["post"] == r["reply"]["id"] and r["ask"]["answer"]["by"] == r["reply"]["author"]
+    assert r["ask"]["answer"]["post"] == {"id": r["reply"]["id"]} and r["ask"]["answer"]["by"] == r["reply"]["author"]
     assert r["reply"]["replyTo"] == {"id": first}
     assert {"james", "scene"} <= {m["handle"] for m in r["linked"]["members"]}
     # once only; for whom it's for; an option or words, one of them, in range
@@ -287,7 +287,7 @@ def test_a_threads_pins_and_files(env):  # noqa: F811
         {"text": {"markdown": "Look"}}, {"files": {"files": [{"file": {"id": f["id"]}}]}}]}), 201)
     files = ok(c.get(f"{NEXT}/threads/{tid}/files", headers=scene))
     [one] = files["threadFiles"]
-    assert one["file"] == f["id"] and one["version"] == f["latest"]["id"] and one["number"] == 1
+    assert one["file"] == {"id": f["id"]} and one["version"] == {"id": f["latest"]["id"]} and one["number"] == 1
     [summary] = files["linked"]["files"]
     assert summary["name"] == "loft.png" and summary["kind"] == "image" and summary["thumbUrl"]
     assert one["post"]["id"] in linked_ids(files, "posts")

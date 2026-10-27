@@ -52,7 +52,7 @@ def found(hit):
 def task_refs(got):
     """The refs of the tasks a post search (SearchPosts) found, from the summaries it links."""
     refs = {t["id"]: t["ref"] for t in got.get("linked", {}).get("tasks", [])}
-    return [refs[i["task"]["id"]] for i in got.get("items", [])]
+    return [refs[i["id"]] for i in got.get("items", [])]
 
 
 def test_rank_is_the_shared_helper():
@@ -236,7 +236,7 @@ def test_ranked_on_v1_and_api(env):
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
     general = c.get(f"{base}/channels", headers=james).json()["channels"][0]["id"]
-    t = c.post(f"{base}/threads", json={"channel": general, "title": "Herdr",
+    t = c.post(f"{base}/threads", json={"channel": {"id": general}, "title": "Herdr",
                                         "blocks": [{"text": {"markdown": "where does herdr run"}}]}, headers=james)
     assert t.status_code == 201, t.text
     assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
@@ -339,7 +339,7 @@ def test_the_apps_search_has_the_tasks_a_ref_names(env):
     other = c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": "Herdr docs"}}},
                    headers=james)
     assert other.status_code == 201, other.text
-    c.post(f"{base}/threads", json={"channel": general, "title": "Talk",
+    c.post(f"{base}/threads", json={"channel": {"id": general}, "title": "Talk",
                                     "blocks": [{"text": {"markdown": f"{ref} is next"}}]}, headers=james)
     find = lambda q: c.post(f"{base}/posts:search", json={"query": q}, headers=james).json()
     got = find(ref)

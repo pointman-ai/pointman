@@ -160,9 +160,9 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     assert report(env, build).status_code == 200
     got = of(since(c, james, after), "needsYouChanged")
     [record] = got[-1]["needsYouChanged"]["records"]
-    assert record["id"] == {"id": "studio/checks/build"} and record["state"] == "STATE_BLOCKED"
+    assert record["id"] == "studio/checks/build" and record["state"] == "STATE_BLOCKED"
     assert record["kind"] == "KIND_PERMISSION" and record["alert"] is True and record["node"] == machine(env)
-    assert record["thread"] == thr["id"] and record["post"] == {"id": root}
+    assert record["thread"] == {"id": thr["id"]} and record["post"] == {"id": root}
     assert record["action"] == {"label": "Open it", "open": f"pointman://thread/{n}?post={n}"}
     assert record["title"] == "terraform apply" and record["updatedAt"].endswith("Z") and int(record["version"]) >= 1
     assert [i["post"]["id"] for i in got[-1]["needsYouChanged"]["items"]] == [root]   # (and the post still)
@@ -173,7 +173,7 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     assert ok(c.post(f"{NEXT}/needsYou:clear", headers=james, json={"post": {"id": root}})) == {}
     [done] = of(since(c, james, after), "needsYouChanged")
     assert "items" not in done["needsYouChanged"]
-    assert [r["id"] for r in done["needsYouChanged"]["records"]] == [{"id": "studio/checks/build"}]   # (it waits)
+    assert [r["id"] for r in done["needsYouChanged"]["records"]] == ["studio/checks/build"]   # (it waits)
     # his alone
     assert not of(since(c, olive, theirs), "needsYouChanged")
 
@@ -186,7 +186,7 @@ def test_today_updated_names_its_sections_and_is_todays_version(env):  # noqa: F
     [e] = of(since(c, james, start), "todayUpdated")
     assert e["todayUpdated"] == {"sections": ["todos"]} and "channel" not in e
     today = ok(c.get(f"{NEXT}/today", headers=james, params={"tz": "Europe/London"}))["today"]
-    assert today["version"] == e["id"]
+    assert today["version"] == {"id": e["id"]}
     # todos are yours alone
     assert not of(since(c, olive, theirs), "todayUpdated")
 
