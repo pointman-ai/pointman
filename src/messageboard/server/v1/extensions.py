@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from ...extensions import manifest
 from ...typed import jobparams
 from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
-               mcp_servers, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
+               mcp_servers, names, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -434,7 +434,7 @@ def _waiting(c: sqlite3.Connection, w: Workspace, machine: str, ext: str, kind: 
     card's install of a dependency its profile's install has just sent (thread 7431 [13432])."""
     if kind != "extension.install":
         return None
-    for r in c.execute(f"""SELECT id, params FROM requests WHERE kind = ? AND machine = ? AND workspace_id = ?
+    for r in c.execute(f"""SELECT id, params FROM requests WHERE kind = ? AND {names.machine_is('machine_id')} AND workspace_id = ?
                            AND status IN ('queued', 'running') AND {core_db.json_text('params', 'id')} = ?
                            ORDER BY id DESC""", (kind, machine, w.id, ext)).fetchall():
         got = core_db.loads(r["params"], {}) or {}
@@ -695,11 +695,11 @@ def _queue_sign_in(request: Request, c, w: Workspace, p, ext: str, nodes) -> int
     machine = min(on, key=lambda m: (not vault.online(c, m), m in yours))
     t = core_db.now()
     with core_db.transaction(c):
-        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at)
                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (core_db.dumps(jobparams.params("oauth_start", {"extension": ext, "person": p.handle, "started_by": p.handle})),
-                         p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+                         p.handle, p.member_id, names.machine_number(c, machine), w.id, t, t)).fetchone()[0]
         audit.by(c, p, "extension.sign_in", ext, {"machine": machine, "nodes": nodes}, w.id)
     return rid
 

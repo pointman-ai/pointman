@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import time
 
-from . import db
+from . import db, names
 
 HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
@@ -116,15 +116,15 @@ def revoke_token(conn, name: str) -> int:
 
 def list_machines(conn) -> list[dict]:
     """The computers agent sessions run on, and how many sessions each has had."""
-    return [dict(r) for r in conn.execute("""SELECT machine AS name, COUNT(*) AS sessions, MAX(session_seen) AS seen
-                                             FROM members WHERE machine IS NOT NULL
-                                             GROUP BY machine ORDER BY seen DESC NULLS LAST""")]
+    return [dict(r) for r in conn.execute("""SELECT mc.name, COUNT(*) AS sessions, MAX(m.session_seen) AS seen
+                                             FROM members m JOIN machines mc ON mc.id = m.machine_id
+                                             GROUP BY mc.id, mc.name ORDER BY seen DESC NULLS LAST""")]
 
 
 def rename_machine(conn, old: str, new: str) -> int:
     from . import sessions
 
-    if not conn.execute("SELECT 1 FROM members WHERE machine = ?", (old,)).fetchone():
+    if not conn.execute(f"SELECT 1 FROM members WHERE {names.machine_is('machine_id')}", (old,)).fetchone():
         raise AdminError(f"no sessions on a machine called {old!r} (/machine list shows them)")
     try:
         return sessions.rename_machine(conn, old, new)

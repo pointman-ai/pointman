@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import db
+from . import db, names
 
 WHAT = {"agent.join": "joined", "agent.spawn": "spawned", "agent.despawn": "despawned", "member.rename": "renamed"}
 
@@ -91,7 +91,8 @@ def agent_events(conn, workspace_id: int, start: float, end: float) -> list[dict
                     "machine": d.get("machine"), "folder": d.get("folder") or d.get("dir") or d.get("cwd"),
                     "thread": d.get("thread") or d.get("thread_id"), "old": d.get("old")})
     # agents made before the log (or by a path that doesn't log): from their member
-    for m in conn.execute("""SELECT m.handle, m.created_at, m.machine, m.cwd, p.handle AS parent FROM members m
+    for m in conn.execute(f"""SELECT m.handle, m.created_at, {names.machine_named('m.machine_id')}, m.cwd,
+                              p.handle AS parent FROM members m
                              JOIN workspace_members wm ON wm.member_id = m.id LEFT JOIN members p ON p.id = m.parent_id
                              WHERE wm.workspace_id = ? AND m.kind = 'agent' AND m.created_at >= ? AND m.created_at < ?""",
                           (workspace_id, start, end)):

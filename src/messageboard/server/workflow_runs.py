@@ -35,7 +35,7 @@ from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 
-from . import audit, board, db, decisions, needs, pane_agents
+from . import audit, board, db, decisions, names, needs, pane_agents
 from . import workflows as wf
 
 log = logging.getLogger(__name__)
@@ -291,9 +291,9 @@ def _down(conn, ext_id: str, machine: str | None = None) -> dict[str, str]:
 
     out = {m: s or "starting" for m, s in ext_commands.states(conn, ext_id).items() if s != "running"}
     online = needs.online_machines(conn)
-    for r in conn.execute("""SELECT DISTINCT machine FROM requests WHERE kind = 'extension.install'
-                             AND status IN ('queued', 'running') AND machine IS NOT NULL
-                             AND CAST(params AS jsonb) ->> 'id' = ?""", (ext_id,)):
+    for r in conn.execute("""SELECT DISTINCT mc.name AS machine FROM requests r JOIN machines mc ON mc.id = r.machine_id
+                             WHERE r.kind = 'extension.install' AND r.status IN ('queued', 'running')
+                             AND CAST(r.params AS jsonb) ->> 'id' = ?""", (ext_id,)):
         if r["machine"] in online:
             out.setdefault(r["machine"], "installing")
     return {m: s for m, s in sorted(out.items()) if machine is None or m == machine}
@@ -337,9 +337,9 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
         raise StepError(f"no machine is running {m.extension.name} now")
     who = board.member(conn, person)
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(params), who["handle"], who["id"], machine, ws, t, t)).fetchone()[0]
+                       (kind, db.dumps(params), who["handle"], who["id"], names.machine_number(conn, machine), ws, t, t)).fetchone()[0]
     did = f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"
     if not coming:
         return {"wait": {"job": rid, "until": t + a["minutes"] * 60}, "did": did}

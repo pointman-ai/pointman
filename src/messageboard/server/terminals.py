@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 
 from ..typed import jobparams
-from . import audit, board, db
+from . import audit, board, db, names
 
 log = logging.getLogger("messageboard.terminals")
 
@@ -121,7 +121,7 @@ def root_in(conn, workspace_id: int, thread: int):
 
 def agent_in(conn, workspace_id: int, handle: str):
     """An agent of this workspace, by handle, not despawned."""
-    return conn.execute("""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+    return conn.execute(f"""SELECT m.*, {names.member_machines('m')} FROM members m JOIN workspace_members w ON w.member_id = m.id
                            WHERE m.handle = ? AND w.workspace_id = ? AND m.kind = 'agent'
                              AND m.despawned_at IS NULL""",
                         ((handle or "").lstrip("@").lower(), workspace_id)).fetchone()
@@ -136,7 +136,7 @@ def run_thread(conn, workspace_id: int, agent):
 
 def on_machine(conn, agent, machine: str) -> bool:
     """The agent runs on this machine: the registry says so, or its node reports a resident session there."""
-    row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (agent["id"],)).fetchone()
+    row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?", (agent["id"],)).fetchone()
     if row is not None and row["machine"] == machine:
         return True
     return conn.execute("SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ? LIMIT 1",
@@ -248,9 +248,9 @@ def answer_failed(conn, request) -> None:
 
 def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id, names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def owners(conn, workspace_id: int) -> list[int]:
@@ -353,11 +353,11 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
     if term["driver_until"] is not None and term["driver_until"] < db.now():
         raise Refused(403, "forbidden", "your time typing there ran out: ask them to let you again")
     with db.transaction(conn):
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                     created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (DRIVE_KIND, json.dumps(jobparams.params(DRIVE_KIND, {"terminal": f"term_{term['id']}",
                                                                              "handle": agent.handle, "op": op, **params})),
-                            agent.handle, agent.member_id, term["machine"], term["workspace_id"], db.now(),
+                            agent.handle, agent.member_id, names.machine_number(conn, term["machine"]), term["workspace_id"], db.now(),
                             db.now())).fetchone()[0]
         audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",
                      {"machine": term["machine"], "op": op,

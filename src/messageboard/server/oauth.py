@@ -30,7 +30,7 @@ import re
 import threading
 
 from ..typed import jobparams
-from . import board, db, ext_scope, mcp_servers, vault
+from . import board, db, ext_scope, mcp_servers, names, vault
 
 log = logging.getLogger("messageboard.oauth")
 
@@ -122,11 +122,11 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
         raise OAuthError("the sign-in came back without a code")
     t = db.now()
     person = board.member(conn, row["person_id"])
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                           VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("oauth_code", {"extension": row["extension"], "state": state,
                                                           "person": person["handle"]})),
-                        person["handle"], person["id"], row["machine"], t, t)).fetchone()[0]
+                        person["handle"], person["id"], names.machine_number(conn, row["machine"]), t, t)).fetchone()[0]
     conn.execute("UPDATE oauth_states SET used_at = ?, request_id = ? WHERE state_hash = ?", (t, rid, row["state_hash"]))
     with _lock:
         for k, v in list(_codes.items()):

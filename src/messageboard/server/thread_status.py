@@ -27,7 +27,7 @@ import hashlib
 import json
 import re
 
-from . import board, db
+from . import board, db, names
 
 QUIET = 15 * 60            # a run with nothing for this long may be stuck
 OFFLINE = 120              # a node not seen for this long is offline
@@ -112,7 +112,8 @@ def status(conn, thread_id: int) -> list[dict]:
         return []
     marks = ",".join("?" * len(lines))
     members = {r["id"]: r for r in conn.execute(
-        f"SELECT id, handle, COALESCE(wake_machine, spawned_machine, machine) AS machine FROM members "
+        f"SELECT id, handle, {names.machine_named('COALESCE(wake_machine_id, spawned_machine_id, machine_id)', 'machine')} "
+        f"FROM members "
         f"WHERE id IN ({marks})", list(lines))}
     seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
     for aid, line in lines.items():
@@ -180,8 +181,8 @@ def stuck_runs(conn) -> list[tuple[int, str]]:
     now = db.now()
     seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
     out = []
-    for r in conn.execute("""SELECT r.trigger_message_id, r.started_at, r.activity_at,
-                                    COALESCE(m.wake_machine, m.spawned_machine, m.machine) AS machine
+    for r in conn.execute(f"""SELECT r.trigger_message_id, r.started_at, r.activity_at,
+                                     {names.machine_named('COALESCE(m.wake_machine_id, m.spawned_machine_id, m.machine_id)', 'machine')}
                              FROM agent_runs r JOIN members m ON m.id = r.member_id
                              WHERE r.status = 'running' AND r.trigger_message_id IS NOT NULL"""):
         mach = r["machine"]

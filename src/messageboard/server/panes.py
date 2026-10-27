@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from ..typed import jobparams
-from . import audit, db, numbers, otel, terminals
+from . import audit, db, names, numbers, otel, terminals
 
 log = logging.getLogger("messageboard.panes")
 
@@ -233,9 +233,9 @@ def save_snapshot(conn, member_id: int, key: str, fmt: str, title: str | None, c
 
 def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (OPEN_KIND, json.dumps(jobparams.params(OPEN_KIND, params)), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                        (OPEN_KIND, json.dumps(jobparams.params(OPEN_KIND, params)), p.handle, p.member_id, names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
@@ -268,10 +268,10 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once{more}: close one")
         for machine in machines:
             key = key_of(extension, pane, target, machine if each else None)
-            pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+            pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                       target, key, opened_at, token_id, format, group_of)
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                                (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
+                                (workspace_id, p.member_id, opened_by, names.machine_number(conn, machine), extension, pane, compact(target), key,
                                  t, p.token_id, fmt, out[0][0] if out else None)).fetchone()
             params = {"pane": f"pane_{pid}", **({"call": call} if call else {"extension": extension, "open": pane}),
                       "target": target, "context": context, "viewer": {"person": p.handle}}
@@ -291,7 +291,7 @@ def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: 
     """A pane closed: its record, its job finished (a direct-only pane's without its sealed key), the audit's
     entry, and the shares in calls it showed or carried (VOICE-32). `bytes_down` and `bytes_up`: what a direct-only
     pane's paths carried each way, as its node counted them (up: a call's mic)."""
-    row = conn.execute("SELECT * FROM panes WHERE id = ?", (pid,)).fetchone()
+    row = conn.execute(f"SELECT *, {names.machine_named('panes.machine_id')} FROM panes WHERE id = ?", (pid,)).fetchone()
     if row is None or row["closed_at"] is not None:
         return
     t = db.now()
@@ -320,7 +320,7 @@ def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: 
 def left_open(conn) -> list[dict]:
     """At start: the panes a core before this one had open, with whose they are and what they last showed,
     for their nodes to claim (Relay.restore)."""
-    rows = conn.execute("""SELECT p.*, m.handle, s.format AS snap_format, s.content AS snap_content,
+    rows = conn.execute(f"""SELECT p.*, {names.machine_named('p.machine_id')}, m.handle, s.format AS snap_format, s.content AS snap_content,
                                   s.as_of AS snap_as_of
                            FROM panes p JOIN members m ON m.id = p.member_id
                            LEFT JOIN pane_snapshots s ON s.member_id = p.member_id AND s.key = p.key
@@ -993,8 +993,8 @@ class Relay:
             for c in named:
                 n = c["call"].removeprefix("call_")
                 if n.isdigit() and conn.execute(
-                        """SELECT 1 FROM calls k JOIN call_joins j ON j.call_id = k.id JOIN members m ON m.id = j.member_id
-                           WHERE k.id = ? AND k.state = 'live' AND k.machine = ? AND m.handle = ?""",
+                        f"""SELECT 1 FROM calls k JOIN call_joins j ON j.call_id = k.id JOIN members m ON m.id = j.member_id
+                           WHERE k.id = ? AND k.state = 'live' AND {names.machine_is('k.machine_id')} AND m.handle = ?""",
                         (int(n), node.machine, c["person"])).fetchone() is not None:
                     out.add(_id(c["id"]))
             return out

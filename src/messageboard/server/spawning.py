@@ -45,7 +45,7 @@ import re
 import tarfile
 
 from ..typed import jobparams
-from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, needs
+from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, names, needs
 
 log = logging.getLogger("messageboard.spawning")
 
@@ -166,8 +166,8 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     used: dict[str, dict[str, list[float]]] = {}
     sessions: set[str] = set()                    # each session once, though it's a member and reported too
     for machine, cwd, t, session in conn.execute(
-            """SELECT machine, cwd, COALESCE(session_seen, last_seen, created_at), session_id FROM members
-               WHERE cwd IS NOT NULL AND machine IS NOT NULL
+            f"""SELECT {names.machine_named('machine_id')}, cwd, COALESCE(session_seen, last_seen, created_at),
+               session_id FROM members WHERE cwd IS NOT NULL AND machine_id IS NOT NULL
                UNION ALL SELECT machine, cwd, seen_at, session_id FROM machine_sessions WHERE cwd IS NOT NULL"""):
         if session is not None:
             if session in sessions:
@@ -429,8 +429,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     about = made.agent.description if made is not None else \
         f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
     db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent", about)
-    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine = ?, despawned_at = NULL WHERE handle = ?",
-                 (spawner_id, machine, handle))
+    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL WHERE handle = ?",
+                 (spawner_id, names.machine_number(conn, machine), handle))
     if back:
         conn.execute("UPDATE members SET description = ? WHERE handle = ?", (about, handle))
     status = (f"⏳ Bringing **{handle}** back{source}: {label} on {machine}, working in `{folder}`." if back else
@@ -444,7 +444,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     setup = None
     if plan:
         deciders, what = _deciders(conn, ws, spawner), _what(plan)
-        names = [f"@{board.member(conn, d)['handle']}" for d in deciders]
+        whom = [f"@{board.member(conn, d)['handle']}" for d in deciders]
         command = f"/spawn {handle}" + (f" {kind}" if kind != made.agent.client else "") + \
             f" {machine} {folder} --profile {profile}"
         shown = {"profile": profile, "version": version, "agent": handle, "machine": machine,
@@ -458,15 +458,15 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         except approvals.Refused as e:
             raise SpawnError(f"the {profile} profile's setup: {e.message}") from None
         ids = [f"apr_{a}" for a in cards]
-        setup = {"approval": ids[0], "approvals": ids, "for": names, "what": what}
-        card |= {"status": "setup", "note": f"Waiting for {_named(names)} to approve its setup: {what}"[:200],
-                 "setup": {"approvals": ids, "for": names}}
-        status += f"\n\n🧩 Its setup waits for {_named(names)} to approve it: {what}."
+        setup = {"approval": ids[0], "approvals": ids, "for": whom, "what": what}
+        card |= {"status": "setup", "note": f"Waiting for {_named(whom)} to approve its setup: {what}"[:200],
+                 "setup": {"approvals": ids, "for": whom}}
+        status += f"\n\n🧩 Its setup waits for {_named(whom)} to approve it: {what}."
     mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"New agent: {handle}")
     thread_id = thread_id or mid
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at,
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at,
                                                 status, workspace_id)
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("spawn", {
@@ -479,7 +479,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                            **({"task": task} if task else {}),
                            # waiting on its setup card: the job goes once that's done (release)
                            **({"setup": {"approvals": cards}} if setup else {})})),
-                        spawner["handle"], spawner_id, machine, t, t, "setup" if setup else "queued",
+                        spawner["handle"], spawner_id, names.machine_number(conn, machine), t, t, "setup" if setup else "queued",
                         ws)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "thread_id": thread_id, "message_id": mid, "request_id": rid, "setup": setup,
@@ -535,7 +535,7 @@ def notify_setup(conn, ctx, out: dict) -> None:
 
 def _waiting(conn, approval_id: int):
     """The spawn a setup card is for, while it waits (state `setup`), or None."""
-    for r in conn.execute("SELECT * FROM requests WHERE kind = 'spawn' AND status = 'setup' ORDER BY id DESC"):
+    for r in conn.execute(f"{names.JOBS} WHERE kind = 'spawn' AND status = 'setup' ORDER BY id DESC"):
         if approval_id in ((db.loads(r["params"], {}) or {}).get("setup") or {}).get("approvals", []):
             return r
     return None
@@ -600,8 +600,8 @@ def release(conn, workspace_id: int, machine: str) -> list[int]:
     """The spawns on this machine whose setup ran and whose required node dependencies are all `ok` in its health
     now: their jobs go (inside the caller's transaction; node health's report calls it). Their ids."""
     went = []
-    for r in conn.execute("""SELECT * FROM requests WHERE kind = 'spawn' AND status = 'setup' AND machine = ?
-                             AND workspace_id = ? ORDER BY id""", (machine, workspace_id)).fetchall():
+    for r in conn.execute(f"""{names.JOBS} WHERE kind = 'spawn' AND status = 'setup'
+                             AND {names.machine_is('machine_id')} AND workspace_id = ? ORDER BY id""", (machine, workspace_id)).fetchall():
         p = db.loads(r["params"], {}) or {}
         if not (p.get("setup") or {}).get("ran"):
             continue
@@ -634,8 +634,8 @@ def install_failed(conn, job, message: str | None) -> None:
     ext = (db.loads(job["params"], {}) or {}).get("id")
     if not ext or not job["machine"]:
         return
-    for r in conn.execute("""SELECT * FROM requests WHERE kind = 'spawn' AND status = 'setup' AND machine = ?
-                             AND workspace_id = ?""", (job["machine"], job["workspace_id"])).fetchall():
+    for r in conn.execute(f"""{names.JOBS} WHERE kind = 'spawn' AND status = 'setup'
+                             AND {names.machine_is('machine_id')} AND workspace_id = ?""", (job["machine"], job["workspace_id"])).fetchall():
         p = db.loads(r["params"], {}) or {}
         if (p.get("setup") or {}).get("ran") and ext in _needed(conn, r):
             _end_spawn(conn, r, f"installing {ext} on {job['machine']} failed: {message or 'its node said no'}")
@@ -650,7 +650,7 @@ def _needed(conn, req) -> set[str]:
 
 
 def spawn_request(conn, rid: int):
-    r = conn.execute("SELECT * FROM requests WHERE id = ? AND kind = 'spawn'", (rid,)).fetchone()
+    r = conn.execute(f"{names.JOBS} WHERE id = ? AND kind = 'spawn'", (rid,)).fetchone()
     if r is None or r["status"] not in ("queued", "running"):
         raise SpawnError(f"request {rid} isn't a spawn in progress")
     return r
@@ -671,7 +671,8 @@ def ready(conn, rid: int) -> int | None:
     except agent_registry.Invalid as e:
         _end_spawn(conn, r, f"@{p['handle']} was set up on {r['machine']}, but nothing would wake it: {e}")
         return None
-    conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (r["machine"], member_id))
+    conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?",
+                 (names.machine_number(conn, r["machine"]), member_id))
     if p.get("profile"):
         seed_memory(conn, r, p, member_id)
     where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
@@ -819,9 +820,9 @@ def _take_away(conn, m, actor) -> int:
     t = db.now()
     conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE id = ?", (t, m["id"]))
     conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                            VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"], m["spawned_machine"],
+                        (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"], names.machine_number(conn, m["spawned_machine"]),
                          t, t)).fetchone()[0]
 
 

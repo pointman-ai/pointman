@@ -23,7 +23,7 @@ import re
 
 import httpx
 
-from . import db
+from . import db, names
 
 log = logging.getLogger("messageboard.routing")
 
@@ -34,7 +34,7 @@ CHANNEL_RECENT = 300        # a thread with no agents yet: candidates are the ag
 def wakeable(conn) -> dict[str, dict]:
     """Agents a post can wake (on a wake list, not despawned), not the machines' own members."""
     machines = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role IN ('daemon', 'agent')")}
-    rows = conn.execute("SELECT * FROM members WHERE kind = 'agent' AND wake = 1 AND despawned_at IS NULL").fetchall()
+    rows = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE kind = 'agent' AND wake = 1 AND despawned_at IS NULL").fetchall()
     return {r["handle"]: dict(r) for r in rows if r["id"] not in machines}
 
 
@@ -50,7 +50,7 @@ def plan(conn, message_id: int) -> dict | None:
         return None
     if {"pin", "spawn", "github_watch"} & set(db.loads(m["meta"], {}) or {}):   # what a /pin, /spawn, /github posted
         return None
-    author = conn.execute("SELECT * FROM members WHERE id = ?", (m["author_id"],)).fetchone()
+    author = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?", (m["author_id"],)).fetchone()
     channel = conn.execute("SELECT * FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()
     if author["kind"] != "human" or channel["kind"] == "dm":
         return None

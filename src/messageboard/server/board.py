@@ -9,7 +9,7 @@ import sqlite3
 import time
 
 from ..typed import jobparams
-from . import agentrank, charts, db, otel, replies, sessions
+from . import agentrank, charts, db, names, otel, replies, sessions
 
 # a handle right after ":" is a search filter written out (from:@scene), not a mention
 MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
@@ -48,21 +48,22 @@ class BoardError(ValueError):
 
 
 def member(conn, member_id: int) -> sqlite3.Row:
-    row = conn.execute("SELECT * FROM members WHERE id = ?", (member_id,)).fetchone()
+    row = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?", (member_id,)).fetchone()
     if row is None:
         raise BoardError(f"no member {member_id}")
     return row
 
 
 def member_by_handle(conn, handle: str) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM members WHERE handle = ?", (handle.lstrip("@").lower(),)).fetchone()
+    return conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE handle = ?",
+                        (handle.lstrip("@").lower(),)).fetchone()
 
 
 def members(conn) -> list[sqlite3.Row]:
     """Everyone on the board, less agents that were despawned (their posts still show them): people, agents, then
     robots."""
-    return conn.execute("""SELECT m.*, p.handle AS parent_handle FROM members m
-                           LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
+    return conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle FROM members m
+                            LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
                            ORDER BY m.kind = 'robot', m.kind DESC, m.handle""").fetchall()
 
 
@@ -244,7 +245,8 @@ def present(conn, thread_id: int) -> list[dict]:
     rest = list(inside - set(out))
     # everyone who's posted here at once: one by one, a busy thread's page ran 15 lookups (loupe, 2800 [5063])
     members = {m["id"]: m for m in conn.execute(
-        f"SELECT * FROM members WHERE kind = 'agent' AND id IN ({','.join('?' * len(rest))})", rest)} if rest else {}
+        f"SELECT *, {names.member_machines()} FROM members WHERE kind = 'agent' AND id IN ({','.join('?' * len(rest))})",
+        rest)} if rest else {}
     for mid in rest:
         m = members.get(mid)
         if m is None:
@@ -396,8 +398,9 @@ def resolve_channel(conn, ref, member_id: int) -> sqlite3.Row:
 
 
 def dm_members(conn, channel_id: int) -> list[sqlite3.Row]:
-    return conn.execute("""SELECT m.* FROM channel_members cm JOIN members m ON m.id = cm.member_id
-                           WHERE cm.channel_id = ? ORDER BY m.handle""", (channel_id,)).fetchall()
+    return conn.execute(f"""SELECT m.*, {names.member_machines('m')} FROM channel_members cm
+                            JOIN members m ON m.id = cm.member_id WHERE cm.channel_id = ? ORDER BY m.handle""",
+                        (channel_id,)).fetchall()
 
 
 UNREAD_THREAD = """
@@ -635,19 +638,19 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     if thread_id is None:
         title = " ".join((title or "").split())[:200]
         if not title:
-            names = [r[0] for r in conn.execute(
+            titles = [r[0] for r in conn.execute(
                 f"SELECT title FROM assets WHERE id IN ({','.join('?' * len(attachments))})",
                 [a for a, _ in attachments])] if attachments else []
-            title = derive_title(body, names)
+            title = derive_title(body, titles)
     else:
         title = None
-    if machine is None:
-        machine = conn.execute("SELECT machine FROM members WHERE id = ?", (author_id,)).fetchone()["machine"]
+    machine_id = names.machine_number(conn, machine) if machine is not None else \
+        conn.execute("SELECT machine_id FROM members WHERE id = ?", (author_id,)).fetchone()["machine_id"]
     # the trace it's posted in, so the run it wakes joins it (otel.py, MB-71): None with OTel off
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
-                                                machine, traceparent, reply_to, side_of, also_in_thread, item_id)
+                                                machine_id, traceparent, reply_to, side_of, also_in_thread, item_id)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) <> 0, ?) RETURNING id""",
-                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine,
+                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine_id,
                         otel.traceparent(), reply_to, side_of, also_in_thread, item_id)).fetchone()[0]
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
@@ -730,9 +733,9 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
         conn.execute("UPDATE agent_sessions SET handle = ? WHERE handle = ?", (new, old))   # its one session
         if woken_on:
             t = db.now()
-            conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+            conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                             VALUES ('rename_agent', ?, ?, ?, ?, ?, ?)""",
-                         (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id, woken_on, t, t))
+                         (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id, names.machine_number(conn, woken_on), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)
@@ -1602,8 +1605,8 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
 
 
 def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:
-    sql = """SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
-             WHERE r.status IN ('running', 'cancelling')"""
+    sql = f"""SELECT r.*, {names.machine_named('r.machine_id')}, m.handle, m.name FROM agent_runs r
+              JOIN members m ON m.id = r.member_id WHERE r.status IN ('running', 'cancelling')"""
     args: list = []
     if channel_id is not None:
         sql += " AND r.channel_id = ?"

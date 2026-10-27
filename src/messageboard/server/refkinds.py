@@ -18,6 +18,8 @@ import time
 from functools import lru_cache
 from urllib.parse import quote
 
+from . import names
+
 # a bare id's prefix: its kind as stored (node_N, a node's token, names its machine)
 PREFIXED = {"call": "call", "run": "run", "job": "job", "pane": "pane", "apr": "approval", "term": "terminal",
             "node": "machine", "ms": "milestone", "sprint": "sprint"}
@@ -98,8 +100,8 @@ LOAD = {
                       WHERE cm.channel_id = ch.id AND cm.member_id = ?))) AS readable
               FROM agent_runs r JOIN channels ch ON ch.id = r.channel_id
               JOIN members m ON m.id = r.member_id WHERE r.id IN ({})""",
-    "job": """SELECT id, workspace_id, kind, status, progress, message, machine, updated_at FROM requests
-              WHERE id IN ({})""",
+    "job": f"""SELECT id, workspace_id, kind, status, progress, message, {names.machine_named('machine_id')}, updated_at
+               FROM requests WHERE id IN ({{}})""",
     "approval": """SELECT id, workspace_id, person_id, kind, summary, state, expires_at, ends_at FROM approvals
                    WHERE id IN ({})""",
     "pane": """SELECT id, workspace_id, member_id, machine, extension, pane, title, closed_at FROM panes

@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 
 from ..typed import jobparams
-from . import agent_moves, audit, board, db, dependencies, mcp_servers, otel, replies, settings, spawning
+from . import agent_moves, audit, board, db, dependencies, mcp_servers, names, otel, replies, settings, spawning
 from .sessions import end_leases
 
 log = logging.getLogger("messageboard.waking")
@@ -53,7 +53,7 @@ CHANNEL_GRACE = 10
 # much each call: 98% of mac-m4's tokens were cache reads, at a median 365k a call ([23766])
 ROTATE_AT = 200_000
 
-SETTINGS = """SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
+SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
               FROM agent_settings s JOIN members m ON m.id = s.member_id AND m.kind = 'agent'"""
 
@@ -105,8 +105,8 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     t = db.now()
     before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
         "SELECT handle, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
-    here = {r[0] for r in conn.execute("""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
-                                          WHERE s.machine = ? AND m.despawned_at IS NULL""", (machine,))}
+    here = {r[0] for r in conn.execute(f"""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
+                                          WHERE {names.machine_is('s.machine_id')} AND m.despawned_at IS NULL""", (machine,))}
     after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
     was = {k: v[0] for k, v in before.items()}
     moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
@@ -176,9 +176,9 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     the post (took), not now: a queued run that failed or hit a limit left one on posts nobody answered (James, 649
     [14207])."""
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                          session_id, started_at, machine) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
+                          session_id, started_at, machine_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
-                        trigger["id"], session_id, db.now(), machine)).fetchone()[0]
+                        trigger["id"], session_id, db.now(), names.machine_number(conn, machine))).fetchone()[0]
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
@@ -190,10 +190,10 @@ def create_live_run(conn, member_id: int, channel_id: int, thread: int, session_
     from its inbox. While it runs, the agent's new posts wait (tick), and its node ends it as any run (PATCH
     …/runs/{id})."""
     return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, session_id, started_at,
-                                                   activity, activity_at, call_pane, asked_by, machine)
+                                                   activity, activity_at, call_pane, asked_by, machine_id)
                            VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (member_id, channel_id, thread, session_id, db.now(), activity, db.now(), pane,
-                         person, machine)).fetchone()[0]
+                         person, names.machine_number(conn, machine))).fetchone()[0]
 
 
 def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str, str]:
@@ -247,10 +247,10 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
 def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None, first: int | None = None) -> int:
     """A job for the agent's node. `first`: the first post it carries (post_id), for give_back."""
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, post_id, created_at,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, post_id, created_at,
                                                  updated_at)
                            VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), member_id, machine, first, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), member_id, names.machine_number(conn, machine), first, t, t)).fetchone()[0]
 
 
 # where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read
@@ -614,7 +614,7 @@ def _asker(conn, job) -> int | None:
 def _job(conn, request):
     """The job a request is part of: a split render's part or join is its render's (splits.py)."""
     if request["parent_id"]:
-        return conn.execute("SELECT * FROM requests WHERE id = ?", (request["parent_id"],)).fetchone() or request
+        return conn.execute(f"{names.JOBS} WHERE id = ?", (request["parent_id"],)).fetchone() or request
     return request
 
 
@@ -661,7 +661,7 @@ def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[],
     commands), so core's own jobs (wakes, spawns, moves) never say anything. A share_file only when it failed: done,
     it's the agent's own post.
     Inside the caller's transaction. The post, if one was made."""
-    r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+    r = conn.execute(f"{names.JOBS} WHERE id = ?", (request_id,)).fetchone()
     if r is None or machine_id is None:
         return None
     job = _job(conn, r)
@@ -702,7 +702,7 @@ def renew(conn, member_id: int) -> int | None:
     taking posts, so a grant never reached it. So its run going now is stopped, or its open session (the node
     ends either: `agent.stop`), and the post that told it, and anything else meanwhile, wakes it in a new one,
     which resumes its conversation with what core gives it now. Inside the caller's transaction. The job, if any."""
-    m = conn.execute("""SELECT m.handle, s.machine FROM members m JOIN agent_settings s ON s.member_id = m.id
+    m = conn.execute(f"""SELECT m.handle, {names.machine_named('s.machine_id')} FROM members m JOIN agent_settings s ON s.member_id = m.id
                         WHERE m.id = ?""", (member_id,)).fetchone()
     if m is None or not m["machine"]:
         return None
@@ -722,7 +722,7 @@ def stop_run(conn, run_id: int) -> int | None:
     """A person's Stop on a run (inside the caller's transaction): it's stopping, and its node ends it (`agent.stop`
     for its agent, on the machine the registry runs it on). Before, only its status said so, which no node reads: the one run stopped
     so far, 105 on 6 Oct, was still stopping ten days on. The job, or None when it wasn't running."""
-    r = conn.execute("""SELECT r.member_id, s.machine, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
+    r = conn.execute(f"""SELECT r.member_id, {names.machine_named('s.machine_id')}, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
                         LEFT JOIN agent_settings s ON s.member_id = r.member_id
                         WHERE r.id = ? AND r.status = 'running'""", (run_id,)).fetchone()
     if r is None:

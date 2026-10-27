@@ -19,7 +19,7 @@ import json
 import re
 import time
 
-from . import audit, db, settings
+from . import audit, db, names, settings
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
@@ -77,39 +77,62 @@ MACHINE_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
 
 
 def rename_machine(conn, old: str, new: str) -> int:
-    """Call a computer something else everywhere (e.g. "M4 Max MacBook Pro 128GB RAM" -> "mac-m4"): its
-    sessions, their posts and descriptions, what's its by name (its agents, its key for secrets and
-    their seals, its node, its queue and its history). Its node must report under the new name too
-    (agent.toml `name`), or its sessions stop updating and waking. Returns the sessions renamed."""
+    """Call a computer something else everywhere (e.g. "M4 Max MacBook Pro 128GB RAM" -> "mac-m4"): its one row of
+    machines, as every table keeps it by its number (TYPES-19), and its sessions' descriptions. Its node must report
+    under the new name too (agent.toml `name`), or its sessions stop updating and waking. A machine its node reported
+    under the new name first, its key not approved yet, gives way: what's its becomes this one's (_merge_machine).
+    Returns the sessions renamed."""
     new = clean_machine(new)
     if not new or not MACHINE_NAME.fullmatch(new):
         raise ValueError("a machine's name is letters, digits, - and _ (up to 32), like mac-m4")
+    if names.id_shaped(new):
+        raise ValueError(f"a machine's name can't look like an id ({new}): call it something like mac-m4")
     taken = conn.execute("SELECT approved_key FROM machine_keys WHERE machine = ?", (new,)).fetchone()
     if taken is not None and taken["approved_key"]:
         raise ValueError(f"there's already a machine called {new}, with a key for secrets")
     with db.transaction(conn):
-        if taken is not None:          # its node reported under the new name first: its key, not yet approved
-            conn.execute("DELETE FROM machine_keys WHERE machine = ?", (new,))
-        n = conn.execute("UPDATE members SET machine = ?, description = REPLACE(description, ?, ?) WHERE machine = ?",
-                         (new, f" on {old}", f" on {new}", old)).rowcount
-        conn.execute("UPDATE messages SET machine = ? WHERE machine = ?", (new, old))
+        number = names.machine_number(conn, old, make=False)
+        if number is None:
+            return 0
+        n = conn.execute("UPDATE members SET description = REPLACE(description, ?, ?) WHERE machine_id = ?",
+                         (f" on {old}", f" on {new}", number)).rowcount
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (old,))   # its agent reports them again
-        conn.execute("UPDATE session_lookups SET machine = ? WHERE machine = ?", (new, old))
-        # what's its by name: the agents it wakes, its key for secrets, their seals, its queue
-        conn.execute("UPDATE members SET wake_machine = ? WHERE wake_machine = ?", (new, old))
-        conn.execute("UPDATE machine_keys SET machine = ? WHERE machine = ?", (new, old))
-        conn.execute("UPDATE secrets SET machine = ? WHERE machine = ?", (new, old))
-        conn.execute("UPDATE secret_seals SET machine = ? WHERE machine = ?", (new, old))
-        conn.execute("UPDATE requests SET machine = ? WHERE machine = ?", (new, old))
-        # where its agents run and come back, which node serves it, sign-ins and tickets under way
-        conn.execute("UPDATE members SET spawned_machine = ? WHERE spawned_machine = ?", (new, old))
-        for table in ("agent_settings", "node_machines", "owned_machines", "sign_ins", "vault_tickets", "oauth_states",
-                      "usage", "machine_metrics", "vault_log"):    # (its history keeps reading as one machine)
-            conn.execute(f"UPDATE {table} SET machine = ? WHERE machine = ?", (new, old))
         # what its node reports, it reports again under the new name
         conn.execute("DELETE FROM node_health WHERE machine = ?", (old,))
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (old,))
+        there = names.machine_number(conn, new, make=False)
+        if there is not None and there != number:
+            _merge_machine(conn, number, there)
+        conn.execute("UPDATE machines SET name = ? WHERE id = ?", (new, number))
     return n
+
+
+def _merge_machine(conn, into: int, gone: int) -> None:
+    """Machine `gone`'s rows become `into`'s, in every column that references machines (pg_constraint finds them,
+    whoever's table), and then it goes. A row that would share a key with one of `into`'s (a primary key or a unique
+    index) gives way: it's what a node reported under the new name before the rename."""
+    import psycopg
+
+    refs = conn.execute("""SELECT con.conrelid::regclass::text, a.attname FROM pg_constraint con
+                           JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
+                           WHERE con.contype = 'f' AND con.confrelid = 'machines'::regclass
+                           ORDER BY 1, 2""").fetchall()
+    for table, col in refs:
+        conn.execute("SAVEPOINT merge_machine")
+        try:
+            conn.execute(f'UPDATE {table} SET "{col}" = ? WHERE "{col}" = ?', (into, gone))
+        except psycopg.errors.UniqueViolation:
+            conn.execute("ROLLBACK TO SAVEPOINT merge_machine")
+            for (row,) in conn.execute(f'SELECT ctid FROM {table} WHERE "{col}" = ?', (gone,)).fetchall():
+                conn.execute("SAVEPOINT merge_row")
+                try:
+                    conn.execute(f'UPDATE {table} SET "{col}" = ? WHERE ctid = CAST(? AS tid)', (into, str(row)))
+                except psycopg.errors.UniqueViolation:
+                    conn.execute("ROLLBACK TO SAVEPOINT merge_row")
+                    conn.execute(f"DELETE FROM {table} WHERE ctid = CAST(? AS tid)", (str(row),))
+                conn.execute("RELEASE SAVEPOINT merge_row")
+        conn.execute("RELEASE SAVEPOINT merge_machine")
+    conn.execute("DELETE FROM machines WHERE id = ?", (gone,))
 
 
 def handle_for(conn, name: str, session_id: str) -> str:
@@ -182,25 +205,26 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
         # only the members this report touches: its live sessions, and those not closed yet. Every session a
         # machine ever had is a member (4,653 on mac-m4 by 9 Oct), and writing each of them on every report
         # held the writer lock for seconds (optimisation sprint, thread 6216)
-        rows = conn.execute("""SELECT id, session_id, session_status FROM members WHERE session_id IS NOT NULL
-                               AND machine = ? AND (session_status IS DISTINCT FROM 'closed' OR session_id = ANY(?))""",
-                            (machine, ids)).fetchall()
+        number = names.machine_number(conn, machine)
+        rows = conn.execute("""SELECT id, session_id, session_status FROM members WHERE session_id IS NOT NULL AND
+                               machine_id = ? AND (session_status IS DISTINCT FROM 'closed' OR session_id = ANY(?))""",
+                            (number, ids)).fetchall()
         # whose status changes: at work started, changed or stopped (MB-212), told after these writes
         changed = [m["id"] for m in rows
                    if ((live[m["session_id"]].get("status") or "open") if m["session_id"] in live else "closed")
                    != m["session_status"]]
         db.work_updated(conn, changed, lock_only=True)
         if ids:                 # made by its channel (attach) before this Mac reported it
-            conn.execute("UPDATE members SET machine = ? WHERE session_id = ANY(?) AND machine IS NULL",
-                         (machine, ids))
+            conn.execute("UPDATE members SET machine_id = ? WHERE session_id = ANY(?) AND machine_id IS NULL",
+                         (number, ids))
         for m in rows:
             s = live.get(m["session_id"])
             if s:
                 conn.execute("UPDATE members SET session_status = ?, session_seen = ? WHERE id = ?",
                              (s.get("status") or "open", t, m["id"]))
         # gone from the registry: closed (session_seen keeps when it was last open), in one statement
-        conn.execute("""UPDATE members SET session_status = 'closed' WHERE session_id IS NOT NULL AND machine = ?
-                        AND session_status IS DISTINCT FROM 'closed' AND NOT (session_id = ANY(?))""", (machine, ids))
+        conn.execute("""UPDATE members SET session_status = 'closed' WHERE session_id IS NOT NULL AND machine_id = ?
+                        AND session_status IS DISTINCT FROM 'closed' AND NOT (session_id = ANY(?))""", (number, ids))
         db.work_updated(conn, changed)
 
 
@@ -268,10 +292,10 @@ def create(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
         on = f" on {machine}" if machine else ""
         mid = conn.execute(
             """INSERT INTO members (handle, name, kind, description, created_at, wake, session_id, parent_id, cwd,
-                                    machine, session_status, session_seen)
+                                    machine_id, session_status, session_seen)
                VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (handle, name or handle, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd,
-             machine, status, db.now())).fetchone()[0]
+             names.machine_number(conn, machine), status, db.now())).fetchone()[0]
         # a new agent, however it arrives, is in the audit (thread 649 [2270]: the @message-board-xx and
         # @project-xx agents had come from nowhere)
         audit.record(conn, parent_id, "agent.join", f"@{handle}",
@@ -289,8 +313,9 @@ def ask(conn, tool_use_id: str, member_id: int) -> None:
 
 def answer(conn, machine: str, tool_use_id: str, session_id: str | None) -> None:
     if session_id:
-        conn.execute("""UPDATE session_lookups SET session_id = ?, machine = ?, answered_at = ?
-                        WHERE tool_use_id = ? AND session_id IS NULL""", (session_id, machine, db.now(), tool_use_id))
+        conn.execute("""UPDATE session_lookups SET session_id = ?, machine_id = ?, answered_at = ?
+                        WHERE tool_use_id = ? AND session_id IS NULL""",
+                     (session_id, names.machine_number(conn, machine), db.now(), tool_use_id))
     else:
         conn.execute("UPDATE session_lookups SET misses = misses + 1 WHERE tool_use_id = ? AND session_id IS NULL",
                      (tool_use_id,))
@@ -307,8 +332,8 @@ def pending_lookups(conn) -> list[str]:
 
 def looked_up(conn, tool_use_id: str) -> tuple[bool, str | None, str | None]:
     """(settled, session id, machine): settled once found, or every online Mac said no."""
-    row = conn.execute("SELECT session_id, machine, misses FROM session_lookups WHERE tool_use_id = ?",
-                       (tool_use_id,)).fetchone()
+    row = conn.execute(f"SELECT session_id, {names.machine_named('machine_id')}, misses FROM session_lookups "
+                       "WHERE tool_use_id = ?", (tool_use_id,)).fetchone()
     if row is None:
         return True, None, None
     if row["session_id"]:

@@ -27,7 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
-from . import audit, board, call_relay, db, ext_scope, node_binding, numbers, otel, panes, terminals
+from . import audit, board, call_relay, db, ext_scope, names, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 from .v1.common import decode
 
@@ -273,12 +273,12 @@ def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None =
     where = f"status = 'queued' AND kind IN ({','.join('?' * len(kinds))})"
     args: list = list(kinds)
     if machine:
-        where += " AND (machine IS NULL OR machine = ?)"
+        where += f" AND (machine_id IS NULL OR {names.machine_is('machine_id')})"
         args.append(machine)
     else:
-        where += " AND machine IS NULL"
+        where += " AND machine_id IS NULL"
     if any(k.startswith(terminals.CORE_KINDS) for k in kinds):
-        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR (machine = ? AND workspace_id = ?))"
+        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR ({names.machine_is('machine_id')} AND workspace_id = ?))"
         args += [machine, workspace_id]
     return where, args
 
@@ -577,7 +577,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     return []
                 conn = db.connect(db_path)
                 try:
-                    rows = conn.execute(f"""SELECT * FROM requests WHERE status = 'running' AND claimed_by = ?
+                    rows = conn.execute(f"""{names.JOBS} WHERE status = 'running' AND claimed_by = ?
                                             AND kind IN ({','.join('?' * len(node.kinds))}) ORDER BY id""",
                                         [p.name, *node.kinds]).fetchall()
                     # a terminal is never opened again on a reconnect: the node closed it when its stream
@@ -596,12 +596,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 conn = db.connect(db_path)
                 try:
                     with db.transaction(conn):
-                        row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
+                        row = conn.execute(f"{names.JOBS} WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
                         if row is None:
                             return None
                         conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? "
                                      "WHERE id = ?", (p.name, db.now(), row["id"]))
-                    return _command(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone())
+                    return _command(conn.execute(f"{names.JOBS} WHERE id = ?", (row["id"],)).fetchone())
                 finally:
                     conn.close()
 

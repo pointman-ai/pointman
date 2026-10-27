@@ -32,7 +32,7 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
-from . import board, charts, db, extension_releases
+from . import board, charts, db, extension_releases, names
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
@@ -212,10 +212,10 @@ def _params(ext_id: str, cmd, words: list[str]) -> dict:
 
 def _request(conn, kind: str, params: dict, p, machine: str, workspace_id: int, post_id: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at, post_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t,
+                        (kind, db.dumps(params), p.handle, p.member_id, names.machine_number(conn, machine), workspace_id, t, t,
                          post_id)).fetchone()[0]
 
 

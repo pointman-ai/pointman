@@ -37,16 +37,17 @@ CLAIMS = ("SELECT 1 FROM node_machines WHERE lower(machine) = ?",
           "SELECT 1 FROM machine_devices WHERE lower(machine) = ?",
           f"SELECT 1 FROM devices WHERE kind = '{devices.MACHINE}' AND lower(name) = ?",
           "SELECT 1 FROM tokens WHERE lower(name) = ?")
-THERE = ("SELECT 1 FROM members WHERE lower(machine) = ? OR lower(spawned_machine) = ? OR lower(wake_machine) = ?",
+THERE = ("SELECT 1 FROM members m JOIN machines mc ON mc.id IN (m.machine_id, m.spawned_machine_id, m.wake_machine_id) "
+         "WHERE lower(mc.name) = ?",
          "SELECT 1 FROM resident_sessions WHERE lower(machine) = ?",
          "SELECT 1 FROM machine_sessions WHERE lower(machine) = ?",
-         "SELECT 1 FROM agent_settings WHERE lower(machine) = ?",
-         "SELECT 1 FROM requests WHERE lower(machine) = ?",
+         "SELECT 1 FROM agent_settings s JOIN machines mc ON mc.id = s.machine_id WHERE lower(mc.name) = ?",
+         "SELECT 1 FROM requests r JOIN machines mc ON mc.id = r.machine_id WHERE lower(mc.name) = ?",
          "SELECT 1 FROM secrets WHERE lower(machine) = ?",
          "SELECT 1 FROM terminals WHERE lower(machine) = ?",
-         "SELECT 1 FROM panes WHERE lower(machine) = ?",
+         "SELECT 1 FROM panes p JOIN machines mc ON mc.id = p.machine_id WHERE lower(mc.name) = ?",
          "SELECT 1 FROM node_health WHERE lower(machine) = ?",
-         "SELECT 1 FROM machine_metrics WHERE lower(machine) = ?")
+         "SELECT 1 FROM machine_metrics x JOIN machines mc ON mc.id = x.machine_id WHERE lower(mc.name) = ?")
 
 
 class Refused(Exception):

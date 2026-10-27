@@ -29,7 +29,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from . import db
+from . import db, names
 
 log = logging.getLogger(__name__)
 
@@ -143,7 +143,7 @@ class Relay:
             return f"{call} isn't a call", None
         conn = db.connect(self.db_path)
         try:
-            row = conn.execute("SELECT * FROM calls WHERE id = ? AND workspace_id = ?",
+            row = conn.execute(f"SELECT *, {names.machine_named('calls.machine_id')} FROM calls WHERE id = ? AND workspace_id = ?",
                                (int(n), node.workspace_id)).fetchone()
             if row is None:
                 return f"no {call} in this node's workspace", None
@@ -151,7 +151,7 @@ class Relay:
                 return f"{call} isn't live: it's {row['state']}", None
             if node.machine != row["machine"]:
                 return f"join is the call's node's, on {row['machine']}", None
-            member = conn.execute("""SELECT m.id, s.machine FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+            member = conn.execute(f"""SELECT m.id, {names.machine_named('s.machine_id')} FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
                                      WHERE m.handle = ? AND m.kind = 'agent'""", (agent,)).fetchone()
             asked = db.loads(row["agents"], []) or []
             if member is None or member["id"] not in asked:
