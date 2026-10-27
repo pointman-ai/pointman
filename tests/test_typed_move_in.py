@@ -238,7 +238,7 @@ def test_words_files_display_blocks_and_charts_move_in_unchanged(env):  # noqa: 
     # what its words name is found in its text block, which the move kept
     activity = ok(c.get(f"{NEXT}/posts/{words}", headers=james))["activity"]
     assert {r["written"] for r in activity["refs"]} >= {"@scene"}
-    assert all(r["block"] == got(c, james, words)["blocks"][0]["id"] for r in activity["refs"])
+    assert all(r["block"] == {"id": got(c, james, words)["blocks"][0]["id"]} for r in activity["refs"])
 
 
 def test_a_decision_and_a_secret_request_are_drawn_from_their_records(env):  # noqa: F811

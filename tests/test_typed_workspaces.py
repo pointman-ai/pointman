@@ -27,10 +27,10 @@ def test_workspaces_and_their_status(core):  # noqa: F811
     assert got.json()["workspace"]["role"] != "ROLE_OWNER"
     # a node reads them too, as on /v1
     assert c.get(f"{NEXT}/workspaces", headers=mac).status_code == 200
-    # one you're not in, or no workspace at all, isn't found; a malformed id is refused before anything runs
+    # one you're not in, or no workspace at all, isn't found; nor is a name none has (1 is a slug's shape, not an id's)
     olive = make_token(core["data"], "olive", "member", "human")
     assert c.get(f"{NEXT}/workspaces/ws_99", headers=olive).status_code == 404
-    assert c.get(f"{NEXT}/workspaces/1", headers=james).status_code == 422
+    assert c.get(f"{NEXT}/workspaces/1", headers=james).status_code == 404
 
     s = c.get(f"{WS}/status", headers=james)
     assert s.status_code == 200, s.text

@@ -145,7 +145,7 @@ def test_what_a_move_refuses(env):  # noqa: F811
     c, james = env["client"], env["james"]
     b = boards(c, james, env)
     r = move(c, james, "MB", "VOICE")
-    assert r.status_code == 422 and "task.ref" in r.text                  # (a project isn't a task)
+    assert r.status_code == 422 and "task.name" in r.text                  # (a project isn't a task)
     r = move(c, james, "MB-2", {"id": f"project_{number(b['epic']['id'])}"})   # (an epic's number)
     assert r.status_code == 404 and "no such project" in r.text
     r = move(c, james, "MB-2", "VOICE", epic="MB-1")
