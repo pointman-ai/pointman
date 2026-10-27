@@ -131,14 +131,18 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     # where each was last seen posting in a channel (not DMs): helps choose where to ask them (each
     # one's newest post there; ids follow time, and MAX(id) by author is as quick as SQLite's bare
     # column beside MAX() was, on both databases)
-    last_public = {r["author_id"]: dict(r) for r in conn.execute(
+    public = conn.execute(
         """SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel,
-                  COALESCE(m.thread_id, m.id) AS thread_id,
-                  (SELECT title FROM messages WHERE id = COALESCE(m.thread_id, m.id)) AS title
+                  COALESCE(m.thread_id, m.id) AS thread_id, t.title, t.deleted AS thread_deleted
            FROM messages m JOIN channels c ON c.id = m.channel_id
+           LEFT JOIN messages t ON t.id = COALESCE(m.thread_id, m.id)
            WHERE m.id IN (SELECT MAX(x.id) FROM messages x JOIN channels y ON y.id = x.channel_id
                           WHERE x.deleted = 0 AND y.kind = 'channel' AND y.deleted_at IS NULL
-                          GROUP BY x.author_id)""")}
+                          GROUP BY x.author_id)""").fetchall()
+    last_public = {r["author_id"]: {k: r[k] for k in r.keys() if k != "thread_deleted"} for r in public}
+    # whether that thread's first post is deleted, beside it: what a typed answer's Linked needs to take the thread
+    # (answer.py)
+    thread_gone = {r["author_id"]: r["thread_deleted"] for r in public}
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
     anywhere = last_posts("1 = 1", ())
@@ -175,7 +179,8 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
                     "registered": m["kind"] == "agent" and m["handle"] in registered,
                     "activity": working.get(m["id"]), "limited": limited.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
-                    "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
+                    "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"]),
+                    "last_thread_deleted": thread_gone.get(m["id"])})
     from .audit import workspace_of
     ws = channel(conn, channel_id)["workspace_id"] if channel_id else workspace_of(conn, viewer_id)
     score = agentrank.scorer(conn, viewer_id, ws, now)
@@ -501,7 +506,7 @@ def mark_thread_read(conn, thread_id: int, member_id: int, message_id: int | Non
     root = message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
     if message_id is None:
-        replies.read_thread(conn, member_id, root_id)
+        replies.read_sides(conn, member_id, root_id)
     else:
         side = conn.execute("SELECT side_of, also_in_thread FROM messages WHERE id = ?", (message_id,)).fetchone()
         if side and side["side_of"] is not None and conn.execute(
@@ -906,7 +911,7 @@ def _chart(spec: dict) -> tuple[dict, list[str]]:
     return chart.model_dump(mode="json"), [f"{w.code.value}: {w.message}" for w in warnings]
 
 
-def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str | None = None,
+def chart_post(conn, channel_id: int, author_id: int, spec: dict, *, text: str | None = None,
                thread_id: int | None = None, title: str | None = None,
                machine: str | None = None) -> tuple[int, list[str]]:
     """A chart post: kind 'chart' with the spec in meta['chart']. Its body is the caption, or the
@@ -921,7 +926,7 @@ def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str |
     return mid, warnings
 
 
-def update_chart(conn, message_id: int, member_id: int, *, spec: dict | None = None,
+def redraw_chart(conn, message_id: int, member_id: int, *, spec: dict | None = None,
                  append_rows: list[list] | None = None, text: str | None = None) -> tuple[dict, list[str]]:
     """Redraw a chart in place: a new spec, rows added to its data, or a new caption, its block keeping its id. It
     isn't an edit (no "edited", no new mentions): updated_at moves the channel's rev, so open apps reload."""

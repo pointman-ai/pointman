@@ -30,6 +30,7 @@ from ..typed import stream as wire
 from . import audit, board, call_relay, db, ext_scope, names, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 from .v1.common import decode
+from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
 
 log = logging.getLogger("messageboard.stream")
 
@@ -171,6 +172,16 @@ def _kinds(value) -> list[str]:
     once kept only the first 64, so mac-m4's 65th and on (trace.live, trace.thread, docs.publish) sat queued for
     good (patchbay, thread 17979 [18586])."""
     return [k for k in value or [] if isinstance(k, str) and 0 < len(k) <= MAX_KIND][:MAX_KINDS]
+
+
+RUN_STEP_LOST = "its node restarted; not run again"
+
+
+def _job_number(value) -> int | None:
+    """job_812's 812, as a hello names a job."""
+    if isinstance(value, str) and value.startswith("job_") and value[4:].isdigit():
+        return int(value[4:])
+    return None
 
 
 MAX_EXTENSIONS = 256   # the extensions a node says it runs (it once kept 64, as kinds did: patchbay, 17979 [18594])
@@ -559,6 +570,28 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     log.info("stream: %s came back without %d call(s): ended", node.name, lost)
             except Exception:  # noqa: BLE001 - the clock ends them once the node is gone 60 s
                 log.exception("stream: ending %s's lost calls failed", node.name)
+        if node.machine:
+            # a run step it doesn't hold now went with a restart (a node keeps what it has taken only in memory): failed,
+            # since a script mustn't run twice; one it holds goes on, and neither is sent again (FLOW-37)
+            held = [n for j in hello.get("run_steps") or [] if (n := _job_number(j)) is not None]
+
+            def steps_lost() -> int:
+                conn = db.connect(db_path)
+                try:
+                    with db.transaction(conn):
+                        return conn.execute(
+                            f"""UPDATE requests SET status = 'failed', message = ?, updated_at = ?
+                                WHERE kind = ? AND status = 'running' AND claimed_by = ?
+                                      AND machine_id = (SELECT id FROM machines WHERE name = ?)
+                                {f"AND id NOT IN ({','.join('?' * len(held))})" if held else ""}""",
+                            (RUN_STEP_LOST, db.now(), RUN_KIND, p.name, node.machine, *held)).rowcount
+                finally:
+                    conn.close()
+            try:
+                if lost := await asyncio.to_thread(steps_lost):
+                    log.info("stream: %s came back without %d run step(s): failed, not run again", node.name, lost)
+            except Exception:  # noqa: BLE001 - they fail at their timeout instead, never sent again
+                log.exception("stream: failing %s's lost run steps failed", node.name)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
         welcome = {"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
@@ -593,9 +626,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                                             AND kind IN ({','.join('?' * len(node.kinds))}) ORDER BY id""",
                                         [p.name, *node.kinds]).fetchall()
                     # a terminal is never opened again on a reconnect: the node closed it when its stream
-                    # dropped, and core did too (terminals.py)
+                    # dropped, and core did too (terminals.py); nor is a run step sent again (steps_lost)
                     return [_command(conn, r) for r in rows if r["id"] not in sent
-                            and r["kind"] not in (terminals.OPEN_KIND, panes.OPEN_KIND)]
+                            and r["kind"] not in (terminals.OPEN_KIND, panes.OPEN_KIND, RUN_KIND)]
                 finally:
                     conn.close()
 

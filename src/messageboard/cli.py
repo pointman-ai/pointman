@@ -109,7 +109,7 @@ class RemoteAdmin:
         """ListExtensions' extensions, as the .proto's JSON has them."""
         return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions").get("extensions") or []
 
-    def remove_extension(self, ext):
+    def delete_extension(self, ext):
         """DeleteExtension's answer: how many versions went."""
         return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}") or {}
 
@@ -150,7 +150,7 @@ def core_ext(admin, args) -> str:
     own repo comes in with `pointman add <owner/pointman-id>` (the Rust `pointman`), and later releases
     follow by themselves."""
     if args.ext_action == "remove":
-        got = admin.remove_extension(args.id)
+        got = admin.delete_extension(args.id)
         return (f"{args.id} is out of the catalogue ({got.get('versions', 0)} version(s)); machines keep what they "
                 "have")
     rows = []

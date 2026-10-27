@@ -793,12 +793,13 @@
     },
     {
       "name": "members",
-      "usage": "/members list [flags] · /members get <member> [flags] · /members update <member> [flags]",
-      "summary": "members: list, get, update",
+      "usage": "/members list [flags] · /members get <member> [flags] · /members update <member> [flags] · /members create <name> [flags]",
+      "summary": "members: list, get, update, create",
       "verbs": [
         "list",
         "get",
-        "update"
+        "update",
+        "create"
       ],
       "thread": false,
       "typed": true

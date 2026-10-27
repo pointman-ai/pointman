@@ -21,7 +21,7 @@ import re
 import secrets as tokens
 import sqlite3
 
-from . import board, db, names
+from . import answer, board, db, names
 
 ITEM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TICKET_SECONDS = 300
@@ -527,8 +527,15 @@ def items_out(conn, names: list[str], *, log_limit: int = 50) -> list[dict]:
     who = {it["created_by"] for it in its.values()} | {m for ms in granted.values() for m in ms} | {
         v["shared_by"] for vs in versions.values() for v in vs} | {e["member_id"] for es in logs.values() for e in es}
     who.discard(None)
-    handles = {r["id"]: r["handle"] for r in conn.execute(
-        f"SELECT id, handle FROM members WHERE id IN ({','.join('?' * len(who))})", list(who))} if who else {}
+    # (with what a typed answer's Linked takes of them: answer.py)
+    spaces = {it["workspace_id"] for it in its.values()}
+    space = spaces.pop() if len(spaces) == 1 else None
+    people = conn.execute(f"""SELECT id, handle, name, kind, avatar_sha,
+                                     id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
+                              FROM members WHERE id IN ({','.join('?' * len(who))})""", (space, *who)).fetchall() \
+        if who else []
+    answer.members(people, space)
+    handles = {r["id"]: r["handle"] for r in people}
     handle = lambda mid: handles.get(mid) if mid else None  # noqa: E731
     out = []
     for name in names:

@@ -2,6 +2,8 @@
 routes, a person's alone. A pane's snapshot comes back as blocks.proto's blocks; a layout's windows, tabs and splits
 are typed, each pane in it how to open it."""
 
+import time
+
 from messageboard.server import db, names
 from tests.test_panes import APP, BLOCKS, NODE, PR, core, stream  # noqa: F401  (core: a fixture)
 from tests.test_terminals import next_of
@@ -36,9 +38,15 @@ def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa:
         node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})
         assert next_of(app, "pane")["op"] == "set"
 
-        got = c.get(f"{NEXT}/panes/{pid}", headers=james)
-        assert got.status_code == 200, got.text
-        shown = got.json()["pane"]
+        # its first content is saved on a thread of its own (panes._save_soon): the snapshot follows shortly
+        deadline = time.monotonic() + 5
+        while True:
+            got = c.get(f"{NEXT}/panes/{pid}", headers=james)
+            assert got.status_code == 200, got.text
+            shown = got.json()["pane"]
+            if "snapshot" in shown or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
         assert shown["state"] == "STATE_OPEN" and shown["format"] == "PANE_FORMAT_BLOCKS" and shown["title"] == "PR 42"
         snap = shown["snapshot"]
         assert snap["format"] == "PANE_FORMAT_BLOCKS" and snap["asOf"].endswith("Z")

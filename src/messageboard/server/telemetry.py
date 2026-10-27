@@ -148,7 +148,7 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
 # ---------------------------------------------------------------- the layout
 
 def layout(conn) -> list[dict]:
-    row = conn.execute("SELECT panels FROM telemetry_layout WHERE id = 1").fetchone()
+    row = conn.execute("SELECT panels FROM telemetry_layouts WHERE id = 1").fetchone()
     return db.loads(row["panels"], None) if row else [dict(p) for p in DEFAULT_LAYOUT]
 
 
@@ -156,7 +156,7 @@ def set_layout(conn, panels: list[dict] | None, by: str | None, extra: dict | No
     """Replace the layout (None or [] puts the default back). Each entry names a panel and a size.
     `extra`: extensions' panels there are now (ext_panels.available), which may be in it too."""
     if not panels:
-        conn.execute("DELETE FROM telemetry_layout WHERE id = 1")
+        conn.execute("DELETE FROM telemetry_layouts WHERE id = 1")
         return layout(conn)
     clean = []
     for i, p in enumerate(panels):
@@ -166,7 +166,7 @@ def set_layout(conn, panels: list[dict] | None, by: str | None, extra: dict | No
         if size not in SIZES:
             raise LayoutError(f"panel {i} ({pid}): size must be one of {', '.join(SIZES)}, not {size!r}")
         clean.append({"panel": pid, "size": size})
-    conn.execute("""INSERT INTO telemetry_layout (id, panels, updated_at, updated_by) VALUES (1, ?, ?, ?)
+    conn.execute("""INSERT INTO telemetry_layouts (id, panels, updated_at, updated_by) VALUES (1, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET panels = excluded.panels, updated_at = excluded.updated_at,
                     updated_by = excluded.updated_by""", (db.dumps(clean), db.now(), by))
     return clean

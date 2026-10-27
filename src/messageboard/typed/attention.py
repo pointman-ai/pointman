@@ -127,14 +127,16 @@ def UpdateInboxReadState(req: svc.UpdateInboxReadStateRequest, x: Call) -> svc.U
 
 
 def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc.UpdateThreadReadStateResponse:
-    v1_conv.read_thread(req.thread.id, ReadThrough(through=req.through.id if req.HasField("through") else None),
-                        w=x.w, p=x.p, c=x.c)
+    v1_conv.update_thread_read_state(req.thread.id,
+                                     ReadThrough(through=req.through.id if req.HasField("through") else None),
+                                     w=x.w, p=x.p, c=x.c)
     return svc.UpdateThreadReadStateResponse()
 
 
 def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> svc.UpdateChannelReadStateResponse:
-    v1_conv.read_channel(req.channel.id, ChannelRead(through=req.through.id if req.HasField("through") else None),
-                         w=x.w, p=x.p, c=x.c)
+    v1_conv.update_channel_read_state(req.channel.id,
+                                      ChannelRead(through=req.through.id if req.HasField("through") else None),
+                                      w=x.w, p=x.p, c=x.c)
     return svc.UpdateChannelReadStateResponse()
 
 

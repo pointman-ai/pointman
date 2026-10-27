@@ -26,6 +26,8 @@ import psycopg
 from psycopg import adapt, pq
 from psycopg.types.numeric import NumericLoader
 
+from . import answer
+
 log = logging.getLogger("messageboard.pg")
 
 WRITER_LOCK = 0x6D62      # pg_advisory_xact_lock key: "mb", the board's one-writer lock (db.transaction)
@@ -232,6 +234,7 @@ class Connection:
         self._locked: float | None = None   # when this connection's write transaction got the writer lock
 
     def execute(self, sql: str, params=None):
+        _wrote(sql)
         if params:
             sql = placeholders(sql)
         else:
@@ -246,6 +249,7 @@ class Connection:
             self._pool.put(raw)
 
     def executemany(self, sql: str, seq) -> None:
+        _wrote(sql)
         sql = placeholders(sql)
         raw = self._tx or self._pool.get()
         try:
@@ -297,6 +301,7 @@ class Connection:
 
     def rollback(self) -> None:
         raw, self._tx = self._tx, None
+        answer.forget()     # (rows the transaction read after its writes go with them: answer.py)
         if raw is not None:
             try:
                 raw.execute("ROLLBACK")
@@ -333,6 +338,23 @@ def _caller() -> str:
         if name not in ("pg.py", "db.py", "contextlib.py"):
             return f"{name}:{f.name}:{f.lineno}"
     return "?"
+
+
+_READS = re.compile(r"\s*\(*\s*(select|with)\b", re.I)
+_WRITES = re.compile(r"\b(insert|update|delete|merge|truncate|create|alter|drop)\b", re.I)
+_LOCKS = re.compile(r"\bfor\s+(?:no\s+key\s+)?update\b", re.I)
+_WRITTEN = re.compile(r'\b(?:insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+'
+                      r'(?:only\s+)?(?:\w+\.)?"?(\w+)', re.I)
+
+
+def _wrote(sql: str) -> None:
+    """A statement that may write: the answer's rows read so far from the tables it writes are forgotten (all of them,
+    for one that doesn't say: answer.py, TYPES-15)."""
+    if answer.ROWS.get() is None:
+        return
+    sql = _LOCKS.sub("", sql)     # (a SELECT … FOR UPDATE locks rows, it doesn't change them)
+    if not _READS.match(sql) or _WRITES.search(sql):
+        answer.forget({t.lower() for t in _WRITTEN.findall(sql)} or None)
 
 
 def _timed(call, *args):
@@ -1014,7 +1036,15 @@ CREATE TABLE IF NOT EXISTS machine_metrics (
     load double precision
 );
 CREATE INDEX IF NOT EXISTS machine_metrics_t ON machine_metrics(machine_id, t);
-CREATE TABLE IF NOT EXISTS telemetry_layout (
+-- named for the old MCP tool until TYPES-16: a board from before keeps its row, under the new name
+DO $$ BEGIN
+    IF to_regclass('telemetry_layout') IS NOT NULL AND to_regclass('telemetry_layouts') IS NULL THEN
+        ALTER TABLE telemetry_layout RENAME TO telemetry_layouts;
+        ALTER TABLE telemetry_layouts RENAME CONSTRAINT telemetry_layout_pkey TO telemetry_layouts_pkey;
+        ALTER TABLE telemetry_layouts RENAME CONSTRAINT telemetry_layout_id_check TO telemetry_layouts_id_check;
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS telemetry_layouts (
     id bigint PRIMARY KEY CHECK (id = 1),
     panels text NOT NULL,
     updated_at double precision NOT NULL,
@@ -1480,6 +1510,8 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS unlock_all integer NOT NULL DEFAULT
 -- a robot that's an extension's own account (EXT-83): its id; what the extension posts comes from it
 ALTER TABLE members ADD COLUMN IF NOT EXISTS extension text;
 CREATE UNIQUE INDEX IF NOT EXISTS members_extension ON members(extension) WHERE extension IS NOT NULL;
+-- a robot of a workspace's own, that no extension owns (FLOW-37): the owner who made it, for workflows to run as
+ALTER TABLE members ADD COLUMN IF NOT EXISTS robot_by bigint REFERENCES members(id);
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;

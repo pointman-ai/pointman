@@ -52,7 +52,7 @@ def new_memory(body: NewMemory, w: Workspace = Depends(workspace), p=Depends(act
                c: sqlite3.Connection = Depends(conn)):
     """Keep something in your memory: one statement, with the posts it comes from."""
     with core_db.transaction(c):
-        mid = memory.remember(c, p.member_id, w.id, body.text, body.kind, [decode("post", r) for r in body.refs])
+        mid = memory.create(c, p.member_id, w.id, body.text, body.kind, [decode("post", r) for r in body.refs])
     return memory_out(c, p.member_id, memory.get(c, p.member_id, mid))
 
 
@@ -73,7 +73,7 @@ def forget_memory(mem: str, w: Workspace = Depends(workspace), p=Depends(actor),
     """Forget a memory: recall finds it no more."""
     row = own(c, p, mem)
     with core_db.transaction(c):
-        memory.forget(c, p.member_id, row["id"])
+        memory.delete(c, p.member_id, row["id"])
     return Response(status_code=204)
 
 

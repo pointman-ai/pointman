@@ -179,7 +179,7 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     assert c.get(f"{NEXT}/runs/99", headers=james).status_code == 422      # not a run's id
 
 
-def test_who_is_available(env):  # noqa: F811
+def test_list_available(env):  # noqa: F811
     c, james = env["client"], env["james"]
     general, thread = work(env)
     r = c.get(f"{NEXT}/available", headers=james, params={"thread": f"thr_{thread}"})
