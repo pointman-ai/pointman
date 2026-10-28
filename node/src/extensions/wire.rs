@@ -390,6 +390,11 @@ pub fn post_id(n: i64) -> PostRef {
     PostRef { id: format!("post_{n}"), ..Default::default() }
 }
 
+/// `post_19450`, the post's number.
+pub fn post_number(p: &PostRef) -> Option<i64> {
+    p.id.strip_prefix("post_")?.parse().ok().filter(|n| *n > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

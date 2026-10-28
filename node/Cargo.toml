@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.0"     # TYPES-20/26: every reference {id, name}, the extension protocol too; extensions on SDK 0.5.0 ask for >=0.4
+version = "0.4.1"     # EXT-103: board.post side_of needs >=0.4.1; 0.4.0 silently ignores it.
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
