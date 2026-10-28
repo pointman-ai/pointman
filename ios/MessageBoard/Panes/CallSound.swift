@@ -209,22 +209,33 @@ final class CallSound: CallSoundIO {
                                     options: mic ? [.defaultToSpeaker, .allowBluetooth] : [])
             try session.setActive(true)
         } catch {
-            ends.failed(LoadFailure.line("The call's sound couldn't start", error))
+            startFailed("the audio session", error)
             return
         }
         #endif
         self.mic = mic
+        var step = "echo cancelling"
         do {
             if mic { try engine.inputNode.setVoiceProcessingEnabled(true) }        // echo cancelling, on both ends
+            step = "the speaker"
             try play()
+            step = "the microphone"
             if mic { try record() }
+            step = "the sound engine"
             engine.prepare()
             try engine.start()
         } catch {
-            ends.failed(LoadFailure.line("The call's sound couldn't start", error))
+            startFailed(step, error)
             return
         }
         watch()
+    }
+
+    /// A start that failed: which step, with its error's code, and the whole error in the log. An AVFAudio error has no
+    /// sentence of its own, so LoadFailure's words for it were only "Something went wrong." (VOICE-38, call_4)
+    private func startFailed(_ step: String, _ error: Error) {
+        MicWork.log.error("CALL sound: \(step, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+        ends.failed("The call's sound couldn't start: \(step) failed (error \((error as NSError).code)).")
     }
 
     /// The voices: a source node pulling from the jitter buffer, at the call's own rate (the mixer resamples).

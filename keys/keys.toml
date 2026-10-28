@@ -848,6 +848,13 @@ doc = "Show the selected post's file in Finder, when it's on this Mac too (in it
 on = ["mac"]
 
 [[action]]
+id = "post.unfold"
+name = "Open or Fold Its Files"
+keys = ["z"]
+doc = "Open every long file folded in the selected post (a diff's or a code file's), or fold them again; a click on one file's name opens just that one"
+on = ["mac"]
+
+[[action]]
 id = "post.to_reply"
 name = "Back to Typing"
 keys = ["i", "escape"]
@@ -1504,6 +1511,27 @@ id = "call.next_share"
 name = "Next Share on the Stage"
 keys = ["]"]
 doc = "With two or more things shared in the call, show the next one large"
+on = ["mac"]
+
+[[action]]
+id = "call.next_face"
+name = "Select the Next Face"
+keys = ["right", "j"]
+doc = "Select the next face in the call, an agent that's busy finishing a run among them: what F's Force Invite is for (VOICE-40)"
+on = ["mac"]
+
+[[action]]
+id = "call.previous_face"
+name = "Select the Previous Face"
+keys = ["left", "k"]
+doc = "Select the face before in the call"
+on = ["mac"]
+
+[[action]]
+id = "call.force_invite"
+name = "Force Invite"
+keys = ["f"]
+doc = "The selected face is an agent busy finishing a run (or the only one): ask, then stop its run and bring it into the call; its run's thread says why"
 on = ["mac"]
 
 [[action]]

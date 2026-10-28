@@ -49,7 +49,7 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
         return c
     }
 
-    func invite(_ call: String, agents: [String]) async throws -> CallState { try await get(call) }
+    func invite(_ call: String, agents: [String], force: Bool) async throws -> CallState { try await get(call) }
     func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int { 0 }
     func end(_ call: String) async throws -> CallState { try await get(call) }
 

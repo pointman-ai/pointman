@@ -381,6 +381,10 @@ def test_a_workspace_robot_no_extension_owns_runs_a_step_with_its_granted_secret
     node_up(cve)
     flow = gtm(cve, run_as="gtm-refresh")
     assert flow is not None and wf.parse(flow["text"]).run_as == "gtm-refresh"
+    r = c.post(f"{URL}/refresh:propose", headers=cve["james"], json={"person": {"name": "james"}})
+    assert r.status_code == 200, r.text                                      # its card: a robot, of no extension
+    card = conn.execute("SELECT body FROM messages WHERE id = ?", (int(r.json()["post"]["id"].split("_")[1]),))
+    assert "It runs as @\u2060gtm-refresh, a robot." in card.fetchone()[0]
     rid = fire(cve, "refresh", {})
     job = job_of(cve, rid)
     assert (job["kind"], job["member_id"], job["created_by"]) == ("workflow.run", bot["id"], "gtm-refresh")

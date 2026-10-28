@@ -50,6 +50,26 @@ struct CallLook: Hashable, Identifiable {
     var personJoined = true
     /// what's shared in it now (call-video.md, VOICE-36): whose (a handle) and what, for the live card's one line
     var sharing: [Shared] = []
+    /// the agents asked in that are finishing a run, not in it yet (VOICE-40): busy, each with Force Invite
+    var busy: [Busy] = []
+
+    /// An agent asked in that's finishing a run (CallState.Wait), as the faces and the bar say it.
+    struct Busy: Hashable, Identifiable {
+        let handle: String
+        /// `mem_N`: what Force Invite sends
+        let member: String
+        /// the run's thread, and where it is: "#pm-voice", "a DM"; nil while the app doesn't know
+        var thread: Int?
+        var place: String?
+        /// its run has just ended: it's joining, with nothing left to stop
+        var ending = false
+        /// Force Invite went from here: its run is stopping
+        var stopping = false
+
+        var id: String { handle }
+        /// Force Invite has something to stop
+        var forceable: Bool { !ending && !stopping }
+    }
 
     struct Shared: Hashable {
         let handle: String
@@ -131,6 +151,23 @@ extension AppModel {
     func handle(ofMember id: String) -> String {
         members.first { "mem_\($0.id)" == id }?.handle ?? id
     }
+
+    /// A call's busy agents (VOICE-40), as the faces and the bar say them: each run's thread where it is, by the call's
+    /// Linked else the channels this app knows; `forced` the ones Force Invite went for from here.
+    func busy(_ c: CallState, forced: Set<String> = []) -> [CallLook.Busy] {
+        c.busy.map { w in
+            CallLook.Busy(handle: handle(ofMember: w.agent), member: w.agent, thread: w.thread, place: place(of: w),
+                          ending: w.run == nil, stopping: forced.contains(w.agent))
+        }
+    }
+
+    /// "#pm-voice", "a DM": where a busy agent's run is
+    private func place(of w: CallState.Wait) -> String? {
+        guard let thread = w.thread else { return nil }
+        let channel = channels.first { $0.id == (w.channel ?? knownThread(thread)?.channel) }
+        if w.dm || channel?.isDM == true { return "a DM" }
+        return (w.channelName ?? channel?.name).flatMap { $0.isEmpty ? nil : "#" + $0 }
+    }
 }
 
 /// CallStore through CallPlace: its CallStates with handles in place of `mem_N`, and its calls as the views make them.
@@ -162,7 +199,7 @@ final class CallStoreLooks: CallPlace {
                         personJoined: c.joined.contains { !agent($0) },
                         sharing: c.live ? (c.shares ?? []).filter(\.live).map {
                             .init(handle: model.handle(ofMember: $0.member), kind: $0.kind.rawValue, title: $0.title)
-                        } : [])
+                        } : [], busy: model.busy(c, forced: store.mine?.id == c.id ? store.forced : []))
     }
 
     func live(thread: Int) -> CallLook? { look(store.live(thread: thread)) }

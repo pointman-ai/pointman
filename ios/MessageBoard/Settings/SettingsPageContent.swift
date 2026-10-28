@@ -57,6 +57,7 @@ struct SettingsPageContent: View {
         case .security:
             MachinesSection()
             VaultSection()
+            TraceKeepSection()
         case .advanced:
             ConnectionSection()
             StorageSection()
@@ -283,6 +284,166 @@ struct ReplyBoxSection: View {
     }
 }
 #endif
+
+// MARK: - Privacy & Security
+
+/// How long a workspace keeps its agents' runs' words (MB-680; James, thread 23172 [23403]): 30 days, 90, a year or
+/// for good (0). Core keeps `Workspace.traceDays`; any other number it holds shows as its days, among the choices.
+enum TraceKeep {
+    static let choices = [30, 90, 365, 0]
+    /// The privacy policy's section on what's kept of agents' runs.
+    static let privacy = URL(string: "https://pointman.ai/privacy#agents-run-records")!
+
+    static func words(_ days: Int) -> String {
+        switch days {
+        case 0: "Forever"
+        case 1: "1 day"
+        case 365: "1 year"
+        default: "\(days) days"
+        }
+    }
+
+    /// Forever is the longest.
+    private static func length(_ days: Int) -> Int { days == 0 ? Int.max : days }
+
+    /// The picker's choices, shortest first and Forever last, with `days` among them when it isn't one.
+    static func choices(with days: Int?) -> [Int] {
+        guard let days, !choices.contains(days) else { return choices }
+        return (choices + [days]).sorted { length($0) < length($1) }
+    }
+
+    /// ← and → on the Mac: the next choice shorter or longer, stopping at either end (loupe, thread 23172 [23644]: a
+    /// held key never sweeps round into the shortest).
+    static func stepped(_ days: Int, by: Int) -> Int {
+        let all = choices(with: days)
+        guard let i = all.firstIndex(of: days) else { return days }
+        return all[min(max(i + by, 0), all.count - 1)]
+    }
+
+    /// Going from `from` to `to` deletes words: core's hourly prune removes what's older, for good (loupe, [23644]).
+    static func shortens(from: Int, to: Int) -> Bool { length(to) < length(from) }
+
+    /// Who changes it: the workspace's owners and admins. Everyone else reads it.
+    static func canChange(_ role: String?) -> Bool { ["owner", "admin"].contains(role ?? "") }
+
+    /// What goes after that time and what stays; to those who can't change it, who can.
+    static func footer(canChange: Bool) -> String {
+        "After this long, agents' runs lose their words and logs: prompts, replies, thinking, tool calls and results. "
+            + "Their shape stays: tools, timings, tokens and cost." + (canChange ? "" : " The workspace's owners and admins change it.")
+    }
+
+    /// Asked before a shorter time is sent, the same on every app.
+    static func ask(_ days: Int) -> String { "Delete agents' run words older than \(words(days).lowercased())?" }
+    static let askWhy = "Core removes them within the hour, and they can't be brought back. Their shape stays."
+    static let askYes = "Delete Older Words"
+}
+
+/// The workspace's Traces kept for, as core has it, and changing it: a longer time is sent at once, a shorter one (which
+/// deletes words) waits in `asking` until it's confirmed or cancelled.
+@MainActor @Observable
+final class TraceKeepState {
+    private(set) var workspace: Components.Schemas.Workspace?
+    /// a shorter time picked, waiting for its confirmation
+    var asking: Int?
+    private(set) var saving = false
+    private(set) var problem: String?
+
+    init(workspace: Components.Schemas.Workspace? = nil) { self.workspace = workspace }
+
+    var days: Int? { workspace?.traceDays.map(Int.init) }
+    var canChange: Bool { TraceKeep.canChange(BoardV1.word(workspace?.role, "ROLE_")) }
+
+    func load(_ api: API?, model: AppModel) async {
+        guard let api else { return }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            workspace = try await v1.workspaceSettings(ws)
+            problem = nil
+        } catch {
+            problem = LoadFailure(error).message
+        }
+    }
+
+    /// A choice made (the picker, ← →): shorter asks first, longer goes.
+    func pick(_ new: Int, api: API?, model: AppModel) async {
+        guard let days, new != days, canChange else { return }
+        if TraceKeep.shortens(from: days, to: new) { asking = new } else { await send(new, api: api, model: model) }
+    }
+
+    /// The shorter time confirmed: the one the alert showed, passed in, since closing the alert clears `asking`
+    /// before the confirm's task runs (loupe, thread 23172 [23769]).
+    func confirm(_ new: Int, api: API?, model: AppModel) async {
+        guard new == asking || asking == nil, canChange else { return }
+        asking = nil
+        await send(new, api: api, model: model)
+    }
+
+    private func send(_ new: Int, api: API?, model: AppModel) async {
+        guard let api, !saving else { return }
+        saving = true
+        defer { saving = false }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            workspace = try await v1.setTraceDays(new, in: ws)
+            problem = nil
+        } catch {
+            problem = LoadFailure(error).message
+        }
+    }
+}
+
+/// Settings › Privacy & Security › Traces kept for (MB-680): a picker for the workspace's owners and admins, the value
+/// for everyone else, and what goes and what stays, with the privacy policy's section. A shorter time asks first, in an
+/// alert: ↩ deletes, Esc cancels on the Mac (a confirmationDialog's buttons take no Return there).
+struct TraceKeepSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var keep: TraceKeepState
+
+    /// `workspace`: what to show before core answers (renders give it, with no board to ask)
+    init(workspace: Components.Schemas.Workspace? = nil) { _keep = State(initialValue: TraceKeepState(workspace: workspace)) }
+
+    var body: some View {
+        Section {
+            if keep.canChange, let days = keep.days {
+                Picker(selection: Binding(get: { days }, set: { pick in Task { await keep.pick(pick, api: model.api, model: model) } })) {
+                    ForEach(TraceKeep.choices(with: days), id: \.self) { Text(TraceKeep.words($0)).tag($0) }
+                } label: { Text("Traces kept for") }
+                .disabled(keep.saving)
+                .settingStop(SettingsItem.traces.id, change: { by in
+                    Task { await keep.pick(TraceKeep.stepped(days, by: by), api: model.api, model: model) }
+                })
+                .accessibilityIdentifier("security-traces")
+            } else {
+                LabeledContent("Traces kept for", value: keep.days.map(TraceKeep.words) ?? (keep.problem == nil ? "…" : "Not known"))
+                    .settingStop(SettingsItem.traces.id)
+                    .accessibilityIdentifier("security-traces")
+            }
+            if let problem = keep.problem {
+                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
+            }
+        } header: {
+            Text(keep.workspace?.name.map { "Workspace: \($0)" } ?? "Workspace")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(TraceKeep.footer(canChange: keep.canChange || keep.workspace == nil))
+                Link("What we keep of agents' runs", destination: TraceKeep.privacy)
+                    .settingRef(SettingsItem.traces.id, TraceKeep.privacy)
+                    .accessibilityIdentifier("security-traces-privacy")
+            }
+        }
+        .alert(keep.asking.map(TraceKeep.ask) ?? "", isPresented: Binding(get: { keep.asking != nil }, set: { if !$0 { keep.asking = nil } }),
+               presenting: keep.asking) { days in
+            Button(TraceKeep.askYes, role: .destructive) { Task { await keep.confirm(days, api: model.api, model: model) } }
+                .keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) { keep.asking = nil }
+        } message: { _ in
+            Text(TraceKeep.askWhy)
+        }
+        .task { await keep.load(model.api, model: model) }
+    }
+}
 
 // MARK: - Advanced
 

@@ -21,7 +21,14 @@ import SwiftUI
     model.threadCache[101] = cached
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
-    nav.show(thread: 101)
+    // closing panels and opening the channel land a moment later and can put thread 100 back over 101 as they do, so ⌥⌘S
+    // went to 100's empty set ("No agent is at work here"; the gate's statuspill failed twice so on 9e3b7fb2): let them
+    // land first, and press only once 101 is the thread shown
+    await settle(0.8)
+    for _ in 0..<8 where nav.thread != 101 {
+        nav.show(thread: 101)
+        await settle(0.4)
+    }
     nav.detailPath = []
     model.notice = nil
     window.makeFirstResponder(nil)
@@ -30,7 +37,11 @@ import SwiftUI
     let pills = StatusPills.shared
     let set = ThreadStatusSet(status: three, runs: [])
     func open() -> Bool { pills.isOpen(101, set) }
-    func said() -> String { "pill \(set.summary), open \(open()), notice \(model.notice ?? "-")" }
+    func said() -> String {
+        "pill \(set.summary), open \(open()), notice \(model.notice ?? "-"); cached \(model.threadCache[101]?.status?.count ?? -1), "
+            + "live \(model.threadStatus[101]?.count ?? -1), thread \(nav.thread ?? 0), panels \(nav.panels.count), "
+            + "key \(window.isKeyWindow), app active \(NSApp.isActive)"
+    }
     let act = MacActions(model: model, nav: nav)
 
     // 1. one pill, folded; ⌥⌘S opens it, ⌥⌘S again folds it

@@ -283,6 +283,8 @@ extension PostComponents: Codable {
 /// A post's components, under its text.
 struct PostComponentsView: View {
     let components: PostComponents
+    /// the post they're in, whose z opens their folded files (MB-685)
+    var post: Int? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
@@ -290,6 +292,7 @@ struct PostComponentsView: View {
             if !components.problems.isEmpty { PaneProblems(problems: components.problems) }
         }
         .environment(\.paneInPost, true)
+        .environment(\.panePost, post)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

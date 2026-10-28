@@ -7,7 +7,10 @@ import SwiftUI
 // a path that never comes, and what the call would hear is read from the feed. Core is a stand-in CallsAPI the store
 // is lent for the run. M mutes and unmutes, H raises the hand and lowers it, each on core too, and nothing's taken
 // while the panel doesn't have the focus; ⌥⇧⌘H ends it for everyone. Once the call has ended, M and H do nothing.
-// With KEYS_SMOKE_SHOTS set: the call wide (blocks beside the captions) and narrow, by day and by night.
+// An agent asked in that's finishing a run (VOICE-40) shows busy after the faces; → and ← select a face, F on one that
+// isn't busy says so, F on the busy one asks, Esc leaves it be, and F then Return sends InviteCall with force; once its
+// run has ended and it's in, it's a face like the others.
+// With KEYS_SMOKE_SHOTS set: the call wide (blocks beside the captions), busy, and narrow, by day and by night.
 // `KEYS_SMOKE_ONLY=call` runs just these (`calls` with callstart's).
 
 @MainActor func callChecks(model: AppModel) async {
@@ -17,7 +20,8 @@ import SwiftUI
     func agent(_ id: Int, _ handle: String, _ name: String) -> Member {
         Member(id: id, handle: handle, name: name, kind: "agent", description: nil, lastSeen: nil, wake: true)
     }
-    model.members = keptMembers.filter { !["loupe", "cairn"].contains($0.handle) } + [agent(16, "loupe", "Loupe"), agent(17, "cairn", "Cairn")]
+    model.members = keptMembers.filter { !["loupe", "cairn", "scout"].contains($0.handle) }
+        + [agent(16, "loupe", "Loupe"), agent(17, "cairn", "Cairn"), agent(18, "scout", "Scout")]
     let events: [[String: Any]] = [
         ["kind": "joined", "handle": me, "role": "person"],
         ["kind": "joined", "handle": "loupe", "role": "agent"],
@@ -120,6 +124,9 @@ import SwiftUI
     check("call: another panel with the focus, M and H aren't the call's", !feed.muted && !feed.hand,
           "muted \(feed.muted), hand \(feed.hand)")
 
+    await busyChecks(model: model, core: core, pane: pane, feed: feed, window: window, show: { await show(pane, feed) },
+                     keys: { for s in $0 { await keys(s) } }, shots: shots)
+
     await show(pane, feed)
     await keys("opt+shift+cmd+h")
     await settle(0.3)
@@ -142,10 +149,74 @@ import SwiftUI
     narrowPane.close()
 }
 
+/// A busy agent in the call (VOICE-40): @scout asked in while finishing a run in #board-eng's thread 101, as core's
+/// call.updated says it; then Force Invite by keys, asked first; then its run ends and it's in.
+@MainActor func busyChecks(model: AppModel, core: SmokeCalls, pane: PaneSession, feed: CallFeed, window: SmokeWindow,
+                           show: () async -> Void, keys: ([String]) async -> Void, shots: (String) async -> Void) async {
+    let me = model.me?.handle ?? "james"
+    model.calls.apply("call.updated", await core.busy("mem_18", thread: 101))
+    await show()
+    let look = model.callPlace?.mine
+    check("call: an agent asked in that's finishing a run shows busy, its run's thread and channel named, and the bar says so",
+          look?.busy.map(\.handle) == ["scout"] && look?.busy.first.map(CallWords.busy) == "Busy: finishing a run in #board-eng"
+            && look.flatMap { CallWords.busy($0, model: model) } == "Scout finishing a run",
+          "busy \(look?.busy.map(\.handle) ?? []), words \(look.map { $0.busy.map(CallWords.busy) } ?? []), bar \(look.flatMap { CallWords.busy($0, model: model) } ?? "-")")
+    await shots("busy")
+
+    model.notice = nil
+    await keys(["right", "f"])                                          // you, the first face: not busy
+    let notBusy = model.notice == "@\(me) isn't busy" && window.attachedSheet == nil
+    await keys(["left", "f"])                                           // round to the last face: @scout, busy
+    for _ in 0..<12 where window.attachedSheet == nil { await settle(0.25) }
+    let asked = window.attachedSheet != nil
+    await keys(["escape"])
+    for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
+    let leftBe = window.attachedSheet == nil
+    let before = await core.log.filter { $0.hasPrefix("invite") }
+    check("call: → selects a face and F on one in the call says it isn't busy; ← to @scout and F asks first; Esc leaves its run be",
+          notBusy && asked && leftBe && before.isEmpty,
+          "notice \(model.notice ?? "-"), asked \(asked), sheet after Esc \(window.attachedSheet != nil), core \(before)")
+
+    await show()                                                      // the keys back on the call after its alert; one busy face
+    await keys(["f"])
+    for _ in 0..<12 where window.attachedSheet == nil { await settle(0.25) }
+    await keys(["enter"])
+    for _ in 0..<12 where model.calls.forced.isEmpty { await settle(0.25) }
+    let forced = await core.log.filter { $0.hasPrefix("invite") }
+    let stopping = model.callPlace?.mine?.busy.first
+    check("call: F again and Return sends InviteCall with force for @scout, and its face says its run's stopping",
+          forced == ["invite call_7 mem_18 force"] && model.calls.forced == ["mem_18"] && stopping?.stopping == true
+            && stopping.map(CallWords.busy) == "Stopping its run to join",
+          "core \(forced), forced \(model.calls.forced), words \(stopping.map(CallWords.busy) ?? "-")")
+    await shots("busy-stopping")
+
+    // its run ended: core's tick takes the wait away and invites it, and it joins as usual
+    model.calls.apply("call.updated", await core.joined("mem_18"))
+    feed.stage([["kind": "joined", "handle": "scout", "role": "agent"]])
+    await settle(0.5)
+    check("call: once its run has ended it's in the call, a face like the others, and nobody's busy",
+          feed.room.members.map(\.handle).contains("scout") && model.callPlace?.mine?.busy.isEmpty == true && model.calls.forced.isEmpty,
+          "members \(feed.room.members.map(\.handle)), busy \(model.callPlace?.mine?.busy.map(\.handle) ?? []), forced \(model.calls.forced)")
+}
+
 /// Core's CallService for the call checks: one live call, `call_7` in thread 7, as each call leaves it.
 actor SmokeCalls: CallsAPI {
     private(set) var log: [String] = []
     private var call = CallState(id: "call_7", thread: 7, machine: "mac-m4", post: 812)
+
+    /// an agent asked in that's finishing a run in `thread` (#board-eng), as core's call.updated has it (VOICE-40)
+    func busy(_ agent: String, thread: Int) -> CallState {
+        call.agents.append(agent)
+        call.waiting = [.init(agent: agent, run: "run_77", thread: thread, channel: 3, channelName: "board-eng", since: Date())]
+        return call
+    }
+
+    /// its run ended: the wait gone, and it's in
+    func joined(_ agent: String) -> CallState {
+        call.waiting.removeAll { $0.agent == agent }
+        call.members.append(.init(member: agent, agent: true))
+        return call
+    }
 
     func start(thread: Int, agents: [String], machine: String?) async throws -> CallState { log.append("start"); return call }
     func join(_ id: String) async throws -> CallState { log.append("join \(id)"); return call }
@@ -154,7 +225,10 @@ actor SmokeCalls: CallsAPI {
         log.append("update" + (muted.map { " muted \($0)" } ?? "") + (hand.map { " hand \($0)" } ?? ""))
         return call
     }
-    func invite(_ id: String, agents: [String]) async throws -> CallState { log.append("invite"); return call }
+    func invite(_ id: String, agents: [String], force: Bool) async throws -> CallState {
+        log.append("invite \(id) \(agents.joined(separator: ","))\(force ? " force" : "")")
+        return call
+    }
     func show(_ id: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int { log.append("show"); return 1 }
     func end(_ id: String) async throws -> CallState {
         log.append("end \(id)")
