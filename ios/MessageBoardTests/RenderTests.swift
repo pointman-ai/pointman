@@ -1257,8 +1257,6 @@ final class TelemetryRenderTests: XCTestCase {
         // Use the built-in palette so a person's monochrome/custom theme cannot mask missing bars.
         let defaults = UserDefaults.standard
         let previousLook = defaults.object(forKey: Look.key)
-        defaults.set("day", forKey: Look.key)
-        ActiveLook.shared.reload()
         defer {
             if let previousLook { defaults.set(previousLook, forKey: Look.key) }
             else { defaults.removeObject(forKey: Look.key) }
@@ -1284,19 +1282,35 @@ final class TelemetryRenderTests: XCTestCase {
         let board = TelemetryBoard(panels: [.init(panel: "output_tokens", size: "full", spec: spec, drill: nil)])
         for width in [CGFloat(390), 800] {
             for scheme in [ColorScheme.light, .dark] {
+                let theme = try XCTUnwrap(ThemeRegistry.shared.theme(scheme == .dark ? "night" : "day"))
+                defaults.set(theme.id, forKey: Look.key)
+                ActiveLook.shared.reload()
+                XCTAssertEqual(ActiveLook.shared.shown(scheme).id, theme.id)
+                // Resolve the same six colours as the chart, including dynamic system colours.
+                let expectedColors = try ChartTheme.scale(spec, names: names).range.map { color in
+                    let swatch = ImageRenderer(content: Rectangle().fill(color).frame(width: 8, height: 8)
+                        .environment(\.colorScheme, scheme))
+                    let image = try XCTUnwrap(swatch.cgImage)
+                    let pixels = try XCTUnwrap(Self.rgbaPixels(image))
+                    let center = (image.height / 2 * image.width + image.width / 2) * 4
+                    return Array(pixels[center..<(center + 3)])
+                }
                 for size in [DynamicTypeSize.large, .accessibility5] {
                     let content = TelemetryPanels(panels: board.panels, width: width - 32)
                         .padding(16)
-                        .environment(\.colorScheme, scheme)
                         .dynamicTypeSize(size)
                         .frame(width: width)
                         .fixedSize(horizontal: false, vertical: true)
-                        .background(scheme == .dark ? Color.black : Color.white)
+                        .background { SkyBackground() }
+                        .lookPalette(theme)
+                        .environment(\.colorScheme, scheme)
                     let renderer = ImageRenderer(content: content)
                     renderer.scale = 2
                     let cgImage = try XCTUnwrap(renderer.cgImage)
-                    XCTAssertTrue(Self.containsSeriesPixels(cgImage),
-                                  "Telemetry must show chart series, not a blank/placeholder image: \(width), \(scheme), \(size)")
+                    let counts = Self.seriesPixelCounts(cgImage, colors: expectedColors)
+                    XCTAssertEqual(counts.count, 6)
+                    XCTAssertTrue(counts.allSatisfy { $0 >= 4 },
+                                  "All six series must be visible (bar or legend): \(counts); \(width), \(scheme), \(size)")
                     #if os(macOS)
                     let image = try XCTUnwrap(renderer.nsImage)
                     let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
@@ -1313,35 +1327,48 @@ final class TelemetryRenderTests: XCTestCase {
         }
     }
 
-    /// Reject background-only images and the monochrome unsupported-view placeholder.
-    /// Require substantial area in three distinct hue sectors, rather than antialiased text or legend dots.
-    private static func containsSeriesPixels(_ image: CGImage) -> Bool {
-        let width = 160, height = 120
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    /// Read every pixel at native resolution: thin bars and small legend swatches must survive.
+    private static func rgbaPixels(_ image: CGImage) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
-                                          bitsPerComponent: 8, bytesPerRow: width * 4,
-                                          space: CGColorSpaceCreateDeviceRGB(),
+            guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                           bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
                                               | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             return true
         }
-        guard drawn else { return false }
-        var hues = [Int](repeating: 0, count: 6)
-        for pixel in stride(from: 0, to: pixels.count, by: 4) {
-            let r = Double(pixels[pixel]), g = Double(pixels[pixel + 1]), b = Double(pixels[pixel + 2])
-            let high = max(r, g, b), low = min(r, g, b), spread = high - low
-            guard spread > 40, high > 65 else { continue }
-            let hue: Double
-            if high == r { hue = (g - b) / spread }
-            else if high == g { hue = (b - r) / spread + 2 }
-            else { hue = (r - g) / spread + 4 }
-            let sector = Int((hue + 6).truncatingRemainder(dividingBy: 6))
-            hues[sector] += 1
+        return drawn ? pixels : nil
+    }
+
+    /// Match the chart's expected colours, not how much of the image the bars fill.
+    /// Four interior pixels per series tolerate antialiasing but still reject blank/placeholder images.
+    private static func seriesPixelCounts(_ image: CGImage, colors: [[UInt8]]) -> [Int] {
+        guard let pixels = rgbaPixels(image) else { return [] }
+        var counts = [Int](repeating: 0, count: colors.count)
+        var remaining = colors.count
+        for pixel in stride(from: 0, to: pixels.count, by: 4) where pixels[pixel + 3] >= 250 {
+            for (index, color) in colors.enumerated() where counts[index] < 4 {
+                if abs(Int(pixels[pixel]) - Int(color[0])) <= 8,
+                   abs(Int(pixels[pixel + 1]) - Int(color[1])) <= 8,
+                   abs(Int(pixels[pixel + 2]) - Int(color[2])) <= 8 {
+                    counts[index] += 1
+                    if counts[index] == 4 { remaining -= 1 }
+                    if remaining == 0 { return counts }
+                }
+            }
         }
-        let count = width * height
-        return hues.filter { $0 >= count / 200 }.count >= 3 && hues.reduce(0, +) >= count / 25
+        return counts
+    }
+
+    private static let testColors: [[UInt8]] = [
+        [0, 112, 143], [238, 92, 42], [10, 13, 20], [154, 82, 0], [85, 93, 112], [0, 199, 190]
+    ]
+
+    private static func containsSeriesPixels(_ image: CGImage) -> Bool {
+        let counts = seriesPixelCounts(image, colors: testColors)
+        return counts.count == 6 && counts.allSatisfy { $0 >= 4 }
     }
 
     func testImageCheckRejectsBackgroundOnlyRenders() throws {
@@ -1365,18 +1392,20 @@ final class TelemetryRenderTests: XCTestCase {
         XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
     }
 
-    func testImageCheckAcceptsVisibleSeries() throws {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8,
-                                              bytesPerRow: 640, space: CGColorSpaceCreateDeviceRGB(),
+    func testImageCheckAcceptsThinSeriesAndRejectsMissingSeries() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1600, height: 600, bitsPerComponent: 8,
+                                              bytesPerRow: 6400, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let colors = [CGColor(red: 0, green: 0.8, blue: 0.9, alpha: 1),
-                      CGColor(red: 0.7, green: 0.1, blue: 0.9, alpha: 1),
-                      CGColor(red: 1, green: 0.5, blue: 0, alpha: 1)]
-        for (index, color) in colors.enumerated() {
-            context.setFillColor(color)
-            context.fill(CGRect(x: index * 50, y: 0, width: 50, height: 100))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 600))
+        for (index, color) in Self.testColors.enumerated() {
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                      components: color.map { CGFloat($0) / 255 } + [1])))
+            context.fill(CGRect(x: index * 10, y: 20, width: 1, height: 8))
+            let image = try XCTUnwrap(context.makeImage())
+            if index < 5 { XCTAssertFalse(Self.containsSeriesPixels(image)) }
+            else { XCTAssertTrue(Self.containsSeriesPixels(image)) }
         }
-        XCTAssertTrue(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
     }
 
 }
