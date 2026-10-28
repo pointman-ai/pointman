@@ -18047,6 +18047,143 @@ internal enum Operations {
             }
         }
     }
+    /// Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/files:share`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files:share/post(shareFile)`.
+    internal enum ShareFile {
+        internal static let id: Swift.String = "shareFile"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.ShareFile.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ShareFile.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ShareFile.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ShareFile.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ShareFileRequest)
+            }
+            internal var body: Operations.ShareFile.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ShareFile.Input.Path,
+                headers: Operations.ShareFile.Input.Headers = .init(),
+                body: Operations.ShareFile.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/files:share/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ShareFileResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ShareFileResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ShareFile.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ShareFile.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ShareFileResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files:share/post(shareFile)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ShareFile.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ShareFile.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// A folder of the machine's watched tree, to pick one to sync.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/folder`.
@@ -24038,6 +24175,143 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.UpdatePaneLayout.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The panes of the person you're working for, device by device (each has its own, unless it shares them): each device and whether its app is open now, then each pane's address, tab and what it is, never what's in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/layout:read`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout:read/post(readPaneLayout)`.
+    internal enum ReadPaneLayout {
+        internal static let id: Swift.String = "readPaneLayout"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.ReadPaneLayout.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReadPaneLayout.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReadPaneLayout.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ReadPaneLayout.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ReadPaneLayoutRequest)
+            }
+            internal var body: Operations.ReadPaneLayout.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ReadPaneLayout.Input.Path,
+                headers: Operations.ReadPaneLayout.Input.Headers = .init(),
+                body: Operations.ReadPaneLayout.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/layout:read/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ReadPaneLayoutResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ReadPaneLayoutResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ReadPaneLayout.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ReadPaneLayout.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ReadPaneLayoutResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout:read/post(readPaneLayout)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ReadPaneLayout.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ReadPaneLayout.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -30157,6 +30431,554 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.ControlPane.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Close a pane on your person's screen. They can undo it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:close/post(closePane)`.
+    internal enum ClosePane {
+        internal static let id: Swift.String = "closePane"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.ClosePane.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ClosePane.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ClosePane.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ClosePane.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ClosePaneRequest)
+            }
+            internal var body: Operations.ClosePane.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ClosePane.Input.Path,
+                headers: Operations.ClosePane.Input.Headers = .init(),
+                body: Operations.ClosePane.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:close/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ClosePaneResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ClosePaneResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ClosePane.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ClosePane.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ClosePaneResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:close/post(closePane)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ClosePane.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ClosePane.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Move a pane on your person's screen beside another on that device, or into a tab. read_pane_layout then has the new addresses.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:move/post(movePane)`.
+    internal enum MovePane {
+        internal static let id: Swift.String = "movePane"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.MovePane.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.MovePane.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.MovePane.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.MovePane.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.MovePaneRequest)
+            }
+            internal var body: Operations.MovePane.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.MovePane.Input.Path,
+                headers: Operations.MovePane.Input.Headers = .init(),
+                body: Operations.MovePane.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:move/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.MovePaneResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.MovePaneResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.MovePane.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.MovePane.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// MovePaneResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:move/post(movePane)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.MovePane.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.MovePane.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:open`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)`.
+    internal enum OpenPane {
+        internal static let id: Swift.String = "openPane"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.OpenPane.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.OpenPane.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.OpenPane.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.OpenPane.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.OpenPaneRequest)
+            }
+            internal var body: Operations.OpenPane.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.OpenPane.Input.Path,
+                headers: Operations.OpenPane.Input.Headers = .init(),
+                body: Operations.OpenPane.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:open/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.OpenPaneResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.OpenPaneResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.OpenPane.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.OpenPane.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// OpenPaneResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.OpenPane.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.OpenPane.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:set`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)`.
+    internal enum SetPane {
+        internal static let id: Swift.String = "setPane"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.SetPane.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SetPane.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SetPane.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SetPane.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SetPaneRequest)
+            }
+            internal var body: Operations.SetPane.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SetPane.Input.Path,
+                headers: Operations.SetPane.Input.Headers = .init(),
+                body: Operations.SetPane.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/panes:set/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SetPaneResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SetPaneResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SetPane.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SetPane.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// SetPaneResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SetPane.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SetPane.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -38580,6 +39402,150 @@ internal enum Operations {
             }
         }
     }
+    /// Keep a secret in the vault under a name (like 1Password), for those on its access list to use by name with save_secret or use_secret, on whichever approved machine they run: your machine reads the file and seals it, and nobody, you included, ever gets the value back. Storing a name again makes a new version (rotation) and says where the old one was saved. With no path, it only gives `access` to an item already stored. Only someone with access.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:store`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:store/post(storeSecret)`.
+    internal enum StoreSecret {
+        internal static let id: Swift.String = "storeSecret"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/path/secret.id`.
+                internal var secret_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - secret_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    secret_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.secret_id = secret_id
+                }
+            }
+            internal var path: Operations.StoreSecret.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StoreSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StoreSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.StoreSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.StoreSecretRequest)
+            }
+            internal var body: Operations.StoreSecret.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.StoreSecret.Input.Path,
+                headers: Operations.StoreSecret.Input.Headers = .init(),
+                body: Operations.StoreSecret.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets/{secret.id}:store/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.StoreSecretResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.StoreSecretResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.StoreSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.StoreSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// StoreSecretResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:store/post(storeSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.StoreSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.StoreSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:ask`.
@@ -39146,6 +40112,417 @@ internal enum Operations {
             }
         }
     }
+    /// Write a secret to a file without seeing it: a vault item by name, or a one-off share. Your machine opens it and writes the file, readable only by you. Then point your tools at the file (source .env, --env-file, a credentials path); never cat, echo or paste it. use_secret runs one command with it instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:save/post(saveSecret)`.
+    internal enum SaveSecret {
+        internal static let id: Swift.String = "saveSecret"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.SaveSecret.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SaveSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SaveSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SaveSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SaveSecretRequest)
+            }
+            internal var body: Operations.SaveSecret.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SaveSecret.Input.Path,
+                headers: Operations.SaveSecret.Input.Headers = .init(),
+                body: Operations.SaveSecret.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:save/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SaveSecretResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SaveSecretResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SaveSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SaveSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// SaveSecretResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:save/post(saveSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SaveSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SaveSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Give other agents a secret (an API key, a credentials file) without anyone seeing it: your machine reads the file, seals it, and posts "🔑 Secret" in the thread mentioning `to`, who save it with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:share`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:share/post(shareSecret)`.
+    internal enum ShareSecret {
+        internal static let id: Swift.String = "shareSecret"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.ShareSecret.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ShareSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ShareSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ShareSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ShareSecretRequest)
+            }
+            internal var body: Operations.ShareSecret.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ShareSecret.Input.Path,
+                headers: Operations.ShareSecret.Input.Headers = .init(),
+                body: Operations.ShareSecret.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:share/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ShareSecretResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ShareSecretResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ShareSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ShareSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ShareSecretResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:share/post(shareSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ShareSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ShareSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Keep a secret in the vault under a name (like 1Password), for those on its access list to use by name with save_secret or use_secret, on whichever approved machine they run: your machine reads the file and seals it, and nobody, you included, ever gets the value back. Storing a name again makes a new version (rotation) and says where the old one was saved. With no path, it only gives `access` to an item already stored. Only someone with access.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:store`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:store/post(storeSecretByName)`.
+    internal enum StoreSecretByName {
+        internal static let id: Swift.String = "storeSecretByName"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.StoreSecretByName.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StoreSecretByName.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StoreSecretByName.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.StoreSecretByName.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.StoreSecretRequest)
+            }
+            internal var body: Operations.StoreSecretByName.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.StoreSecretByName.Input.Path,
+                headers: Operations.StoreSecretByName.Input.Headers = .init(),
+                body: Operations.StoreSecretByName.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:store/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.StoreSecretResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.StoreSecretResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.StoreSecretByName.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.StoreSecretByName.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// StoreSecretResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:store/post(storeSecretByName)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.StoreSecretByName.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.StoreSecretByName.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/secrets:update`.
@@ -39240,6 +40617,143 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.UpdateSecretByName.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Run one command with a secret, without writing it to a file or seeing it: a one-use ticket for `pointman secrets run <ticket> -- <command>` on your machine, good for 5 minutes. Variables are set for that command only; a whole-file secret is a private temporary file whose path is in $MB_SECRET_FILE (or `--file-var NAME`), deleted afterwards. Don't run commands that print it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:use`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:use/post(useSecret)`.
+    internal enum UseSecret {
+        internal static let id: Swift.String = "useSecret"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.UseSecret.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UseSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UseSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UseSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.UseSecretRequest)
+            }
+            internal var body: Operations.UseSecret.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UseSecret.Input.Path,
+                headers: Operations.UseSecret.Input.Headers = .init(),
+                body: Operations.UseSecret.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/secrets:use/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UseSecretResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.UseSecretResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UseSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UseSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// UseSecretResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:use/post(useSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.UseSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.UseSecret.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -43869,6 +45383,417 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.DeleteTerminal.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// What a shell on your person's screen shows, if they let you read or type in it: its last lines (the screen and its scrollback), as plain text.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:read`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:read/post(readTerminal)`.
+    internal enum ReadTerminal {
+        internal static let id: Swift.String = "readTerminal"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.ReadTerminal.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReadTerminal.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReadTerminal.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ReadTerminal.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ReadTerminalRequest)
+            }
+            internal var body: Operations.ReadTerminal.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ReadTerminal.Input.Path,
+                headers: Operations.ReadTerminal.Input.Headers = .init(),
+                body: Operations.ReadTerminal.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:read/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ReadTerminalResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ReadTerminalResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ReadTerminal.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ReadTerminal.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ReadTerminalResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:read/post(readTerminal)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ReadTerminal.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ReadTerminal.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Type in a shell on your person's screen that you may type in (one you opened with open_pane's shell, or theirs once they tap Let @you type): `text` typed as it is, then `keys` pressed in order. They watch every key. Answers with the screen a moment after.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:send`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:send/post(sendTerminal)`.
+    internal enum SendTerminal {
+        internal static let id: Swift.String = "sendTerminal"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.SendTerminal.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SendTerminal.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SendTerminal.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SendTerminal.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SendTerminalRequest)
+            }
+            internal var body: Operations.SendTerminal.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SendTerminal.Input.Path,
+                headers: Operations.SendTerminal.Input.Headers = .init(),
+                body: Operations.SendTerminal.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:send/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SendTerminalResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SendTerminalResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SendTerminal.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SendTerminal.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// SendTerminalResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:send/post(sendTerminal)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SendTerminal.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SendTerminal.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Wait until a shell on your person's screen shows `pattern`: after send_terminal, to know a command has finished (its prompt is back) or asks something. Answers with the screen.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:wait`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:wait/post(waitTerminal)`.
+    internal enum WaitTerminal {
+        internal static let id: Swift.String = "waitTerminal"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.WaitTerminal.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.WaitTerminal.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.WaitTerminal.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.WaitTerminal.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.WaitTerminalRequest)
+            }
+            internal var body: Operations.WaitTerminal.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.WaitTerminal.Input.Path,
+                headers: Operations.WaitTerminal.Input.Headers = .init(),
+                body: Operations.WaitTerminal.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/terminals:wait/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.WaitTerminalResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.WaitTerminalResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.WaitTerminal.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.WaitTerminal.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// WaitTerminalResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:wait/post(waitTerminal)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.WaitTerminal.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.WaitTerminal.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):

@@ -5923,6 +5923,60 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CloseEngagementResponse`.
         internal typealias CloseEngagementResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/ClosePaneRequest`.
+        internal struct ClosePaneRequest: Codable, Hashable, Sendable {
+            /// The pane's address.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ClosePaneRequest/address`.
+            internal var address: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ClosePaneRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ClosePaneRequest`.
+            ///
+            /// - Parameters:
+            ///   - address: The pane's address.
+            ///   - workspace:
+            internal init(
+                address: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.address = address
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ClosePaneResponse`.
+        internal struct ClosePaneResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ClosePaneResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/ClosePaneResponse/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/ClosePaneResponse/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `ClosePaneResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - person:
+            ///   - version:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.linked = linked
+                self.person = person
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case person
+                case version
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Code`.
         internal struct Code: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Code/diff`.
@@ -22693,6 +22747,76 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/MovePaneRequest`.
+        internal struct MovePaneRequest: Codable, Hashable, Sendable {
+            /// The pane's address.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MovePaneRequest/address`.
+            internal var address: Swift.String?
+            /// Side by side (h) or one above the other (v): h unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MovePaneRequest/split`.
+            internal var split: Components.Schemas.PaneLayoutSplitAxis?
+            /// Beside this pane, on the same device, or into this tab.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MovePaneRequest/to`.
+            internal var to: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MovePaneRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `MovePaneRequest`.
+            ///
+            /// - Parameters:
+            ///   - address: The pane's address.
+            ///   - split: Side by side (h) or one above the other (v): h unless you say.
+            ///   - to: Beside this pane, on the same device, or into this tab.
+            ///   - workspace:
+            internal init(
+                address: Swift.String? = nil,
+                split: Components.Schemas.PaneLayoutSplitAxis? = nil,
+                to: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.address = address
+                self.split = split
+                self.to = to
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case split
+                case to
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MovePaneResponse`.
+        internal struct MovePaneResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MovePaneResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/MovePaneResponse/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/MovePaneResponse/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `MovePaneResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - person:
+            ///   - version:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.linked = linked
+                self.person = person
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case person
+                case version
+            }
+        }
         /// A move of an item from one project to another, kept so it can be undone.
         ///
         /// - Remark: Generated from `#/components/schemas/MoveRef`.
@@ -24878,6 +25002,192 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/OpenPaneRequest`.
+        internal struct OpenPaneRequest: Codable, Hashable, Sendable {
+            /// Beside this pane, or in this tab; else beside the thread you're working in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/at`.
+            internal var at: Swift.String?
+            /// Which of their devices, when they have more than one (read_pane_layout lists them).
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/device`.
+            internal var device: Components.Schemas.DeviceRef?
+            /// An extension's pane: the extension, like linear.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef?
+            /// One of the app's lists.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/list`.
+            internal var list: Components.Schemas.PaneList?
+            /// Which machine: a shell's (required with one), or the node that opens an extension's pane when more than one runs it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// In a new tab, with this title.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/newTab`.
+            internal var newTab: Swift.String?
+            /// Which of the extension's panes ([[panes]] in its manifest): view unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/open`.
+            internal var open: Swift.String?
+            /// A web page, by its https:// link.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/page`.
+            internal var page: Swift.String?
+            /// A project's board, by its key (MB, or a Linear team's).
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/project`.
+            internal var project: Components.Schemas.ProjectRef?
+            /// A shell you type in, on `machine` ({} for a prompt in ~).
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/shell`.
+            internal var shell: Components.Schemas.ShellPane?
+            /// Side by side (h) or one above the other (v): h unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/split`.
+            internal var split: Components.Schemas.PaneLayoutSplitAxis?
+            /// What the extension's pane shows, as it takes it, like {"project": "ALA"} for linear's board. Free-form on purpose: the extension's own.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/target`.
+            internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// A terminal on an agent's session.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/terminalOf`.
+            internal var terminalOf: Components.Schemas.MemberRef?
+            /// A thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
+            /// - Remark: Generated from `#/components/schemas/OpenPaneRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `OpenPaneRequest`.
+            ///
+            /// - Parameters:
+            ///   - at: Beside this pane, or in this tab; else beside the thread you're working in.
+            ///   - device: Which of their devices, when they have more than one (read_pane_layout lists them).
+            ///   - _extension: An extension's pane: the extension, like linear.
+            ///   - list: One of the app's lists.
+            ///   - machine: Which machine: a shell's (required with one), or the node that opens an extension's pane when more than one runs it.
+            ///   - newTab: In a new tab, with this title.
+            ///   - open: Which of the extension's panes ([[panes]] in its manifest): view unless you say.
+            ///   - page: A web page, by its https:// link.
+            ///   - project: A project's board, by its key (MB, or a Linear team's).
+            ///   - shell: A shell you type in, on `machine` ({} for a prompt in ~).
+            ///   - split: Side by side (h) or one above the other (v): h unless you say.
+            ///   - target: What the extension's pane shows, as it takes it, like {"project": "ALA"} for linear's board. Free-form on purpose: the extension's own.
+            ///   - terminalOf: A terminal on an agent's session.
+            ///   - thread: A thread.
+            ///   - workspace:
+            internal init(
+                at: Swift.String? = nil,
+                device: Components.Schemas.DeviceRef? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                list: Components.Schemas.PaneList? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                newTab: Swift.String? = nil,
+                open: Swift.String? = nil,
+                page: Swift.String? = nil,
+                project: Components.Schemas.ProjectRef? = nil,
+                shell: Components.Schemas.ShellPane? = nil,
+                split: Components.Schemas.PaneLayoutSplitAxis? = nil,
+                target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                terminalOf: Components.Schemas.MemberRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.at = at
+                self.device = device
+                self._extension = _extension
+                self.list = list
+                self.machine = machine
+                self.newTab = newTab
+                self.open = open
+                self.page = page
+                self.project = project
+                self.shell = shell
+                self.split = split
+                self.target = target
+                self.terminalOf = terminalOf
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case device
+                case _extension = "extension"
+                case list
+                case machine
+                case newTab
+                case open
+                case page
+                case project
+                case shell
+                case split
+                case target
+                case terminalOf
+                case thread
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/OpenPaneResponse`.
+        internal struct OpenPaneResponse: Codable, Hashable, Sendable {
+            /// Its address: move_pane, close_pane, set_pane and the terminal calls take it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/address`.
+            internal var address: Swift.String?
+            /// The device it's on, when they have devices.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/device`.
+            internal var device: Components.Schemas.DeviceRef?
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Whether their app is open there now, so they see it at once; else it's there the next time they open it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/openNow`.
+            internal var openNow: Swift.Bool?
+            /// Whose screen it's on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// Their layout's version now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenPaneResponse/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `OpenPaneResponse`.
+            ///
+            /// - Parameters:
+            ///   - address: Its address: move_pane, close_pane, set_pane and the terminal calls take it.
+            ///   - device: The device it's on, when they have devices.
+            ///   - linked:
+            ///   - openNow: Whether their app is open there now, so they see it at once; else it's there the next time they open it.
+            ///   - person: Whose screen it's on.
+            ///   - version: Their layout's version now.
+            internal init(
+                address: Swift.String? = nil,
+                device: Components.Schemas.DeviceRef? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                openNow: Swift.Bool? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.address = address
+                self.device = device
+                self.linked = linked
+                self.openNow = openNow
+                self.person = person
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case device
+                case linked
+                case openNow
+                case person
+                case version
+            }
+        }
         /// Known values: OUTCOME_UNSPECIFIED, OUTCOME_COMPLETED, OUTCOME_NOT_PLANNED, OUTCOME_DUPLICATE
         ///
         /// - Remark: Generated from `#/components/schemas/Outcome`.
@@ -26751,6 +27061,10 @@ extension Components {
                 case tabs
             }
         }
+        /// Known values: PANE_LIST_UNSPECIFIED, PANE_LIST_INBOX, PANE_LIST_NEEDS_YOU, PANE_LIST_MACHINES, PANE_LIST_USAGE, PANE_LIST_PINNED, PANE_LIST_WORKFLOWS
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneList`.
+        internal typealias PaneList = Swift.String
         /// pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).
         ///
         /// - Remark: Generated from `#/components/schemas/PaneOpenParams`.
@@ -27558,6 +27872,102 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
+            }
+        }
+        /// A pane in a layout as an agent sees it: where it is and what it is, never what's in it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PlacedPane`.
+        internal struct PlacedPane: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/address`.
+            internal var address: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/front`.
+            internal var front: Swift.Bool?
+            /// The agent that opened it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/openedBy`.
+            internal var openedBy: Components.Schemas.MemberRef?
+            /// How it opens, as the layout keeps it (its kind and fields, or an extension's, open and target). Free-form on purpose, as PaneLayout.Node's pane is.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/pane`.
+            internal var pane: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// A shell's: whether it's open yet, and who may read or type in it now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/shell`.
+            internal var shell: Components.Schemas.PlacedPaneShell?
+            /// Where it's at, as their app keeps it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/state`.
+            internal var state: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Its tab's title, and whether that tab is in front.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlacedPane/tab`.
+            internal var tab: Swift.String?
+            /// Creates a new `PlacedPane`.
+            ///
+            /// - Parameters:
+            ///   - address:
+            ///   - front:
+            ///   - openedBy: The agent that opened it.
+            ///   - pane: How it opens, as the layout keeps it (its kind and fields, or an extension's, open and target). Free-form on purpose, as PaneLayout.Node's pane is.
+            ///   - shell: A shell's: whether it's open yet, and who may read or type in it now.
+            ///   - state: Where it's at, as their app keeps it.
+            ///   - tab: Its tab's title, and whether that tab is in front.
+            internal init(
+                address: Swift.String? = nil,
+                front: Swift.Bool? = nil,
+                openedBy: Components.Schemas.MemberRef? = nil,
+                pane: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                shell: Components.Schemas.PlacedPaneShell? = nil,
+                state: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                tab: Swift.String? = nil
+            ) {
+                self.address = address
+                self.front = front
+                self.openedBy = openedBy
+                self.pane = pane
+                self.shell = shell
+                self.state = state
+                self.tab = tab
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case front
+                case openedBy
+                case pane
+                case shell
+                case state
+                case tab
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlacedPaneShell`.
+        internal struct PlacedPaneShell: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlacedPaneShell/driver`.
+            internal var driver: Components.Schemas.MemberRef?
+            /// type or read
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlacedPaneShell/mode`.
+            internal var mode: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PlacedPaneShell/open`.
+            internal var open: Swift.Bool?
+            /// Creates a new `PlacedPaneShell`.
+            ///
+            /// - Parameters:
+            ///   - driver:
+            ///   - mode: type or read
+            ///   - open:
+            internal init(
+                driver: Components.Schemas.MemberRef? = nil,
+                mode: Swift.String? = nil,
+                open: Swift.Bool? = nil
+            ) {
+                self.driver = driver
+                self.mode = mode
+                self.open = open
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case driver
+                case mode
+                case open
             }
         }
         /// Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
@@ -29128,6 +29538,179 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case by
                 case emoji
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutRequest`.
+        internal struct ReadPaneLayoutRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ReadPaneLayoutRequest`.
+            ///
+            /// - Parameters:
+            ///   - workspace:
+            internal init(workspace: Components.Schemas.WorkspaceRef? = nil) {
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse`.
+        internal struct ReadPaneLayoutResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Whether an app of theirs is open now (with no device yet).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse/openNow`.
+            internal var openNow: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse/panes`.
+            internal var panes: [Components.Schemas.PlacedPane]?
+            /// Whose panes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// Their devices, each with its panes; none when they have no device yet, with the shared panes in `panes`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse/screens`.
+            internal var screens: [Components.Schemas.ReadPaneLayoutResponseScreen]?
+            /// A person with no device yet: their shared layout's version and panes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponse/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `ReadPaneLayoutResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - openNow: Whether an app of theirs is open now (with no device yet).
+            ///   - panes:
+            ///   - person: Whose panes.
+            ///   - screens: Their devices, each with its panes; none when they have no device yet, with the shared panes in `panes`.
+            ///   - version: A person with no device yet: their shared layout's version and panes.
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                openNow: Swift.Bool? = nil,
+                panes: [Components.Schemas.PlacedPane]? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                screens: [Components.Schemas.ReadPaneLayoutResponseScreen]? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.linked = linked
+                self.openNow = openNow
+                self.panes = panes
+                self.person = person
+                self.screens = screens
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case openNow
+                case panes
+                case person
+                case screens
+                case version
+            }
+        }
+        /// One device's screen.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen`.
+        internal struct ReadPaneLayoutResponseScreen: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen/device`.
+            internal var device: Components.Schemas.DeviceRef?
+            /// Whether its app is open now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen/openNow`.
+            internal var openNow: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen/panes`.
+            internal var panes: [Components.Schemas.PlacedPane]?
+            /// The device whose panes it shows, when it shares them with one listed before it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen/sameAs`.
+            internal var sameAs: Components.Schemas.DeviceRef?
+            /// It uses the panes its devices that share have.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen/shares`.
+            internal var shares: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/ReadPaneLayoutResponseScreen/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `ReadPaneLayoutResponseScreen`.
+            ///
+            /// - Parameters:
+            ///   - device:
+            ///   - openNow: Whether its app is open now.
+            ///   - panes:
+            ///   - sameAs: The device whose panes it shows, when it shares them with one listed before it.
+            ///   - shares: It uses the panes its devices that share have.
+            ///   - version:
+            internal init(
+                device: Components.Schemas.DeviceRef? = nil,
+                openNow: Swift.Bool? = nil,
+                panes: [Components.Schemas.PlacedPane]? = nil,
+                sameAs: Components.Schemas.DeviceRef? = nil,
+                shares: Swift.Bool? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.device = device
+                self.openNow = openNow
+                self.panes = panes
+                self.sameAs = sameAs
+                self.shares = shares
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case openNow
+                case panes
+                case sameAs
+                case shares
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReadTerminalRequest`.
+        internal struct ReadTerminalRequest: Codable, Hashable, Sendable {
+            /// The shell's address on their screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadTerminalRequest/address`.
+            internal var address: Swift.String?
+            /// How many of its last lines, at most 1000: 40 unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReadTerminalRequest/lines`.
+            internal var lines: Swift.Int32?
+            /// - Remark: Generated from `#/components/schemas/ReadTerminalRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ReadTerminalRequest`.
+            ///
+            /// - Parameters:
+            ///   - address: The shell's address on their screen.
+            ///   - lines: How many of its last lines, at most 1000: 40 unless you say.
+            ///   - workspace:
+            internal init(
+                address: Swift.String? = nil,
+                lines: Swift.Int32? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.address = address
+                self.lines = lines
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case lines
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReadTerminalResponse`.
+        internal struct ReadTerminalResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReadTerminalResponse/screen`.
+            internal var screen: Swift.String?
+            /// Creates a new `ReadTerminalResponse`.
+            ///
+            /// - Parameters:
+            ///   - screen:
+            internal init(screen: Swift.String? = nil) {
+                self.screen = screen
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case screen
             }
         }
         /// One of recall's results: a memory of yours or a post you can see, with its fused score and its rank in each lane that found it (0 is first).
@@ -31279,6 +31862,104 @@ extension Components {
                 case thread
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SaveSecretRequest`.
+        internal struct SaveSecretRequest: Codable, Hashable, Sendable {
+            /// A vault item, by its name (OPENAI_API_KEY) or id: its current version.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretRequest/item`.
+            internal var item: Components.Schemas.SecretRef?
+            /// Replace variables the file sets differently, or an existing file for a whole-file secret.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretRequest/overwrite`.
+            internal var overwrite: Swift.Bool?
+            /// Where: absolute, ~, or relative to your folder. A folder gets .env (variables) or the file's name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretRequest/path`.
+            internal var path: Swift.String?
+            /// Or a one-off share ("🔑 Secret" in a post), or one version of an item.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretRequest/share`.
+            internal var share: Components.Schemas.SecretVersionRef?
+            /// How long to wait for your machine to write it, at most 2 minutes: 30 s unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretRequest/wait`.
+            internal var wait: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SaveSecretRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `SaveSecretRequest`.
+            ///
+            /// - Parameters:
+            ///   - item: A vault item, by its name (OPENAI_API_KEY) or id: its current version.
+            ///   - overwrite: Replace variables the file sets differently, or an existing file for a whole-file secret.
+            ///   - path: Where: absolute, ~, or relative to your folder. A folder gets .env (variables) or the file's name.
+            ///   - share: Or a one-off share ("🔑 Secret" in a post), or one version of an item.
+            ///   - wait: How long to wait for your machine to write it, at most 2 minutes: 30 s unless you say.
+            ///   - workspace:
+            internal init(
+                item: Components.Schemas.SecretRef? = nil,
+                overwrite: Swift.Bool? = nil,
+                path: Swift.String? = nil,
+                share: Components.Schemas.SecretVersionRef? = nil,
+                wait: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.item = item
+                self.overwrite = overwrite
+                self.path = path
+                self.share = share
+                self.wait = wait
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case item
+                case overwrite
+                case path
+                case share
+                case wait
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SaveSecretResponse`.
+        internal struct SaveSecretResponse: Codable, Hashable, Sendable {
+            /// Your machine's job while it hasn't yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretResponse/job`.
+            internal var job: Components.Schemas.JobRef?
+            /// - Remark: Generated from `#/components/schemas/SaveSecretResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// What your machine said it did, once it has: Saved to ~/b/.env.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretResponse/saved`.
+            internal var saved: Swift.String?
+            /// The version it wrote.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveSecretResponse/share`.
+            internal var share: Components.Schemas.SecretVersionRef?
+            /// Creates a new `SaveSecretResponse`.
+            ///
+            /// - Parameters:
+            ///   - job: Your machine's job while it hasn't yet.
+            ///   - linked:
+            ///   - saved: What your machine said it did, once it has: Saved to ~/b/.env.
+            ///   - share: The version it wrote.
+            internal init(
+                job: Components.Schemas.JobRef? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                saved: Swift.String? = nil,
+                share: Components.Schemas.SecretVersionRef? = nil
+            ) {
+                self.job = job
+                self.linked = linked
+                self.saved = saved
+                self.share = share
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+                case linked
+                case saved
+                case share
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest`.
         internal struct SaveWorkflowRequest: Codable, Hashable, Sendable {
             /// Check it and say what it would be, saving nothing.
@@ -32394,6 +33075,64 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SecretVersionStatus`.
         internal typealias SecretVersionStatus = Swift.String
+        /// - Remark: Generated from `#/components/schemas/SendTerminalRequest`.
+        internal struct SendTerminalRequest: Codable, Hashable, Sendable {
+            /// The shell's address on their screen (read_pane_layout): iphone:w1:t2:p3.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendTerminalRequest/address`.
+            internal var address: Swift.String?
+            /// Then pressed in order: Enter, Tab, Escape, Up, Down, Left, Right, Backspace, C-c, C-d, C-l…
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendTerminalRequest/keys`.
+            internal var keys: [Swift.String]?
+            /// Typed as it is.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendTerminalRequest/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SendTerminalRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `SendTerminalRequest`.
+            ///
+            /// - Parameters:
+            ///   - address: The shell's address on their screen (read_pane_layout): iphone:w1:t2:p3.
+            ///   - keys: Then pressed in order: Enter, Tab, Escape, Up, Down, Left, Right, Backspace, C-c, C-d, C-l…
+            ///   - text: Typed as it is.
+            ///   - workspace:
+            internal init(
+                address: Swift.String? = nil,
+                keys: [Swift.String]? = nil,
+                text: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.address = address
+                self.keys = keys
+                self.text = text
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case keys
+                case text
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SendTerminalResponse`.
+        internal struct SendTerminalResponse: Codable, Hashable, Sendable {
+            /// The screen a moment after.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendTerminalResponse/screen`.
+            internal var screen: Swift.String?
+            /// Creates a new `SendTerminalResponse`.
+            ///
+            /// - Parameters:
+            ///   - screen: The screen a moment after.
+            internal init(screen: Swift.String? = nil) {
+                self.screen = screen
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case screen
+            }
+        }
         /// session.answer: a person's answer to an agent's question, typed into its session.
         ///
         /// - Remark: Generated from `#/components/schemas/SessionAnswerParams`.
@@ -32470,6 +33209,88 @@ extension Components {
                 case question
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SetPaneRequest`.
+        internal struct SetPaneRequest: Codable, Hashable, Sendable {
+            /// The pane's address.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetPaneRequest/address`.
+            internal var address: Swift.String?
+            /// The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A thread: {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetPaneRequest/state`.
+            internal var state: OpenAPIRuntime.OpenAPIObjectContainer
+            /// - Remark: Generated from `#/components/schemas/SetPaneRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `SetPaneRequest`.
+            ///
+            /// - Parameters:
+            ///   - address: The pane's address.
+            ///   - state: The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A thread: {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
+            ///   - workspace:
+            internal init(
+                address: Swift.String? = nil,
+                state: OpenAPIRuntime.OpenAPIObjectContainer,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.address = address
+                self.state = state
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case state
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SetPaneResponse`.
+        internal struct SetPaneResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SetPaneResponse/device`.
+            internal var device: Components.Schemas.DeviceRef?
+            /// - Remark: Generated from `#/components/schemas/SetPaneResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/SetPaneResponse/openNow`.
+            internal var openNow: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SetPaneResponse/person`.
+            internal var person: Components.Schemas.MemberRef?
+            /// Where it's at now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetPaneResponse/state`.
+            internal var state: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// - Remark: Generated from `#/components/schemas/SetPaneResponse/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `SetPaneResponse`.
+            ///
+            /// - Parameters:
+            ///   - device:
+            ///   - linked:
+            ///   - openNow:
+            ///   - person:
+            ///   - state: Where it's at now.
+            ///   - version:
+            internal init(
+                device: Components.Schemas.DeviceRef? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                openNow: Swift.Bool? = nil,
+                person: Components.Schemas.MemberRef? = nil,
+                state: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                version: Swift.Int32? = nil
+            ) {
+                self.device = device
+                self.linked = linked
+                self.openNow = openNow
+                self.person = person
+                self.state = state
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case linked
+                case openNow
+                case person
+                case state
+                case version
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SettleDecisionRequest`.
         internal struct SettleDecisionRequest: Codable, Hashable, Sendable {
             /// The option it came to, from 1.
@@ -32534,6 +33355,341 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case ask
                 case linked
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ShareFileRequest`.
+        internal struct ShareFileRequest: Codable, Hashable, Sendable {
+            /// Any file exactly as it is, with no proxy (an archive, camera footage, any size): get_file then gives a direct link that takes parallel range requests (aria2c -x16).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/asIs`.
+            internal var asIs: Swift.Bool?
+            /// Or a channel, with a title, to start a thread there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// A folder under their inbox: renders/C0028.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/into`.
+            internal var into: Swift.String?
+            /// Where it opens elsewhere (https), a button on its card: a Figma file, say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/link`.
+            internal var link: Swift.String?
+            /// The file. Shared in a thread: under the Mac's watched folder (~/Documents/youtube), absolute or relative to it. Sent to an agent or a machine: on your machine, absolute or ~/….
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/path`.
+            internal var path: Swift.String?
+            /// What to say with it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/text`.
+            internal var text: Swift.String?
+            /// The thread to post it in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
+            /// A new thread's title.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/title`.
+            internal var title: Swift.String?
+            /// Send it from your machine into this agent's inbox.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/toAgent`.
+            internal var toAgent: Components.Schemas.MemberRef?
+            /// Or into this machine's inbox.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/toMachine`.
+            internal var toMachine: Components.Schemas.MachineRef?
+            /// How long to wait for it to be posted (or to land), at most 5 minutes: 60 s unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/wait`.
+            internal var wait: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ShareFileRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ShareFileRequest`.
+            ///
+            /// - Parameters:
+            ///   - asIs: Any file exactly as it is, with no proxy (an archive, camera footage, any size): get_file then gives a direct link that takes parallel range requests (aria2c -x16).
+            ///   - channel: Or a channel, with a title, to start a thread there.
+            ///   - into: A folder under their inbox: renders/C0028.
+            ///   - link: Where it opens elsewhere (https), a button on its card: a Figma file, say.
+            ///   - path: The file. Shared in a thread: under the Mac's watched folder (~/Documents/youtube), absolute or relative to it. Sent to an agent or a machine: on your machine, absolute or ~/….
+            ///   - text: What to say with it.
+            ///   - thread: The thread to post it in.
+            ///   - title: A new thread's title.
+            ///   - toAgent: Send it from your machine into this agent's inbox.
+            ///   - toMachine: Or into this machine's inbox.
+            ///   - wait: How long to wait for it to be posted (or to land), at most 5 minutes: 60 s unless you say.
+            ///   - workspace:
+            internal init(
+                asIs: Swift.Bool? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
+                into: Swift.String? = nil,
+                link: Swift.String? = nil,
+                path: Swift.String? = nil,
+                text: Swift.String? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
+                title: Swift.String? = nil,
+                toAgent: Components.Schemas.MemberRef? = nil,
+                toMachine: Components.Schemas.MachineRef? = nil,
+                wait: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.asIs = asIs
+                self.channel = channel
+                self.into = into
+                self.link = link
+                self.path = path
+                self.text = text
+                self.thread = thread
+                self.title = title
+                self.toAgent = toAgent
+                self.toMachine = toMachine
+                self.wait = wait
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case asIs
+                case channel
+                case into
+                case link
+                case path
+                case text
+                case thread
+                case title
+                case toAgent
+                case toMachine
+                case wait
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ShareFileResponse`.
+        internal struct ShareFileResponse: Codable, Hashable, Sendable {
+            /// Sent to an agent or a machine: where it landed on theirs, once it has, and how (iroh, LAN).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileResponse/deliveredTo`.
+            internal var deliveredTo: Swift.String?
+            /// Its job while it isn't yet: the Mac's, or the delivery.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileResponse/job`.
+            internal var job: Components.Schemas.JobRef?
+            /// - Remark: Generated from `#/components/schemas/ShareFileResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Whether the Mac with the watched folder is online; when it isn't, it's posted once it's back.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileResponse/online`.
+            internal var online: Swift.Bool?
+            /// The post it's in, once posted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareFileResponse/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/ShareFileResponse/via`.
+            internal var via: Swift.String?
+            /// Creates a new `ShareFileResponse`.
+            ///
+            /// - Parameters:
+            ///   - deliveredTo: Sent to an agent or a machine: where it landed on theirs, once it has, and how (iroh, LAN).
+            ///   - job: Its job while it isn't yet: the Mac's, or the delivery.
+            ///   - linked:
+            ///   - online: Whether the Mac with the watched folder is online; when it isn't, it's posted once it's back.
+            ///   - post: The post it's in, once posted.
+            ///   - via:
+            internal init(
+                deliveredTo: Swift.String? = nil,
+                job: Components.Schemas.JobRef? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                online: Swift.Bool? = nil,
+                post: Components.Schemas.PostRef? = nil,
+                via: Swift.String? = nil
+            ) {
+                self.deliveredTo = deliveredTo
+                self.job = job
+                self.linked = linked
+                self.online = online
+                self.post = post
+                self.via = via
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case deliveredTo
+                case job
+                case linked
+                case online
+                case post
+                case via
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ShareSecretRequest`.
+        internal struct ShareSecretRequest: Codable, Hashable, Sendable {
+            /// Or a channel, with a title, to start a thread there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// For a quick one-off share (1h is plenty); unset, it lasts until revoked.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/expiresIn`.
+            internal var expiresIn: Swift.String?
+            /// Just these variables from a .env file (the usual case), not the whole file: OPENAI_API_KEY.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/keys`.
+            internal var keys: [Swift.String]?
+            /// The file that holds it: absolute, ~, or relative to your folder.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/path`.
+            internal var path: Swift.String?
+            /// A note with it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/text`.
+            internal var text: Swift.String?
+            /// The thread it's announced in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
+            /// A new thread's title.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/title`.
+            internal var title: Swift.String?
+            /// Who may save it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/to`.
+            internal var to: [Components.Schemas.MemberRef]
+            /// How long to wait for your machine to read it, at most 2 minutes: 30 s unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/wait`.
+            internal var wait: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ShareSecretRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ShareSecretRequest`.
+            ///
+            /// - Parameters:
+            ///   - channel: Or a channel, with a title, to start a thread there.
+            ///   - expiresIn: For a quick one-off share (1h is plenty); unset, it lasts until revoked.
+            ///   - keys: Just these variables from a .env file (the usual case), not the whole file: OPENAI_API_KEY.
+            ///   - path: The file that holds it: absolute, ~, or relative to your folder.
+            ///   - text: A note with it.
+            ///   - thread: The thread it's announced in.
+            ///   - title: A new thread's title.
+            ///   - to: Who may save it.
+            ///   - wait: How long to wait for your machine to read it, at most 2 minutes: 30 s unless you say.
+            ///   - workspace:
+            internal init(
+                channel: Components.Schemas.ChannelRef? = nil,
+                expiresIn: Swift.String? = nil,
+                keys: [Swift.String]? = nil,
+                path: Swift.String? = nil,
+                text: Swift.String? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
+                title: Swift.String? = nil,
+                to: [Components.Schemas.MemberRef],
+                wait: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.channel = channel
+                self.expiresIn = expiresIn
+                self.keys = keys
+                self.path = path
+                self.text = text
+                self.thread = thread
+                self.title = title
+                self.to = to
+                self.wait = wait
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channel
+                case expiresIn
+                case keys
+                case path
+                case text
+                case thread
+                case title
+                case to
+                case wait
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ShareSecretResponse`.
+        internal struct ShareSecretResponse: Codable, Hashable, Sendable {
+            /// Your machine's job while it hasn't read it yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretResponse/job`.
+            internal var job: Components.Schemas.JobRef?
+            /// - Remark: Generated from `#/components/schemas/ShareSecretResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The post that announces it, once your machine has read it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretResponse/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// The share: save_secret takes it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretResponse/share`.
+            internal var share: Components.Schemas.SecretVersionRef?
+            /// Who may save it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretResponse/to`.
+            internal var to: [Components.Schemas.MemberRef]?
+            /// Machines it isn't sealed for: not approved for secrets yet (an owner approves them in the app). Share it again once they are.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShareSecretResponse/unsealed`.
+            internal var unsealed: [Components.Schemas.MachineRef]?
+            /// Creates a new `ShareSecretResponse`.
+            ///
+            /// - Parameters:
+            ///   - job: Your machine's job while it hasn't read it yet.
+            ///   - linked:
+            ///   - post: The post that announces it, once your machine has read it.
+            ///   - share: The share: save_secret takes it.
+            ///   - to: Who may save it.
+            ///   - unsealed: Machines it isn't sealed for: not approved for secrets yet (an owner approves them in the app). Share it again once they are.
+            internal init(
+                job: Components.Schemas.JobRef? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                post: Components.Schemas.PostRef? = nil,
+                share: Components.Schemas.SecretVersionRef? = nil,
+                to: [Components.Schemas.MemberRef]? = nil,
+                unsealed: [Components.Schemas.MachineRef]? = nil
+            ) {
+                self.job = job
+                self.linked = linked
+                self.post = post
+                self.share = share
+                self.to = to
+                self.unsealed = unsealed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+                case linked
+                case post
+                case share
+                case to
+                case unsealed
+            }
+        }
+        /// A shell to open on their screen, on OpenPaneRequest's machine: their app starts it, and you may type in it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ShellPane`.
+        internal struct ShellPane: Codable, Hashable, Sendable {
+            /// A program to start there instead of a prompt, one line: nvim .
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShellPane/command`.
+            internal var command: Swift.String?
+            /// The folder it starts in: ~ unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShellPane/folder`.
+            internal var folder: Swift.String?
+            /// Creates a new `ShellPane`.
+            ///
+            /// - Parameters:
+            ///   - command: A program to start there instead of a prompt, one line: nvim .
+            ///   - folder: The folder it starts in: ~ unless you say.
+            internal init(
+                command: Swift.String? = nil,
+                folder: Swift.String? = nil
+            ) {
+                self.command = command
+                self.folder = folder
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case command
+                case folder
             }
         }
         /// - Remark: Generated from `#/components/schemas/ShowCallRequest`.
@@ -33519,6 +34675,144 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case run
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StoreSecretRequest`.
+        internal struct StoreSecretRequest: Codable, Hashable, Sendable {
+            /// Who may use it besides you (added to its list).
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/access`.
+            internal var access: [Components.Schemas.MemberRef]?
+            /// Only for something short-lived: how long it lasts, at most a year.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/expiresIn`.
+            internal var expiresIn: Swift.String?
+            /// Just these variables from a .env file, not the whole file.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/keys`.
+            internal var keys: [Swift.String]?
+            /// What it's for.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/note`.
+            internal var note: Swift.String?
+            /// The file that holds it: absolute, ~, or relative to your folder. Unset: only give `access` to an item already stored (no new version).
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/path`.
+            internal var path: Swift.String?
+            /// The item, by its name: OPENAI_API_KEY, hetzner-ssh.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/secret`.
+            internal var secret: Components.Schemas.SecretRef
+            /// Also announce it in this thread, mentioning who has access.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
+            /// How long to wait for your machine to read it, at most 2 minutes: 30 s unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/wait`.
+            internal var wait: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/StoreSecretRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `StoreSecretRequest`.
+            ///
+            /// - Parameters:
+            ///   - access: Who may use it besides you (added to its list).
+            ///   - expiresIn: Only for something short-lived: how long it lasts, at most a year.
+            ///   - keys: Just these variables from a .env file, not the whole file.
+            ///   - note: What it's for.
+            ///   - path: The file that holds it: absolute, ~, or relative to your folder. Unset: only give `access` to an item already stored (no new version).
+            ///   - secret: The item, by its name: OPENAI_API_KEY, hetzner-ssh.
+            ///   - thread: Also announce it in this thread, mentioning who has access.
+            ///   - wait: How long to wait for your machine to read it, at most 2 minutes: 30 s unless you say.
+            ///   - workspace:
+            internal init(
+                access: [Components.Schemas.MemberRef]? = nil,
+                expiresIn: Swift.String? = nil,
+                keys: [Swift.String]? = nil,
+                note: Swift.String? = nil,
+                path: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef,
+                thread: Components.Schemas.ThreadRef? = nil,
+                wait: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.access = access
+                self.expiresIn = expiresIn
+                self.keys = keys
+                self.note = note
+                self.path = path
+                self.secret = secret
+                self.thread = thread
+                self.wait = wait
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case access
+                case expiresIn
+                case keys
+                case note
+                case path
+                case secret
+                case thread
+                case wait
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StoreSecretResponse`.
+        internal struct StoreSecretResponse: Codable, Hashable, Sendable {
+            /// Your machine's job while it hasn't read it yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretResponse/job`.
+            internal var job: Components.Schemas.JobRef?
+            /// - Remark: Generated from `#/components/schemas/StoreSecretResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Where the version before was saved as files: save_secret(overwrite) there to update them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretResponse/savedBefore`.
+            internal var savedBefore: [Swift.String]?
+            /// The item, and who may use it now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretResponse/secret`.
+            internal var secret: Components.Schemas.Secret?
+            /// The version stored, once your machine has read it; none when only access was given.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretResponse/stored`.
+            internal var stored: Components.Schemas.SecretVersionRef?
+            /// Machines it isn't sealed for until approved; it's sealed for them when they first use it after that.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreSecretResponse/unsealed`.
+            internal var unsealed: [Components.Schemas.MachineRef]?
+            /// Creates a new `StoreSecretResponse`.
+            ///
+            /// - Parameters:
+            ///   - job: Your machine's job while it hasn't read it yet.
+            ///   - linked:
+            ///   - savedBefore: Where the version before was saved as files: save_secret(overwrite) there to update them.
+            ///   - secret: The item, and who may use it now.
+            ///   - stored: The version stored, once your machine has read it; none when only access was given.
+            ///   - unsealed: Machines it isn't sealed for until approved; it's sealed for them when they first use it after that.
+            internal init(
+                job: Components.Schemas.JobRef? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                savedBefore: [Swift.String]? = nil,
+                secret: Components.Schemas.Secret? = nil,
+                stored: Components.Schemas.SecretVersionRef? = nil,
+                unsealed: [Components.Schemas.MachineRef]? = nil
+            ) {
+                self.job = job
+                self.linked = linked
+                self.savedBefore = savedBefore
+                self.secret = secret
+                self.stored = stored
+                self.unsealed = unsealed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+                case linked
+                case savedBefore
+                case secret
+                case stored
+                case unsealed
             }
         }
         /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest`.
@@ -39981,6 +41275,92 @@ extension Components {
                 case unpriced
             }
         }
+        /// - Remark: Generated from `#/components/schemas/UseSecretRequest`.
+        internal struct UseSecretRequest: Codable, Hashable, Sendable {
+            /// A vault item, by its name (OPENAI_API_KEY) or id: its current version.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UseSecretRequest/item`.
+            internal var item: Components.Schemas.SecretRef?
+            /// Or a one-off share, or one version of an item.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UseSecretRequest/share`.
+            internal var share: Components.Schemas.SecretVersionRef?
+            /// How long to wait for it to be sealed for your machine, at most 2 minutes: 30 s unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UseSecretRequest/wait`.
+            internal var wait: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UseSecretRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `UseSecretRequest`.
+            ///
+            /// - Parameters:
+            ///   - item: A vault item, by its name (OPENAI_API_KEY) or id: its current version.
+            ///   - share: Or a one-off share, or one version of an item.
+            ///   - wait: How long to wait for it to be sealed for your machine, at most 2 minutes: 30 s unless you say.
+            ///   - workspace:
+            internal init(
+                item: Components.Schemas.SecretRef? = nil,
+                share: Components.Schemas.SecretVersionRef? = nil,
+                wait: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.item = item
+                self.share = share
+                self.wait = wait
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case item
+                case share
+                case wait
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UseSecretResponse`.
+        internal struct UseSecretResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UseSecretResponse/expiresAt`.
+            internal var expiresAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/UseSecretResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/UseSecretResponse/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// The variables it sets for that command; none: the file's path is in $MB_SECRET_FILE.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UseSecretResponse/sets`.
+            internal var sets: [Swift.String]?
+            /// Run `pointman secrets run <ticket> -- <command>` with it on `machine`: once, within 5 minutes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UseSecretResponse/ticket`.
+            internal var ticket: Swift.String?
+            /// Creates a new `UseSecretResponse`.
+            ///
+            /// - Parameters:
+            ///   - expiresAt:
+            ///   - linked:
+            ///   - machine:
+            ///   - sets: The variables it sets for that command; none: the file's path is in $MB_SECRET_FILE.
+            ///   - ticket: Run `pointman secrets run <ticket> -- <command>` with it on `machine`: once, within 5 minutes.
+            internal init(
+                expiresAt: Foundation.Date? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                sets: [Swift.String]? = nil,
+                ticket: Swift.String? = nil
+            ) {
+                self.expiresAt = expiresAt
+                self.linked = linked
+                self.machine = machine
+                self.sets = sets
+                self.ticket = ticket
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case expiresAt
+                case linked
+                case machine
+                case sets
+                case ticket
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest`.
         internal struct ValidateWorkflowRequest: Codable, Hashable, Sendable {
             /// A step list, expanded to a graph.
@@ -40082,6 +41462,74 @@ extension Components {
                 case review
                 case traces
                 case waterfall
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WaitTerminalRequest`.
+        internal struct WaitTerminalRequest: Codable, Hashable, Sendable {
+            /// The shell's address on their screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaitTerminalRequest/address`.
+            internal var address: Swift.String?
+            /// A regex over its last lines, ^ and $ at each line's ends, with no lookarounds or backreferences (the node's regex has neither). A prompt: [$%#>] *$
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaitTerminalRequest/pattern`.
+            internal var pattern: Swift.String?
+            /// How long to wait, at most 50 s: 30 s unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaitTerminalRequest/timeout`.
+            internal var timeout: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WaitTerminalRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `WaitTerminalRequest`.
+            ///
+            /// - Parameters:
+            ///   - address: The shell's address on their screen.
+            ///   - pattern: A regex over its last lines, ^ and $ at each line's ends, with no lookarounds or backreferences (the node's regex has neither). A prompt: [$%#>] *$
+            ///   - timeout: How long to wait, at most 50 s: 30 s unless you say.
+            ///   - workspace:
+            internal init(
+                address: Swift.String? = nil,
+                pattern: Swift.String? = nil,
+                timeout: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.address = address
+                self.pattern = pattern
+                self.timeout = timeout
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case address
+                case pattern
+                case timeout
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WaitTerminalResponse`.
+        internal struct WaitTerminalResponse: Codable, Hashable, Sendable {
+            /// The screen now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaitTerminalResponse/screen`.
+            internal var screen: Swift.String?
+            /// Whether it showed `pattern` in time.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaitTerminalResponse/seen`.
+            internal var seen: Swift.Bool?
+            /// Creates a new `WaitTerminalResponse`.
+            ///
+            /// - Parameters:
+            ///   - screen: The screen now.
+            ///   - seen: Whether it showed `pattern` in time.
+            internal init(
+                screen: Swift.String? = nil,
+                seen: Swift.Bool? = nil
+            ) {
+                self.screen = screen
+                self.seen = seen
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case screen
+                case seen
             }
         }
         /// - Remark: Generated from `#/components/schemas/WaterfallView`.

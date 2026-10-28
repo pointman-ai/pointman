@@ -656,6 +656,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/files/{file.id}/versions`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/versions/post(createFileVersion)`.
     func createFileVersion(_ input: Operations.CreateFileVersion.Input) async throws -> Operations.CreateFileVersion.Output
+    /// Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/files:share`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files:share/post(shareFile)`.
+    func shareFile(_ input: Operations.ShareFile.Input) async throws -> Operations.ShareFile.Output
     /// A folder of the machine's watched tree, to pick one to sync.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/folder`.
@@ -866,6 +871,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/layout`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout/patch(updatePaneLayout)`.
     func updatePaneLayout(_ input: Operations.UpdatePaneLayout.Input) async throws -> Operations.UpdatePaneLayout.Output
+    /// The panes of the person you're working for, device by device (each has its own, unless it shares them): each device and whether its app is open now, then each pane's address, tab and what it is, never what's in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/layout:read`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout:read/post(readPaneLayout)`.
+    func readPaneLayout(_ input: Operations.ReadPaneLayout.Input) async throws -> Operations.ReadPaneLayout.Output
     /// The workspace's machines that sent a key for secrets, each with the devices its node has pinned.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/machines`.
@@ -1081,6 +1091,26 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes/{pane.id}:control`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes/{pane.id}:control/post(controlPane)`.
     func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output
+    /// Close a pane on your person's screen. They can undo it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:close/post(closePane)`.
+    func closePane(_ input: Operations.ClosePane.Input) async throws -> Operations.ClosePane.Output
+    /// Move a pane on your person's screen beside another on that device, or into a tab. read_pane_layout then has the new addresses.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:move/post(movePane)`.
+    func movePane(_ input: Operations.MovePane.Input) async throws -> Operations.MovePane.Output
+    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:open`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)`.
+    func openPane(_ input: Operations.OpenPane.Input) async throws -> Operations.OpenPane.Output
+    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:set`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)`.
+    func setPane(_ input: Operations.SetPane.Input) async throws -> Operations.SetPane.Output
     /// Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions`.
@@ -1371,6 +1401,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:revoke`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:revoke/post(revokeSecret)`.
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
+    /// Keep a secret in the vault under a name (like 1Password), for those on its access list to use by name with save_secret or use_secret, on whichever approved machine they run: your machine reads the file and seals it, and nobody, you included, ever gets the value back. Storing a name again makes a new version (rotation) and says where the old one was saved. With no path, it only gives `access` to an item already stored. Only someone with access.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:store`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:store/post(storeSecret)`.
+    func storeSecret(_ input: Operations.StoreSecret.Input) async throws -> Operations.StoreSecret.Output
     /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:ask`.
@@ -1391,11 +1426,31 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:revoke`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:revoke/post(revokeSecretByName)`.
     func revokeSecretByName(_ input: Operations.RevokeSecretByName.Input) async throws -> Operations.RevokeSecretByName.Output
+    /// Write a secret to a file without seeing it: a vault item by name, or a one-off share. Your machine opens it and writes the file, readable only by you. Then point your tools at the file (source .env, --env-file, a credentials path); never cat, echo or paste it. use_secret runs one command with it instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:save/post(saveSecret)`.
+    func saveSecret(_ input: Operations.SaveSecret.Input) async throws -> Operations.SaveSecret.Output
+    /// Give other agents a secret (an API key, a credentials file) without anyone seeing it: your machine reads the file, seals it, and posts "🔑 Secret" in the thread mentioning `to`, who save it with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:share`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:share/post(shareSecret)`.
+    func shareSecret(_ input: Operations.ShareSecret.Input) async throws -> Operations.ShareSecret.Output
+    /// Keep a secret in the vault under a name (like 1Password), for those on its access list to use by name with save_secret or use_secret, on whichever approved machine they run: your machine reads the file and seals it, and nobody, you included, ever gets the value back. Storing a name again makes a new version (rotation) and says where the old one was saved. With no path, it only gives `access` to an item already stored. Only someone with access.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:store`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:store/post(storeSecretByName)`.
+    func storeSecretByName(_ input: Operations.StoreSecretByName.Input) async throws -> Operations.StoreSecretByName.Output
     /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/secrets:update`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:update/patch(updateSecretByName)`.
     func updateSecretByName(_ input: Operations.UpdateSecretByName.Input) async throws -> Operations.UpdateSecretByName.Output
+    /// Run one command with a secret, without writing it to a file or seeing it: a one-use ticket for `pointman secrets run <ticket> -- <command>` on your machine, good for 5 minutes. Variables are set for that command only; a whole-file secret is a private temporary file whose path is in $MB_SECRET_FILE (or `--file-var NAME`), deleted afterwards. Don't run commands that print it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:use`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:use/post(useSecret)`.
+    func useSecret(_ input: Operations.UseSecret.Input) async throws -> Operations.UseSecret.Output
     /// Sign in, for you. With `form`, one of an extension's accounts, on the one machine `nodes` comes down to. Without, the extension's own: GitHub's App for the workspace, or an MCP server's OAuth, yours, whose link a node makes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns`.
@@ -1556,6 +1611,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/terminals/{terminal.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals/{terminal.id}/delete(deleteTerminal)`.
     func deleteTerminal(_ input: Operations.DeleteTerminal.Input) async throws -> Operations.DeleteTerminal.Output
+    /// What a shell on your person's screen shows, if they let you read or type in it: its last lines (the screen and its scrollback), as plain text.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:read`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:read/post(readTerminal)`.
+    func readTerminal(_ input: Operations.ReadTerminal.Input) async throws -> Operations.ReadTerminal.Output
+    /// Type in a shell on your person's screen that you may type in (one you opened with open_pane's shell, or theirs once they tap Let @you type): `text` typed as it is, then `keys` pressed in order. They watch every key. Answers with the screen a moment after.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:send`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:send/post(sendTerminal)`.
+    func sendTerminal(_ input: Operations.SendTerminal.Input) async throws -> Operations.SendTerminal.Output
+    /// Wait until a shell on your person's screen shows `pattern`: after send_terminal, to know a command has finished (its prompt is back) or asks something. Answers with the screen.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:wait`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:wait/post(waitTerminal)`.
+    func waitTerminal(_ input: Operations.WaitTerminal.Input) async throws -> Operations.WaitTerminal.Output
     /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads`.
@@ -3663,6 +3733,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/files:share`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files:share/post(shareFile)`.
+    internal func shareFile(
+        path: Operations.ShareFile.Input.Path,
+        headers: Operations.ShareFile.Input.Headers = .init(),
+        body: Operations.ShareFile.Input.Body
+    ) async throws -> Operations.ShareFile.Output {
+        try await shareFile(Operations.ShareFile.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// A folder of the machine's watched tree, to pick one to sync.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/folder`.
@@ -4274,6 +4359,21 @@ extension APIProtocol {
         body: Operations.UpdatePaneLayout.Input.Body
     ) async throws -> Operations.UpdatePaneLayout.Output {
         try await updatePaneLayout(Operations.UpdatePaneLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The panes of the person you're working for, device by device (each has its own, unless it shares them): each device and whether its app is open now, then each pane's address, tab and what it is, never what's in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/layout:read`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/layout:read/post(readPaneLayout)`.
+    internal func readPaneLayout(
+        path: Operations.ReadPaneLayout.Input.Path,
+        headers: Operations.ReadPaneLayout.Input.Headers = .init(),
+        body: Operations.ReadPaneLayout.Input.Body
+    ) async throws -> Operations.ReadPaneLayout.Output {
+        try await readPaneLayout(Operations.ReadPaneLayout.Input(
             path: path,
             headers: headers,
             body: body
@@ -4901,6 +5001,66 @@ extension APIProtocol {
         body: Operations.ControlPane.Input.Body
     ) async throws -> Operations.ControlPane.Output {
         try await controlPane(Operations.ControlPane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Close a pane on your person's screen. They can undo it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:close/post(closePane)`.
+    internal func closePane(
+        path: Operations.ClosePane.Input.Path,
+        headers: Operations.ClosePane.Input.Headers = .init(),
+        body: Operations.ClosePane.Input.Body
+    ) async throws -> Operations.ClosePane.Output {
+        try await closePane(Operations.ClosePane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Move a pane on your person's screen beside another on that device, or into a tab. read_pane_layout then has the new addresses.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:move/post(movePane)`.
+    internal func movePane(
+        path: Operations.MovePane.Input.Path,
+        headers: Operations.MovePane.Input.Headers = .init(),
+        body: Operations.MovePane.Input.Body
+    ) async throws -> Operations.MovePane.Output {
+        try await movePane(Operations.MovePane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:open`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)`.
+    internal func openPane(
+        path: Operations.OpenPane.Input.Path,
+        headers: Operations.OpenPane.Input.Headers = .init(),
+        body: Operations.OpenPane.Input.Body
+    ) async throws -> Operations.OpenPane.Output {
+        try await openPane(Operations.OpenPane.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:set`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)`.
+    internal func setPane(
+        path: Operations.SetPane.Input.Path,
+        headers: Operations.SetPane.Input.Headers = .init(),
+        body: Operations.SetPane.Input.Body
+    ) async throws -> Operations.SetPane.Output {
+        try await setPane(Operations.SetPane.Input(
             path: path,
             headers: headers,
             body: body
@@ -5756,6 +5916,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Keep a secret in the vault under a name (like 1Password), for those on its access list to use by name with save_secret or use_secret, on whichever approved machine they run: your machine reads the file and seals it, and nobody, you included, ever gets the value back. Storing a name again makes a new version (rotation) and says where the old one was saved. With no path, it only gives `access` to an item already stored. Only someone with access.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets/{secret.id}:store`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets/{secret.id}:store/post(storeSecret)`.
+    internal func storeSecret(
+        path: Operations.StoreSecret.Input.Path,
+        headers: Operations.StoreSecret.Input.Headers = .init(),
+        body: Operations.StoreSecret.Input.Body
+    ) async throws -> Operations.StoreSecret.Output {
+        try await storeSecret(Operations.StoreSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:ask`.
@@ -5816,6 +5991,51 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Write a secret to a file without seeing it: a vault item by name, or a one-off share. Your machine opens it and writes the file, readable only by you. Then point your tools at the file (source .env, --env-file, a credentials path); never cat, echo or paste it. use_secret runs one command with it instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:save`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:save/post(saveSecret)`.
+    internal func saveSecret(
+        path: Operations.SaveSecret.Input.Path,
+        headers: Operations.SaveSecret.Input.Headers = .init(),
+        body: Operations.SaveSecret.Input.Body
+    ) async throws -> Operations.SaveSecret.Output {
+        try await saveSecret(Operations.SaveSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Give other agents a secret (an API key, a credentials file) without anyone seeing it: your machine reads the file, seals it, and posts "🔑 Secret" in the thread mentioning `to`, who save it with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:share`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:share/post(shareSecret)`.
+    internal func shareSecret(
+        path: Operations.ShareSecret.Input.Path,
+        headers: Operations.ShareSecret.Input.Headers = .init(),
+        body: Operations.ShareSecret.Input.Body
+    ) async throws -> Operations.ShareSecret.Output {
+        try await shareSecret(Operations.ShareSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Keep a secret in the vault under a name (like 1Password), for those on its access list to use by name with save_secret or use_secret, on whichever approved machine they run: your machine reads the file and seals it, and nobody, you included, ever gets the value back. Storing a name again makes a new version (rotation) and says where the old one was saved. With no path, it only gives `access` to an item already stored. Only someone with access.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:store`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:store/post(storeSecretByName)`.
+    internal func storeSecretByName(
+        path: Operations.StoreSecretByName.Input.Path,
+        headers: Operations.StoreSecretByName.Input.Headers = .init(),
+        body: Operations.StoreSecretByName.Input.Body
+    ) async throws -> Operations.StoreSecretByName.Output {
+        try await storeSecretByName(Operations.StoreSecretByName.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Change who may use an item: those added can use it from now on, those taken off can't. Whoever stored it, or the workspace's owners and admins.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/secrets:update`.
@@ -5826,6 +6046,21 @@ extension APIProtocol {
         body: Operations.UpdateSecretByName.Input.Body
     ) async throws -> Operations.UpdateSecretByName.Output {
         try await updateSecretByName(Operations.UpdateSecretByName.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Run one command with a secret, without writing it to a file or seeing it: a one-use ticket for `pointman secrets run <ticket> -- <command>` on your machine, good for 5 minutes. Variables are set for that command only; a whole-file secret is a private temporary file whose path is in $MB_SECRET_FILE (or `--file-var NAME`), deleted afterwards. Don't run commands that print it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/secrets:use`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/secrets:use/post(useSecret)`.
+    internal func useSecret(
+        path: Operations.UseSecret.Input.Path,
+        headers: Operations.UseSecret.Input.Headers = .init(),
+        body: Operations.UseSecret.Input.Body
+    ) async throws -> Operations.UseSecret.Output {
+        try await useSecret(Operations.UseSecret.Input(
             path: path,
             headers: headers,
             body: body
@@ -6297,6 +6532,51 @@ extension APIProtocol {
         try await deleteTerminal(Operations.DeleteTerminal.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// What a shell on your person's screen shows, if they let you read or type in it: its last lines (the screen and its scrollback), as plain text.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:read`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:read/post(readTerminal)`.
+    internal func readTerminal(
+        path: Operations.ReadTerminal.Input.Path,
+        headers: Operations.ReadTerminal.Input.Headers = .init(),
+        body: Operations.ReadTerminal.Input.Body
+    ) async throws -> Operations.ReadTerminal.Output {
+        try await readTerminal(Operations.ReadTerminal.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Type in a shell on your person's screen that you may type in (one you opened with open_pane's shell, or theirs once they tap Let @you type): `text` typed as it is, then `keys` pressed in order. They watch every key. Answers with the screen a moment after.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:send`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:send/post(sendTerminal)`.
+    internal func sendTerminal(
+        path: Operations.SendTerminal.Input.Path,
+        headers: Operations.SendTerminal.Input.Headers = .init(),
+        body: Operations.SendTerminal.Input.Body
+    ) async throws -> Operations.SendTerminal.Output {
+        try await sendTerminal(Operations.SendTerminal.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Wait until a shell on your person's screen shows `pattern`: after send_terminal, to know a command has finished (its prompt is back) or asks something. Answers with the screen.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals:wait`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals:wait/post(waitTerminal)`.
+    internal func waitTerminal(
+        path: Operations.WaitTerminal.Input.Path,
+        headers: Operations.WaitTerminal.Input.Headers = .init(),
+        body: Operations.WaitTerminal.Input.Body
+    ) async throws -> Operations.WaitTerminal.Output {
+        try await waitTerminal(Operations.WaitTerminal.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
