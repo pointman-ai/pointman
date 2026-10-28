@@ -33,6 +33,12 @@ runs agents on any client it has installed, and says which in its hello (`client
 **A client's `[client]` is data (v2, AGC-17, thread 16150):** its programs, how its runs talk, how a node installs
 and signs it in, its command line, how MCP servers and the node's guidance reach it, and its words for a usage limit
 ([the table](#fields)). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it.
+An agent's `client` is an `ExtensionRef` (`{"id":"grok"}`), checked against the workspace's catalogue of client
+extensions. Profiles, spawn suggestions and settings use those ids too. The node resolves its own built-in specs
+and installed client manifests; an extension in the catalogue still needs its client installed on the node.
+`Member.client` and `MemberSummary.client` carry the same reference for an agent's name and avatar in the apps.
+People and robots have no client badge.
+
 Core checks it as strictly as the node (unknown keys refused); the node runs the three built in from its own code
 (`node/src/clientspec`), which their entries describe, and can run another from its manifest. The three:
 

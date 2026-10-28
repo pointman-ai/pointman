@@ -7,6 +7,8 @@ from pointman.v1 import agents_pb2, agents_service_pb2, people_pb2
 from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401
 from tests.test_v1 import machine_ref, new_post, new_thread, ok
+from messageboard.extensions.manifest import parse
+from messageboard.server import spawning
 
 BASE = "/v1/workspaces/ws_1"
 CLIENT = '''[extension]
@@ -66,3 +68,19 @@ def test_unknown_and_other_extension_kinds_are_not_clients(env):  # noqa: F811
         r = c.patch(f"{BASE}/agents/scene", headers=james, json={"changes": {"client": {"id": name}}})
         assert r.status_code == 400 and "isn't a client extension" in r.text
     assert ok(c.get(f"{BASE}/agents/scene", headers=james))["agent"]["client"] == {"id": "claude"}
+
+
+def test_profiles_and_spawn_parse_accept_a_catalogue_client():
+    manifest = parse("""[extension]
+id = "helper"
+name = "Helper"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "Test profile"
+[agent]
+persona = "AGENT.md"
+clients = ["grok", "zcode"]
+""")
+    assert manifest.agent.client == "grok"
+    assert spawning.parse("/spawn helper grok:model studio ~/work", clients=["grok", "zcode"]) == (
+        "spawn", "helper", "grok:model", "studio", "~/work", None)
