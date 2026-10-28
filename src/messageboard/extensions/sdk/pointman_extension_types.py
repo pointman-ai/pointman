@@ -2103,6 +2103,8 @@ class BoardPostRequest(Message):
     # posted by the extension's own robot (EXT-83).
     tasks: list[TaskRef] = _field(default_factory=list)
     links: list[str] = _field(default_factory=list)
+    # The main-stream post whose side thread it goes in, in the same thread.
+    side_of: PostRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -2319,7 +2321,7 @@ FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
 AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
-BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadRef, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None))
+BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadRef, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None), ('side_of', 'sideOf', 'message', PostRef, 'opt', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostRef, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))

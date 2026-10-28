@@ -2051,6 +2051,9 @@ impl Extensions {
         if !r.links.is_empty() {
             post["links"] = json!(r.links);
         }
+        if let Some(side) = r.side_of.as_option() {
+            post["sideOf"] = json!({"id": side.id});
+        }
         let (status, posted) = self.core("POST", &format!("/v1/workspaces/{ws}/posts"), Map::new(), Some(post)).await?;
         let id = posted["post"]["id"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
         id.filter(|_| (200..300).contains(&status))
@@ -2511,6 +2514,9 @@ impl NodeMethods for Extensions {
                     }
                     if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
                         return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}"));
+                    }
+                    if r.side_of.as_option().is_some_and(|p| wire::post_number(p).is_none()) {
+                        return Err("board.post's side_of is the post whose side thread it's in (post_<number>)".into());
                     }
                     // from the extension's own robot, with its tasks and links (EXT-83); its blocks (stats, tables,
                     // charts) under the text, as agents' posts have them (James, thread 649 [16650])

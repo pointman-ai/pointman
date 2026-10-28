@@ -477,6 +477,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"name": "EXT-83"}],
                               "links": ["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]}]),
         json!(["board.post", {"thread": thr(5), "text": "x", "links": ["http://example.com"]}]),
+        json!(["board.post", {"thread": thr(5), "text": "Another comment on it", "sideOf": {"id": "post_4400"}}]),
+        json!(["board.post", {"thread": thr(5), "text": "x", "sideOf": {"id": "4400"}}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
@@ -500,9 +502,11 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     // what it links and the tasks it's about (EXT-83); an http link is refused before core is asked
     assert_eq!(answers[8]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
+    assert_eq!(answers[10]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
+    assert_eq!(refused(11), "board.post's side_of is the post whose side thread it's in (post_<number>)");
     // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
-    assert_eq!(posted.len(), 4, "{posted:?}");
+    assert_eq!(posted.len(), 5, "{posted:?}");
     assert!(posted.iter().all(|p| p["method"] == "POST" && p["path"] == "/v1/workspaces/ws_1/posts"), "{posted:?}");
     let words = |t: &str| json!([{"text": {"markdown": t}}]);
     assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"id": "demo"}}));
@@ -511,10 +515,15 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(posted[2]["body"]["blocks"], with_stats);
     assert_eq!(posted[3]["body"]["tasks"], json!([{"name": "EXT-83"}]));
     assert_eq!(posted[3]["body"]["links"], json!(["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]));
+    assert_eq!(
+        posted[4]["body"],
+        json!({"thread": thr(5), "blocks": words("Another comment on it"),
+        "asExtension": {"id": "demo"}, "sideOf": {"id": "post_4400"}})
+    );
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
-    assert_eq!(answers[10]["result"]["status"], 200, "{answers}");
-    assert_eq!(answers[10]["result"]["body"]["id"], 4401, "{answers}");
+    assert_eq!(answers[12]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[12]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,
