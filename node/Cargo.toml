@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.1"     # EXT-103: board.post side_of needs >=0.4.1; 0.4.0 silently ignores it.
+version = "0.4.2"     # Grok/ZCode streams, isolated run environment and MCP config; these clients ask for >=0.4.2
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
