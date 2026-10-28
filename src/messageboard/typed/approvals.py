@@ -33,10 +33,18 @@ def need_pb(n: dict) -> A.Need:
     return out
 
 
+def machines(a) -> list[refs_pb2.MachineRef]:
+    """A card's machines, each by its name as the card's text has it (refs.fill adds their ids): an upgrade card's
+    text is its label, each that has the profile joined with ", " (upgrades.ask), any other card's one machine's name.
+    Joined again, their names are the text its hash and its signature cover (shipwright [25444])."""
+    names = (a.machine.split(", ") if a.kind == "upgrade" else [a.machine]) if a.machine else []
+    return [refs_pb2.MachineRef(name=n) for n in names]
+
+
 def approval_pb(a, x: Call) -> approvals_pb2.Approval:
     """Today's ApprovalOut as an Approval. Its person is the caller: core shows a card to its person only."""
     out = A(id=a.id, kind=enum(A.Kind, a.kind),
-            person=refs_pb2.MemberRef(id=encode("member", x.p.member_id)), machine=a.machine, asked_by=a.asked_by,
+            person=refs_pb2.MemberRef(id=encode("member", x.p.member_id)), machines=machines(a), asked_by=a.asked_by,
             command=a.command, summary=a.summary, routes=[A.Route(method=r.method, path=r.path) for r in a.routes],
             limit=a.limit, request_sha256=a.request_sha256, state=enum(A.State, a.state),
             created_at=stamp(a.created_at), expires_at=stamp(a.expires_at))

@@ -61,7 +61,7 @@ message ApproveApprovalRequest {
   // The card.
   ApprovalRef approval = 2 [(buf.validate.field).required = true];
   // Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256
-  // the card's.
+  // the card's and its machine the card's `machines` as text (their names joined with ", ").
   Signed signed = 3 [(buf.validate.field).required = true];
 }
 message ApproveApprovalResponse {

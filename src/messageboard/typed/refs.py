@@ -70,6 +70,15 @@ def _ws(x) -> int | None:
     return x.w.id if x.w is not None else None
 
 
+def _visible(x) -> tuple[str, tuple]:
+    """SQL on `ch` for the channels the reader may see named, by Linked's rule (convert.visible); with no reader (core's
+    own frame for a node), all of them."""
+    if getattr(x, "p", None) is None:
+        return "1 = 1", ()
+    from .convert import visible
+    return visible(x.p.member_id)
+
+
 def _names(x, kind: str, numbers: set[int]) -> dict[int, str]:
     """{number: name} for those there are; an item's (and a level's) by its key, ref or slug. Those the answer read
     already (answer.py, TYPES-15) come from its rows, by Linked's rule of whom the reader may see; the rest are read."""
@@ -125,9 +134,11 @@ def _read_names(x, kind: str, numbers: set[int]) -> dict[int, str]:
         return {r["id"]: r["slug"] if r["level"] == "initiative" else r["ref"]
                 for r in _rows(x, "SELECT id, level, ref, slug FROM items WHERE id IN ({marks})" + here, numbers)
                 if (r["slug"] if r["level"] == "initiative" else r["ref"])}
-    if kind == "channel":
-        return {r["id"]: r["name"] for r in _rows(x, "SELECT id, name FROM channels WHERE id IN ({marks})" + here,
-                                                  numbers) if r["name"]}
+    if kind == "channel":   # and only one the reader may see: any other is its id alone (shipwright [25190])
+        vis, args = _visible(x)
+        return {r["id"]: r["name"] for r in x.c.execute(
+            f"SELECT ch.id, ch.name FROM channels ch WHERE ch.id IN ({','.join('?' * len(numbers))}){here} AND {vis}",
+            (*numbers, *args)) if r["name"]} if numbers else {}
     if kind == "workflow":
         return {r["id"]: r["name"] for r in _rows(x, "SELECT id, name FROM workflows WHERE id IN ({marks})" + here,
                                                   numbers)}
@@ -174,13 +185,15 @@ def _ids(x, kind: str, given: set[str]) -> dict[str, tuple[int, str]]:
                                   AND slug IN ({{marks}})""", [g for g in given if g not in out]):
                 out[r["slug"]] = (r["id"], "init")
         return out
-    if kind == "channel":   # the call's workspace's channel by that name (a past one too)
-        out, ws = {}, int(_ws(x) or 0)
+    if kind == "channel":   # the call's workspace's channel by that name (a past one too), one the reader may see:
+        out, ws = {}, int(_ws(x) or 0)   # any other is "no channel X", as for one nobody has (shipwright [25190])
+        vis, args = _visible(x)
         for g in given:
-            r = x.c.execute("""SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL AND kind <> 'dm'
-                               AND workspace_id = ?""", (g.lower(), ws)).fetchone() or \
-                x.c.execute("""SELECT n.channel_id AS id FROM channel_names n JOIN channels ch ON ch.id = n.channel_id
-                               WHERE n.name = ? AND ch.workspace_id = ?""", (g.lower(), ws)).fetchone()
+            r = x.c.execute(f"""SELECT ch.id FROM channels ch WHERE ch.name = ? AND ch.deleted_at IS NULL
+                                AND ch.kind <> 'dm' AND ch.workspace_id = ? AND {vis}""",
+                            (g.lower(), ws, *args)).fetchone() or \
+                x.c.execute(f"""SELECT n.channel_id AS id FROM channel_names n JOIN channels ch ON ch.id = n.channel_id
+                                WHERE n.name = ? AND ch.workspace_id = ? AND {vis}""", (g.lower(), ws, *args)).fetchone()
             if r is not None:
                 out[g] = (r["id"], "ch")
         return out

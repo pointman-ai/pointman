@@ -341,11 +341,16 @@ def file_summary(f) -> files_pb2.FileSummary:
     return out
 
 
+def visible(me: int) -> tuple[str, tuple]:
+    """A channel `ch` the reader may see, whichever its workspace: a public one, or one they're in (refs.py names
+    only these, TYPES-20)."""
+    return "(ch.kind = 'channel' OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))", (me,)
+
+
 def seen(w, me: int) -> tuple[str, tuple]:
     """A channel `ch` the reader can see in this workspace, as SQL and its arguments."""
-    return ("""ch.workspace_id = ? AND ch.deleted_at IS NULL
-               AND (ch.kind = 'channel' OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
-            (w.id, me))
+    where, args = visible(me)
+    return f"ch.workspace_id = ? AND ch.deleted_at IS NULL AND {where}", (w.id, *args)
 
 
 def member_seen(x) -> tuple[str, tuple]:

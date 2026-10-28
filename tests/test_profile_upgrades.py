@@ -11,6 +11,7 @@ from tests.conftest import put_in_catalogue
 from tests.fake_waker import kept
 from tests.test_agent_profiles import LOUPE, profile_files, say, woke
 from tests.test_dependencies import allow, cards, ext_part, health, index, tool, world  # noqa: F401 (fixtures)
+from tests.test_dependencies import machine_ref
 
 
 def loupe(version: str = "0.4.0", rules: str = '["Bash(xcodebuild:*)"]', deps: str = "", more: str = "",
@@ -82,7 +83,8 @@ def hashed(a: dict) -> str:
                **({"persona_diff": u["personaDiff"]} if "personaDiff" in u else {})}
     expires = a["expiresAt"] if "." in a["expiresAt"] else a["expiresAt"][:-1] + ".000Z"   # (a whole second's .000)
     return approvals.canonical_sha256({"command": a["command"], "routes": a["routes"], "limit": a.get("limit", 0),
-                                       "machine": a["machine"], "expires_at": expires, "upgrade": upgrade,
+                                       "machine": ", ".join(m["name"] for m in a["machines"]), "expires_at": expires,
+                                       "upgrade": upgrade,
                                        "plan": a["plan"]})
 
 
@@ -132,8 +134,9 @@ def test_a_release_with_a_new_rule_waits_and_installs_keep_the_old_version(world
     assert a["upgrade"] == {"profile": {"id": "loupe"}, "fromVersion": "0.3.0", "toVersion": "0.4.0",
                             "added": {"rules": ["Bash(npm:*)"]}}
     assert a["plan"] == [plan_approves("0.4.0")]
-    assert (a["command"], a["machine"], a["askedBy"]) == ("approve loupe 0.4.0", "linbox, studio",
-                                                          "pointman-ai/pointman-loupe")
+    assert (a["command"], a["askedBy"]) == ("approve loupe 0.4.0", "pointman-ai/pointman-loupe")
+    # each machine with the profile, in the label's order: joined again, the text its hash covers ("linbox, studio")
+    assert a["machines"] == [machine_ref(w, "linbox"), machine_ref(w, "studio")]
     assert a["summary"] == "Upgrade the loupe profile 0.3.0 → 0.4.0: may run Bash(npm:*)"
     assert a["requestSha256"] == hashed(a)
     assert at(a["expiresAt"]) > at(a["createdAt"])
@@ -264,7 +267,7 @@ def test_a_dependency_the_catalogue_hasnt_got_is_added_first(world):
                                                               "allowUnverified": True}},
         {"method": "POST", "path": f"{W}/extensions/karpathy:install", "body": {"nodes": [{"name": "studio"}]}},
         plan_approves("0.4.0")]
-    assert a["machine"] == "studio"
+    assert a["machines"] == [machine_ref(w, "studio")]
 
 
 def test_a_newer_release_closes_an_older_ones_cards_and_an_owner_can_approve_after_expiry(world):
