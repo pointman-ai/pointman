@@ -67,7 +67,7 @@ final class PaneTraceTests: XCTestCase {
         let b = try BoardV1.decode(Components.Schemas.Block.self, from: Data(#"""
         {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"id": "thr_17856"}, "compact": true,
           "totals": {"ms": "1200", "costUsd": 0.5, "tokens": "300"},
-          "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"handle": "scene"}},
+          "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"name": "scene"}},
                     {"id": "b", "parent": "a", "kind": "KIND_LLM", "name": "think", "startMs": "10", "endMs": "900", "state": "STATE_OK",
                      "model": "opus", "tokensIn": "40"}]}}}
         """#.utf8))

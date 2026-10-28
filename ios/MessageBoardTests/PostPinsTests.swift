@@ -70,7 +70,7 @@ final class PostPinsTests: XCTestCase {
         XCTAssertTrue(done(), "waited for \(what)")
     }
 
-    /// What a call sent, its keys sorted: `{"post":{"id": "post_12"},"side":true}`.
+    /// What a call sent, its keys sorted: `{"post":{"id":"post_12"},"side":true}`.
     private func body(_ sent: PinCore.Sent?) throws -> String? {
         guard let data = sent?.body, !data.isEmpty else { return nil }
         return String(decoding: try JSONSerialization.data(withJSONObject: try JSONSerialization.jsonObject(with: data),
@@ -128,7 +128,7 @@ final class PostPinsTests: XCTestCase {
         try await until("the pin") { core.acts.count == 1 && model.pins.list?.first?.pinnedAt == BoardV1.seconds("2026-10-24T06:40:00Z") }
         let sent = try XCTUnwrap(core.acts.first)
         XCTAssertEqual(sent.line, "POST \(Typed.path("/posts/post_12:pin"))")
-        XCTAssertEqual(try body(sent), #"{"post":{"id": "post_12"},"side":false}"#)
+        XCTAssertEqual(try body(sent), #"{"post":{"id":"post_12"},"side":false}"#)
         XCTAssertEqual(model.pins.list?.first?.place, "UI/UX · #board-eng", "core's row")
         try await until("Undo's end") { model.pins.undo == nil }
         XCTAssertNil(model.notice)
@@ -143,7 +143,7 @@ final class PostPinsTests: XCTestCase {
         XCTAssertEqual(model.pins.kind(of: root), .side)
         XCTAssertEqual(model.pins.undo?.said, "Pinned with its side thread")
         try await until("the pin") { core.acts.count == 1 }
-        XCTAssertEqual(try body(core.acts.first), #"{"post":{"id": "post_30"},"side":true}"#)
+        XCTAssertEqual(try body(core.acts.first), #"{"post":{"id":"post_30"},"side":true}"#)
         let place = await model.pinPlace(try XCTUnwrap(try Self.pins([Self.pin(30, side: true)]).first))
         XCTAssertEqual(place, PostJump(thread: 649, post: 30, root: 30))
     }
@@ -180,12 +180,12 @@ final class PostPinsTests: XCTestCase {
         XCTAssertNil(model.pins.kind(of: try message(30, side: true, pinned: "PINNED_SIDE")), "its post isn't tinted, whatever it was drawn with")
         try await until("the unpin") { core.acts.count == 1 }
         XCTAssertEqual(core.acts.first?.line, "POST \(Typed.path("/posts/post_30:unpin"))")
-        XCTAssertEqual(try body(core.acts.first), #"{"post":{"id": "post_30"}}"#)
+        XCTAssertEqual(try body(core.acts.first), #"{"post":{"id":"post_30"}}"#)
         model.undoPin(try XCTUnwrap(model.pins.undo))
         XCTAssertEqual(model.pins.list?.map(\.post), [30, 12], "back in its place")
         try await until("the pin again") { core.acts.count == 2 }
         XCTAssertEqual(core.acts.last?.verb, "pin")
-        XCTAssertEqual(try body(core.acts.last), #"{"post":{"id": "post_30"},"side":true}"#, "with its side thread, as it was")
+        XCTAssertEqual(try body(core.acts.last), #"{"post":{"id":"post_30"},"side":true}"#, "with its side thread, as it was")
     }
 
     /// Core doesn't take it: back as it was, saying why in core's words.

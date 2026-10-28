@@ -218,7 +218,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     for _ in 0..<40 where seen()?.taken["bf_emma"] == nil { await settle(0.05) }
     let conflict = seen()?.problem
     check("voice: core's 409 is said as it comes, the picker stays open, the pick sent the voice and speed, and Emma is @loupe's after",
-          conflict == taken409 && closed == 0 && log.all == [#"save {"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":1.1},"updateMask":"voice,voiceSpeed"}"#]
+          conflict == taken409 && closed == 0 && log.all == [#"save {"agent":{"name":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":1.1},"updateMask":"voice,voiceSpeed"}"#]
             && seen()?.taken["bf_emma"] == "loupe",
           "said \(conflict ?? "nothing"), closed \(closed), sent \(log.all), Emma's \(seen()?.taken["bf_emma"] ?? "nobody's")")
     await shots("409", of: window)
@@ -230,7 +230,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     await settle(0.4)
     check("voice: Return on a free voice saves it with the speed and closes the picker",
           closed == 1 && saved?.voice == "am_fenrir" && abs((saved?.voiceSpeed ?? 0) - 1.3) < 0.001
-            && log.all == [#"save {"agent":{"handle":"ux2"},"changes":{"voice":"am_fenrir","voiceSpeed":1.3},"updateMask":"voice,voiceSpeed"}"#],
+            && log.all == [#"save {"agent":{"name":"ux2"},"changes":{"voice":"am_fenrir","voiceSpeed":1.3},"updateMask":"voice,voiceSpeed"}"#],
           "closed \(closed), saved \(saved?.voice ?? "none") at \(saved?.voiceSpeed ?? 0), sent \(log.all)")
 
     // Esc closes without a save; Return on its own voice at its own speed sends nothing either

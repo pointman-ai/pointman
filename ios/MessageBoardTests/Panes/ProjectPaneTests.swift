@@ -36,12 +36,12 @@ final class ProjectPaneTests: XCTestCase {
     func testBoardsWithTargetsOnARunningNodeAreOffered() throws {
         let extensions = try Typed.extensions("""
         {"extensions": [
-          {"id": "linear", "name": "Linear", "nodes": [{"node": {"name": "n1"}, "machine": {"name": "mac-m4"}, "state": "running"}],
+          {"id": "linear", "name": "Linear", "nodes": [{"node": {"id": "n1"}, "machine": {"name": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_COMMAND"], "targets": "linear.teams"},
                      {"id": "issue", "title": "Issue", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"], "targets": "linear.issues"}]},
-          {"id": "jira", "name": "Jira", "nodes": [{"node": {"name": "n2"}, "machine": {"name": "nixos"}, "state": "off"}],
+          {"id": "jira", "name": "Jira", "nodes": [{"node": {"id": "n2"}, "machine": {"name": "nixos"}, "state": "off"}],
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "targets": "jira.projects"}]},
-          {"id": "github", "name": "GitHub", "nodes": [{"node": {"name": "n1"}, "machine": {"name": "mac-m4"}, "state": "running"}],
+          {"id": "github", "name": "GitHub", "nodes": [{"node": {"id": "n1"}, "machine": {"name": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "view", "title": "View", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"]}]}]}
         """)
         let offers = ProjectOffer.offers(in: extensions)
@@ -137,7 +137,7 @@ final class ProjectArchiveTests: XCTestCase {
         XCTAssertEqual(typed.archives, true)
         XCTAssertEqual(typed.source, .native)
         let liveTyped = try XCTUnwrap(ConnectedProject(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
-            Self.project("ALA", "Linear's ALA", source: ["extension": "linear", "target": ["team": "ALA"]])))))
+            Self.project("ALA", "Linear's ALA", source: ["extension": ["id": "linear"], "target": ["team": "ALA"]])))))
         XCTAssertNil(liveTyped.archivedAt)
         XCTAssertEqual(liveTyped.archives, false)
         XCTAssertEqual(liveTyped.source, .ext(name: "linear", open: "board", target: .object(["team": .string("ALA")])))

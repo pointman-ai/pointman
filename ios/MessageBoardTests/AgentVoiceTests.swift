@@ -137,18 +137,18 @@ final class AgentVoiceTests: XCTestCase {
         XCTAssertTrue(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.2).isEmpty, "nothing changed: nothing sent")
         XCTAssertTrue(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.21).isEmpty, "1.21 is 1.2")
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 1.2)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma"},"updateMask":"voice"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voice":"bf_emma"},"updateMask":"voice"}"#)
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.3)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voiceSpeed":1.3},"updateMask":"voiceSpeed"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voiceSpeed":1.3},"updateMask":"voiceSpeed"}"#)
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 0.9)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":0.9},"updateMask":"voice,voiceSpeed"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":0.9},"updateMask":"voice,voiceSpeed"}"#)
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: nil, speed: 1.6)),
-                       #"{"agent":{"handle":"ux2"},"changes":{},"updateMask":"voice"}"#, "taking it away leaves the speed")
+                       #"{"agent":{"name":"ux2"},"changes":{},"updateMask":"voice"}"#, "taking it away leaves the speed")
         let loupe = try agent("loupe")                               // none yet, no speed
         XCTAssertEqual(try body(AgentVoices.change(from: loupe, voice: "am_puck", speed: 1)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"am_puck"},"updateMask":"voice"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voice":"am_puck"},"updateMask":"voice"}"#)
         XCTAssertEqual(try body(VoiceChange(voice: nil, speed: .some(nil))),
-                       #"{"agent":{"handle":"ux2"},"changes":{},"updateMask":"voiceSpeed"}"#, "none puts the speed back to 1")
+                       #"{"agent":{"name":"ux2"},"changes":{},"updateMask":"voiceSpeed"}"#, "none puts the speed back to 1")
     }
 
     // MARK: core's answers
@@ -192,7 +192,7 @@ final class AgentVoiceTests: XCTestCase {
         XCTAssertEqual((changes["voiceSpeed"] as? NSNumber)?.doubleValue, 0.9)
         XCTAssertEqual(Set(changes.keys), ["voice", "voiceSpeed"])
         XCTAssertEqual(sent["updateMask"] as? String, "voice,voiceSpeed")
-        XCTAssertEqual((sent["agent"] as? [String: Any])?["handle"] as? String, "ux2")
+        XCTAssertEqual((sent["agent"] as? [String: Any])?["name"] as? String, "ux2")
     }
 
     /// A voice another agent has: core's 409 names it, and the picker says it as it comes. Someone who isn't an owner or

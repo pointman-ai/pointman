@@ -256,13 +256,13 @@ final class PaneHubTests: XCTestCase {
     }
 
     /// What the person is looking at, as CreatePane and the stream's `context` carry it: ids as messages, the agent
-    /// by handle, nothing for what isn't in front.
+    /// and the item by name, nothing for what isn't in front.
     func testTheContextAsCoreTakesIt() throws {
         let c = PaneContext(thread: "thr_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
         let json = try JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(c.typed)) as? NSDictionary
-        XCTAssertEqual(json, ["thread": ["id": "thr_4159"], "item": "MB-321", "agent": ["handle": "scene"], "post": ["id": "post_7"],
+        XCTAssertEqual(json, ["thread": ["id": "thr_4159"], "item": ["name": "MB-321"], "agent": ["name": "scene"], "post": ["id": "post_7"],
                               "file": ["id": "file_3"]] as NSDictionary)
-        XCTAssertEqual(try BoardV1.protoEncoder.encode(PaneContext(item: "MB-321").typed), Data(#"{"item":"MB-321"}"#.utf8))
+        XCTAssertEqual(try BoardV1.protoEncoder.encode(PaneContext(item: "MB-321").typed), Data(#"{"item":{"name":"MB-321"}}"#.utf8))
     }
 
     // MARK: a refused stream (TYPES-12): core can't talk to this app, which needs an update

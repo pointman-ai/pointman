@@ -30,7 +30,7 @@ enum Typed {
     /// A text block.
     static func text(_ markdown: String, block: Int? = nil) -> [String: Any] {
         var b: [String: Any] = ["text": ["markdown": markdown]]
-        if let block { b["id"] = id("block", block) }
+        if let block { b["id"] = "block_\(block)" }
         return b
     }
 

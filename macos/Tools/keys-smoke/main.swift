@@ -1968,7 +1968,7 @@ final class MarketSmoke: URLProtocol {
         }
         if method == "GET", path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {           // ListExtensions
             guard pomodoroOn.withLock({ $0 }) else { return (200, Data("{}".utf8)) }
-            return (200, Data(#"{"extensions": [{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "kind": "KIND_EXTENSION", "state": "STATE_READY", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#.utf8))
+            return (200, Data(#"{"extensions": [{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "kind": "KIND_EXTENSION", "state": "STATE_READY", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#.utf8))
         }
         if method == "POST", path.hasSuffix("/extensions/pomodoro:install") {
             pomodoroOn.withLock { $0 = true }
@@ -3203,7 +3203,7 @@ struct TaskSmokeStub: ClientTransport {
         let patched = sent.withLock { $0 }.contains { $0.hasPrefix("PATCH") && $0.hasSuffix(TypedJSON.path("/projects/project_1")) }
         await settle(0.5)
         check("Space there turns Auto mode on: `auto` sent to the project, and the switch shows core's answer",
-              patched && changed() == [#"{"changes":{"auto":true},"project":{"id": "project_1"},"updateMask":"auto"}"#]
+              patched && changed() == [#"{"changes":{"auto":true},"project":{"id":"project_1"},"updateMask":"auto"}"#]
               && model.projects.projects.first { $0.ref == "PFE" }?.auto == true,
               "patched \(patched), bodies \(changed()), auto \(String(describing: model.projects.projects.first?.auto))")
         await press("escape", window: sheet)
@@ -3304,7 +3304,7 @@ struct TaskSmokeStub: ClientTransport {
     for _ in 0..<20 where bodies.withLock({ $0.isEmpty }) { await settle(0.25) }
     let sideBody = bodies.withLock { $0.first } ?? ""
     check("a reply in the side thread is posted in it, answering its root",
-          sideBody.contains(#""sideOf":{"id": "post_1070"}"#) && sideBody.contains(#""replyTo":{"id": "post_1070"}"#)
+          sideBody.contains(#""sideOf":{"id":"post_1070"}"#) && sideBody.contains(#""replyTo":{"id":"post_1070"}"#)
           && sideBody.contains("on it"),
           "body \(sideBody)")
 
@@ -3324,7 +3324,7 @@ struct TaskSmokeStub: ClientTransport {
     for _ in 0..<20 where bodies.withLock({ $0.count < 2 }) { await settle(0.25) }
     let quoteBody = bodies.withLock { $0.count > 1 ? $0[1] : "" }
     check("Q quotes the selected post in the thread itself, not in a side thread",
-          quoteBody.contains(#""replyTo":{"id": "post_1071"}"#) && !quoteBody.contains("sideOf") && quoteBody.contains("quoted"),
+          quoteBody.contains(#""replyTo":{"id":"post_1071"}"#) && !quoteBody.contains("sideOf") && quoteBody.contains("quoted"),
           "body \(quoteBody), focused \(String(describing: nav.panels.focusedPanel?.content))")
 
     // F on the root follows its side thread
@@ -3336,7 +3336,7 @@ struct TaskSmokeStub: ClientTransport {
     await press("f", window: window)
     @Sendable func follows(_ list: [String]) -> Bool { list.contains { $0.hasPrefix("POST") && $0.hasSuffix(TypedJSON.path("/follows")) } }
     for _ in 0..<20 where !sent.withLock({ follows($0) }) { await settle(0.25) }
-    let followed = sent.withLock { follows($0) } && bodies.withLock { $0.contains { $0.contains(#""post":{"id": "post_1070"}"#) } }
+    let followed = sent.withLock { follows($0) } && bodies.withLock { $0.contains { $0.contains(#""post":{"id":"post_1070"}"#) } }
     check("F follows the selected post's side thread", followed,
           "sent \(sent.withLock { $0.filter { $0.contains("follow") } })")
 }

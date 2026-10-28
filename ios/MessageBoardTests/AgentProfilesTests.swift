@@ -10,7 +10,7 @@ import XCTest
 final class AgentProfilesTests: XCTestCase {
     nonisolated static let list = """
     {"extensions": [
-      {"id": "loupe", "name": "Loupe", "version": "0.3.0", "summary": "A designer and UI/UX engineer with taste.", "source": {"repo": "pointman-ai/pointman-loupe", "tag": "v0.3.0"}, "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_READY", "nodes": [{"node": {"name": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.3.0", "state": "installed"}], "agents": [{"id": "mem_16"}, {"id": "mem_12"}], "profile": {"description": "Designer and UI/UX engineer for the apps.", "clients": [{"id": "claude"}, {"id": "codex"}], "client": {"id": "claude"}, "model": "opus"}},
+      {"id": "loupe", "name": "Loupe", "version": "0.3.0", "summary": "A designer and UI/UX engineer with taste.", "source": {"repo": "pointman-ai/pointman-loupe", "tag": "v0.3.0"}, "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.3.0", "state": "installed"}], "agents": [{"id": "mem_16"}, {"id": "mem_12"}], "profile": {"description": "Designer and UI/UX engineer for the apps.", "clients": [{"id": "claude"}, {"id": "codex"}], "client": {"id": "claude"}, "model": "opus"}},
       {"id": "cairn", "name": "Cairn", "version": "0.1.0", "summary": "Keeps a project moving.", "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_AVAILABLE", "profile": {"description": "Project manager: shapes epics and tasks.", "clients": [{"id": "claude"}]}},
       {"id": "shipwright", "name": "Shipwright", "version": "0.1.0", "kind": "KIND_PROFILE", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_AGENT"], "state": "STATE_AVAILABLE"},
       {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}]},
@@ -602,9 +602,9 @@ final class AgentNotesTests: XCTestCase {
         encoder.outputFormatting = .sortedKeys
         let sent = try encoder.encode(AgentNotes.changes("  Use the pointman.ai fonts.\n").request("ux2"))
         XCTAssertEqual(String(data: sent, encoding: .utf8),
-                       #"{"agent":{"handle":"ux2"},"changes":{"notes":"Use the pointman.ai fonts."},"updateMask":"notes"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"notes":"Use the pointman.ai fonts."},"updateMask":"notes"}"#)
         let cleared = try encoder.encode(AgentNotes.changes("  \n").request("ux2"))
-        XCTAssertEqual(String(data: cleared, encoding: .utf8), #"{"agent":{"handle":"ux2"},"changes":{"notes":""},"updateMask":"notes"}"#,
+        XCTAssertEqual(String(data: cleared, encoding: .utf8), #"{"agent":{"name":"ux2"},"changes":{"notes":""},"updateMask":"notes"}"#,
                        "empty clears them")
         XCTAssertTrue(AgentNotes.fits(String(repeating: "a", count: 4000)))
         XCTAssertFalse(AgentNotes.fits(String(repeating: "a", count: 4001)))

@@ -43,7 +43,7 @@ final class PaneControlTests: XCTestCase {
         var c: [String: Any] = [:]
         if let until {
             c["until"] = try? ProtoDates().encode(Date(timeIntervalSince1970: until))
-            c["by"] = ["person": ["handle": "james"], "device": "James's iPad"]
+            c["by"] = ["person": ["name": "james"], "device": ["name": "James's iPad"]]
         }
         if let reason { c["reason"] = reason }
         return PaneFrames.ctl(id, "controlled", c)

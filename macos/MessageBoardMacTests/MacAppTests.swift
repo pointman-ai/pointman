@@ -448,7 +448,7 @@ final class MacAppTests: XCTestCase {
     func testExtensionForms() throws {
         let json = #"""
         {"nodes": [
-          {"id": "node_2", "name": "mac", "machine": {"name": "M4 Max"}, "version": "0.3.1", "online": true, "via": "VIA_HTTP", "extensions": [{"id": "rota", "version": "0.2.0", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.", "item": "rota.{label}", "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1}]}, {"id": "blender", "version": "1.0", "state": "running"}]}]}
+          {"id": "node_2", "name": "mac", "machine": {"name": "M4 Max"}, "version": "0.3.1", "online": true, "via": "VIA_HTTP", "extensions": [{"id": "rota", "version": "0.2.0", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.", "secret": {"name": "rota.{label}"}, "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1}]}, {"id": "blender", "version": "1.0", "state": "running"}]}]}
         """#
         let nodes = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         let forms = ExtensionForms.all(nodes)
@@ -2050,7 +2050,7 @@ final class ExtensionBlocksTests: XCTestCase {
         XCTAssertEqual(CommandInput.merged([core], with: [add])[0].verbs?.map(\.name), ["usage", "swap", "login"], "no second way in")
         let json = #"""
         {"nodes": [
-          {"id": "node_2", "name": "mac", "machine": {"name": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": "rota", "version": "0.9.1", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "item": "rota.{label}", "needed": 1}]}]}]}
+          {"id": "node_2", "name": "mac", "machine": {"name": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": "rota", "version": "0.9.1", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "secret": {"name": "rota.{label}"}, "needed": 1}]}]}]}
         """#
         let forms = ExtensionForms.all(try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node))
         XCTAssertEqual(ExtensionForms.parse("/rota login", forms: forms, commands: [core])?.id, "rota/account")
@@ -3425,7 +3425,7 @@ final class ExtensionSignInTests: XCTestCase {
                                                                  signIn: true))
 
     func testAFormSaysItSignsIn() throws {
-        let json = #"{"id":"rota","credentials":[{"id":"claude","title":"Claude account","item":"rota.{label}","needed":1,"have":0,"sign_in":true},{"id":"key","title":"API key","item":"rota.key"}]}"#
+        let json = #"{"id":"rota","credentials":[{"id":"claude","title":"Claude account","secret": {"name": "rota.{label}"},"needed":1,"have":0,"sign_in":true},{"id":"key","title":"API key","secret": {"name": "rota.key"}}]}"#
         let ext = try JSONDecoder().decode(NodeExtension.self, from: Data(json.utf8))
         XCTAssertEqual(ext.credentials?.map(\.signIn), [true, nil])
         XCTAssertEqual(ext.credentials?.first?.missing, true)

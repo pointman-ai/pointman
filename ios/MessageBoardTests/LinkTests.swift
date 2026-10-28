@@ -583,7 +583,7 @@ final class TaskLinkTests: XCTestCase {
         try await model.projects.setAuto("PFE", true, api: api, ws: "ws_1")
         XCTAssertEqual(model.projects.projects.first?.auto, true)
         // only `auto` is sent: nothing else of the project changes
-        XCTAssertEqual(patches.withLock { $0 }, [#"{"changes":{"auto":true},"project":{"id": "project_1"},"updateMask":"auto"}"#])
+        XCTAssertEqual(patches.withLock { $0 }, [#"{"changes":{"auto":true},"project":{"id":"project_1"},"updateMask":"auto"}"#])
 
         refuse.withLock { $0 = true }
         do {
@@ -592,7 +592,7 @@ final class TaskLinkTests: XCTestCase {
         } catch {
             XCTAssertTrue(LoadFailure(error).message.contains("owner"), LoadFailure(error).message)
         }
-        XCTAssertEqual(patches.withLock { $0.last }, #"{"changes":{"auto":false},"project":{"id": "project_1"},"updateMask":"auto"}"#,
+        XCTAssertEqual(patches.withLock { $0.last }, #"{"changes":{"auto":false},"project":{"id":"project_1"},"updateMask":"auto"}"#,
                        "a false goes named in the mask")
         XCTAssertEqual(model.projects.projects.first?.auto, true, "back as it was")
         XCTAssertFalse(ProjectSettingsView.autoLine.isEmpty)

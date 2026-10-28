@@ -81,7 +81,7 @@ final class PaneSessionTests: XCTestCase {
     /// CreatePane's answer: states and formats as words, who opened it from `linked`, the snapshot's typed blocks as
     /// today's block dicts.
     func testTheOpensAnswerAsCoreSendsIt() throws {
-        let json = #"{"pane":{"id": "pane_7","extension":"github","open":"view","machine":{"name": "mac-m4"},"state":"STATE_OPEN","format":"PANE_FORMAT_BLOCKS","title":"PR 42","openedBy":{"id": "mem_1"},"openedAt":"2026-10-08T15:40:00.123Z","snapshot":{"format":"PANE_FORMAT_BLOCKS","title":"PR 42","asOf":"2026-10-08T15:39:59.500Z","blocks":[{"name":"t","text":{"markdown":"one"}}]}},"linked":{"members":[{"id": "mem_1","handle":"james"}]}}"#
+        let json = #"{"pane":{"id":"pane_7","extension":{"id":"github"},"open":"view","machine":{"name":"mac-m4"},"state":"STATE_OPEN","format":"PANE_FORMAT_BLOCKS","title":"PR 42","openedBy":{"id":"mem_1"},"openedAt":"2026-10-08T15:40:00.123Z","snapshot":{"format":"PANE_FORMAT_BLOCKS","title":"PR 42","asOf":"2026-10-08T15:39:59.500Z","blocks":[{"name":"t","text":{"markdown":"one"}}]}},"linked":{"members":[{"id":"mem_1","handle":"james"}]}}"#
         let got = try BoardV1.decode(Components.Schemas.CreatePaneResponse.self, from: Data(json.utf8))
         let opened = PaneOpened(try XCTUnwrap(got.pane), linked: Linked(got.linked))
         XCTAssertEqual(opened.openedBy, "james")

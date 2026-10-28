@@ -229,7 +229,7 @@ final class RefPostsTests: XCTestCase {
                                 linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,
                                                                   from: Typed.json(Typed.linked(members: [Typed.member(9, "irohnix")])))))
         }
-        let named = try XCTUnwrap(record(#"{"id": "core/approvals/7", "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"name": "nixos"}, "agent": {"id": "mem_9"}}"#))
+        let named = try XCTUnwrap(record(#"{"id": "core/approvals/7", "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"id": "nixos"}, "agent": {"id": "mem_9"}}"#))
         XCTAssertEqual(named.machine, "nixos")
         XCTAssertEqual(named.agent, "irohnix")
         let older = try XCTUnwrap(record(#"{"id": "mac-m4/sessions/refposts/1", "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z"}"#))
