@@ -395,12 +395,14 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     assert post["meta"]["spawn"]["status"] == "spawning" and post["meta"]["spawn"]["machine"] == "offbox"
     job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'offbox') AND status = 'queued'")
     assert json.loads(job)["profile"] == "loupe"
-    # a word that's neither a client nor a profile is the machine, and a new agent needs a type
-    for text in ("/spawn nope", "/spawn ux2 nope"):
-        r = say(c, james, tid, text)
-        assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or --profile and an agent " \
-            "profile" in \
-            r.json()["detail"], text
+    # a new agent needs a type: alone it gets the usage, and a word that's no machine here is taken as its client,
+    # refused unless the workspace's catalogue has that client
+    r = say(c, james, tid, "/spawn nope")
+    assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or --profile and an agent " \
+        "profile" in r.json()["detail"]
+    r = say(c, james, tid, "/spawn ux2 nope")
+    assert r.status_code == 400 and "client 'nope' isn't a client extension in the workspace's catalogue" in \
+        r.json()["detail"]
     node.quiet(0.3)
 
 
