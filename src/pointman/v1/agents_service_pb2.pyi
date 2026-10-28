@@ -90,11 +90,11 @@ class RegisterAgentRequest(_message.Message):
     agent: _refs_pb2.MemberRef
     machine: _refs_pb2.MachineRef
     folder: str
-    client: _agents_pb2.Client
+    client: _refs_pb2.ExtensionRef
     model: str
     resident: bool
     session_id: str
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[_Union[_agents_pb2.Client, str]] = ..., model: _Optional[str] = ..., resident: _Optional[bool] = ..., session_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., resident: _Optional[bool] = ..., session_id: _Optional[str] = ...) -> None: ...
 
 class RegisterAgentResponse(_message.Message):
     __slots__ = ("agent", "linked")

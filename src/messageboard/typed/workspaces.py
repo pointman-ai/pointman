@@ -84,7 +84,7 @@ def trace_days(c, workspaces) -> dict[int, int]:
 
 
 def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None,
-              extension: str | None = None) -> people_pb2.Member:
+              extension: str | None = None, client: str | None = None) -> people_pb2.Member:
     """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle; `extension` the
     extension a robot is the own account of (EXT-83)."""
     out = people_pb2.Member(id=m.id, kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
@@ -109,6 +109,8 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
         out.unlock_all = unlock_all
     if extension:
         out.extension.id = extension
+    if m.kind == "agent" and client:
+        out.client.id = client
     return out
 
 
@@ -137,10 +139,13 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     parents' ids."""
     flags = unlocked(x.c, [m.id for m in rows])
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
+    from ..server import agent_registry
+    clients = {f"mem_{n}": client for n, client in agent_registry.member_clients(
+        x.c, [convert.number(m.id) for m in rows]).items()}
     out = []
     for m in rows:
         unlock_all, extension = flags.get(m.id, (False, None))
-        out.append(member_pb(m, unlock_all, parents, extension))
+        out.append(member_pb(m, unlock_all, parents, extension, clients.get(m.id)))
     return out
 
 

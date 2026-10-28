@@ -94,6 +94,8 @@ message MemberSummary {
   string name = 4;
   // Their picture, signed; unset: their initials.
   optional string avatar_url = 6;
+  // An agent's coding client, for its badge beside posts and mentions.
+  optional ExtensionRef client = 7;
 }
 
 // One of your devices' keys, made in its Secure Enclave (docs/dev/terminals-signing.md): every machine trusts it

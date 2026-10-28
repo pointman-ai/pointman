@@ -40,7 +40,7 @@ OutputKind = Literal["image", "video", "sequence", "model", "page", "audio", "do
 # [1948]). Also what the apps already draw: a new part is a change to the apps, never to an integration.
 LinkPart = Literal["state", "number", "sha", "title", "checks", "lines", "repo"]
 # the client extensions an agent runs on (the `client` kind), by id
-ClientId = Literal["claude", "codex", "gemini"]
+ClientId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")]
 # a client's (its [client] table: docs/dev/extensions.md, "Clients are extensions")
 ClientPlatform = Literal["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
 NPM = r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"    # an npm package's name: @openai/codex
@@ -311,7 +311,7 @@ class Behavior(_Strict):
     editing rules: James, thread 10399 [14550]): it stays a process, and its guidance goes into wakes the same way."""
     skill: str = Field(default="SKILL.md", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
                        description="the file in the package with the guidance, frontmatter first")
-    clients: list[Literal["claude", "codex", "gemini"]] = Field(default=["claude", "codex", "gemini"], min_length=1,
+    clients: list[ClientId] = Field(default=["claude", "codex", "gemini"], min_length=1,
                                                                  description="the agents' clients it's written for")
     files: list[str] = Field(default=[], description="other files or folders in the package that agents read when a "
                                                      "task needs them (references/), named in the skill by relative path")
@@ -726,7 +726,7 @@ class Sessions(_Strict):
     """Hooks into the agent runs its node starts (thread 2255, MB-39): asked before each run what to add
     to its environment (`session.prepare`), and told how the run ended and how its account's limits
     stood (`session.ended`). Rota picks the Claude account each run uses this way."""
-    clients: list[Literal["claude", "codex", "gemini"]] = Field(default=["claude"], min_length=1,
+    clients: list[ClientId] = Field(default=["claude"], min_length=1,
                                                                  description="the clients whose runs it hears about")
     env: list[str] = Field(min_length=1, description="the environment variables it may set on a run "
                                                      "(CLAUDE_CODE_OAUTH_TOKEN); the node drops any other")

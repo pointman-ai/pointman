@@ -204,7 +204,7 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
             {"name": "name", "hint": "a new handle: lowercase letters, digits, - and _"},
             # each type, then each type with a model its client knows (`claude:opus`), so a model is
             # picked rather than guessed (James, thread 1018 [5839])
-            {"name": "type", "choices": spawning.type_choices(conn)},
+            {"name": "type", "choices": spawning.type_choices(conn, ws)},
             {"name": "machine", "optional": True, "rest": True, "choices": spawning.machines(conn)},
             {"name": "folder", "optional": True, "prefixes": ["~", "/"],
              "hint": "where it works, starting with ~ or / (default ~/agents/<name>)",

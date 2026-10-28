@@ -130,13 +130,11 @@ def test_spawn_over_mcp(world):
     assert (p["handle"], p["client"]) == ("cx", "codex")
 
 
-GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
+GEMINI = "studio doesn't have gemini: `pm add gemini --nodes studio` installs it, then spawn again"
 
 
-def test_gemini_is_refused_at_once_until_the_acp_host(world):
-    """AGC-21: Gemini CLI installs (`pm add gemini`), but no node runs its agents yet (the ACP host brings them,
-    AGC-35), so a /spawn post, `pointman spawn` and MCP's create_post refuse it at once, in core's one sentence,
-    rather than its node failing it later; "/" doesn't offer it, and gemini-cli is no alias of it any more."""
+def test_a_catalogue_client_still_needs_its_node(world):
+    """Any catalogue client is a valid selection; a node without it still gives an install hint."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     for text in ("/spawn gem gemini", "/spawn gem gemini studio ~/work", "/spawn gem Gemini:pro\nLook around."):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": text}, headers=james)
@@ -146,12 +144,12 @@ def test_gemini_is_refused_at_once_until_the_acp_host(world):
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn gem gemini"])
     assert err and GEMINI in text, text
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
-    assert r.status_code == 400 and "a new agent's type one of claude, codex, or" in r.json()["detail"]
+    assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or" in r.json()["detail"]
     assert not any(m["handle"] == "gem" for m in c.get("/api/members", headers=james).json()), "no member"
     node.quiet(0.3)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
     assert "gemini" not in cmds["spawn"]["usage"]
-    assert not any(t.startswith("gemini") for t in cmds["spawn"]["args"][1]["choices"])
+    assert "gemini" in cmds["spawn"]["args"][1]["choices"]
 
 
 def post_id(text: str) -> int:
