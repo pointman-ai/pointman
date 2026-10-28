@@ -554,7 +554,7 @@ fn release(
     if before.as_deref() == Some(version) && ours.is_file() {
         return Ok(said(c, machine, before.clone(), before, ""));
     }
-    let file = asset.replace("{triple}", triple);
+    let file = asset.replace("{triple}", triple).replace("{platform}", node_platform().unwrap_or_default());
     let asset = answer["assets"]
         .as_array()
         .into_iter()

@@ -20,6 +20,7 @@ mod claude_logs;
 mod cli;
 mod clients;
 mod clientmanifest;
+mod clientstream;
 mod clientspec;
 mod config;
 mod codex;

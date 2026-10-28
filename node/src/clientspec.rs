@@ -65,6 +65,10 @@ pub enum Protocol {
     CodexExec,
     /// plain text out: what it says is its answer, its exit code whether it failed
     Text,
+    /// Grok Build headless NDJSON, with its prompt in argv.
+    GrokStream,
+    /// ZCode headless NDJSON, with its prompt in argv.
+    ZcodeStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
 }

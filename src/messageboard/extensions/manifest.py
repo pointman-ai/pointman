@@ -448,8 +448,8 @@ class ClientInstall(_Strict):
     @field_validator("asset")
     @classmethod
     def _asset(cls, v: str | None) -> str | None:
-        if v is not None and ("{triple}" not in v or "/" in v):
-            raise ValueError("client.install.asset: the release's asset, a file's name with {triple} in it: "
+        if v is not None and (not any(p in v for p in ("{triple}", "{platform}")) or "/" in v):
+            raise ValueError("client.install.asset: the release's asset, a file's name with {triple} or {platform} in it: "
                              "codex-{triple}.tar.gz")
         return v
 
@@ -513,7 +513,19 @@ class ClientRun(_Strict):
     add_dir: list[str] = Field(default=[], max_length=4, description="what each of {add_dirs} becomes")
     new_session: list[str] = Field(default=[], max_length=4, description="what {session} becomes for a new session")
     resume: list[str] = Field(default=[], max_length=4, description="what {session} becomes to resume one")
+    env: dict[str, str] = Field(default={}, max_length=32,
+                                description="explicit run environment; {home} is the agent's isolated home")
     permissions: ClientPermissions = ClientPermissions()
+
+    @field_validator("env")
+    @classmethod
+    def _env(cls, values: dict[str, str]) -> dict[str, str]:
+        for key, value in values.items():
+            if not re.fullmatch(ENV, key):
+                raise ValueError("client.run.env: keys must be environment variable names")
+            if "\x00" in value or any(name != "home" for name in PLACEHOLDER.findall(value)):
+                raise ValueError("client.run.env: values may contain only {home}, without NUL")
+        return values
 
     @field_validator("args")
     @classmethod
@@ -548,6 +560,7 @@ class ClientMcp(_Strict):
     file: str | None = Field(default=None, description="config-file: a .json or .toml in its home")
     key: str | None = Field(default=None, min_length=1, max_length=64,
                             description="config-file: the table its servers go under: mcp_servers")
+    settings: dict = Field(default={}, description="config-file: required client settings merged beside its MCP table")
     rename: dict[str, str] = Field(default={}, description='a server\'s keys in its words: headers = "http_headers"')
     drop: list[str] = Field(default=[], description='keys it doesn\'t take: ["type"]')
 
@@ -561,7 +574,7 @@ class ClientMcp(_Strict):
     def _file(cls, v: str | None) -> str | None:
         if v is not None and not v.endswith((".json", ".toml")):
             raise ValueError("client.mcp.file: a .json or .toml in its home")
-        return v if v is None else _inside(v, "client.mcp.file")
+        return v if v is None else _client_path(v, "client.mcp.file")
 
     @model_validator(mode="after")
     def _via(self) -> ClientMcp:
@@ -570,10 +583,21 @@ class ClientMcp(_Strict):
                 raise ValueError(f'client.mcp: via = "{via}" needs {key}')
             if self.via != via and getattr(self, key) is not None:
                 raise ValueError(f'client.mcp: {key} is only for via = "{via}"')
+        if self.key is not None and any(not part for part in self.key.split(".")):
+            raise ValueError("client.mcp.key: a table path without empty parts")
+        if self.settings and self.via != "config-file":
+            raise ValueError('client.mcp.settings: only for via = "config-file"')
         if self.via == "none" and (self.rename or self.drop):
             raise ValueError('client.mcp: rename and drop are for servers that reach it '
                              '(via = "flag" or "config-file")')
         return self
+
+
+def _client_path(path: str, where: str) -> str:
+    if (not re.fullmatch(r"[A-Za-z0-9_./-]+", path)
+            or any(part in ("", ".", "..") for part in path.split("/"))):
+        raise ValueError(f"{where}: a relative path inside its home")
+    return path
 
 
 class ClientInstructions(_Strict):
@@ -590,7 +614,7 @@ class ClientInstructions(_Strict):
     @field_validator("file")
     @classmethod
     def _file(cls, v: str | None) -> str | None:
-        return v if v is None else _inside(v, "client.instructions.file")
+        return v if v is None else _client_path(v, "client.instructions.file")
 
     @model_validator(mode="after")
     def _via(self) -> ClientInstructions:
@@ -632,7 +656,7 @@ class Client(_Strict):
     binaries: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]] = Field(
         min_length=1, max_length=4, description="its program, by name, looked for in this order; the first is the "
                                                 "name it's installed as")
-    protocol: Literal["claude-stream", "codex-exec", "text", "acp"] = Field(
+    protocol: Literal["claude-stream", "codex-exec", "text", "acp", "grok-stream", "zcode-stream"] = Field(
         description="how its runs talk: Claude Code's stream-json, Codex's exec --json, plain text out, or ACP (runs "
                     "once the ACP host lands, AGC-35)")
     live: StrictBool = Field(default=False, description="whether its agents can join a voice call: a live session "
@@ -660,7 +684,7 @@ class Client(_Strict):
             if self.instructions.via == "file":
                 raise ValueError('client.instructions: via = "file" is a file in its home: say which env var names it '
                                  "(home_env)")
-            if self.run and any("{home}" in item for item in self.run.args):
+            if self.run and any("{home}" in item for item in [*self.run.args, *self.run.env.values()]):
                 raise ValueError("client.run.args: {home} is its home: say which env var names it (home_env)")
         return self
 
@@ -677,6 +701,11 @@ class Client(_Strict):
         if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
             raise ValueError('client.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
                              "input, so no {prompt}")
+        if self.protocol in ("grok-stream", "zcode-stream"):
+            if self.run.prompt != "arg":
+                raise ValueError("client.run.prompt: this stream client takes its prompt in argv")
+            if "{prompt}" not in self.run.args:
+                raise ValueError("client.run.args: {prompt}, where the prompt goes")
         if self.protocol == "text" and self.run.prompt == "arg" and "{prompt}" not in self.run.args:
             raise ValueError('client.run.args: protocol = "text" with prompt = "arg" needs {prompt}, where the prompt '
                              "goes")
