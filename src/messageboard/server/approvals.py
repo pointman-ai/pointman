@@ -255,8 +255,8 @@ def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str,
     aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine_id, asked_by, command, summary, routes,
                                                  lim, state, created_at, expires_at, kind, lasts, asker)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
-                       (workspace_id, person_id, names.machine_number(conn, machine), asked_by, command, summary,
-                        db.dumps(routes), limit, t, t + ASK_SECONDS, kind, lasts,
+                       (workspace_id, person_id, names.machine_number(conn, machine, make=True), asked_by, command,
+                        summary, db.dumps(routes), limit, t, t + ASK_SECONDS, kind, lasts,
                         db.dumps(asker) if asker else None)).fetchone()[0]
     return get(conn, aid)
 
@@ -348,7 +348,7 @@ def ask_core(conn, *, kind: str, workspace_id: int, person_id: int, machine: str
     aid = conn.execute(f"""INSERT INTO approvals (workspace_id, person_id, machine_id, machines, asked_by, command,
                                                   summary, routes, lim, state, created_at, expires_at, kind, {kind}, plan)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
-                       (workspace_id, person_id, names.machine_number(conn, machine) if one else None,
+                       (workspace_id, person_id, names.known_machine(conn, machine) if one else None,
                         None if one else machine, asked_by, command, summary,
                         db.dumps(routes), len(plan), t, t + SETUP_SECONDS, kind, db.dumps(payload),
                         db.dumps(plan))).fetchone()[0]

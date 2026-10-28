@@ -201,6 +201,7 @@ def test_a_secret_the_robot_isnt_granted_fails_the_step_before_anything_runs(cve
     # a machine that holds no seal of it, or isn't on, fails it the same way
     with db.transaction(conn):
         vault.give(conn, SECRET, bot, mid(cve, "james"))
+    names.machine_number(conn, "nixos")           # (a machine core knows, as its node's report made it: TYPES-19)
     gtm(cve, refresh(machine="nixos"))
     rid = fire(cve, "refresh", {})
     assert run_of(cve, rid)["gave"]["refresh"] == {"why": "nixos isn't on now: its node isn't connected, so the "

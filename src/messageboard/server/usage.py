@@ -25,7 +25,7 @@ def record(conn, machine: str, rows: list[dict]) -> int:
     (totals, not increments, so a report that's sent twice counts once)."""
     t = db.now()
     with db.transaction(conn):
-        number = names.machine_number(conn, machine)
+        number = names.machine_number(conn, machine, make=True)
         for r in rows:
             conn.execute("""INSERT INTO usage (machine_id, session_id, hour, model, tool, cwd, input, output,
                                               cache_read, cache_write, turns, active_seconds, updated_at)

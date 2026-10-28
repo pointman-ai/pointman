@@ -2646,7 +2646,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                         RETURNING id""",
                                      (db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
                                                                             "started_by": p.handle})),
-                                      p.handle, p.member_id, names.machine_number(c, body.machine), t, t)).fetchone()[0]
+                                      p.handle, p.member_id, names.known_machine(c, body.machine), t, t)).fetchone()[0]
             finally:
                 c.close()
 
@@ -3009,6 +3009,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.exception_handler(board.BoardError)
     async def board_error(request: Request, exc: board.BoardError):
         return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.exception_handler(names.NotFound)
+    async def no_such(request: Request, exc: names.NotFound):
+        return JSONResponse({"detail": str(exc)}, status_code=404)     # "no machine called X" (names.known_machine)
 
     # ------------------------------------------------------------ board: endpoints
 

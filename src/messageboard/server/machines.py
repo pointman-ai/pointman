@@ -100,7 +100,7 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
     token_id = conn.execute("""INSERT INTO tokens (name, role, token_hash, member_id, created_at, kind)
                                VALUES (?, 'daemon', ?, ?, ?, 'node') RETURNING id""",
                             (name, hash_token(token), node_id, t)).fetchone()[0]
-    n = names.machine_number(conn, name)
+    n = names.machine_number(conn, name, make=True)
     conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)", (token_id, n, t))
     out = conn.execute("""INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, token_id, asked_by,
                                                       created_at) VALUES (?, ?, ?, ?, ?, ?, ?)

@@ -230,7 +230,7 @@ def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, mod
                         client = excluded.client, model = excluded.model, profile = excluded.profile,
                         resident = {keep}, updated_at = excluded.updated_at
                     WHERE agent_settings.source = 'node'""",
-                 (member_id, ws[0] if ws else 1, names.machine_number(conn, row["machine"]), row["folder"],
+                 (member_id, ws[0] if ws else 1, names.known_machine(conn, row["machine"]), row["folder"],
                   row["client"], row["model"],
                   row["profile"], row["resident"], db.now()))
 
@@ -256,8 +256,8 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
                         VALUES (?, ?, ?, ?, ?)""", (member_id, workspace_id, "core" if core or not changes else "node",
                                                     db.now(), editor_id))
     if changes:
-        # its machine by number (TYPES-19): made the first time core hears of it, as its name was simply written
-        cols = {("machine_id" if k == "machine" else k): (names.machine_number(conn, v) if k == "machine" else v)
+        # its machine by number (TYPES-19): one core knows, else "no machine called X" (register makes one first)
+        cols = {("machine_id" if k == "machine" else k): (names.known_machine(conn, v) if k == "machine" else v)
                 for k, v in changes.items()}
         sets = ", ".join(f"{k} = ?" for k in cols) + (", source = 'core'" if core else "")
         conn.execute(f"UPDATE agent_settings SET {sets}, updated_at = ?, updated_by = ? "
@@ -296,9 +296,11 @@ def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: s
         raise Invalid("machine and folder: where it runs")
     changes = {"machine": machine, "folder": folder}
     changes |= {k: v for k, v in (("client", client), ("model", model), ("resident", resident)) if v is not None}
+    # where it runs may be a machine core hasn't met yet (refs.MAY_BE_NEW: RegisterAgentRequest's machine), once
+    # its name is one
+    number = names.machine_number(conn, check(changes)["machine"], make=True)
     before, after = edit(conn, member_id, workspace_id, editor_id, changes)
-    conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?",
-                 (names.machine_number(conn, after["machine"]), member_id))
+    conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?", (number, member_id))
     return before, after
 
 

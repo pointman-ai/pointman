@@ -41,7 +41,6 @@ from jsonschema import Draft202012Validator
 
 from . import audit, board, db, decisions, names, needs, pane_agents
 from . import workflows as wf
-from .names import machine_number
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +55,15 @@ EVENT_SHOWN = 3000          # a wake's event, as JSON, at most
 class StepError(Exception):
     """An action that can't be done as it stands (a channel that isn't there): out of its failed exit, or the run
     fails, at once, no retries."""
+
+
+def _machine(conn, machine: str | None) -> int | None:
+    """The machine a step names, by number: a name no machine has (a typo, or its name before a rename) fails the step,
+    "no machine called X", rather than make an empty machine whose job no node takes (TYPES-19, [25179])."""
+    try:
+        return names.known_machine(conn, machine)
+    except names.NotFound as e:
+        raise StepError(str(e)) from None
 
 
 def runnable(conn) -> list[int]:
@@ -322,6 +330,7 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     from .v1.jobs import HIDDEN
 
     kind, machine = a.get("kind"), a.get("machine")
+    number = _machine(conn, machine)
     if not isinstance(kind, str) or kind.startswith(HIDDEN + terminals.CORE_KINDS):
         # an extension whose id is one of their prefixes (secret, pane: the manifest reserves only a few) never
         # reaches a node as one of core's own commands, as the person
@@ -351,8 +360,7 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(params), who["handle"], who["id"], names.machine_number(conn, machine), ws, t,
-                        t)).fetchone()[0]
+                       (kind, db.dumps(params), who["handle"], who["id"], number, ws, t, t)).fetchone()[0]
     did = f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"
     if not coming:
         return {"wait": {"job": rid, "until": t + a["minutes"] * 60}, "did": did}
@@ -400,6 +408,7 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
     who = board.member(conn, robot)
     if who is None or who["kind"] != "robot":
         raise StepError("a run step runs only as an extension's robot")
+    number = _machine(conn, machine) if isinstance(machine, str) else None
     if not isinstance(machine, str) or machine not in needs.online_machines(conn):
         raise StepError(f"{machine} isn't on now: its node isn't connected, so the script can't run there")
     names = list(a.get("secrets") or [])
@@ -417,8 +426,7 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (RUN_KIND, db.dumps(params), who["handle"], robot, machine_number(conn, machine), ws, t,
-                        t)).fetchone()[0]
+                       (RUN_KIND, db.dumps(params), who["handle"], robot, number, ws, t, t)).fetchone()[0]
     sha = hashlib.sha256(script.encode()).hexdigest()
     # who ran which script where, for which workflow, with which secrets (FLOW-37: the robot, the workflow, the script)
     audit.record(conn, robot, "workflow.script", f"flow_{row['id']}", {

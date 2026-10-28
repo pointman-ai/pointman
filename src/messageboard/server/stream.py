@@ -600,7 +600,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             def machine_number() -> int:
                 conn = db.connect(db_path)
                 try:
-                    return names.machine_number(conn, node.machine)
+                    return names.machine_number(conn, node.machine, make=True)
                 finally:
                     conn.close()
             welcome["machine"] = {"id": names.ident("machine", await asyncio.to_thread(machine_number)),

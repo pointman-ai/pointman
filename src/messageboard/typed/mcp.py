@@ -217,7 +217,7 @@ def after(conn, p, context: Context, name: str, req, out) -> None:
     if name in MADE and mid and not board.member(conn, p.member_id)["machine"]:
         if machine := sessions.clean_machine((context.headers or {}).get("x-mb-machine")):
             conn.execute("UPDATE messages SET machine_id = ? WHERE id = ? AND machine_id IS NULL",
-                         (names.machine_number(conn, machine), mid))
+                         (names.machine_number(conn, machine, make=True), mid))
 
 
 def touched(req, out) -> int | None:

@@ -623,7 +623,7 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
                         (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id,
-                         names.machine_number(c, machine), w.id, t, t)).fetchone()[0]
+                         names.known_machine(c, machine), w.id, t, t)).fetchone()[0]
         audit.by(c, p, "agent.move", encode("member", row["id"]),
                  {"handle": row["handle"], "machine": machine, **({"to": to} if to != machine else {}), "job": rid,
                   "dry_run": body.dry_run}, w.id)

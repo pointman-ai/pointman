@@ -123,7 +123,7 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
             end_leases(conn, "handle = ANY(?)", (gone,))
         conn.execute("DELETE FROM resident_sessions WHERE machine_id = (SELECT id FROM machines WHERE name = ?)",
                      (machine,))
-        mc = names.machine_number(conn, machine)
+        mc = names.machine_number(conn, machine, make=True)
         for s in sessions[:500]:
             if not s.get("handle"):
                 continue
@@ -184,7 +184,8 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
                           session_id, started_at, machine_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
-                        trigger["id"], session_id, db.now(), names.machine_number(conn, machine))).fetchone()[0]
+                        trigger["id"], session_id, db.now(),
+                        names.machine_number(conn, machine, make=True))).fetchone()[0]
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
@@ -199,7 +200,7 @@ def create_live_run(conn, member_id: int, channel_id: int, thread: int, session_
                                                    activity, activity_at, call_pane, asked_by, machine_id)
                            VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (member_id, channel_id, thread, session_id, db.now(), activity, db.now(), pane,
-                         person, names.machine_number(conn, machine))).fetchone()[0]
+                         person, names.machine_number(conn, machine, make=True))).fetchone()[0]
 
 
 def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str, str]:
@@ -257,7 +258,7 @@ def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | 
                                                  updated_at)
                            VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, json.dumps(jobparams.params(kind, params)), member_id,
-                         names.machine_number(conn, machine), first, t, t)).fetchone()[0]
+                         names.known_machine(conn, machine), first, t, t)).fetchone()[0]
 
 
 # where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read

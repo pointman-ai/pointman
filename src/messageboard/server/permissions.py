@@ -114,7 +114,8 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
         pid = conn.execute("""INSERT INTO permission_requests (workspace_id, channel_id, message_id, thread, asked_by,
                                                               machine_id, rule, list, file, why, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, thread, asker_id, names.machine_number(conn, machine),
+                           (workspace_id, root["channel_id"], mid, thread, asker_id,
+                            names.machine_number(conn, machine, make=True),
                             rule, list_, FILE, why, t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "permission")

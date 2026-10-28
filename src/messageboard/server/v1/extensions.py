@@ -711,7 +711,7 @@ def _queue_sign_in(request: Request, c, w: Workspace, p, ext: str, nodes) -> int
                                                  created_at, updated_at)
                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (core_db.dumps(jobparams.params("oauth_start", {"extension": ext, "person": p.handle, "started_by": p.handle})),
-                         p.handle, p.member_id, names.machine_number(c, machine), w.id, t, t)).fetchone()[0]
+                         p.handle, p.member_id, names.known_machine(c, machine), w.id, t, t)).fetchone()[0]
         audit.by(c, p, "extension.sign_in", ext, {"machine": machine, "nodes": nodes}, w.id)
     return rid
 

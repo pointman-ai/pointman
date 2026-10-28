@@ -27,9 +27,9 @@ KINDS = {"member": ("mem", "members", "handle"),
 class NotFound(LookupError):
     """Nothing by what was given (or nothing given): `kind`, and `given` as it came."""
 
-    def __init__(self, kind: str, given: str | None):
+    def __init__(self, kind: str, given: str | None, said: str | None = None):
         self.kind, self.given = kind, given
-        super().__init__(f"no {kind} {given}" if given else f"give a {kind}'s id or its name")
+        super().__init__(said or (f"no {kind} {given}" if given else f"give a {kind}'s id or its name"))
 
 
 class Disagree(ValueError):
@@ -167,8 +167,11 @@ def secret_ids(c, ws: int, names) -> dict[str, int]:
 # ---------------------------------------------------------------- the stores' own
 
 def machine_number(c, name: str, make: bool = True) -> int | None:
-    """The number of the machine called `name`, for a store: made the first time core hears of it (a node's report, a
-    binding, a session's machine), as its name was simply written before; with make=False, None for a name none has."""
+    """The number of the machine called `name`, for a store. make=True only where a node says which machine it is
+    itself (its binding, its reports, a session or a key it sends): made the first time core hears of it, as its name
+    was simply written before. With make=False, None for a name none has: a probe. A name a person, a file or a
+    request gives goes through known_machine instead, which fails rather than make one. Core's every call says which
+    (test_types19_machine_names); the default is the tests' own, a machine as its node's report makes it."""
     if not name:
         return None
     row = c.execute("SELECT id FROM machines WHERE name = ?", (name,)).fetchone()
@@ -177,6 +180,17 @@ def machine_number(c, name: str, make: bool = True) -> int | None:
     return c.execute("""INSERT INTO machines (name, created_at) VALUES (?, ?)
                         ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id""",
                      (name, time.time())).fetchone()[0]
+
+
+def known_machine(c, name: str | None) -> int | None:
+    """The number of the machine called `name` where a person, a file or a request names it (a workflow step, a job's
+    machine, a pane, a /spawn), or core's own row does: NotFound, "no machine called X", for a name no machine has, so
+    a typo or a machine's name from before its rename fails plainly rather than making an empty machine whose jobs no
+    node ever takes (shipwright, thread 24392 [25179]). None for none given."""
+    n = machine_number(c, name, make=False)
+    if n is None and name:
+        raise NotFound("machine", name, f"no machine called {name}")
+    return n
 
 
 def machine_named(col: str, as_: str | None = None) -> str:
