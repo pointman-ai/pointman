@@ -435,14 +435,14 @@ def test_an_unknown_task_id_is_refused(env):
         conn.close()
     before = sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0]
     # a ref none here has is a 404 (TYPES-20); `task` is a ref, `task_id` an id, each refused when it's the other
-    for given, said in (({"task": "PFE-999"}, "task: no task PFE-999"), ({"task": "ZZ-1"}, "task: no task ZZ-1"),
+    for given, want in (({"task": "PFE-999"}, "task: no task PFE-999"), ({"task": "ZZ-1"}, "task: no task ZZ-1"),
                         ({"task_id": f"task_{theirs}"}, f"no task item_{theirs} in this workspace: give a ref like "
                                                         "MB-12 (list_tasks(query=…) finds one by its words or number)"),
                         ({"task": f"task_{theirs}"}, "a name is never shaped like an id"),
                         ({"task": str(theirs)}, "task.name: does not match"),
                         ({"task": theirs}, "Input should be a valid string")):
         text, err = call(c, scene, "create_thread", channel="#general", title="About it", blocks=["hi"], **given)
-        assert err and said in text, (given, text)
+        assert err and want in text, (given, text)
     general_id = channel_id(c, james, "general")
     r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"id": f"ch_{general_id}"}, "title": "t",
                                                        "blocks": [{"text": {"markdown": "x"}}], "task": {"name": "ZZ-1"}})

@@ -92,7 +92,7 @@ def required(conn, table: str, col: str) -> bool:
 def test_a_board_from_before_moves_every_machine_to_its_number_once(conn):
     james = db.owner_member(conn)
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
-    editor = db.ensure_member(conn, "editor", "Editor", "agent", None)
+    db.ensure_member(conn, "editor", "Editor", "agent", None)
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
     conn.commit()
     for statement in BEFORE.split(";"):
