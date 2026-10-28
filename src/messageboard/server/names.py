@@ -100,14 +100,19 @@ def _names(c, kind: str, ns, ws: int | None = None) -> dict[int, str]:
 
 
 def _ids(c, kind: str, names, ws: int | None = None) -> dict[str, int]:
+    from . import answer
     _, table, col = KINDS[kind]
     want = {n: _clean(kind, n) for n in names if n}
     if not want:
         return {}
+    known = answer.numbers(kind, ws)     # what this answer has looked up already (TYPES-20): once each
+    have = {v: known[v] for v in want.values() if known is not None and v in known}
     scope, args = ("", ()) if ws is None else (" AND workspace_id = ?", (ws,))
-    vals = sorted(set(want.values()))
-    have = {r[1]: r[0] for r in c.execute(f"SELECT id, {col} FROM {table} WHERE {col} IN ({','.join('?' * len(vals))})"
-                                          f"{scope}", (*vals, *args))}
+    if vals := sorted(set(want.values()) - set(have)):
+        have.update((r[1], r[0]) for r in c.execute(f"SELECT id, {col} FROM {table} WHERE {col} IN "
+                                                    f"({','.join('?' * len(vals))}){scope}", (*vals, *args)))
+        if known is not None:
+            known.update(have)
     for given, clean in want.items():
         if clean not in have:
             raise NotFound(kind, given)

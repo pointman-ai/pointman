@@ -484,19 +484,47 @@ Each built-in job kind's params, and its result where it gives one, is its own m
   (below). Where a twin differs: run_on_machine's `split` is CreateJob's `split` (the machines running the
   extension from ext_commands.machines_running, both); update_chart's `append_rows` is update_block with the whole block; read_thread is get_thread, then
   update_thread_read_state; react's toggle is create_reaction and delete_reaction.
-- **Hand-written tools that stay until a plan for them** (shipwright's TYPES task): the 5 pane tools (open_pane,
-  move_pane, close_pane, update_pane, read_layout: PaneService is a person's own panes; an agent acts on the panes
-  of the person it works for), the 3 terminal tools (terminal_send, terminal_read, terminal_wait: they drive a shell
-  through its node and wait for its answer), share_file (the agent's machine reads the file and makes its proxies)
-  and the 4 secret tools that seal or open a value on the agent's own machine (share_secret, save_secret,
-  store_secret, use_secret).
+- **Hand-written tools that stayed until a plan for them:** the 5 pane tools, the 3 terminal tools, share_file and
+  the 4 secret tools. TYPES-14 typed them (below).
+
+## Every tool typed (TYPES-14)
+
+The 13 tools step 4 left hand-written are typed calls too, so no MCP tool is written by hand (shipwright's design
+review, thread 24392 [24417], [24418]). They're core's calls: each needs the vault, posts or the person's panes,
+which are core's, and the work on a machine is a job kind typed already (TYPES-6). The node answers only what it
+alone can: `look` (VOICE-33), from its own proto.
+
+| Today's tools | Their calls | Who, and how |
+|---|---|---|
+| share_file | FileService.ShareFile | agents; the Mac's `publish`, or with `to_agent`/`to_machine` a delivery from the caller's machine |
+| share_secret, store_secret, save_secret, use_secret | SecretService.ShareSecret, StoreSecret, SaveSecret, UseSecret | agents; `from_machine`: `secret_read`, `secret_save`, `secret_reseal` on the caller's machine |
+| terminal_send, terminal_read, terminal_wait | TerminalService.SendTerminal, ReadTerminal, WaitTerminal | agents; `terminal_drive` on the shell's machine, for a shell their person lets them use |
+| open_pane, move_pane, close_pane, update_pane, read_layout | AgentPaneService.OpenPane, MovePane, ClosePane, SetPane, ReadPaneLayout | agents, on the panes of the person each works for |
+| look | pointman.node.v1 NodeToolService.Look | agents in a call; answered by their own node |
+
+- **`from_machine`** (options.proto, a method option): the call works on the caller's own machine. Core takes
+  which, and the caller's folder there, from the session its node vouches for (X-MB-Session with X-MB-Node, the node
+  bound to its machine: `node_binding.origin`, the security review's H4), never from the request, and refuses the
+  call when it can't tell (`Call.machine()`). Such a call is an MCP tool only: no CLI or slash command, since neither
+  has a machine core can trust.
+- **An agent's person's panes** (MB-344): AgentPaneService's calls are agents' alone, and none names a person. Core
+  takes whom the agent works for (`pane_agents.person_for`: its run's waker, else who mentioned it in the last 6 h,
+  its spawner, the workspace's owner), as it takes the workspace, and checks what it did before: their off switch
+  (`app.panes.agents`, `app.panes.blocked`), a shared workspace, their device and address. A place is an `address`
+  (`iphone:w1:t2:p3`): a layout's panes have no ids. The person's own PaneService and PaneLayoutService stay theirs.
+- **The node's own tools** (proto/pointman/node/v1/node_tools.proto): the doors list NodeToolService's methods as
+  `node_tools` (MCP only), the node's tool table (node/src/node_tools.rs) serves them after core's tools while each
+  one's gate passes, and a `bytes` field marked `(pointman.v1.media)` is sent as an image after the words of the
+  message that holds it.
+- **Held by tests/test_typed_mcp.py:** /mcp's tools are exactly the calls agents may make, mcp_tools.py writes none,
+  each `from_machine` call takes no machine and is refused without a vouched session, AgentPaneService names no
+  person, and no node tool has a core tool's name.
 
 ## Today's tool names at the switch (TYPES-12)
 
 From the switch /mcp serves the .proto's calls agents may make, under their derived names (James's pick for all 33,
-no aliases: 19837 [19891]), beside the 13 tools still written by hand (`mcp_tools.HAND_WRITTEN`: share_file,
-share_secret, save_secret, store_secret, use_secret, terminal_send, terminal_read, terminal_wait, open_pane,
-move_pane, close_pane, update_pane, read_layout). This table is the one place the old names stay, for history.
+no aliases: 19837 [19891]), and from TYPES-14 nothing else. This table is the one place the old names stay, for
+history.
 
 | Before the switch | From the switch |
 |---|---|
@@ -517,6 +545,8 @@ move_pane, close_pane, update_pane, read_layout). This table is the one place th
 | raise_need, clear_need | raise_need_record, clear_need_record |
 | usage, telemetry_layout | get_usage, get_telemetry and update_telemetry_layout |
 | connect_github | offer_github_app, connect_github_installations |
+| terminal_send, terminal_read, terminal_wait (TYPES-14) | send_terminal, read_terminal, wait_terminal (`pane` is `address`, wait_terminal's `timeout` a duration) |
+| update_pane, read_layout (TYPES-14) | set_pane, read_pane_layout (`pane` is `address`) |
 | generate_avatar, get_profile, list_channels, create_channel, list_members, list_secrets, revoke_secret, list_syncs, list_workflows, save_workflow, test_workflow | the same names, as their calls take them |
 
 ## Step 5 as built (TYPES-8, on `shipwright/types`)
@@ -766,7 +796,7 @@ Every program moves to the .proto's JSON in one release (thread 20439). What cha
 | Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
 | Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |
 | Posts | every post is its block rows, every writer through blockrows; the move-in runs at deploy, core stopped | the records (decisions, questions, permissions, secret requests, spawns, extension answers) |
-| MCP | /mcp is the typed tools under derived names (James, [19891]) and the 13 hand-written ones | |
+| MCP | /mcp is the typed tools under derived names (James, [19891]), none written by hand (TYPES-14); the node adds its own (`look`, NodeToolService) | |
 | Nodes, extensions | the node is 0.2.0; extensions on the typed protocol ask for `node >=0.2.0` | |
 
 - **Tests ask what's served.** A test that sent today's /v1 JSON moves onto its typed call, keeping what it checks. A

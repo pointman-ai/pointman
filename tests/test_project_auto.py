@@ -148,7 +148,7 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     assert len(posts) == 1 and posts[0]["author"] == mid(c, james, "board")
     assert [r["object"] for r in listed["activity"][0]["refs"] if r["written"] == "@scene"] == [
         {"member": mid(c, james, "scene")}]
-    assert posts[0]["item"] == {"id": item["id"], "name": b} and [t for t in listed["linked"]["tasks"] if t["ref"] == b] == [
+    assert posts[0]["item"] == {"task": {"id": item["id"], "name": b}} and [t for t in listed["linked"]["tasks"] if t["ref"] == b] == [
         {"id": item["id"], "ref": b, "title": "Grade it", "state": {"kind": "task", "name": "Todo",
                                                                      "category": "CATEGORY_TODO"}}]
     text, _ = call(c, scene, "take_inbox")
@@ -434,15 +434,19 @@ def test_an_unknown_task_id_is_refused(env):
     finally:
         conn.close()
     before = sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0]
-    for bad, named in (("PFE-999", "PFE-999"), ("ZZ-1", "ZZ-1"), (f"task_{theirs}", f"item_{theirs}"),
-                       (str(theirs), f"item_{theirs}"), (theirs, f"item_{theirs}")):
-        text, err = call(c, scene, "create_thread", channel="#general", title="About it", blocks=["hi"], task=bad)
-        assert err and (f"no task {named} in this workspace: give a ref like MB-12 (list_tasks(query=…) finds one "
-                        "by its words or number)") in text, text
+    # a ref none here has is a 404 (TYPES-20); `task` is a ref, `task_id` an id, each refused when it's the other
+    for given, want in (({"task": "PFE-999"}, "task: no task PFE-999"), ({"task": "ZZ-1"}, "task: no task ZZ-1"),
+                        ({"task_id": f"task_{theirs}"}, f"no task item_{theirs} in this workspace: give a ref like "
+                                                        "MB-12 (list_tasks(query=…) finds one by its words or number)"),
+                        ({"task": f"task_{theirs}"}, "a name is never shaped like an id"),
+                        ({"task": str(theirs)}, "task.name: does not match"),
+                        ({"task": theirs}, "Input should be a valid string")):
+        text, err = call(c, scene, "create_thread", channel="#general", title="About it", blocks=["hi"], **given)
+        assert err and want in text, (given, text)
     general_id = channel_id(c, james, "general")
     r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"id": f"ch_{general_id}"}, "title": "t",
                                                        "blocks": [{"text": {"markdown": "x"}}], "task": {"name": "ZZ-1"}})
-    assert r.status_code == 400 and r.json()["error"]["message"].startswith("no task ZZ-1 in this workspace"), r.text
+    assert r.status_code == 404 and r.json()["error"]["message"] == "task: no task ZZ-1", r.text
     r = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac, json={"body": "x", "item": "PFE-999"})
     assert r.status_code == 400 and "no task PFE-999 in this workspace" in r.text
     assert sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0] == before
@@ -459,9 +463,9 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     own = ok(c.post(f"{BASE}/tasks/{t}:discuss", headers=james))["task"]["work"]["thread"]["id"]
     reply = ok(c.post(f"{BASE}/posts", headers=james, json={"thread": {"id": own}, "blocks": [
         {"text": {"markdown": "how's the grade?"}}]}), 201)
-    assert reply["post"]["item"] == {"task": tid}
+    assert reply["post"]["item"] == {"task": {"id": tid, "name": t}}
     assert [x["state"]["category"] for x in reply["linked"]["tasks"] if x["id"] == tid] == ["CATEGORY_TODO"]
-    assert ok(c.get(f"{BASE}/threads/{own}", headers=james))["thread"]["item"] == {"task": tid}
+    assert ok(c.get(f"{BASE}/threads/{own}", headers=james))["thread"]["item"] == {"task": {"id": tid, "name": t}}
     text, err = call(c, scene, "create_post", thread=own, blocks=["halfway"])
     assert not err, text
 
@@ -474,11 +478,11 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
         "thread": {"id": root}, "blocks": [{"text": {"markdown": words}}], **more})
     assert post("nice", task={"name": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
     reply2 = ok(post("nice", task={"name": t}), 201)
-    assert reply2["post"]["item"] == {"task": tid}
+    assert reply2["post"]["item"] == {"task": {"id": tid, "name": t}}
     plain = ok(post("not about it"), 201)["post"]
     assert "item" not in plain                       # (only the item's own thread links by default)
     general_id = int(ok(c.get(f"{BASE}/threads/{root}", headers=james))["thread"]["channel"]["id"][3:])
-    n = int(tid["value"].split("_")[1])
+    n = int(tid.split("_")[1])
     cli = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac,
                  json={"body": "render done", "thread_id": int(root.removeprefix("thr_")), "item": f"item_{n}"}).json()
     assert cli["item"]["ref"] == t
@@ -494,7 +498,7 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     every = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t}))
     assert [words(p) for p in every["posts"]] == [
         "render done", "nice", "LUT picked", "halfway", "how's the grade?", "Talk about " + t + " here."]
-    assert [x["title"] for x in every["linked"]["threads"] if x["id"] == every["posts"][0]["thread"]] == \
+    assert [x["title"] for x in every["linked"]["threads"] if x["id"] == every["posts"][0]["thread"]["id"]] == \
         ["Grading notes"] and not every.get("page", {}).get("next")
     elsewhere = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t, "elsewhere": True, "limit": 2}))
     assert [words(p) for p in elsewhere["posts"]] == ["render done", "nice"] and elsewhere["page"]["next"]
@@ -508,8 +512,8 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     # (each post by its first block's words: `- [block_N] words`)
     posts = {p.split("\n      - [", 1)[1].split("] ", 1)[1].split("\n", 1)[0]: p
              for p in text.split("\n  - id: post_")[1:]}
-    assert f"task: {t} “Grade it”" in posts["LUT picked"].split("item:", 1)[1], text
-    assert "task: " not in posts["not about it"], text
+    assert f"item: {t} “Grade it”" in posts["LUT picked"], text
+    assert "item: " not in posts["not about it"], text
     assert line(call(c, scene, "list_tasks", query=t)[0], "post_count") == "3"
     assert line(call(c, scene, "get_task", task=t)[0], "post_count") == "3"
     toml, revision = project_file(call(c, scene, "get_project_file", project="PFE")[0])

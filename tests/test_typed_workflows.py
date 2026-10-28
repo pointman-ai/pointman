@@ -237,11 +237,11 @@ def test_what_the_typed_workflow_routes_refuse(env):  # noqa: F811
 
 def test_the_openapi_has_the_workflow_calls(env):  # noqa: F811
     paths = env["client"].get("/v1/openapi.json").json()["paths"]
-    assert set(paths["/v1/workspaces/{workspace}/workflows/{workflow}"]) == {"get", "delete"}
-    one = "/v1/workspaces/{workspace}/workflows/{workflow}"
+    assert set(paths["/v1/workspaces/{workspace.id}/workflows/{workflow.id}"]) == {"get", "delete"}
+    one = "/v1/workspaces/{workspace.id}/workflows/{workflow.id}"
     assert {f"{one}:save", f"{one}:test", f"{one}:propose", f"{one}:rekey", f"{one}/senderKey", f"{one}/events",
-            f"{one}/runs", "/v1/workspaces/{workspace}/workflows",
-            "/v1/workspaces/{workspace}/workflowSchema"} <= set(paths)
+            f"{one}/runs", "/v1/workspaces/{workspace.id}/workflows",
+            "/v1/workspaces/{workspace.id}/workflowSchema"} <= set(paths)
 
 
 def test_a_saver_taken_out_of_the_workspace(env, conn):  # noqa: F811

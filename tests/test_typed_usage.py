@@ -86,7 +86,7 @@ def test_timings_recorded_and_read_through_the_typed_routes(env):  # noqa: F811
     [t] = r.json()["timings"]
     assert t["id"].startswith("tim_") and t["took"] == "0.250s" and t["origin"] == "cache"
     assert t["app"] == "TIMING_APP_IOS" and t["device"] == "James's iPhone" and t["detail"] == "50 posts"
-    assert t["member"] == r.json()["linked"]["members"][0]["id"]
+    assert t["member"] == {"id": r.json()["linked"]["members"][0]["id"], "name": "james"}
     assert c.get(f"{NEXT}/timings", headers=james, params={"since": "2999-01-01T00:00:00Z"}).json().get("timings", []) == []
     assert c.get(f"{NEXT}/timings", headers=james, params={"limit": 5001}).status_code == 422
     olive = make_token(env["data"], "olive", "member", "human")                          # a person, not an owner

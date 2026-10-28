@@ -26,13 +26,13 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": i, "result": {"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"}})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
-        cid = p["id"]
+        cid = p["command"]
         # what the test asks it to have made, as opendesign's job.output() says it
         for o in p["params"]["outputs"]:
             o = dict(o)
             if "role" in o: o["role"] = "ROLE_" + o["role"].upper()
-            send({"jsonrpc": "2.0", "method": "output", "params": {"id": cid, **o}})
-        send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": p["params"].get("result")}})
+            send({"jsonrpc": "2.0", "method": "output", "params": {"command": cid, **o}})
+        send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": p["params"].get("result")}})
     elif meth == "shutdown":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         break

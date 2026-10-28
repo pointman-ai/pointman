@@ -197,7 +197,7 @@ mod tests {
         let offer = Offer { kinds: vec!["node_ping".to_string()], ..Default::default() };
         assert_eq!(
             wire(NodeHelloFrame::from(&Hello::new("studio", "studio", &offer))),
-            serde_json::json!({"nodeHello": {"protocol": 2, "node": "studio", "machine": {"value": "studio"},
+            serde_json::json!({"nodeHello": {"protocol": 2, "node": "studio", "machine": {"name": "studio"},
                                              "version": VERSION, "offer": {"kinds": ["node_ping"]}}})
         );
         let offer = Offer {
@@ -217,7 +217,7 @@ mod tests {
         assert_eq!(
             wire(UpdateFrame::from(&Update::new(&offer))),
             serde_json::json!({"update": {"offer": {"kinds": ["node_ping", "resolve_render"],
-                               "extensions": [{"id": {"value": "resolve"}, "version": "1.0.0", "state": "running"}],
+                               "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
                                "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}}})
         );
         let section = TodaySection {

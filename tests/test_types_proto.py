@@ -101,6 +101,46 @@ def test_only_the_web_apis_package_has_doors():
     assert "PostService" in served and "HostService" not in served
 
 
+def test_the_nodes_own_tools_are_doors_of_their_own():
+    """NodeToolService's methods agents may call are the node's own MCP tools (TYPES-14): doors under `node_tools`,
+    named and taking their inputs as core's tools do, with no route or command (node/src/node_tools.rs serves them).
+    None has the name of a call's tool: the node's list puts its own in place of core's of the same name."""
+    from messageboard.typed.doors import descriptors, doors
+
+    out = doors(descriptors())
+    node = {t["mcp"]: t for t in out["node_tools"]}
+    assert set(node) == {"look"}
+    look = node["look"]
+    assert set(look) == {"mcp", "doc", "fields", "callers"} and look["callers"] == ["agents"]
+    assert look["doc"].startswith("See what's shared in your voice call right now")
+    assert [(f["name"], f["type"], f["required"]) for f in look["fields"]] == [
+        ("share", "call share id", False), ("region", "LookRegion", False)]
+    assert look["fields"][0]["limits"] == ["matches ^share_[1-9][0-9]*$"] and look["fields"][0]["at"] == ["share", "id"]
+    calls = {m["mcp"] for s in out["services"] for m in s["methods"] if m["mcp"]}
+    assert len(calls) > 150 and not set(node) & calls
+
+
+def test_a_method_on_the_callers_machine_says_so():
+    """A method marked `from_machine` (options.proto, TYPES-14) works on the caller's own machine, which core takes from
+    its session: its door says so, for the CLI and slash commands to leave it out. The secrets a machine seals, saves
+    or reads have it, and a fixture marks one more (node/src/cli/doors.rs's test does the same)."""
+    from google.protobuf import descriptor_pb2
+
+    from messageboard.typed.doors import descriptors, doors
+    from pointman.v1 import options_pb2
+
+    fds = descriptor_pb2.FileDescriptorSet()
+    fds.CopyFrom(descriptors())
+    method = next(m for f in fds.file for s in f.service if s.name == "PostService" for m in s.method
+                  if m.name == "CreatePost")
+    method.options.Extensions[options_pb2.from_machine] = True
+    secrets = [("SecretService", m) for m in ("ShareSecret", "StoreSecret", "SaveSecret", "UseSecret")]
+    marked = [(s["service"], m["method"]) for s in doors(fds)["services"] for m in s["methods"] if m["from_machine"]]
+    assert marked == [("PostService", "CreatePost"), *secrets]
+    assert [(s["service"], m["method"]) for s in doors(descriptors())["services"] for m in s["methods"]
+            if m["from_machine"]] == secrets
+
+
 def test_core_writes_whole_numbers_as_integers():
     """Python's protobuf JSON writes a Struct's 5 as 5.0; core's answers write it as 5, the same number to every
     reader (jsonout.py; the node's writer too: typessocket, 5918 [19954])."""

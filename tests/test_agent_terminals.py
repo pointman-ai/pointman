@@ -12,7 +12,8 @@ from google.protobuf import json_format
 
 from messageboard.typed.panes import Layout, windows_dict
 from tests import stream_wire
-from tests.test_board import call
+from tests.test_board import call, line
+from tests.test_pane_agents import placed
 from tests.test_terminals import (APP, NODE, TERMS, core, next_of, pair_from, rows, sealed_key, shell,  # noqa: F401
                                   stream, terminal)  # (core: a fixture)
 
@@ -34,13 +35,13 @@ def layout_pane(core, n=0):
 
 def open_shell(core, node, **over):
     """scene opens a shell on James's screen, and his app opens it as the pane says."""
-    text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio", "folder": "~/x"})
-    assert not err and "w1:t1:p1" in text and "terminal_wait" in text, text
+    text, err = call(core["c"], core["scene"], "open_pane", shell={"folder": "~/x"}, machine="studio")
+    assert not err and line(text, "address") == "w1:t1:p1", text
     pane = layout_pane(core)
     assert pane["terminal"] == {"kind": "shell", "machine": "studio", "folder": "~/x", "driver": "scene"}
     assert "ask" not in pane and len(pane["ref"]) >= 16          # no card, no tap (James, 1018 [7321])
     key, _ = sealed_key()
-    body = shell(key, folder="~/x", driver={"handle": pane["terminal"]["driver"]}, paneRef=pane["ref"], **over)
+    body = shell(key, folder="~/x", driver={"name": pane["terminal"]["driver"]}, paneRef=pane["ref"], **over)
     tid = terminal(core["c"].post(TERMS, headers=core["james"], json=body))["id"]
     cmd = next_of(node, "command")
     assert cmd["kind"] == "terminal.open"
@@ -67,35 +68,40 @@ def test_an_agent_opens_a_shell_and_types_in_it_while_the_person_watches(core):
         assert p["driver"] == "scene" and p["driver_mode"] == "type" and time.time() < p["driver_until"] <= time.time() + 3601
         node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24})
 
-        t, out = tool(core, "terminal_send", pane="w1:t1:p1", text="ls -la", keys=["Enter"])
+        t, out = tool(core, "send_terminal", address="w1:t1:p1", text="ls -la", keys=["Enter"])
         drive = next_of(node, "command")
         assert drive["kind"] == "terminal.drive" and drive["params"] == {
             "terminal": tid, "handle": "scene", "op": "send", "text": "ls -la", "keys": ["Enter"]}
         answer(core, drive, result={"text": "$ ls -la\ntotal 0\n$ "})
         t.join(10)
-        assert not out["err"] and out["text"].startswith("Sent.") and "total 0" in out["text"], out
+        assert not out["err"] and out["text"].startswith("screen:") and "total 0" in out["text"], out   # the screen after
 
-        t, out = tool(core, "terminal_wait", pane="w1:t1:p1", pattern=r"\$ $", timeout=3)
+        t, out = tool(core, "wait_terminal", address="w1:t1:p1", pattern=r"\$ $", timeout="3s")
         drive = next_of(node, "command")
         assert drive["params"]["op"] == "wait" and drive["params"]["pattern"] == r"\$ $" and drive["params"]["timeout"] == 3
         answer(core, drive, result={"text": "$ ", "matched": False})
         t.join(10)
-        assert not out["err"] and "Not seen in 3 s" in out["text"], out
+        assert not out["err"] and "seen: true" not in out["text"] and line(out["text"], "screen") == "$", out  # not seen
 
-        t, out = tool(core, "terminal_read", pane="w1:t1:p1", lines=5000)
+        text, err = call(core["c"], core["scene"], "read_terminal", address="w1:t1:p1", lines=5000)
+        assert err and "lines" in text, text                        # at most the scrollback
+        t, out = tool(core, "read_terminal", address="w1:t1:p1", lines=1000)
         drive = next_of(node, "command")
-        assert drive["params"]["lines"] == 1000                     # at most the scrollback
+        assert drive["params"]["lines"] == 1000
         answer(core, drive, "failed", message="James took back the keys")
         t.join(10)
         assert out["err"] and "took back" in out["text"], out
 
-        text, err = call(core["c"], core["scene"], "read_layout")
-        assert not err and "shell on studio in ~/x · @scene may type in it" in text, text
+        text, err = call(core["c"], core["scene"], "read_pane_layout")
+        assert not err, text
+        pane = placed(text)["w1:t1:p1"]
+        assert pane["pane"]["terminal"] == {"kind": "shell", "machine": "studio", "folder": "~/x", "driver": "scene"}
+        assert (pane["open"], pane["driver"].split()[0], pane["mode"]) == ("true", "@scene", "type"), text
         # the same pane on another device sharing the layout: the first to open it holds it (the same app
         # opening it again closes its own first: test_terminals, ttyapp in thread 6653 [7836])
         key, _ = sealed_key()
         r = core["c"].post(TERMS, headers=pair_from(core["c"], core["james"], "Mac app"), json=shell(
-            key, driver={"handle": "scene"}, paneRef=layout_pane(core)["ref"]))
+            key, driver={"name": "scene"}, paneRef=layout_pane(core)["ref"]))
         assert r.status_code == 409 and "another of your devices" in r.text
     audit = [json.loads(r["detail"]) for r in rows(core, "SELECT detail FROM audit WHERE action = 'terminal.driven' ORDER BY id")]
     assert [a["op"] for a in audit] == ["send", "wait", "read"] and audit[0]["bytes"] == len("ls -la") + len("Enter")
@@ -114,69 +120,79 @@ def test_the_node_says_who_may_drive_and_core_routes_by_it(core):
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "driver", "handle": None, "until": None,
                                             "mode": None}
         time.sleep(0.2)
-        text, err = call(core["c"], core["scene"], "terminal_send", pane="w1:t1:p1", text="rm -rf /")
+        text, err = call(core["c"], core["scene"], "send_terminal", address="w1:t1:p1", text="rm -rf /")
         assert err and "no agent may use" in text and "Let @scene" in text, text
-        text, err = call(core["c"], core["scene"], "read_layout")
-        assert "no agent may use it" in text, text
+        text, err = call(core["c"], core["scene"], "read_pane_layout")
+        pane = placed(text)["w1:t1:p1"]
+        assert not err and pane["open"] == "true" and "driver" not in pane, text        # no agent may use it
         # then lets it read, and no more
         until = int(time.time()) + 600
         node.send_json({"t": "term_ctl", "id": tid, "op": "driver", "handle": "scene", "until": until, "mode": "read"})
         assert next_of(app, "term_ctl")["mode"] == "read"
         time.sleep(0.2)
-        text, err = call(core["c"], core["scene"], "terminal_send", pane="w1:t1:p1", text="ls")
+        text, err = call(core["c"], core["scene"], "send_terminal", address="w1:t1:p1", text="ls")
         assert err and "only read" in text, text
-        t, out = tool(core, "terminal_read", pane="w1:t1:p1")
+        t, out = tool(core, "read_terminal", address="w1:t1:p1")
         answer(core, next_of(node, "command"), result={"text": "hello"})
         t.join(10)
-        assert out == {"text": "hello", "err": False}
-        text, err = call(core["c"], core["scene"], "terminal_read", pane="w1:t1:p9")
+        assert out == {"text": "screen: hello", "err": False}
+        text, err = call(core["c"], core["scene"], "read_terminal", address="w1:t1:p9")
         assert err and "no pane 9" in text, text
 
 
 def test_a_driver_is_signed_with_the_open_and_only_a_shell_has_one(core):
     with stream(core["c"], core["mac"], DRIVER_NODE):
         key, _ = sealed_key()
-        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, kind="KIND_SESSION", agent={"handle": "scene"},
-                                                                    driver={"handle": "scene"}))
+        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, kind="KIND_SESSION", agent={"name": "scene"},
+                                                                    driver={"name": "scene"}))
         assert r.status_code == 400 and "only a shell" in r.text
-        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, driver={"handle": "nobody"}))
+        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, driver={"name": "nobody"}))
         assert r.status_code == 404
         later = datetime.fromtimestamp(int(time.time()) + 9 * 3600, timezone.utc).isoformat().replace("+00:00", "Z")
-        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, driver={"handle": "scene"}, driverUntil=later))
+        r = core["c"].post(TERMS, headers=core["james"], json=shell(key, driver={"name": "scene"}, driverUntil=later))
         assert r.status_code == 400 and "8 hours" in r.text
 
 
 def test_a_shell_nobody_opened_yet_or_a_pane_that_isnt_one_says_so(core, monkeypatch):
-    from messageboard.server import mcp_tools
-    monkeypatch.setattr(mcp_tools, "OPEN_WAIT", 0.3)
-    text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio"})
+    from messageboard.typed import terminals
+    monkeypatch.setattr(terminals, "OPEN_WAIT", 0.3)
+    with stream(core["c"], core["mac"], DRIVER_NODE):                        # studio's node has been here: core knows it
+        pass
+    text, err = call(core["c"], core["scene"], "open_pane", shell={}, machine="studio")      # a prompt in ~
     assert not err, text
-    text, err = call(core["c"], core["scene"], "terminal_read", pane="w1:t1:p1")
+    text, err = call(core["c"], core["scene"], "read_terminal", address="w1:t1:p1")
     assert err and "isn't open yet" in text, text
-    call(core["c"], core["scene"], "open_pane", project="MB")
-    text, err = call(core["c"], core["scene"], "terminal_read", pane="w1:t1:p2")
+    text, err = call(core["c"], core["scene"], "open_pane", list="workflows")
+    assert not err, text
+    text, err = call(core["c"], core["scene"], "read_terminal", address="w1:t1:p2")
     assert err and "isn't a shell" in text, text
-    text, err = call(core["c"], core["scene"], "terminal_send", pane="w1:t1:p1", keys=["Enter; rm"])
-    assert err and "not keys" in text, text
-    text, err = call(core["c"], core["scene"], "terminal_wait", pane="w1:t1:p1", pattern=r"(?<=\$) ")
+    text, err = call(core["c"], core["scene"], "send_terminal", address="w1:t1:p1", keys=["Enter; rm"])
+    assert err and "keys" in text, text                                       # not a key's name
+    text, err = call(core["c"], core["scene"], "wait_terminal", address="w1:t1:p1", pattern=r"(?<=\$) ")
     assert err and "lookarounds" in text, text
     text, err = call(core["c"], core["scene"], "open_pane", shell={"folder": "~"})
-    assert err and "machine" in text
+    assert err and "a shell needs its machine" in text, text
 
 
 def test_an_agent_opens_a_shell_that_starts_a_program(core):
     """EXT-16: open_pane(shell={..., "command"}) puts it on the pane, for the app to open and sign; one line only,
     and only on a shell, in the layout too."""
-    text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio", "folder": "~/x",
-                                                                    "command": "nvim ."})
-    assert not err and "starts nvim . in it" in text and "terminal_read" in text, text
+    with stream(core["c"], core["mac"], DRIVER_NODE):                        # studio's node has been here: core knows it
+        pass
+    text, err = call(core["c"], core["scene"], "open_pane", shell={"folder": "~/x", "command": "nvim ."}, machine="studio")
+    assert not err and line(text, "address") == "w1:t1:p1", text
     assert layout_pane(core)["terminal"] == {"kind": "shell", "machine": "studio", "folder": "~/x", "command": "nvim .",
                                              "driver": "scene"}
-    text, err = call(core["c"], core["scene"], "read_layout")
-    assert not err and "shell on studio in ~/x running nvim . (not open yet)" in text, text
-    for bad in ("nvim .\nrm -rf ~", "", "x" * 1025, 7):
-        text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio", "command": bad})
+    text, err = call(core["c"], core["scene"], "read_pane_layout")
+    assert not err, text
+    pane = placed(text)["w1:t1:p1"]
+    assert pane["pane"]["terminal"]["command"] == "nvim ." and pane["shell"] == "" and "open" not in pane, text  # not open yet
+    for bad in ("nvim .\nrm -rf ~", ""):
+        text, err = call(core["c"], core["scene"], "open_pane", shell={"command": bad}, machine="studio")
         assert err and "shell: command, " in text, (bad, text)
+    for bad in ("x" * 1025, 7):                                  # (the request's own checks: at most 1000, text)
+        text, err = call(core["c"], core["scene"], "open_pane", shell={"command": bad}, machine="studio")
+        assert err and "command" in text, (bad, text)
     lay = layout(core)
     pane = lay["windows"][0]["tabs"][0]["root"]["pane"]
     for term in ({**pane["terminal"], "command": "ls\nrm"}, {"kind": "session", "handle": "scene", "command": "ls"}):

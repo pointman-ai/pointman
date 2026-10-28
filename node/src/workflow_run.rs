@@ -173,7 +173,7 @@ impl RunSteps {
             Some(other) => return Err(format!("this is for machine {other}; this node is on {m}")),
             None => return Err(format!("it names no machine; a run step runs only on the one it names ({m} here)")),
         }
-        let workflow = p.workflow.value.as_str();
+        let workflow = p.workflow.id.as_str();
         if !numbered(workflow, "flow_") {
             return Err(format!("{workflow:?} isn't a workflow's id"));
         }
@@ -215,7 +215,7 @@ impl RunSteps {
             ("LANG".to_string(), lang),
             ("TZ".to_string(), "UTC".into()),
             ("POINTMAN_WORKFLOW".to_string(), workflow.into()),
-            ("POINTMAN_RUN".to_string(), p.run.value.as_str().into()),
+            ("POINTMAN_RUN".to_string(), p.run.id.as_str().into()),
         ]);
         // today's JSON: a whole number is 30, not 30.0
         let input = match jobparams::value(p).get("input") {
@@ -757,7 +757,7 @@ mod tests {
     #[test]
     fn the_fixtures_job_is_a_step() {
         let p: WorkflowRunParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
-        assert_eq!((p.workflow.value.as_str(), p.run.value.as_str()), ("flow_5", "flowrun_812"));
+        assert_eq!((p.workflow.id.as_str(), p.run.id.as_str()), ("flow_5", "flowrun_812"));
         assert_eq!(p.shell.as_known(), Some(Shell::SHELL_BASH));
         assert_eq!(p.secrets, ["MIXPANEL_SA_USER", "MIXPANEL_SA_SECRET"]);
         assert_eq!(jobparams::value(&p)["input"], json!({"force": true, "days": 30}));
@@ -1078,9 +1078,9 @@ print(json.dumps(v), file=sys.stderr)
     async fn refused_before_anything() {
         let f = fixture("refusals", None);
         let mut bad = bash("touch \"$HOME/started\"");
-        bad.params["workflow"] = json!({"value": "flow_../x"});
+        bad.params["workflow"] = json!({"id": "flow_../x"});
         assert_eq!(f.steps.perform(&bad).await.message, "\"flow_../x\" isn't a workflow's id");
-        bad.params["workflow"] = json!({"value": "flow_05"});
+        bad.params["workflow"] = json!({"id": "flow_05"});
         assert_eq!(f.steps.perform(&bad).await.status, "failed");
         let elsewhere = Command { machine: Some("nixos".into()), ..bash("true") };
         assert_eq!(f.steps.perform(&elsewhere).await.message, "this is for machine nixos; this node is on studio");

@@ -510,6 +510,11 @@ def kind_summaries(x, out: common_pb2.Linked, found: dict, present: dict) -> Non
         rows = {k: r for k, r in sorted(rows.items()) if refkinds.sees(c, kind, r, w.id, me, None)}
         if not rows:
             continue
+        if kind == "extension" and getattr(x, "request", None) is not None \
+                and (new := set(rows) - set(built := getattr(x, "_extensions", {}))):
+            # their states: these extensions alone, built once for the answer (shipwright [25033])
+            from ..server.v1 import extensions as v1_ext
+            x._extensions = {**built, **{e.id: e for e in v1_ext.workspace_extensions(x.request, c, w, x.p, only=new)}}
         add = KIND_SUMMARY[kind]
         for k, r in rows.items():
             add(x, out, k, r, stamp_of)
@@ -539,11 +544,7 @@ def _run(x, out, k, r, at):
 
 def _extension(x, out, k, r, at):
     s = out.extensions.add(id=k, name=r["name"])
-    listed = getattr(x, "_extensions", None)
-    if listed is None and getattr(x, "request", None) is not None:
-        from ..server.v1 import extensions as v1_ext
-        listed = x._extensions = {e.id: e for e in v1_ext.list_workspace_extensions(x.request, w=x.w, p=x.p, c=x.c)}
-    if e := (listed or {}).get(k):
+    if e := getattr(x, "_extensions", {}).get(k):       # kind_summaries built them
         s.state = state_of(extensions_pb2.Extension.State, e.state)
         if getattr(e, "version", None):
             s.version = e.version

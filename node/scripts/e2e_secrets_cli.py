@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -33,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 from e2e_local_core import NODE_DIR, Core, free_port, wait_until  # noqa: E402
-from e2e_secrets import Node, Session  # noqa: E402
+from e2e_secrets import Node, Session, line  # noqa: E402
 
 VALUE = "glc_e2e-not-for-core-4f1d"            # made up
 PIPED = "piped-e2e-value 7c2a"
@@ -158,10 +157,10 @@ def main() -> None:
         scene = Session(binary, studio, tok["scene"], "S0", scratch / "relays.log")
         sessions.append(scene)
         for name, want in (("RS_KEY", VALUE), ("RS_PIPED", PIPED), ("RS_TYPED", TYPED), ("PY_KEY", VALUE)):
-            text, err = scene.tool("use_secret", secret_id=name, wait_seconds=15)
+            text, err = scene.tool("use_secret", item=name, wait="15s")
             printed.append(text)
             assert not err, text
-            ticket = re.search(r"secrets run (\S+) --", text).group(1)
+            ticket = line(text, "ticket")
             env["WANT"] = want
             r = run("rust", "secrets", "run", ticket, "--key-file", str(studio.key_file), "--",
                     "sh", "-c", f'test "${name}" = "$WANT" && echo opened', stdin="")

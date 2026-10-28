@@ -51,6 +51,27 @@ def machine_of(conn, token_id: int | None) -> str | None:
     return row[0] if row else None
 
 
+def origin(conn, principal_for_token, member_id: int, headers) -> tuple[str, str | None] | None:
+    """The machine a call comes from, and its folder there, when core can be sure of it (options.proto `from_machine`:
+    the secrets tools, a file sent from the caller's machine): a session its machine identified, or one its node started
+    and vouches for. A header alone isn't enough: an agent knows its own token and session, and could otherwise point a
+    share or save at another machine (security review, 4 October, H4), so the machine is the one the vouching node is
+    bound to. None when it can't tell."""
+    m = conn.execute(f"SELECT session_id, {names.machine_named('machine_id')}, cwd FROM members WHERE id = ?",
+                     (member_id,)).fetchone()
+    if m is not None and m["session_id"] and m["machine"]:
+        return m["machine"], m["cwd"]
+    headers = headers or {}
+    started = headers.get("x-mb-session")
+    node = principal_for_token(conn, headers.get("x-mb-node") or "")
+    machine = machine_of(conn, getattr(node, "token_id", None)) if is_node(node) else None
+    if started and machine and sessions.run_member(conn, started) == member_id:
+        row = conn.execute("SELECT cwd FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
+                           (started,)).fetchone()
+        return machine, row["cwd"] if row else None
+    return None
+
+
 def check(conn, p, machine: str | None) -> None:
     """The node `p` says it's on `machine`: bind it the first time; after that, a different machine
     is audited (once) and, when enforcing or for a token a device made with its machine, refused with Mismatch."""

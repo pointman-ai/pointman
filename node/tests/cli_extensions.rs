@@ -51,9 +51,14 @@ fn bytes(body: Vec<u8>, version: &str, filename: &str) -> Resp {
     Resp { status: 200, headers, body }
 }
 
-/// What core answers since the switch (TYPES-12), in protobuf's standard JSON: an id as `{"value": …}`.
+/// What core answers since the switch (TYPES-12), in protobuf's standard JSON: a reference by its id as `{"id": …}`.
 fn id(v: &str) -> Value {
-    json!({"value": v})
+    json!({"id": v})
+}
+
+/// A machine as core's answers name one: both halves (TYPES-20).
+fn machine(name: &str) -> Value {
+    json!({"id": format!("machine_{}", name.len()), "name": name})
 }
 
 fn ws() -> Value {
@@ -63,7 +68,7 @@ fn ws() -> Value {
 /// ListPackages' answer: (id, name, version) each; no name, its id.
 fn packages(list: &[(&str, &str, &str)]) -> Resp {
     let one = |(i, name, version): &(&str, &str, &str)| {
-        let mut p = json!({"id": id(i), "version": version});
+        let mut p = json!({"id": i, "version": version});
         if !name.is_empty() {
             p["name"] = json!(name);
         }
@@ -80,18 +85,18 @@ fn approved(versions: &[&str]) -> Resp {
 
 /// ListNodes' answer: (name, online) each, on the machine of that name.
 fn nodes(list: &[(&str, bool)]) -> Resp {
-    let one = |(name, online): &(&str, bool)| json!({"name": name, "machine": id(name), "online": online});
+    let one = |(name, online): &(&str, bool)| json!({"name": name, "machine": machine(name), "online": online});
     answer(200, json!({"nodes": list.iter().map(one).collect::<Vec<_>>()}))
 }
 
 /// An install's or uninstall's jobs: (machine, job) each.
 fn sent(list: &[(&str, &str)]) -> Value {
-    list.iter().map(|(m, j)| json!({"machine": id(m), "job": id(j)})).collect()
+    list.iter().map(|(m, j)| json!({"machine": machine(m), "job": id(j)})).collect()
 }
 
 /// GetJob's answer: a job in `state` (STATE_DONE), saying `message`.
 fn job(state: &str, message: &str) -> Resp {
-    answer(200, json!({"job": {"id": id("job_1"), "kind": "extension.install", "state": state, "message": message}}))
+    answer(200, json!({"job": {"id": "job_1", "kind": "extension.install", "state": state, "message": message}}))
 }
 
 /// A stand-in core on 127.0.0.1: each request is answered from the routes ("GET /v1/packages", without
@@ -425,7 +430,7 @@ fn add_list_and_upgrade_from_cores_package() {
 
     // not in core's catalogue: this machine's node asks core to bring it in, with its own token and no node here
     // to ask your device (James, thread 649 [12177]); core can't, and says so, and nothing is fetched
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!({})));
     let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "studio"]);
     assert_eq!((code, err.as_str()), (1, "server: no POST /v1/workspaces/ws_1/extensions\n"));
@@ -453,11 +458,11 @@ fn add_list_and_upgrade_from_cores_package() {
 fn a_community_publishers_extension_is_added_with_unverified() {
     let core = Core::start();
     let m = Machine::new("unverified", &core, true);
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/packages", packages(&[("notes", "", "0.1.0")]));
     let refused = json!({"error": {"code": "unverified_publisher", "message": "someone/pointman-notes is from someone, \
         an unverified publisher", "publisher": "someone", "repo": "someone/pointman-notes", "tier": "community"}});
-    let notes = json!({"extension": {"id": id("notes"), "name": "Notes", "version": "0.1.0",
+    let notes = json!({"extension": {"id": "notes", "name": "Notes", "version": "0.1.0",
                                      "source": {"repo": "someone/pointman-notes"}}});
     // as this node: refused without allowUnverified, added with it
     core.set("POST /v1/workspaces/ws_1/extensions", answer(409, refused.clone()));
@@ -528,13 +533,13 @@ fn add_keeps_to_versions_as_uv_does() {
     let core = Core::start();
     let m = Machine::new("versions", &core, false);
     core.set("GET /v1/packages", answer(200, json!({})));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!({})));
     core.set(
         "POST /v1/workspaces/ws_1/extensions",
         answer(
             201,
-            json!({"extension": {"id": id("rota"), "name": "Rota", "version": "0.6.0",
+            json!({"extension": {"id": "rota", "name": "Rota", "version": "0.6.0",
                                  "source": {"repo": "pointman-ai/pointman-rota"}}}),
         ),
     );
@@ -602,7 +607,7 @@ fn a_held_profile_upgrade_is_approved_by_the_upgrade() {
     )
     .unwrap();
     std::fs::write(root.join("AGENT.md"), "# Loupe\n").unwrap();
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/packages", packages(&[("loupe", "", "0.3.0")]));
     let versions = json!([{"version": "0.4.0", "state": "STATE_PENDING",
                            "added": {"dependencies": ["penpot"], "rules": ["Bash(npm:*)"]}},
@@ -660,16 +665,16 @@ fn add_goes_where_the_extension_runs() {
     // its node approves GitHub's sign-in as the person: the only card here
     let m = Machine::new("where", &core, true);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
-    let on = |m: &str| json!([{"node": id("node_1"), "machine": id(m)}]);
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
+    let on = |m: &str| json!([{"node": id("node_1"), "machine": machine(m)}]);
     core.set(
         "GET /v1/workspaces/ws_1/extensions",
         answer(
             200,
             json!({"extensions": [
-                {"id": id("github"), "name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_NEEDS_SIGN_IN"},
-                {"id": id("rota"), "name": "Rota", "runsIn": "RUNS_IN_NODE", "nodes": on("mac")},
-                {"id": id("other"), "name": "Other", "runsIn": "RUNS_IN_NODE", "nodes": on("studio")}]}),
+                {"id": "github", "name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_NEEDS_SIGN_IN"},
+                {"id": "rota", "name": "Rota", "runsIn": "RUNS_IN_NODE", "nodes": on("mac")},
+                {"id": "other", "name": "Other", "runsIn": "RUNS_IN_NODE", "nodes": on("studio")}]}),
         ),
     );
     core.set(
@@ -698,7 +703,7 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "Rota 0.6.0 added on mac\n");
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("mac")], "want": "==0.6.0"})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [{"name": "mac"}], "want": "==0.6.0"})
     );
     // --unverified goes with an install too, so its community dependencies are added with it (EXT-88)
     m.ok(&["add", "rota==0.6.0", "--nodes", "mac", "--unverified"]);
@@ -754,13 +759,13 @@ fn add_goes_where_the_extension_runs() {
                       "latest": "bbbbbbbbb"});
     core.set(
         "GET /v1/workspaces/ws_1/health",
-        answer(200, json!({"health": [{"machine": id("mac"), "parts": [node]}]})),
+        answer(200, json!({"health": [{"machine": machine("mac"), "parts": [node]}]})),
     );
     core.set(
         "POST /v1/workspaces/ws_1/health:fix",
         answer(
             200,
-            json!({"jobs": [{"job": id("job_10"), "machine": id("mac"), "part": "node", "action": "ACTION_UPDATE"}]}),
+            json!({"jobs": [{"job": id("job_10"), "machine": machine("mac"), "part": "node", "action": "ACTION_UPDATE"}]}),
         ),
     );
     core.set("POST /v1/workspaces/ws_1/extensions/rota:install", jobs(&[("mac", "job_7")]));
@@ -770,7 +775,7 @@ fn add_goes_where_the_extension_runs() {
     // (ttystay, thread 9175 [13210])
     core.set(
         "POST /v1/workspaces/ws_1/health:check",
-        answer(200, json!({"jobs": [{"job": id("job_11"), "machine": id("mac"), "action": "ACTION_CHECK"}]})),
+        answer(200, json!({"jobs": [{"job": id("job_11"), "machine": machine("mac"), "action": "ACTION_CHECK"}]})),
     );
     core.set("GET /v1/workspaces/ws_1/jobs/job_11", job("STATE_DONE", "1 of 4 parts on mac need something"));
     assert_eq!(
@@ -779,17 +784,17 @@ fn add_goes_where_the_extension_runs() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("mac")]})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [{"name": "mac"}]})
     );
     let fix = core.last("POST /v1/workspaces/ws_1/health:fix");
     assert_eq!(
         fix.body,
         json!({"workspace": ws(),
-               "fixes": [{"machine": id("mac"), "part": "node", "action": "ACTION_UPDATE", "force": false}]})
+               "fixes": [{"machine": {"name": "mac"}, "part": "node", "action": "ACTION_UPDATE", "force": false}]})
     );
     assert_eq!(fix.auth, format!("Bearer {TOKEN}"), "the node's own token: no card for it");
     let check = core.last("POST /v1/workspaces/ws_1/health:check");
-    assert_eq!((check.body, check.auth), (json!({"workspace": ws(), "machine": id("mac")}), format!("Bearer {TOKEN}")));
+    assert_eq!((check.body, check.auth), (json!({"workspace": ws(), "machine": {"name": "mac"}}), format!("Bearer {TOKEN}")));
     let calls = core.calls();
     let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("{c} in {calls:?}"));
     assert!(at("GET /v1/workspaces/ws_1/jobs/job_11") < at("GET /v1/workspaces/ws_1/health?machine=mac"), "{calls:?}");
@@ -799,7 +804,7 @@ fn add_goes_where_the_extension_runs() {
         "GET /v1/workspaces/ws_1/health",
         answer(
             200,
-            json!({"health": [{"machine": id("mac"), "reportedAt": "2026-10-18T07:40:12Z",
+            json!({"health": [{"machine": machine("mac"), "reportedAt": "2026-10-18T07:40:12Z",
                                "parts": [{"id": "node", "kind": "node", "version": "bbbbbbbbb"}]}]}),
         ),
     );
@@ -818,7 +823,7 @@ fn add_goes_where_the_extension_runs() {
     // a job still open is followed by the round's one look at the open jobs, never asked after by itself
     core.set(
         "GET /v1/workspaces/ws_1/jobs",
-        answer(200, json!({"jobs": [{"id": id("job_7"), "state": "STATE_DONE", "message": "said in the open ones"}]})),
+        answer(200, json!({"jobs": [{"id": "job_7", "state": "STATE_DONE", "message": "said in the open ones"}]})),
     );
     assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "Rota 0.6.0 added on mac\n");
     assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota:install").auth, format!("Bearer {TOKEN}"));
@@ -841,27 +846,27 @@ fn add_says_what_its_dependencies_need() {
     let core = Core::start();
     let m = Machine::new("deps", &core, false);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!({})));
     core.set("GET /v1/workspaces/ws_1/nodes", nodes(&[("studio", true), ("mac", true)]));
     core.set("GET /v1/workspaces/ws_1/jobs", answer(200, json!({})));
     let deps = "[dependencies]\nopendesign = { version = \">=0.1,<1\", why = \"makes the designs\" }\n";
     serve_package(&core, "rota", "Rota", "0.6.0", deps);
-    let both = json!([id("studio"), id("mac")]);
+    let both = json!([machine("studio"), machine("mac")]);
     let needs = json!([
-        {"id": id("opendesign"), "name": "Open Design", "kind": "node", "required": true, "why": "makes the designs",
+        {"id": "opendesign", "name": "Open Design", "kind": "node", "required": true, "why": "makes the designs",
          "version": ">=0.1,<1", "state": "STATE_MISSING", "tier": "verified", "action": "ACTION_INSTALL",
          "machines": both, "added": true, "jobs": sent(&[("studio", "job_20"), ("mac", "job_21")])},
-        {"id": id("karpathy"), "name": "Karpathy", "kind": "node", "required": true, "state": "STATE_OK",
+        {"id": "karpathy", "name": "Karpathy", "kind": "node", "required": true, "state": "STATE_OK",
          "machines": both},
-        {"id": id("figma"), "name": "Figma", "kind": "mcp", "why": "reads your files", "state": "STATE_MISSING",
+        {"id": "figma", "name": "Figma", "kind": "mcp", "why": "reads your files", "state": "STATE_MISSING",
          "action": "ACTION_GRANT", "machines": both},
-        {"id": id("notes"), "kind": "node", "required": true, "why": "keeps notes", "state": "STATE_NOT_IN_CATALOGUE",
+        {"id": "notes", "kind": "node", "required": true, "why": "keeps notes", "state": "STATE_NOT_IN_CATALOGUE",
          "tier": "community", "action": "ACTION_ADD", "machines": both, "repo": "someone/pointman-notes",
          "error": "an unverified publisher's: it's added by confirming that (allow_unverified)"},
-        {"id": id("lint"), "kind": "node", "required": true, "state": "STATE_NOT_IN_CATALOGUE", "tier": "verified",
+        {"id": "lint", "kind": "node", "required": true, "state": "STATE_NOT_IN_CATALOGUE", "tier": "verified",
          "action": "ACTION_ADD", "machines": both, "error": "GitHub: no release in pointman-ai/pointman-lint"},
-        {"id": id("github"), "name": "GitHub", "kind": "core", "required": true, "state": "STATE_UNCONNECTED",
+        {"id": "github", "name": "GitHub", "kind": "core", "required": true, "state": "STATE_UNCONNECTED",
          "action": "ACTION_CONNECT"},
     ]);
     let install = |jobs: &[(&str, &str)], needs: &Value| {
@@ -911,8 +916,8 @@ fn add_says_what_its_dependencies_need() {
     );
 
     // on this node alone: core's install is asked for this node, for the needs, and its own job left (done here)
-    let here = json!([{"id": id("opendesign"), "name": "Open Design", "required": true, "why": "makes the designs",
-                       "state": "STATE_MISSING", "machines": [id("studio")], "jobs": sent(&[("studio", "job_20")])}]);
+    let here = json!([{"id": "opendesign", "name": "Open Design", "required": true, "why": "makes the designs",
+                       "state": "STATE_MISSING", "machines": [machine("studio")], "jobs": sent(&[("studio", "job_20")])}]);
     core.set("POST /v1/workspaces/ws_1/extensions/rota:install", install(&[("studio", "job_8")], &here));
     core.calls();
     let out = m.ok(&["add", "rota", "--nodes", "studio"]);
@@ -922,7 +927,7 @@ fn add_says_what_its_dependencies_need() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("studio")]})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [{"name": "studio"}]})
     );
     let calls = core.calls();
     assert!(!calls.iter().any(|c| c.ends_with("/jobs/job_8")), "{calls:?}");
@@ -944,11 +949,11 @@ fn add_brings_a_client_into_the_catalogue_first() {
     let core = Core::start();
     let m = Machine::new("client", &core, false);
     core.set("GET /v1/packages", packages(&[("rota", "Rota", "0.6.0")]));
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set("GET /v1/workspaces/ws_1/nodes", nodes(&[("studio", true), ("mac", true)]));
     core.set(
         "POST /v1/workspaces/ws_1/extensions",
-        answer(201, json!({"extension": {"id": id("codex"), "version": "0.1.1"}})),
+        answer(201, json!({"extension": {"id": "codex", "version": "0.1.1"}})),
     );
     core.set(
         "POST /v1/workspaces/ws_1/extensions/codex:install",
@@ -962,7 +967,7 @@ fn add_brings_a_client_into_the_catalogue_first() {
     assert_eq!((added.body, added.auth), (json!({"workspace": ws(), "repo": "codex"}), format!("Bearer {TOKEN}")));
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/codex:install").body,
-        json!({"workspace": ws(), "extension": id("codex"), "nodes": [id("mac")]})
+        json!({"workspace": ws(), "extension": id("codex"), "nodes": [{"name": "mac"}]})
     );
     let calls = core.calls();
     let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("no {c}: {calls:?}"));
@@ -981,15 +986,15 @@ fn add_brings_a_client_into_the_catalogue_first() {
 fn lists_the_workspace_and_other_nodes() {
     let core = Core::start();
     let m = Machine::new("lists", &core, true);
-    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     core.set(
         "GET /v1/workspaces/ws_1/extensions",
         answer(
             200,
             json!({"extensions": [
-                {"id": id("blender"), "name": "Blender", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
+                {"id": "blender", "name": "Blender", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
                  "nodes": [{"node": id("node_4"), "machine": id("laptop"), "version": "0.1.0", "state": "running"}]},
-                {"id": id("github"), "name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_NEEDS_SIGN_IN"}]}),
+                {"id": "github", "name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_NEEDS_SIGN_IN"}]}),
         ),
     );
     let every = m.ok(&["list"]);

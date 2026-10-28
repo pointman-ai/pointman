@@ -28,6 +28,7 @@ import base64
 import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -47,6 +48,13 @@ from e2e_local_core import NODE_DIR, Core, Relay, free_port, wait_until  # noqa:
 KEY = "sk-live-0123456789abcdef"          # a made-up value, as in tests/test_secrets.py
 SECRET_KINDS = ["secret_read", "secret_save", "secret_reseal"]
 ALL_KINDS = ",".join(["node_ping", *SECRET_KINDS])
+
+
+def line(text: str, field: str) -> str:
+    """A field's value in a typed tool's answer (typed/text.py's `field: value` lines), as tests/test_typed_mcp's."""
+    found = re.search(rf"^ *{field}: (.*)$", text, re.M)
+    assert found, (field, text)
+    return found.group(1)
 
 
 class Node:
@@ -159,14 +167,15 @@ def main() -> None:
         scene = Session(binary, studio, tok["scene"], "S0", scratch / "relays.log")
         editor = Session(binary, studio, tok["editor"], "S1", scratch / "relays.log")
         sessions += [scene, editor]
-        text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["@editor"],
-                               thread_id=tid, text="For the TTS test", wait_seconds=15)
+        text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
+                               thread=f"thr_{tid}", text="For the TTS test", wait="15s")
         said.append(text)
-        assert not err and text.startswith("Shared secret 1 (OPENAI_API_KEY)"), text
-        print(f"ok  @scene share_secret through pointman-node mcp: {text.splitlines()[0]!r}")
-        text, err = editor.tool("save_secret", secret_id=1, path="~/b", wait_seconds=15)
+        assert not err and line(text, "share") == "sec_1" and line(text, "post").startswith("post_"), text
+        print(f"ok  @scene share_secret through pointman-node mcp: share {line(text, 'share')}, {line(text, 'post')}")
+        text, err = editor.tool("save_secret", share="sec_1", path="~/b", wait="15s")
         said.append(text)
-        assert not err and text.startswith(f"Saved to {studio.home / 'b' / '.env'} (owner-only): added OPENAI_API_KEY"), text
+        assert not err and line(text, "saved").startswith(
+            f"Saved to {studio.home / 'b' / '.env'} (owner-only): added OPENAI_API_KEY"), text
         saved = studio.home / "b" / ".env"
         assert saved.read_text() == f"EXISTING=1\nOPENAI_API_KEY={KEY}\n"
         assert stat.S_IMODE(saved.stat().st_mode) == 0o600
@@ -182,8 +191,8 @@ def main() -> None:
         studio.update("node_ping")
         wait_until(lambda: [n for n in http.get("/api/nodes", headers=james).json()
                             if n["node"] == "studio-rs" and n["kinds"] == ["node_ping"]], 5, "studio to drop them")
-        text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["@editor"],
-                               thread_id=tid, wait_seconds=0)
+        text, err = scene.tool("share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
+                               thread=f"thr_{tid}", wait="0")
         said.append(text)
         assert not err, text
         queued = wait_until(lambda: [r for r in http.get("/api/requests", params={"status": "queued"},
@@ -211,12 +220,12 @@ def main() -> None:
         (laptop.home / "b").mkdir()
         editor_laptop = Session(binary, laptop, tok["editor"], "S1", scratch / "relays.log")
         sessions.append(editor_laptop)
-        text, err = editor_laptop.tool("save_secret", secret_id=1, path="~/b", wait_seconds=15)
+        text, err = editor_laptop.tool("save_secret", share="sec_1", path="~/b", wait="15s")
         said.append(text)
         assert err and "laptop isn't approved" in text, text
         r = http.post("/api/machines/approve", headers=james, json={"machine": "laptop", "fingerprint": lfp})
         assert r.status_code == 200, r.text
-        text, err = editor_laptop.tool("save_secret", secret_id=1, path="~/b", wait_seconds=15)
+        text, err = editor_laptop.tool("save_secret", share="sec_1", path="~/b", wait="15s")
         said.append(text)
         if err and "aren't online to seal it" in text:
             # core's vault.online() counts a machine as online only by the Python node's heartbeat
@@ -225,7 +234,7 @@ def main() -> None:
             print("note: core found no machine online to reseal (no heartbeat from a stream node); "
                   "sending studio's Python-node heartbeat as it would be running alongside")
             assert http.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio"}}).status_code == 200
-            text, err = editor_laptop.tool("save_secret", secret_id=1, path="~/b", wait_seconds=15)
+            text, err = editor_laptop.tool("save_secret", share="sec_1", path="~/b", wait="15s")
             said.append(text)
         assert not err, text
         assert (laptop.home / "b" / ".env").read_text() == f"OPENAI_API_KEY={KEY}\n"

@@ -61,14 +61,14 @@ def ask(method, params):
     return m["result"]
 
 def tokens(person):
-    return ask("oauth.load", {"person": {"handle": person}}).get("data")
+    return ask("oauth.load", {"person": {"name": person}}).get("data")
 
 def handle(meth, p):
     if meth == "initialize":
         state["dir"] = p["stateDir"]
         return {"protocol": "PROTOCOL_TYPED", "id": "spacesheep", "version": "0.1.0"}
     if meth == "oauth.start":
-        who = p["person"]["handle"]
+        who = p["person"]["name"]
         if tokens(who):
             return {"signedIn": True}
         st = "st-" + who
@@ -77,14 +77,14 @@ def handle(meth, p):
     if meth == "oauth.callback":
         person = p["state"][3:]
         token = "at-" + hashlib.sha256(p["code"].encode()).hexdigest()[:8]
-        ask("oauth.save", {"person": {"handle": person}, "data": {"access_token": token, "iss": p.get("iss")}, "state": p["state"]})
-        return {"signedIn": True, "person": {"handle": person}, "tools": 2}
+        ask("oauth.save", {"person": {"name": person}, "data": {"access_token": token, "iss": p.get("iss")}, "state": p["state"]})
+        return {"signedIn": True, "person": {"name": person}, "tools": 2}
     if meth == "mcp.info":
         return {"name": "Sheep", "instructions": "Sheep publishes pages."}
     if meth == "mcp.status":
-        return {"signedIn": bool(tokens(p["person"]["handle"]))}
+        return {"signedIn": bool(tokens(p["person"]["name"]))}
     if meth == "mcp.list_tools":
-        t = tokens(p["person"]["handle"])
+        t = tokens(p["person"]["name"])
         return {"signedIn": bool(t), "tools": [{"name": "stage_begin"}, {"name": "deploy"}] if t else []}
     if meth == "mcp.call_tool" and p["name"] in ("load", "save", "people"):
         # the node's own methods, asked as the extension asks them, for its person
@@ -96,10 +96,10 @@ def handle(meth, p):
             out = ask("oauth.save", dict({"person": p["person"], "data": a["data"]}, **({"state": a["state"]} if a.get("state") else {})))
         else:
             out = ask("oauth.people", {})
-            out = {"people": [x["handle"] for x in out.get("people", [])]}
+            out = {"people": [x["name"] for x in out.get("people", [])]}
         return {"result": {"content": [{"type": "text", "text": json.dumps(out)}]}}
     if meth == "mcp.call_tool":
-        who = p["person"]["handle"]
+        who = p["person"]["name"]
         t = tokens(who)
         if not t:
             raise RuntimeError(who + " hasn't signed in to Sheep")
@@ -117,9 +117,9 @@ def handle(meth, p):
         return {"result": {"content": [{"type": "text", "text": json.dumps(out)}]}}
     if meth == "health.check":
         out = []
-        for x in [q["handle"] for q in p.get("people") or []]:
+        for x in [q["name"] for q in p.get("people") or []]:
             ok = bool(tokens(x))
-            out.append({"id": x, "kind": "sign-in", "person": {"handle": x}, "state": "STATE_OK" if ok else "STATE_STOPPED",
+            out.append({"id": x, "kind": "sign-in", "person": {"name": x}, "state": "STATE_OK" if ok else "STATE_STOPPED",
                         "needs": [] if ok else ["ACTION_AUTH"]})
         return {"parts": out}
     if meth == "shutdown":

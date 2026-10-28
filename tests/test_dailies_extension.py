@@ -47,8 +47,8 @@ class Core:
             self.published.append(body)
             n = len(self.published)
             self.changed.notify_all()
-        return types.FilesPublishResponse(file=types.FileId(value=f"file_{100 + n}"),
-                                          version=types.FileVersionId(value=f"ver_{200 + n}"))
+        return types.FilesPublishResponse(file=types.FileRef(id=f"file_{100 + n}"),
+                                          version=types.FileVersionRef(id=f"ver_{200 + n}"))
 
     def core_call(self, p: types.CoreCallRequest) -> types.CoreCallResponse:
         method, path, body = p.method, p.path, p.body

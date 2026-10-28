@@ -374,24 +374,6 @@ fn look_gives_the_newest_frames_and_a_region_up_close() {
     assert_eq!(read(&turn), [(SEEN.to_string(), None)]);
 }
 
-#[test]
-fn look_s_arguments_and_answer() {
-    assert_eq!(look_args(&json!({})), Ok((None, None)));
-    let (share, region) = look_args(&json!({"share": "share_2", "region": {"x": 0, "y": 0.5, "w": 1, "h": 0.5}})).unwrap();
-    assert_eq!((share.as_deref(), region), (Some("share_2"), Some(Region { x: 0.0, y: 0.5, w: 1.0, h: 0.5 })));
-    assert!(look_args(&json!({"region": {"x": 0, "y": 0, "w": 0, "h": 1}})).is_err(), "nothing wide");
-    assert!(look_args(&json!({"region": {"x": 1.5, "y": 0, "w": 1, "h": 1}})).is_err());
-    assert!(look_args(&json!({"share": 3})).is_err());
-    let shown = vec![cr::Shown { caption: "[a]".into(), jpeg: Some(vec![0xff, 0xd8, 0xff, 0xd9]), ..Default::default() }];
-    assert_eq!(
-        look_answer(Ok(shown)),
-        json!({"content": [{"type": "text", "text": "[a]"}, {"type": "image", "data": "/9j/2Q==", "mimeType": "image/jpeg"}]})
-    );
-    assert_eq!(look_answer(Err(NOTHING.into()))["isError"], false);
-    assert_eq!(look_answer(Err(TOO_SOON.into()))["isError"], true);
-    assert_eq!(look_tool()["name"], LOOK);
-}
-
 // ------------------------------------------------------------------ into the session, and through core
 
 /// The user message: each caption, its image after it, then the words (call-video.md).

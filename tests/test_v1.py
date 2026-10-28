@@ -66,26 +66,28 @@ def test_the_spec_is_served_and_names_every_route(env):
     spec = env["client"].get("/v1/openapi.json").json()
     assert spec["info"]["title"] == "Pointman API, from the .proto files"
     paths = set(spec["paths"])
-    for p in ("/me", "/me/apps", "/me/apps/{app}", "/workspaces", "/workspaces/{workspace}",
-              "/workspaces/{workspace}/nodes", "/workspaces/{workspace}/channels", "/workspaces/{workspace}/threads",
-              "/workspaces/{workspace}/threads/{thread}", "/workspaces/{workspace}/posts",
-              "/workspaces/{workspace}/threads:search", "/workspaces/{workspace}/posts:search",
-              "/workspaces/{workspace}/members", "/workspaces/{workspace}/files", "/workspaces/{workspace}/files/{file}",
-              "/workspaces/{workspace}/files/{file}/versions", "/workspaces/{workspace}/uploads",
-              "/workspaces/{workspace}/uploads/{upload}:complete", "/workspaces/{workspace}/events",
-              "/workspaces/{workspace}/available", "/workspaces/{workspace}/runs", "/workspaces/{workspace}/runs/{run}",
-              "/workspaces/{workspace}/runs/{run}:stop", "/workspaces/{workspace}/agents",
-              "/workspaces/{workspace}/agents/{agent}", "/workspaces/{workspace}/dms:open",
-              "/workspaces/{workspace}/threads/{thread}/pins", "/workspaces/{workspace}/notes",
-              "/workspaces/{workspace}/notes/{note}", "/workspaces/{workspace}/secrets",
-              "/workspaces/{workspace}/secrets/{secret}", "/workspaces/{workspace}/secrets/{secret}:revoke",
-              "/workspaces/{workspace}/jobs", "/workspaces/{workspace}/jobs/{job}",
-              "/workspaces/{workspace}/jobs/{job}:cancel", "/workspaces/{workspace}/machines",
-              "/workspaces/{workspace}/machines/{machine}:approve", "/me/devices/{device}:join",
-              "/me/devices/{device}:leave"):
+    # a path's id is its Ref's: `{workspace.id}` (refsc-doors' rule, TYPES-20)
+    for p in ("/me", "/me/apps", "/me/apps/{app.id}", "/workspaces", "/workspaces/{workspace.id}",
+              "/workspaces/{workspace.id}/nodes", "/workspaces/{workspace.id}/channels",
+              "/workspaces/{workspace.id}/threads", "/workspaces/{workspace.id}/threads/{thread.id}",
+              "/workspaces/{workspace.id}/posts", "/workspaces/{workspace.id}/threads:search",
+              "/workspaces/{workspace.id}/posts:search", "/workspaces/{workspace.id}/members",
+              "/workspaces/{workspace.id}/files", "/workspaces/{workspace.id}/files/{file.id}",
+              "/workspaces/{workspace.id}/files/{file.id}/versions", "/workspaces/{workspace.id}/uploads",
+              "/workspaces/{workspace.id}/uploads/{upload.id}:complete", "/workspaces/{workspace.id}/events",
+              "/workspaces/{workspace.id}/available", "/workspaces/{workspace.id}/runs",
+              "/workspaces/{workspace.id}/runs/{run.id}", "/workspaces/{workspace.id}/runs/{run.id}:stop",
+              "/workspaces/{workspace.id}/agents", "/workspaces/{workspace.id}/agents/{agent.id}",
+              "/workspaces/{workspace.id}/dms:open", "/workspaces/{workspace.id}/threads/{thread.id}/pins",
+              "/workspaces/{workspace.id}/notes", "/workspaces/{workspace.id}/notes/{note.id}",
+              "/workspaces/{workspace.id}/secrets", "/workspaces/{workspace.id}/secrets/{secret.id}",
+              "/workspaces/{workspace.id}/secrets/{secret.id}:revoke", "/workspaces/{workspace.id}/jobs",
+              "/workspaces/{workspace.id}/jobs/{job.id}", "/workspaces/{workspace.id}/jobs/{job.id}:cancel",
+              "/workspaces/{workspace.id}/machines", "/workspaces/{workspace.id}/machines/{machine.id}:approve",
+              "/me/devices/{device.id}:join", "/me/devices/{device.id}:leave"):
         assert f"/v1{p}" in paths, p
     # each machine's own device approvals (D2) are gone: a device joins once, for every machine
-    assert not [p for p in paths if p.startswith("/v1/workspaces/{workspace}/machines/{machine}/devices")]
+    assert not [p for p in paths if re.match(r"/v1/workspaces/\{[^}]+\}/machines/\{[^}]+\}/devices", p)]
     # two models with one name get their module's path as a name instead
     # ("messageboard__server__v1__models__AppOut"), which renames the type every generated client uses
     clashes = [n for n in spec["components"]["schemas"] if n.startswith("messageboard__")]
@@ -104,8 +106,10 @@ def test_me_workspaces_and_errors(env):
     assert r.status_code == 401 and r.json()["error"]["code"] == "unauthenticated"
     r = c.get("/v1/workspaces/ws_99", headers=james)
     assert r.status_code == 404 and r.json()["error"] == {"code": "not_found", "message": "no such workspace"}
-    # a malformed id is refused in that shape (an id's pattern, on the way in), not a 500
-    assert c.get("/v1/workspaces/1", headers=james).json()["error"]["code"] == "invalid_request"
+    # text that isn't an id is read as a name (TYPES-20), and nothing is named `1`: a 404, not a 500
+    r = c.get("/v1/workspaces/1", headers=james)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+    # a malformed id is still refused in that shape (an id's pattern, on the way in)
     assert c.get("/v1/workspaces/ws_1/threads/post_1", headers=james).json()["error"]["code"] == "invalid_request"
 
 
@@ -380,7 +384,7 @@ def test_a_node_on_the_stream_says_so(env):
             {"id": "resolve", "version": "0.1.0", "state": "running", "credentials": [form]}]}}, headers=mac)
         n = ok(c.get(nodes, headers=james))["nodes"][0]
         typed_form = {"id": "account", "title": "Claude account", "help": "Sign in as the account.",
-                      "item": "resolve.{label}", "needed": 1, "signIn": True}      # (have 0 goes unsaid)
+                      "secret": {"name": "resolve.{label}"}, "needed": 1, "signIn": True}   # (have 0 goes unsaid)
         assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready",
                                     "credentials": [typed_form]}]
         assert node.extensions == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]   # left as it said
@@ -410,7 +414,8 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
     # an extension's credential forms reach the apps (MB-154), only their known keys
     form = {"id": "account", "title": "Claude account", "help": "Run `claude setup-token`…", "item": "rota.{label}",
             "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}
-    typed_form = {k: v for k, v in form.items() if k != "have"}           # (have 0 goes unsaid)
+    typed_form = {**{k: v for k, v in form.items() if k not in ("have", "item")},   # (have 0 goes unsaid)
+                  "secret": {"name": "rota.{label}"}}                                # its vault item, a SecretRef
     info["extensions"] = [{"id": "rota", "version": "0.1.0", "state": "running",
                            "credentials": [{**form, "secret": "never passed on"}, "junk"]}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
@@ -906,7 +911,7 @@ def test_agents_available_runs_and_stopping_one(env):
     assert sent == [("agent.stop", '{"handle": "scene"}')], sent
     c.post(f"/v1/workspaces/ws_1/runs/run_{rid}:stop", headers=james)          # again: nothing more
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
-    assert audit[0]["action"] == "run.stop" and audit[0]["target"] == f"run_{rid}"
+    assert audit[0]["action"] == "run.stop" and audit[0]["target"] == {"run": {"id": f"run_{rid}"}}   # an ObjectRef
     c.patch(f"/api/runs/{rid}", json={"status": "cancelled"}, headers=mac)
     assert ok(c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=james))["run"]["finishedAt"]
     # each change is an event, with the run as it is now
@@ -2292,7 +2297,7 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
         int(version["id"][4:]),)).fetchall()) == {"studio": "SEALED-studio", "nixos": "SEALED-nixos"}
     assert c.post(seal, json=seals, headers=app).status_code == 409
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
-    assert any(a["action"] == "secret.store" and a["target"] == "GRAFANA_API_KEY" for a in audit)
+    assert any(a["action"] == "secret.store" and a["target"] == {"secret": version["secret"]} for a in audit)
 
 
 def test_a_secret_added_in_a_thread_says_so_there(env):
@@ -2415,7 +2420,8 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     assert text_of(r["reply"]).startswith("@scene Option 1: Let @scene use it")
     assert access() == ["james", "scene"]
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
-    assert any(a["action"] == "secret.access_given" and a["target"] == "GRAFANA_API_KEY" for a in audit)
+    given = [a["target"]["secret"] for a in audit if a["action"] == "secret.access_given"]    # an ObjectRef, both halves
+    assert ("GRAFANA_API_KEY", True) in [(g["name"], g["id"].startswith("secret_")) for g in given], given
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", thread=root)
     assert err and "already" in text
 

@@ -851,7 +851,7 @@ V1_CANARIES = [   # each typed call B could reach A's things by, with a body it 
     ("GET", "/v1/workspaces/ws_2/posts/{post}", None),                                       # GetPost
     ("PATCH", "/v1/workspaces/ws_2/posts/{post}", {"blocks": BRAVO}),                        # UpdatePost
     ("POST", "/v1/workspaces/ws_2/posts/{post}/reactions", {"emoji": "👀"}),                  # CreateReaction
-    ("POST", "/v1/workspaces/ws_2/posts", {"thread": {"value": "{thread}"}, "blocks": BRAVO}),  # CreatePost
+    ("POST", "/v1/workspaces/ws_2/posts", {"thread": {"id": "{thread}"}, "blocks": BRAVO}),     # CreatePost
     ("GET", "/v1/workspaces/ws_2/threads?channel=ch_{channel}", None),                       # ListThreads
     ("GET", "/v1/workspaces/ws_2/files/file_{asset}", None),                                 # GetFile
     ("DELETE", "/v1/workspaces/ws_2/files/file_{asset}", None),                              # DeleteFile
@@ -886,7 +886,7 @@ def test_b_cant_reach_as_things_through_its_own_workspace(walls, a_things, metho
 def v1_routes(walls) -> list[tuple[str, str]]:
     """Every typed /v1 call under a workspace: (method, path), from the spec."""
     spec = made(walls["c"].get("/v1/openapi.json"))
-    return sorted((m.upper(), p) for p, ops in spec["paths"].items() if p.startswith("/v1/workspaces/{workspace}")
+    return sorted((m.upper(), p) for p, ops in spec["paths"].items() if p.startswith("/v1/workspaces/{workspace.id}")
                   for m in ops if m in ("get", "post", "put", "patch", "delete"))
 
 
@@ -905,7 +905,8 @@ def test_b_cant_open_as_workspace(walls, a_things):
         raise Setup(f"only {len(routes)} routes in the spec")
     opened = []
     for method, path in routes:
-        url = re.sub(r"\{([\w.]+)\}", lambda m: "ws_1" if m[1] == "workspace" else ids.get(m[1], "x_1"), path)
+        url = re.sub(r"\{([\w.]+)\}", lambda m: "ws_1" if m[1] == "workspace.id" else  # (a path holds {x.id})
+                     ids.get(m[1].removesuffix(".id"), "x_1"), path)
         for who in ("bea", "bob"):
             common.reset_limits()        # some 200 calls a token: past an agent's rate limit
             r = walls["c"].request(method, url, headers=walls[who], json={})
@@ -917,12 +918,12 @@ def test_b_cant_open_as_workspace(walls, a_things):
 def test_bs_own_workspace_lists_none_of_as(walls, a_things, a_machine):
     """Every typed /v1 listing under B's workspace (a GET with no other ids) holds nothing of A's, but for the gaps
     marked elsewhere (usage, telemetry, api calls, the folder, commands)."""
-    known = {f"/v1/workspaces/{{workspace}}/{p}" for p in ("usage", "telemetry", "apiCalls", "folder", "commands")}
+    known = {f"/v1/workspaces/{{workspace.id}}/{p}" for p in ("usage", "telemetry", "apiCalls", "folder", "commands")}
     leaked = []
     for method, path in v1_routes(walls):
         if method != "GET" or path.count("{") > 1 or path in known:
             continue
-        r = walls["c"].get(path.replace("{workspace}", "ws_2"), headers=walls["bea"],
+        r = walls["c"].get(path.replace("{workspace.id}", "ws_2"), headers=walls["bea"],
                            params={"q": "zebracorp", "query": "zebracorp"})
         if r.status_code == 200 and leaks_json(r.json()):
             leaked.append((path, r.text[:200]))
@@ -1144,7 +1145,7 @@ def test_bs_agent_cant_arrange_as_persons_panes(walls, a_thread):
     made(walls["c"].patch("/v1/workspaces/ws_1/layout", headers=walls["ada"], json={"version": 0, "windows": [
         {"tabs": [{"title": "Tab 1", "root": {"pane": {"kind": "thread", "thread": a_thread["thread"]}}}], "tab": 0}]}))
     open_run(walls["data"], "bob", a_thread["n"])
-    text, _ = call(walls["c"], walls["bob"], "read_layout")
+    text, _ = call(walls["c"], walls["bob"], "read_pane_layout")
     assert a_thread["thread"] not in text, text
     call(walls["c"], walls["bob"], "open_pane", project="ZEB", new_tab="Mine")
     assert made(walls["c"].get("/v1/workspaces/ws_1/layout", headers=walls["ada"]))["layout"]["version"] == 1

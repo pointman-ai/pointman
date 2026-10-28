@@ -977,7 +977,7 @@ impl TraceCore for Files {
     fn append<'a>(&'a self, ws: &'a str, run: i64, events: Vec<pb::RunEvent>) -> Fut<'a, Result<i64, Failed>> {
         Box::pin(async move {
             let req = wire::to_json(&pb::AppendRunEventsRequest {
-                workspace: pb::WorkspaceId { value: ws.to_string(), ..Default::default() }.into(),
+                workspace: pb::WorkspaceRef { id: ws.to_string(), ..Default::default() }.into(),
                 run: wire::run_id(run).into(),
                 events,
                 ..Default::default()
@@ -1001,7 +1001,7 @@ impl TraceCore for Files {
                 .await
                 .map_err(|e| Failed::Again(format!("uploading run {run}'s log: {e:#}")))?;
             let req = wire::to_json(&pb::AttachRunLogRequest {
-                workspace: pb::WorkspaceId { value: ws.to_string(), ..Default::default() }.into(),
+                workspace: pb::WorkspaceRef { id: ws.to_string(), ..Default::default() }.into(),
                 run: wire::run_id(run).into(),
                 sha256: sha,
                 ..Default::default()
@@ -1025,7 +1025,7 @@ impl TraceCore for Files {
             if status >= 300 {
                 return Err(failed("GetMe", status, &out));
             }
-            out["me"]["workspaces"][0]["id"]["value"]
+            out["me"]["workspaces"][0]["id"]
                 .as_str()
                 .map(str::to_string)
                 .ok_or_else(|| Failed::Again(format!("GetMe: no workspace in {out}")))
@@ -1635,7 +1635,7 @@ mod tests {
         ];
         for key in keys {
             assert_eq!(m().mask(&format!("the key is {key}.")), format!("the key is {SECRET}."), "{key}");
-            assert_eq!(m().mask(&format!(r#"{{"value": "{key}"}}"#)), format!(r#"{{"value": "{SECRET}"}}"#), "{key}");
+            assert_eq!(m().mask(&format!(r#"{{"id": "{key}"}}"#)), format!(r#"{{"id": "{SECRET}"}}"#), "{key}");
             assert_eq!(
                 m().mask(&format!(r#"const KEY: &str = "{key}";"#)),
                 format!(r#"const KEY: &str = "{SECRET}";"#)
@@ -1708,7 +1708,7 @@ mod tests {
             ]
         );
         assert!(events.iter().enumerate().all(|(i, e)| e.seq == i as i64), "seq from 0 with no gaps");
-        assert!(events.iter().all(|e| e.run.value == "run_5"));
+        assert!(events.iter().all(|e| e.run.id == "run_5"));
         // the prompt, masked
         assert_eq!(events[2].text.as_deref(), Some(format!("Relight the loft. GH_TOKEN={SECRET}").as_str()));
         assert_eq!(events[2].at.seconds, 1_793_095_200);

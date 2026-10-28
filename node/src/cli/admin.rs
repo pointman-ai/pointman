@@ -118,17 +118,17 @@ mod tests {
         let items = json!([
             {"name": "Spacesheep", "runsIn": "RUNS_IN_NODE", "state": "STATE_NEEDS_SIGN_IN"},
             {"name": "blender", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
-             "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "studio"}, "state": "on", "version": "0.3.0",
-                        "via": "VIA_HEARTBEAT"}, {"node": {"value": "node_2"}}],
-             "couldAdd": [{"value": "nixos"}]},
+             "nodes": [{"node": {"id": "node_1"}, "machine": {"name": "studio"}, "state": "on", "version": "0.3.0",
+                        "via": "VIA_HEARTBEAT"}, {"node": {"id": "node_2"}}],
+             "couldAdd": [{"name": "nixos"}]},
             {"name": "Resolve", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY"},
             {"name": "karpathy", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
-             "agents": [{"value": "mem_4"}, {"value": "mem_5"}]},
+             "agents": [{"id": "mem_4"}, {"id": "mem_5"}]},
             {"name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}
         ]);
         let handles = |ids: &Value| -> Vec<String> {
             let ids = ids.as_array().map(Vec::as_slice).unwrap_or(&[]);
-            ids.iter().map(|i| if i["value"] == "mem_4" { "cairn" } else { "loupe" }.to_string()).collect()
+            ids.iter().map(|i| if i["id"] == "mem_4" { "cairn" } else { "loupe" }.to_string()).collect()
         };
         let got = integration_lines(items.as_array().unwrap(), &handles);
         assert_eq!(

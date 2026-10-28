@@ -51,12 +51,12 @@ impl Register {
             Ok(p) => p,
             Err(e) => return failed(format!("{KIND}'s params: {e}")),
         };
-        let handles = &p.handles;
+        let handles: Vec<String> = p.agents.iter().map(|a| a.name.clone()).collect();
         if handles.is_empty() || handles.len() > MOST {
             return failed(format!("handles: 1 to {MOST} agents to register"));
         }
         let (mut registered, mut refused) = (vec![], BTreeMap::<String, String>::new());
-        for h in handles {
+        for h in &handles {
             match self.one(cmd.id, h, p.folders.get(h).map(String::as_str)).await {
                 Ok(()) => registered.push(h.clone()),
                 Err(why) => {

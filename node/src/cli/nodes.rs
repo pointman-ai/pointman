@@ -103,7 +103,7 @@ pub fn targets(pick: &Pick, here: &str, listed: &[Value]) -> Vec<Node> {
         .into_iter()
         .map(|name| {
             let here = name == here;
-            let named = |n: &&Value| n["name"] == name.as_str() || n["machine"]["value"] == name.as_str();
+            let named = |n: &&Value| n["name"] == name.as_str() || n["machine"]["name"] == name.as_str();
             let reach = match listed.iter().find(named) {
                 _ if here => Reach::Online,
                 None => Reach::Unknown,
@@ -228,9 +228,9 @@ mod tests {
         assert!(!Pick::Named(v(&["mac-m4", "nixos"])).only_here("mac-m4") && !Pick::All.only_here("mac-m4"));
 
         let listed = vec![
-            json!({"name": "mac-m4", "machine": {"value": "mac-m4"}, "online": true}),
-            json!({"name": "nixos", "machine": {"value": "nixos"}}),
-            json!({"name": "box", "machine": {"value": "studio"}, "online": true}),
+            json!({"name": "mac-m4", "machine": {"name": "mac-m4"}, "online": true}),
+            json!({"name": "nixos", "machine": {"name": "nixos"}}),
+            json!({"name": "box", "machine": {"name": "studio"}, "online": true}),
         ];
         let got = targets(&Pick::All, "mac-m4", &listed);
         let names: Vec<&str> = got.iter().map(|n| n.name.as_str()).collect();

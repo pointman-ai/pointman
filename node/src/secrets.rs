@@ -26,7 +26,7 @@ use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::Stream;
 use crate::types::pointman::v1::{
-    MachineId, PostId, SecretReadParams, SecretReadResult, SecretResealParams, SecretResealResult, SecretSaveParams,
+    MachineRef, PostRef, SecretReadParams, SecretReadResult, SecretResealParams, SecretResealResult, SecretSaveParams,
     SecretSaveResult,
 };
 
@@ -42,12 +42,12 @@ fn number(id: &str) -> Option<i64> {
 
 /// A vault job's params, read through its kind's message, as pointman-vault takes them.
 fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
-    let machines = |m: Vec<MachineId>| -> Vec<String> { m.into_iter().map(|m| m.value).collect() };
+    let machines = |m: Vec<MachineRef>| -> Vec<String> { m.into_iter().map(|m| m.name).collect() };
     Ok(match kind {
         "secret_read" => {
             let p: SecretReadParams = jobparams::params(params)?;
             jobs::Params {
-                secret_id: number(&p.secret_id.value),
+                secret_id: number(&p.secret_version.id),
                 path: p.path,
                 cwd: p.cwd,
                 keys: p.keys,
@@ -58,7 +58,7 @@ fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
         "secret_save" => {
             let p: SecretSaveParams = jobparams::params(params)?;
             jobs::Params {
-                secret_id: number(&p.secret_id.value),
+                secret_id: number(&p.secret_version.id),
                 path: p.path,
                 cwd: p.cwd,
                 overwrite: p.overwrite.unwrap_or(false),
@@ -67,7 +67,7 @@ fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
         }
         "secret_reseal" => {
             let p: SecretResealParams = jobparams::params(params)?;
-            jobs::Params { secret_id: number(&p.secret_id.value), machines: machines(p.machines), ..Default::default() }
+            jobs::Params { secret_id: number(&p.secret_version.id), machines: machines(p.machines), ..Default::default() }
         }
         other => return Err(format!("{other} isn't a vault job")),
     })
@@ -77,7 +77,7 @@ fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
 fn vault_result(kind: &str, done: &Done) -> Value {
     match kind {
         "secret_read" => jobparams::value(&SecretReadResult {
-            message_id: done.message_id.map(|n| PostId { value: format!("post_{n}"), ..Default::default() }).into(),
+            post: done.message_id.map(|n| PostRef { id: format!("post_{n}"), ..Default::default() }).into(),
             ..Default::default()
         }),
         "secret_save" => {
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(wire("secret_save", json!({"path": "~/x"})).unwrap().secret_id, None);
         assert_eq!(wire("secret_save", json!({"secret_id": 0, "path": "~/x"})).unwrap().secret_id, Some(0));
         assert_eq!(wire("secret_reseal", json!({"secret_id": -1})).unwrap().secret_id, Some(-1));
-        let e = vault_params("secret_read", &json!({"secretId": {"value": "sec_5"}, "path": "a", "keys": "OPENAI_API_KEY"}));
+        let e = vault_params("secret_read", &json!({"secretId": {"id": "sec_5"}, "path": "a", "keys": "OPENAI_API_KEY"}));
         assert!(e.unwrap_err().starts_with("SecretReadParams: "));
     }
 

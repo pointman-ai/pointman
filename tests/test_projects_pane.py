@@ -11,7 +11,7 @@ from tests.test_typed_events import cursor, since
 from tests.test_typed_projects import ok
 
 BASE = "/v1/workspaces/ws_1"
-LINEAR = {"extension": "linear", "open": "board", "target": {"team": "ALA"}}
+LINEAR = {"extension": {"id": "linear"}, "open": "board", "target": {"team": "ALA"}}
 
 
 def connect(c, who, key, title=None, source=None):
@@ -44,8 +44,8 @@ def test_projects_are_listed_connected_and_disconnected(env):  # noqa: F811
     assert r.status_code == 400 and r.json()["error"]["message"] == "MB is taken"
     assert connect(c, james, "ALA", "Again", LINEAR).status_code == 409
     assert connect(c, james, "m", "Short").status_code == 400
-    for bad, status in (({"extension": "Linear!"}, 422), ({"extension": "linear", "target": "ALA"}, 400),
-                        ("github", 400), ({"extension": "linear", "target": {"x": "y" * 3000}}, 400)):
+    for bad, status in (({"extension": {"id": "Linear!"}}, 422), ({"extension": {"id": "linear"}, "target": "ALA"}, 400),
+                        ("github", 400), ({"extension": {"id": "linear"}, "target": {"x": "y" * 3000}}, 400)):
         r = connect(c, james, "XY", "X", bad)
         assert r.status_code == status, (bad, r.text)
     # disconnecting: an extension's goes (its items are the tracker's); core's own is changed through its file
@@ -88,7 +88,7 @@ def test_whoever_makes_projects_connects_them(env):  # noqa: F811
     r = connect(c, olive, "OL", "Olive's", LINEAR)
     assert r.status_code == 201 and r.json()["project"]["source"] == LINEAR, r.text
     r = connect(c, env["scene"], "SGTM", "Spacesheep go to market",
-                {"extension": "linear", "open": "board", "target": {"project": "c62cefa7"}})
+                {"extension": {"id": "linear"}, "open": "board", "target": {"project": "c62cefa7"}})
     assert r.status_code == 201, r.text
     assert c.delete(f"{BASE}/projects/SGTM", headers=env["scene"]).status_code == 403
     assert c.delete(f"{BASE}/projects/OL", headers=olive).status_code == 403

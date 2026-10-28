@@ -952,7 +952,7 @@ def redraw_chart(conn, message_id: int, member_id: int, *, spec: dict | None = N
     else:   # a caption that was only the title follows the title
         body = chart["title"] if m["body"] == old["title"] else m["body"]
     [drawn] = blockrows.displayed(conn, [{"type": "chart", "spec": chart}])
-    drawn.id.CopyFrom(shown[at].id)
+    drawn.id = shown[at].id
     shown[at] = drawn
     conn.execute("UPDATE messages SET body = ?, updated_at = ? WHERE id = ?", (body, db.now(), message_id))
     blockrows.rewrite(conn, message_id, shown)

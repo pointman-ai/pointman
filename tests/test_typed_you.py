@@ -213,7 +213,7 @@ def test_devices_join_and_leave(core):  # noqa: F811
     # pinned on studio, the Mac lets the phone in, signed; then takes it out
     pin(c, studio, mac["fingerprint"])
     listed = {d["label"]: d for d in c.get(f"{ME}/devices", headers=james).json()["devices"]}
-    assert listed["James's Mac"]["state"] == "STATE_ROOT" and listed["James's Mac"]["rootsOn"] == [{"name": "studio"}]
+    assert listed["James's Mac"]["state"] == "STATE_ROOT" and [m["name"] for m in listed["James's Mac"]["rootsOn"]] == ["studio"]
     # its name is its short name in pane addresses, from its label
     assert (listed["James's Mac"]["name"], listed["James's iPhone"]["name"]) == ("mac", "iphone")
     _, phone_key, phone = made["James's iPhone"]

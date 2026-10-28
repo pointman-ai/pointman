@@ -50,7 +50,7 @@ struct Restart {
 impl Restart {
     fn view(&self, handle: &str) -> SocketRestartState {
         SocketRestartState {
-            handle: handle.into(),
+            agent: crate::members::member(handle).into(),
             state: self.state.into(),
             waiting_on: self.waiting_on.clone(),
             pane: self.pane.clone(),
@@ -88,14 +88,18 @@ impl Restarts {
         let ask = match op {
             "agent.restart.cancel" => {
                 let c = socketwire::read::<SocketAgentRestartCancelRequest>(line).map_err(bad)?;
-                SocketAgentRestartRequest { handles: c.handles, ..Default::default() }
+                SocketAgentRestartRequest { agents: c.agents, ..Default::default() }
             }
             _ => socketwire::read::<SocketAgentRestartRequest>(line).map_err(bad)?,
         };
-        let handles: Vec<String> = ask.handles.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect();
+        let handles: Vec<String> = ask.agents.iter().map(|h| h.name.trim_start_matches('@').to_lowercase()).collect();
         if let Some(h) = handles.iter().find(|h| !sessions::valid_handle(h)) {
             return Err(format!("{h:?}: an agent's name on the board, lowercase letters, digits, '-' and '_'"));
         }
+        // the answer names each session's agent with both halves: the ids it lacks, asked for first
+        let views = self.sessions.views().await.unwrap_or_default();
+        let named: Vec<&str> = views.iter().map(|v| v.handle.as_str()).chain(handles.iter().map(String::as_str)).collect();
+        crate::members::settle(&named).await;
         let nulls = |_: &SocketAgentRestartAnswer| ["pane", "why"];
         match op {
             "agent.restart" => {
@@ -135,7 +139,7 @@ impl Restarts {
             return vec![]; // none named isn't every one, as it is for `agent.restart`
         }
         let marked: Vec<String> = match self.mark(handles, false, false).await {
-            Ok(said) => said.sessions.into_iter().filter(|s| s.will != "none").map(|s| s.handle).collect(),
+            Ok(said) => said.sessions.into_iter().filter(|s| s.will != "none").map(|s| s.agent.name.clone()).collect(),
             Err(e) => {
                 warn!("restarting sessions for their MCP servers: {e}");
                 vec![]
@@ -182,7 +186,7 @@ impl Restarts {
                 ("restart", None)
             };
             out.push(SocketRestartPlan {
-                handle: v.handle.clone(),
+                agent: crate::members::member(&v.handle).into(),
                 pane: Some(v.pane.clone()),
                 state: v.state.as_str().into(),
                 will: will.into(),
@@ -196,7 +200,7 @@ impl Restarts {
         }
         for h in handles.iter().filter(|h| !views.iter().any(|v| &v.handle == *h)) {
             out.push(SocketRestartPlan {
-                handle: h.clone(),
+                agent: crate::members::member(h).into(),
                 state: "missing".into(),
                 will: "none".into(),
                 why: Some("no session in this node".into()),
@@ -336,14 +340,15 @@ mod tests {
     #[test]
     fn asks_are_read_from_socket_lines() {
         let a = socketwire::read::<SocketAgentRestartRequest>(
-            r#"{"op":"agent.restart","handles":["loupe"],"dry_run":true}"#,
+            r#"{"op":"agent.restart","agents":[{"name":"loupe"}],"dry_run":true}"#,
         )
         .unwrap();
-        assert_eq!((a.handles, a.dry_run, a.outdated), (vec!["loupe".to_string()], Some(true), None));
+        let names = |a: &[crate::types::pointman::v1::MemberRef]| a.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert_eq!((names(&a.agents), a.dry_run, a.outdated), (vec!["loupe".to_string()], Some(true), None));
         let a = socketwire::read::<SocketAgentRestartRequest>(r#"{"op":"agent.restart.status"}"#).unwrap();
-        assert!(a.handles.is_empty() && a.dry_run.is_none() && a.outdated.is_none());
-        let a = socketwire::read::<SocketAgentRestartCancelRequest>(r#"{"op":"agent.restart.cancel","handles":["a"]}"#).unwrap();
-        assert_eq!(a.handles, ["a"]);
+        assert!(a.agents.is_empty() && a.dry_run.is_none() && a.outdated.is_none());
+        let a = socketwire::read::<SocketAgentRestartCancelRequest>(r#"{"op":"agent.restart.cancel","agents":[{"name":"a"}]}"#).unwrap();
+        assert_eq!(names(&a.agents), ["a"]);
     }
 
     #[test]
@@ -353,6 +358,10 @@ mod tests {
         for done in ["restarted", "put away", "closed", "failed", "cancelled"] {
             assert!(!r(done).pending(), "{done}");
         }
-        assert_eq!(r("waiting").view("loupe").handle, "loupe");
+        // an agent core gave an id: both halves; one it hasn't, unset (TYPES-20)
+        crate::members::know_for_test("loupe", "mem_7");
+        let a = r("waiting").view("loupe").agent;
+        assert_eq!((a.id.as_str(), a.name.as_str()), ("mem_7", "loupe"));
+        assert!(r("waiting").view("unknown-agent").agent.is_unset());
     }
 }

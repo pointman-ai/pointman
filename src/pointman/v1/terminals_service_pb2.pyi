@@ -1,6 +1,7 @@
 import datetime
 
 from buf.validate import validate_pb2 as _validate_pb2
+from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import options_pb2 as _options_pb2
@@ -122,3 +123,57 @@ class DeleteTerminalRequest(_message.Message):
 class DeleteTerminalResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class SendTerminalRequest(_message.Message):
+    __slots__ = ("workspace", "address", "text", "keys")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ADDRESS_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    KEYS_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    address: str
+    text: str
+    keys: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., address: _Optional[str] = ..., text: _Optional[str] = ..., keys: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SendTerminalResponse(_message.Message):
+    __slots__ = ("screen",)
+    SCREEN_FIELD_NUMBER: _ClassVar[int]
+    screen: str
+    def __init__(self, screen: _Optional[str] = ...) -> None: ...
+
+class ReadTerminalRequest(_message.Message):
+    __slots__ = ("workspace", "address", "lines")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ADDRESS_FIELD_NUMBER: _ClassVar[int]
+    LINES_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    address: str
+    lines: int
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., address: _Optional[str] = ..., lines: _Optional[int] = ...) -> None: ...
+
+class ReadTerminalResponse(_message.Message):
+    __slots__ = ("screen",)
+    SCREEN_FIELD_NUMBER: _ClassVar[int]
+    screen: str
+    def __init__(self, screen: _Optional[str] = ...) -> None: ...
+
+class WaitTerminalRequest(_message.Message):
+    __slots__ = ("workspace", "address", "pattern", "timeout")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ADDRESS_FIELD_NUMBER: _ClassVar[int]
+    PATTERN_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    address: str
+    pattern: str
+    timeout: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., address: _Optional[str] = ..., pattern: _Optional[str] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class WaitTerminalResponse(_message.Message):
+    __slots__ = ("seen", "screen")
+    SEEN_FIELD_NUMBER: _ClassVar[int]
+    SCREEN_FIELD_NUMBER: _ClassVar[int]
+    seen: bool
+    screen: str
+    def __init__(self, seen: _Optional[bool] = ..., screen: _Optional[str] = ...) -> None: ...

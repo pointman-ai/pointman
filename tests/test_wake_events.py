@@ -67,8 +67,8 @@ def online(c, mac):
 
 
 def asked(text: str) -> int:
-    """The request a tool's answer names: "… (request 12) …"."""
-    return int(text.split("request ")[1].split(")")[0])
+    """The request a typed tool's answer names: its `job: job_12` line."""
+    return int(line(text, "job").removeprefix("job_"))
 
 
 def warm(c, james, ch):
@@ -151,8 +151,8 @@ def test_a_delivery_wakes_its_receiver_with_its_files(core):
         assert f"files: pointman://asset/{out['asset_id']} (C0028-f100.mov, v1)" in said(wake)
         # an agent's share_file(as_is=True), the Mac's node posting it as that agent, while scene's run goes
         online(c, mac)
-        text, err = call(c, rtx, "share_file", path="deliver/C0029-f200.mov", thread_id=root, as_is=True,
-                         text="@scene C0029 (floor), both ranges", wait_seconds=0)
+        text, err = call(c, rtx, "share_file", path="deliver/C0029-f200.mov", thread=f"thr_{root}", as_is=True,
+                         text="@scene C0029 (floor), both ranges", wait="0")
         assert not err, text
         sha = upload(c, mac, b"C0029 floor, frames 200-260")
         floor = publish(c, mac, "deliver/C0029-f200.mov", [{"role": "file", "sha256": sha, "name": "C0029-f200.mov",

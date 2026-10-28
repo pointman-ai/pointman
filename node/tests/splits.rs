@@ -37,7 +37,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": i, "result": {"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"}})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
-        cid, params = p["id"], p["params"]
+        cid, params = p["command"], p["params"]
         crash = params.get("crash_once")
         if crash and not os.path.exists(crash):
             open(crash, "w").close()
@@ -47,10 +47,10 @@ for line in sys.stdin:
             out, got = Path(params["output"]), frames(params["frames"])
             for n in got:
                 shutil.copy(params["template"], out / f"Set-{n:04d}.png")
-            send({"jsonrpc": "2.0", "method": "output", "params": {"id": cid, "path": str(out), "kind": "sequence",
+            send({"jsonrpc": "2.0", "method": "output", "params": {"command": cid, "path": str(out), "kind": "sequence",
                                                                    "meta": {"first_file": f"Set-{got[0]:04d}.png"}}})
             result = {"rendered": len(got), "seconds": 1, "output": params["output"], "file_was": params["file"]}
-        send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": result}})
+        send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": result}})
     elif meth == "shutdown":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         break

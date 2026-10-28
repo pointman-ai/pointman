@@ -97,7 +97,7 @@ LOCAL = ["init", "run", "node", "restart", "gc", "hook", "allow", "channel", "pu
          "agents restart", "agents export", "agents add", "agents remove", "machine fingerprint", "machine key",
          "devices add", "devices remove", "secrets run", "permissions add", "permissions remove", "config list",
          "config edit", "config set", "config unset", "themes check", "projects export", "projects apply",
-         "projects check", "workflows edit"]
+         "projects check", "workflows edit", "traces backfill"]
 
 
 def apps_only(d: dict) -> bool:
@@ -116,6 +116,8 @@ def typed_commands(services: list[dict] | None = None) -> dict[str, dict]:
     for s in doors(descriptors())["services"] if services is None else services:
         doc = s["doc"].split(". ", 1)[0].rstrip(".")
         for d in s["methods"]:
+            if d.get("from_machine"):   # on the caller's own machine: no command (options.proto `from_machine`)
+                continue
             _, name, verb = d["cli"].split(" ", 2)
             g = groups.setdefault(name, {"name": name, "verbs": [], "usages": [], "doc": "", "apps": []})
             g["verbs"].append(verb)

@@ -92,7 +92,7 @@ def required(conn, table: str, col: str) -> bool:
 def test_a_board_from_before_moves_every_machine_to_its_number_once(conn):
     james = db.owner_member(conn)
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
-    editor = db.ensure_member(conn, "editor", "Editor", "agent", None)
+    db.ensure_member(conn, "editor", "Editor", "agent", None)
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
     conn.commit()
     for statement in BEFORE.split(";"):
@@ -205,7 +205,8 @@ def test_a_rename_changes_one_row_and_everything_reads_the_new_name(conn):
 
 def test_a_rename_onto_a_name_a_node_reported_first_merges_it(conn):
     """The node reports under the new name before the rename (its agent.toml changed first): what it reported
-    becomes the renamed machine's, a row that would share a key giving way (usage's), the others moving (metrics')."""
+    becomes the renamed machine's, the others moving (metrics'). A usage bucket under both names is one bucket reported
+    twice (totals, not increments): the later report stays, never the two summed."""
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
     now = time.time()
     hour = now // 3600 * 3600
@@ -215,12 +216,14 @@ def test_a_rename_onto_a_name_a_node_reported_first_merges_it(conn):
     usage.record(conn, "mac-m4", [{"session_id": "S1", "hour": hour, "model": "opus", "output": 9},     # same key
                                   {"session_id": "S2", "hour": hour, "model": "opus", "output": 3}])
     telemetry.record(conn, "mac-m4", [{"t": now - 2, "cpu": 20}, {"t": now - 1, "cpu": 30}])
+    usage.record(conn, "mac-m4", [{"session_id": "S3", "hour": hour, "model": "opus", "output": 4}])
+    usage.record(conn, "old-mac", [{"session_id": "S3", "hour": hour, "model": "opus", "output": 6}])    # later
     old, new = names.machine(conn, name="old-mac"), names.machine(conn, name="mac-m4")
 
     assert admin.rename_machine(conn, "old-mac", "mac-m4") == 1
     assert [tuple(r) for r in conn.execute("SELECT id, name FROM machines")] == [(old, "mac-m4")]
     assert sorted(tuple(r) for r in conn.execute("SELECT machine_id, session_id, output FROM usage")) == \
-        [(old, "S1", 7), (old, "S2", 3)]                       # the renamed machine's own row kept for the key
+        [(old, "S1", 9), (old, "S2", 3), (old, "S3", 6)]       # each bucket's later total stays, under either name
     assert sorted(tuple(r) for r in conn.execute("SELECT machine_id, cpu FROM machine_metrics")) == \
         [(old, 10.0), (old, 20.0), (old, 30.0)]
     assert board.member(conn, session)["machine"] == "mac-m4"
