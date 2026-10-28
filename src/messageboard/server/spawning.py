@@ -193,7 +193,7 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
 USAGE = "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
 
 
-def parse(text: str, profiles=(), machines=(), clients=()) -> tuple[str, ...] | None:
+def parse(text: str, profiles=(), machines=(), clients=None) -> tuple[str, ...] | None:
     """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None, None); a last part that
     starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x', None));
     '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither. Only the first line is
@@ -222,11 +222,17 @@ def parse(text: str, profiles=(), machines=(), clients=()) -> tuple[str, ...] | 
     if profile is None and word.lower() in profiles and word.lower() not in {m.lower() for m in machines}:
         meant = ["/spawn", parts[1], *filter(None, [client]), *parts[3:], "--profile", word.lower()]
         raise SpawnError(f"{word.lower()} is an agent profile: {' '.join(meant)}")
+    # The first look has no catalogue yet; the final parse supplies it (even an empty one).
     kind = None
-    if word.lower() in {*TYPES, *ALIASES, *clients}:
+    rest = parts[2:]
+    at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
+    machine = " ".join(rest[:at]).lower()
+    # A known machine can follow a name alone when respawning (including multi-word names).
+    # Every other client word, even an unknown one, reaches spawn's catalogue check.
+    if word.lower() in {*TYPES, *ALIASES, *(clients or ())} or (
+            clients is not None and word and not parts[2].startswith(("~", "/"))
+            and machine not in {m.lower() for m in machines}):
         kind, rest = parts[2], parts[3:]
-    else:
-        rest = parts[2:]
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
     return "spawn", parts[1], kind, " ".join(rest[:at]) or None, " ".join(rest[at:]) or None, profile
 

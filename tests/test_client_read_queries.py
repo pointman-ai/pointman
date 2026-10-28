@@ -90,3 +90,42 @@ def test_catalogue_is_read_once_per_answer_scope_and_invalidated_after_writes():
     extension_releases.catalogue(c, workspace_id=1)
     extension_releases.catalogue(c, workspace_id=1)
     assert len(c.calls) == 10, "no cache survives outside its answer"
+
+
+def test_member_list_supplies_flags_and_client_for_launch_without_another_read():
+    from messageboard.server.v1 import people
+    from messageboard.server.v1.common import Workspace
+
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    c.executescript("""
+        CREATE TABLE machines (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE members (id INTEGER PRIMARY KEY, handle TEXT, name TEXT, kind TEXT,
+            session_id TEXT, machine_id INTEGER, avatar_sha TEXT, parent_id INTEGER,
+            unlock_all INTEGER, extension TEXT, last_seen REAL, description TEXT,
+            session_status TEXT, cwd TEXT, despawned_at REAL);
+        CREATE TABLE workspace_members (member_id INTEGER, workspace_id INTEGER, role TEXT);
+        CREATE TABLE agent_settings (member_id INTEGER PRIMARY KEY, client TEXT);
+        INSERT INTO members (id, handle, name, kind, unlock_all) VALUES
+            (1, 'human', 'Human', 'human', 1), (2, 'agent', 'Agent', 'agent', 0);
+        INSERT INTO workspace_members VALUES (1, 1, 'owner'), (2, 1, 'agent');
+        INSERT INTO agent_settings VALUES (2, 'zcode');
+    """)
+    queries = []
+    c.set_trace_callback(queries.append)
+    token = answer.ROWS.set(answer.Rows())
+    try:
+        rows = c.execute(people.MEMBER_SELECT, (1,)).fetchall()
+        shown = people.members_out(c, SimpleNamespace(streams=None), Workspace(1, 'team', 'Team', 'owner'), rows)
+        out = workspaces.members(SimpleNamespace(c=c), shown)
+        assert len(queries) == 1, "the member-list read already has the flags and client"
+        by_handle = {m.handle: m for m in out}
+        human, agent = by_handle['human'], by_handle['agent']
+        assert human.unlock_all and not human.HasField('client_extension')
+        assert agent.client_extension.id == 'zcode'
+        answer.forget({'agent_settings'})
+        assert workspaces.unlocked(c, ['mem_2']) == {'mem_2': (False, None, 'zcode')}
+        assert len(queries) == 2, "partial or invalidated cache still falls back to a joined read"
+    finally:
+        answer.ROWS.reset(token)
+        c.close()

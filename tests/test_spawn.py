@@ -50,6 +50,43 @@ def test_parse():
         spawning.parse("/despawn a b")
 
 
+@pytest.mark.parametrize("client", ["vim", "gemini-cli", "newvendor:model"])
+@pytest.mark.parametrize("clients", [[], ["claude", "codex", "gemini"]])
+def test_unknown_client_words_reach_catalogue_validation(client, clients):
+    assert spawning.parse(f"/spawn helper {client} studio ~/work", machines=["studio"],
+                          clients=clients) == (
+        "spawn", "helper", client, "studio", "~/work", None)
+
+
+def test_a_known_machine_still_follows_a_respawn_without_a_client():
+    for machine in ["studio", "M4 Max MacBook"]:
+        assert spawning.parse(f"/spawn helper {machine} ~/work", machines=[machine]) == (
+            "spawn", "helper", None, machine, "~/work", None)
+    assert spawning.parse("/spawn helper ~/work", machines=["studio"]) == (
+        "spawn", "helper", None, None, "~/work", None)
+
+
+def test_catalogue_clients_and_known_models_fill_the_spawn_menu(monkeypatch):
+    import sqlite3
+    from messageboard.server import agent_registry
+
+    c = sqlite3.connect(":memory:")
+    c.executescript("""
+        CREATE TABLE usage (tool TEXT, model TEXT, hour REAL);
+        INSERT INTO usage VALUES ('claude', 'claude-native', 99), ('codex', 'codex-native', 98),
+                                 ('gemini', 'gemini-native', 97), ('missingclient', 'hidden', 96);
+    """)
+    monkeypatch.setattr(agent_registry, 'clients', lambda conn, workspace_id: {
+        'claude': 'Claude Code', 'codex': 'Codex CLI', 'gemini': 'Gemini CLI'})
+    monkeypatch.setattr(spawning.db, 'now', lambda: 100)
+    try:
+        assert spawning.type_choices(c) == [
+            'claude', 'codex', 'gemini', 'claude:fable', 'claude:opus', 'claude:sonnet', 'claude:haiku',
+            'claude:claude-native', 'codex:codex-native', 'gemini:gemini-native']
+    finally:
+        c.close()
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """Core waking agents, and studio's node on the stream (a fake that answers as the Rust node does)."""
@@ -261,10 +298,10 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, tid = world["c"], world["james"], world["tid"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
-    # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
-    assert args["type"]["choices"] == ["claude", "codex", "claude:fable", "claude:opus", "claude:sonnet",
+    # every catalogue client, then the clients' model suggestions (full names join once a machine runs them)
+    assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
                                        "claude:haiku"]
     assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
     # last, the agent profile as a flag (thread 7431 [13557]): the workspace's profiles, none here
@@ -542,7 +579,7 @@ def test_spawn_suggests_the_models_its_client_knows(world):
     args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
                                    ["commands"]}["spawn"]["args"]}
     assert args["type"]["choices"] == [
-        "claude", "codex", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
+        "claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
         "claude:claude-sonnet-5-5", "claude:claude-haiku-4-5-20251001", "codex:gpt-5-codex"]
     # and each spawns as it's offered
     assert spawning.parse("/spawn scout claude:claude-sonnet-5-5 studio")[2] == "claude:claude-sonnet-5-5"

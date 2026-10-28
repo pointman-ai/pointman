@@ -129,11 +129,17 @@ def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None, str | None]
     if not ids:
         return {}
     numbers = [int(i.split("_", 1)[1]) for i in ids]
-    marks = ",".join("?" * len(numbers))
-    from ..server import agent_registry
-    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"])
-            for r in c.execute(f"SELECT m.id, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
-                               f"FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({marks})", numbers)}
+    from ..server import agent_registry, answer
+    have = answer.rows()
+    known = {n: r for n in numbers if have is not None and (r := have.members.get(n)) is not None
+             and {"unlock_all", "extension", "client_extension"} <= r.keys()}
+    rest = [n for n in numbers if n not in known]
+    marks = ",".join("?" * len(rest))
+    rows = [*known.values(), *(c.execute(
+        f"SELECT m.id, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
+        f"FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({marks})", rest).fetchall()
+        if rest else [])]
+    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"]) for r in rows}
 
 
 def members(x: Call, rows) -> list[people_pb2.Member]:
