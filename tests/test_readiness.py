@@ -111,7 +111,7 @@ def test_an_owner_registers_one_where_it_runs(env):
     for who in (scene, mac, olive):
         assert register(c, who, "shipwright", body).status_code == 403
     for bad in ({"machine": "studio", "folder": "relative"}, {"machine": "a/b", "folder": "/x"},
-                {**body, "client": "bash"}):
+                {**body, "clientExtension": {"id": "bash"}}):
         r = register(c, james, "shipwright", bad)
         # a machine's name breaking MachineRef's pattern is the request's own check (422), as every Ref's is
         assert r.status_code == (422 if bad["machine"] == "a/b" else 400), (bad, r.text)

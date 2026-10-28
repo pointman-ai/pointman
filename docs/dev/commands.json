@@ -2,7 +2,7 @@
   "commands": [
     {
       "name": "spawn",
-      "usage": "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]",
+      "usage": "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]",
       "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once",
       "verbs": [],
       "thread": false

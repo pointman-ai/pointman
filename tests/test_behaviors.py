@@ -30,8 +30,31 @@ def test_a_behaviour_is_an_extension_with_guidance_and_no_process():
         parse(MANIFEST.format(clients="").replace('"SKILL.md"', '"../../.ssh/id.md"'))
     with pytest.raises(ManifestError, match="inside the package"):
         parse(MANIFEST.format(clients='files = ["../../.ssh"]'))
+    assert parse(MANIFEST.format(clients='clients = ["cursor"]')).behavior.clients == ["cursor"]
     with pytest.raises(ManifestError, match="clients"):
-        parse(MANIFEST.format(clients='clients = ["cursor"]'))
+        parse(MANIFEST.format(clients='clients = ["bad/client"]'))
+
+
+@pytest.mark.parametrize("form", [False, True])
+def test_a_behaviour_without_a_process_refuses_commands_even_forms(form):
+    command = '''
+[[commands]]
+kind = "karpathy.add"
+title = "Add"
+slash = "add"
+params = {type = "object"}
+'''
+    if form:
+        command += '''form = "key"
+[[credentials]]
+id = "key"
+title = "API key"
+item = "karpathy.key"
+[permissions]
+secrets = ["karpathy.key"]
+'''
+    with pytest.raises(ManifestError, match="need a process"):
+        parse(MANIFEST.format(clients="") + command)
 
 
 RESOLVE = """[extension]

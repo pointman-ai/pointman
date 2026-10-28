@@ -102,7 +102,9 @@ params={type="object"}
     assert parse(source).commands[0].form == "key"
     for bad in (source.replace('secret="vendor.key"', 'secret="other.key"'),
                 source.replace('secrets=["vendor.key"]', 'secrets=[]'),
+                source.replace('[client.key]\nsecret="vendor.key"\nenv="VENDOR_KEY"\n', ''),
                 source.replace('form="key"', ''),
+                source + '\n[[commands]]\nkind="vendor.run"\ntitle="Run"\nparams={type="object"}\n',
                 source.replace('item="vendor.key"', 'item="vendor.key"\nsign_in=true')):
         with pytest.raises(ManifestError):
             parse(bad)

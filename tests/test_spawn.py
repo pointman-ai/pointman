@@ -76,7 +76,8 @@ def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
     member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "thumbs")
     assert member["kind"] == "agent"
     # mistakes are errors, not posts
-    for bad, why in (("/spawn thumbs codex", "already exists"), ("/spawn other vim", "one of claude"),
+    for bad, why in (("/spawn thumbs codex", "already exists"),
+                     ("/spawn other vim", "client 'vim' isn't a client extension in the workspace's catalogue"),
                      ("/spawn other codex laptop", "no machine called 'laptop'"), ("/spawn Bad!Name codex", "handle")):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": bad}, headers=james)
         assert r.status_code == 400 and why in r.json()["detail"], bad
@@ -144,11 +145,12 @@ def test_a_catalogue_client_still_needs_its_node(world):
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn gem gemini"])
     assert err and GEMINI in text, text
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
-    assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or" in r.json()["detail"]
+    assert r.status_code == 400 and r.json()["detail"] == (
+        "client 'gemini-cli' isn't a client extension in the workspace's catalogue (pm add gemini-cli)")
     assert not any(m["handle"] == "gem" for m in c.get("/api/members", headers=james).json()), "no member"
     node.quiet(0.3)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert "gemini" not in cmds["spawn"]["usage"]
+    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
     assert "gemini" in cmds["spawn"]["args"][1]["choices"]
 
 
