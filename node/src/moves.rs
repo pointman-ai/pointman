@@ -484,6 +484,8 @@ impl Moves {
         if !sessions::valid_handle(&handle) {
             return Err("handle: the agent's name on the board, lowercase letters, digits, '-' and '_'".into());
         }
+        // the answer names the agent with both halves: its id asked for first when the node hasn't it (TYPES-20)
+        crate::members::settle(&[handle.as_str()]).await;
         match (op, ask) {
             ("agent.move.check", Some(ask)) => Ok(self.check(&ask).await?.line()),
             ("agent.move", Some(ask)) => Ok(status_line(&self.start(ask).await?)),

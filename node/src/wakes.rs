@@ -1387,8 +1387,9 @@ impl Waker {
     /// that the node has woken, sorted. Its client, the session id it resumes (in a Claude Code run,
     /// `$CLAUDE_CODE_SESSION_ID`), its latest run's thread and the folder that run started in (EXT-23). Client, thread
     /// and folder are null for one not woken since the node began keeping them. Which of them an extension acts
-    /// for is its own setting, never the node's (patchbay, thread 6914 [15598]).
-    pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<AgentSessionOnMachine> {
+    /// for is its own setting, never the node's (patchbay, thread 6914 [15598]). Each by its handle, its `agent` with
+    /// both halves once the node has its id (members.rs).
+    pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<(String, AgentSessionOnMachine)> {
         let mut here = crate::reports::agents(wake_toml, &self.opts.board.agents_dir);
         // a resident whose token is the project's own (~/.claude.json), with no file here: shipwright on mac-m4, which
         // Spacesheep never listened for (EXT-72; talkext, thread 6914 [19482])
@@ -1401,14 +1402,14 @@ impl Waker {
             .filter_map(|handle| {
                 let session_id = known.get(handle)?;
                 let last = latest.get(handle);
-                Some(AgentSessionOnMachine {
+                Some((handle.clone(), AgentSessionOnMachine {
                     agent: crate::members::member(handle).into(),
                     client: last.map(|l| l.client.clone()),
                     session_id: session_id.clone(),
                     thread: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::thread_id(t as i64)).into(),
                     folder: last.map(|l| l.folder.clone()).filter(|f| !f.is_empty()),
                     ..Default::default()
-                })
+                }))
             })
             .collect()
     }

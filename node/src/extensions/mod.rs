@@ -174,7 +174,8 @@ const FILE_PATH_MAX: usize = 200;
 const FILE_TEXT_MAX: usize = 256 << 10;
 
 /// The agents this node runs, each with its latest session, for extensions' `agents.sessions`.
-pub type AgentSessions = Arc<dyn Fn() -> Vec<wire::AgentSessionOnMachine> + Send + Sync>;
+/// Each agent by its handle, with its session (its `agent` both halves once the node has its id).
+pub type AgentSessions = Arc<dyn Fn() -> Vec<(String, wire::AgentSessionOnMachine)> + Send + Sync>;
 
 /// Agents' live sessions in voice calls, for the extension calls `agents.join`, `agents.say`, `agents.interrupt`
 /// and `agents.leave` (docs/dev/call.md "Live sessions"; VOICE-6): the waker's (wakes.rs).
@@ -2476,7 +2477,17 @@ impl NodeMethods for Extensions {
                         ));
                     }
                     let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
-                    Ok(Reply::AgentsSessions(AgentsSessionsResponse { agents: agents(), ..Default::default() }))
+                    // each agent with both halves: the ids it lacks asked for first, a few seconds at most; one still
+                    // without its id then is left out, never named by half (TYPES-20; patchbay, 24392 [25111])
+                    let mut list = agents();
+                    let lacking: Vec<&str> =
+                        list.iter().filter(|(_, a)| a.agent.as_option().is_none()).map(|(h, _)| h.as_str()).collect();
+                    if !lacking.is_empty() {
+                        crate::members::settle(&lacking).await;
+                        list = agents();
+                    }
+                    let agents = list.into_iter().map(|(_, a)| a).filter(|a| a.agent.as_option().is_some()).collect();
+                    Ok(Reply::AgentsSessions(AgentsSessionsResponse { agents, ..Default::default() }))
                 }
                 call @ (Call::AgentsJoin(_) | Call::AgentsSay(_) | Call::AgentsInterrupt(_) | Call::AgentsLeave(_)) => {
                     if !manifest.permissions.agents {

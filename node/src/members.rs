@@ -1,7 +1,7 @@
 //! The board's ids for the names this node holds (TYPES-20: an answer gives a reference's both halves, shipwright 24392
 //! [24827], [24832]): each agent's member id by its handle, from core's agent list (on each welcome, and once more
-//! when a handle isn't known) and from every command whose params name one (core fills both halves there); and this
-//! node's own machine, as core's welcome names it.
+//! when a handle isn't known), from every command whose params name one (core fills both halves there), and asked for
+//! one by one (GetMember) when an answer is waiting on it; and this node's own machine, as core's welcome names it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,8 +13,13 @@ use tracing::{debug, warn};
 use crate::calls::Core;
 use crate::types::pointman::v1::{MachineRef, MemberRef};
 
-/// A list asked for again at most this often, however many handles go unknown.
+/// A list asked for again at most this often, however many handles go unknown; and a handle core said isn't a
+/// member isn't asked for again sooner.
 const RELIST_AFTER: Duration = Duration::from_secs(30);
+
+/// The longest an answer that names agents waits for their ids (an extension polling `agents.sessions` still has its
+/// answer within a few seconds when core can't be reached: patchbay, 24392 [25111]).
+pub const WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct Known {
@@ -23,6 +28,10 @@ struct Known {
     machine: Option<MachineRef>,
     listed: Option<Instant>,
     listing: bool,
+    /// The node's workspace, as the last list's GetMe said.
+    workspace: Option<String>,
+    /// handle -> when core last said it isn't a member
+    not_members: HashMap<String, Instant>,
 }
 
 fn known() -> &'static Mutex<Known> {
@@ -64,17 +73,65 @@ pub fn member(handle: &str) -> Option<MemberRef> {
     id.map(|id| MemberRef { id, name: handle.to_string(), ..Default::default() })
 }
 
-/// Before an answer that names these handles: when one isn't known, the agents listed again (once, at most every
-/// 30 s) and waited for, a few seconds at most, so the answer has their ids (a list in flight is waited for too).
+/// Before an answer that names these handles, so it has their ids: when one isn't known, the agents listed again
+/// (once, at most every 30 s) and a list in flight waited for, then each still unknown asked for by name
+/// (GetMember), side by side; [`WAIT`] at most for all of it. One core says isn't a member, or that core didn't
+/// answer for in time, stays without an id: its answer leaves it out or says so, never half a reference.
 pub async fn settle(handles: &[&str]) {
-    let unknown = |k: &Known| handles.iter().any(|h| !h.is_empty() && !k.agents.contains_key(h.trim_start_matches('@')));
-    if !unknown(&known().lock().unwrap()) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let unknown = || -> Vec<String> {
+        let k = known().lock().unwrap();
+        let mut out: Vec<String> = handles
+            .iter()
+            .map(|h| h.trim_start_matches('@'))
+            .filter(|h| !h.is_empty() && !k.agents.contains_key(*h))
+            .filter(|h| k.not_members.get(*h).is_none_or(|t| t.elapsed() >= RELIST_AFTER))
+            .map(str::to_string)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    if unknown().is_empty() {
         return;
     }
     relist(false);
-    let until = Instant::now() + Duration::from_secs(3);
-    while known().lock().unwrap().listing && Instant::now() < until {
+    while known().lock().unwrap().listing && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let left = unknown();
+    let Some(c) = core().get().cloned().filter(|_| !left.is_empty()) else { return };
+    let ask = async {
+        let kept = known().lock().unwrap().workspace.clone();
+        let ws = match kept {
+            Some(ws) => ws,
+            None => match workspace(c.as_ref()).await {
+                Ok(ws) => ws,
+                Err(why) => return warn!("asking for agents' ids: {why}"),
+            },
+        };
+        futures_util::future::join_all(left.iter().map(|h| look_up(c.as_ref(), &ws, h))).await;
+    };
+    if tokio::time::timeout_at(deadline, ask).await.is_err() {
+        debug!("agents' ids: core didn't answer for {} in {} s", left.join(", "), WAIT.as_secs());
+    }
+}
+
+/// One handle's member id, asked of core (MemberService.GetMember by name) and kept.
+async fn look_up(c: &dyn Core, ws: &str, handle: &str) {
+    let req = json!({"workspace": {"id": ws}, "member": {"name": handle}});
+    match c.call("MemberService.GetMember", req).await {
+        Ok((status, got)) if status < 300 => match got["member"]["id"].as_str().filter(|id| id.starts_with("mem_")) {
+            Some(id) => {
+                known().lock().unwrap().agents.insert(handle.to_string(), id.to_string());
+            }
+            None => warn!("GetMember @{handle}: no id in {got}"),
+        },
+        Ok((404, _)) => {
+            known().lock().unwrap().not_members.insert(handle.to_string(), Instant::now());
+        }
+        Ok((status, got)) => warn!("GetMember @{handle}: {status} {got}"),
+        Err(why) => warn!("GetMember @{handle}: {why}"),
     }
 }
 
@@ -133,9 +190,7 @@ fn relist(now: bool) {
 /// Core's agents (AgentService.ListAgents, every page) in the node's workspace (its token's first, from GetMe):
 /// each handle with its member id.
 async fn list(c: &dyn Core) -> Result<Vec<(String, String)>, String> {
-    let (status, me) = c.call("MeService.GetMe", json!({})).await?;
-    let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|_| status < 300).map(str::to_string);
-    let ws = ws.ok_or_else(|| format!("GetMe {status}"))?;
+    let ws = workspace(c).await?;
     let mut req = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
     let mut out = vec![];
     loop {
@@ -153,6 +208,15 @@ async fn list(c: &dyn Core) -> Result<Vec<(String, String)>, String> {
             _ => return Ok(out),
         }
     }
+}
+
+/// The node's workspace (its token's first, from GetMe), kept.
+async fn workspace(c: &dyn Core) -> Result<String, String> {
+    let (status, me) = c.call("MeService.GetMe", json!({})).await?;
+    let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|_| status < 300).map(str::to_string);
+    let ws = ws.ok_or_else(|| format!("GetMe {status}"))?;
+    known().lock().unwrap().workspace = Some(ws.clone());
+    Ok(ws)
 }
 
 #[cfg(test)]

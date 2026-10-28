@@ -213,8 +213,14 @@ fn older(e: anyhow::Error) -> anyhow::Error {
 }
 
 /// `@handle` padded, so what's said of each lines up.
-fn who(handle: &str) -> String {
-    format!("@{:<14}", if handle.is_empty() { "?" } else { handle })
+/// An agent as its line starts: its name; one the node had no id for in time (TYPES-20: never named by half) by its
+/// pane, and said so.
+fn who(agent: &crate::types::pointman::v1::MemberRef, pane: Option<&str>) -> String {
+    match (agent.name.as_str(), pane.filter(|p| !p.is_empty())) {
+        ("", Some(p)) => format!("the agent in pane {p} (core didn't name it in time): "),
+        ("", None) => "an agent core didn't name in time: ".into(),
+        (name, _) => format!("@{name:<14}"),
+    }
 }
 
 /// Agents by handle, as the socket takes them (TYPES-20: a MemberRef's name).
@@ -262,7 +268,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
                 "cancelled" => format!("cancelled {when}"),
                 state => format!("{state} {when}: {}", r.why.as_deref().unwrap_or_default()),
             };
-            writeln!(out, "  {}{said}", who(&r.agent.name))?;
+            writeln!(out, "  {}{said}", who(&r.agent, r.pane.as_deref()))?;
         }
         return Ok(());
     }
@@ -332,7 +338,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
             (_, _) if a.dry_run => state,
             _ => format!("{state}: once it's idle"),
         };
-        writeln!(out, "  {}{said}", who(&x.agent.name))?;
+        writeln!(out, "  {}{said}", who(&x.agent, x.pane.as_deref()))?;
     }
     if a.dry_run {
         writeln!(out, "Dry run: nothing changed.")?;

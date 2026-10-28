@@ -895,19 +895,18 @@ async fn sessions_restart_when_each_is_next_idle() {
     hook("UserPromptSubmit", &panes["ranger"]);
     assert_eq!(status(&sock, "ranger").await["state"], "working");
 
-    // the CLI's dry run: which would restart, and how, changing nothing
+    // the CLI's dry run: which would restart, and how, changing nothing. Run without holding this test's thread,
+    // which the stand-in core answers on: an answer that names agents can wait for core to give their ids
     let cli = |args: &[&str]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
-            .args(["agents", "restart"])
-            .args(args)
-            .arg("--socket")
-            .arg(&sock)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
+        let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_pointman"));
+        c.args(["agents", "restart"]).args(args).arg("--socket").arg(&sock);
+        async move {
+            let out = c.output().await.unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        }
     };
-    let said_cli = cli(&["--dry-run"]);
+    let said_cli = cli(&["--dry-run"]).await;
     println!("{said_cli}");
     assert_eq!(
         said_cli,
@@ -915,11 +914,11 @@ async fn sessions_restart_when_each_is_next_idle() {
          @scout         idle\n  @stray         idle: put away once it's idle (the node didn't start it), then core starts it \
          at its next post\nDry run: nothing changed.\n"
     );
-    assert_eq!(cli(&["--status"]), "This node hasn't restarted any agent's session since it started.\n");
+    assert_eq!(cli(&["--status"]).await, "This node hasn't restarted any agent's session since it started.\n");
 
     // every one: scout restarts at once, with this build's settings, the same conversation
     let t = Instant::now();
-    let said_cli = cli(&[]);
+    let said_cli = cli(&[]).await;
     assert!(said_cli.starts_with("Restarting 3 sessions when each is next idle"), "{said_cli}");
     let restart_of = |h: &'static str| {
         let sock = sock.clone();
@@ -961,7 +960,7 @@ async fn sessions_restart_when_each_is_next_idle() {
     hook("Stop", &panes["ranger"]);
     until("ranger", "restarted", 30).await;
     assert!(all_hooks(&ranger));
-    let said_cli = cli(&["--status"]);
+    let said_cli = cli(&["--status"]).await;
     println!("{said_cli}");
     assert!(
         said_cli.contains("  @ranger        restarted ") && said_cli.contains("  @stray         put away "),
