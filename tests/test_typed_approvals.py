@@ -33,7 +33,8 @@ def test_a_card_listed_read_approved_and_denied(core):  # noqa: F811
     [card] = got["approvals"]
     me = got["linked"]["members"][0]
     assert (me["handle"], me["kind"]) == ("james", "KIND_PERSON")
-    assert card == {"id": a["id"], "kind": "KIND_COMMAND", "person": {"id": me["id"], "name": "james"}, "machine": "studio",
+    assert card == {"id": a["id"], "kind": "KIND_COMMAND", "person": {"id": me["id"], "name": "james"},
+                    "machines": [machine(core["data"], "studio")],
                     "askedBy": a["asked_by"], "command": "pm import-mcp", "summary": ASK["summary"],
                     "routes": CARD["routes"], "limit": 2, "requestSha256": a["request_sha256"], "state": "STATE_PENDING",
                     "createdAt": card["createdAt"], "expiresAt": card["expiresAt"]}
@@ -94,7 +95,7 @@ def test_a_read_card_keeps_what_its_hash_covers(core):  # noqa: F811
     assert (card["kind"], card["lasts"], card["asker"]) == ("KIND_READ", "43200s", ASKER)
     assert "limit" not in card    # 0: a read card's calls aren't counted
     rebuilt = {"command": card["command"], "routes": card["routes"], "limit": card.get("limit", 0),
-               "machine": card["machine"], "expires_at": a["expires_at"], "kind": "read",
+               "machine": ", ".join(m["name"] for m in card["machines"]), "expires_at": a["expires_at"], "kind": "read",
                "lasts": int(card["lasts"].rstrip("s")), "asker": card["asker"]}
     assert approvals.canonical_sha256(rebuilt) == card["requestSha256"] == a["request_sha256"]
     assert ok(c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james,
@@ -103,7 +104,7 @@ def test_a_read_card_keeps_what_its_hash_covers(core):  # noqa: F811
 
 def allow(w, card):
     fields = {"op": "approval", "id": card["id"], "request_sha256": card["requestSha256"], "ws": "ws_1",
-              "machine": card["machine"]}
+              "machine": ", ".join(m["name"] for m in card["machines"])}
     return w.c.post(f"{NEXT}/approvals/{card['id']}:approve", headers=w.james,
                     json={"signed": sign(w.key, w.fp, **fields)})
 

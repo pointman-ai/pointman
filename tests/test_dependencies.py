@@ -378,7 +378,7 @@ def cards(w, who=None, state="pending") -> list[dict]:
 def allow(w, a):
     """James's phone allows a card (one of `cards`): ApproveApproval's response."""
     fields = {"op": "approval", "id": a["id"], "request_sha256": a["requestSha256"], "ws": "ws_1",
-              "machine": a["machine"]}
+              "machine": ", ".join(m["name"] for m in a["machines"])}   # the card's machines as text, as signed
     return w.c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}:approve", headers=w.james,
                     json={"signed": sign(w.key, w.fp, **fields)})
 
@@ -417,8 +417,8 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     w.node.quiet(0.5)                                      # nothing installed or spawned before Allow
     [a] = cards(w)
     assert spawn["setup"]["approvals"] == [a["id"]]
-    assert (a["kind"], person(w, a), a["machine"], a["askedBy"], a["limit"]) == ("KIND_SETUP", "james", "studio",
-                                                                                 "james", 1)
+    assert (a["kind"], person(w, a), a["machines"], a["askedBy"], a["limit"]) == (
+        "KIND_SETUP", "james", [machine_ref(w, "studio")], "james", 1)
     assert a["command"] == "/spawn ux2 studio ~/agents/ux2 --profile loupe"
     assert a["summary"] == "Set up @ux2 from loupe 0.3.0 on studio: install opendesign"
     install = {"method": "POST", "path": f"{V1}/extensions/opendesign:install"}         # InstallExtension
@@ -438,8 +438,9 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     assert a["plan"] == [{**install, "body": {"nodes": [{"name": "studio"}]}}]
     # what the device signs covers each of these, the setup as core keeps it
     assert a["requestSha256"] == approvals.canonical_sha256(
-        {"command": a["command"], "routes": a["routes"], "limit": a["limit"], "machine": a["machine"],
-         "expires_at": a["expiresAt"], "setup": held(w, a, "setup"), "plan": a["plan"]})
+        {"command": a["command"], "routes": a["routes"], "limit": a["limit"],
+         "machine": ", ".join(m["name"] for m in a["machines"]), "expires_at": a["expiresAt"],
+         "setup": held(w, a, "setup"), "plan": a["plan"]})
     # nobody else's: kim isn't asked when the spawner is an owner
     assert cards(w, w.kim) == []
     # Allow, signed: core installs Open Design on studio as James, and the spawn waits for studio to have it
