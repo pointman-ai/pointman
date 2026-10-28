@@ -208,12 +208,14 @@ enum DeviceKey {
 enum SignedPayload {
     /// `fields` plus `ws`, `machine`, `ts` (whole seconds) and a fresh 32-hex `nonce`. A nil field
     /// goes as JSON null. With no `machine` (a join or a leave, which hold on every machine) it's left out.
+    /// The machine is signed by its name, which core and the nodes check (permissions.md, terminals-signing.md),
+    /// though since TYPES-20 the apps keep it by id: signing `machine_1` refused every Approve and open (TYPES-28).
     static func make(ws: String, machine: String?, _ fields: [String: Any?], now: Date = Date(),
                      nonce: String = SignedPayload.nonce()) throws -> String {
         var all: [String: Any] = [:]
         for (k, v) in fields { all[k] = v ?? NSNull() }
         all["ws"] = ws
-        if let machine { all["machine"] = machine }
+        if let machine { all["machine"] = MachineNames.shared.name(machine) }
         all["ts"] = Int(now.timeIntervalSince1970)
         all["nonce"] = nonce
         let data = try JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .withoutEscapingSlashes])

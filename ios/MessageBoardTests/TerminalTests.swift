@@ -295,6 +295,25 @@ final class TerminalTests: XCTestCase {
         XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
     }
 
+    /// TYPES-28: since TYPES-20 a target keeps its machine by id (`machine_1`); the open signs its name and seals the key
+    /// for it, as the node checks and opens them with its own name. mac-m4's node refused a calls panel signed for
+    /// `machine_1` ("signed is for another machine, not mac-m4").
+    func testAnOpenForAMachineKeptByIdSignsAndSealsForItsName() throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is studio only here
+        MachineNames.shared.learn(id: "machine_1", name: "studio")
+        let sealed = "3/d4l4tZuq5Hv7Em9Dfkr6/Lq50ST3Fmw2VazxFi/EEEYjNkfNEWpAI+bJRpp2D5mHpyk7XYCtBY3WqECJv63KJUoQ/50kd90e3XlMPlts7ACDPy5VV7kFgaTxw="
+        let open = try TerminalSigning.openPayload(.session("scene", on: "machine_1"), ws: "ws_1", sealedKey: sealed,
+                                                   openID: "open_1234567890abcdef", now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
+        XCTAssertEqual(open, #"{"folder":null,"handle":"scene","kind":"session","machine":"studio","nonce":"n","op":"terminal.open","open_id":"open_1234567890abcdef","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","ts":1791340800,"ws":"ws_1"}"#)
+        let call = try TerminalSigning.callOpenPayload(call: "call_3", target: [:], machine: "machine_1", ws: "ws_1",
+                                                       sealedKey: sealed, openID: "o", nonce: "n")
+        XCTAssertTrue(call.contains(#""machine":"studio""#) && !call.contains("machine_1"), call)
+
+        let cipher = TermCipher()
+        let key = try cipher.sealed(to: Self.pub, for: .session("scene", on: "machine_1"))
+        XCTAssertEqual(try Self.unsealTerminalKey(key, machine: "studio", kind: "session"), cipher.raw)
+    }
+
     // MARK: - a shell that starts a program (EXT-16)
 
     /// The line goes in the payload beside the folder, and in the body exactly as signed; a shell without one

@@ -141,9 +141,10 @@ struct TermCipher {
     static let keyInfo = Data("pointman terminal v1".utf8)
 
     /// What the sealed key is for, as associated data: a key sealed for a session can't open a shell, nor
-    /// one sealed for a video pane (kind `video`; docs/dev/video.md) a terminal.
+    /// one sealed for a video pane (kind `video`; docs/dev/video.md) a terminal. The machine by its name, as
+    /// the node opens it with its own (TYPES-28: the apps keep it by id since TYPES-20).
     static func keyContext(machine: String, kind: String) -> Data {
-        Data("\(machine)\n\(kind)".utf8)
+        Data("\(MachineNames.shared.name(machine))\n\(kind)".utf8)
     }
 
     /// The key sealed to the machine's vault key: the vault's v1 layout (ephemeral key ‖ nonce ‖

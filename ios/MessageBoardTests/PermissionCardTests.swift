@@ -19,6 +19,19 @@ final class PermissionCardTests: XCTestCase {
         XCTAssertNotNil(SignedPayload.nonce().wholeMatch(of: /[0-9a-f]{32}/))
     }
 
+    /// TYPES-28: core gives the card's machine as a ref, `{id, name}`, and the app keeps its id; Approve signs its name,
+    /// which core's approve route and the node check. Signing `machine_1` had core refuse both of James's Approves.
+    func testACardWhoseMachineCameAsARefSignsItsName() throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is mac-m4 only here
+        let json = #"{"permission": {"id": "perm_29", "rule": "Bash(cargo test:*)", "list": "PERMISSION_LIST_ALLOW", "machine": {"id": "machine_1", "name": "mac-m4"}, "file": "~/.claude/settings.json", "why": "run the node's tests", "askedBy": {"id": "mem_30"}, "state": "STATE_OPEN"}, "linked": {"members": [{"id": "mem_30", "handle": "shipwright", "name": "Shipwright", "kind": "KIND_AGENT"}]}}"#
+        let core = try BoardV1.decode(Components.Schemas.GetPermissionResponse.self, from: Data(json.utf8))
+        let p = try XCTUnwrap(core.permission.flatMap { V1Models.permission($0, linked: Linked(core.linked)) })
+        let payload = try PermissionSigning.addPayload(p, ws: "ws_1", now: Date(timeIntervalSince1970: 1760000000),
+                                                       nonce: "0123456789abcdef0123456789abcdef")
+        XCTAssertTrue(payload.contains(#""machine":"mac-m4""#), payload)
+        XCTAssertFalse(payload.contains("machine_1"), payload)
+    }
+
     func testOnlyMovesOn() {
         var approved = Self.request
         approved.state = "approved"
