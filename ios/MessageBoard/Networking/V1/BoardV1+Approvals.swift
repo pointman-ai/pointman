@@ -90,7 +90,10 @@ extension V1Models {
                              personaDiff: u.personaDiff)
         }
         let plan = a.plan.map { $0.map { Approval.PlanCall(method: $0.method ?? "", path: $0.path ?? "", body: $0.body.flatMap(json)) } }
-        return Approval(id: id, person: linked.member(a.person)?.handle ?? "", machine: a.machine ?? "", askedBy: a.askedBy ?? "",
+        // the machines as core labels them, and as their card is hashed and signed: their names joined with ", ", in order
+        // (one machine: its name, as the node checks it)
+        let machine = (a.machines ?? []).compactMap { $0.name ?? $0.id }.joined(separator: ", ")
+        return Approval(id: id, person: linked.member(a.person)?.handle ?? "", machine: machine, askedBy: a.askedBy ?? "",
                         command: a.command ?? "", summary: a.summary ?? "",
                         routes: (a.routes ?? []).map { Approval.Route(method: $0.method ?? "", path: $0.path ?? "") },
                         limit: a.limit.map(Int.init) ?? 0, requestSHA256: a.requestSha256 ?? "",

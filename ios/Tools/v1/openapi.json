@@ -899,9 +899,12 @@
       "format": "int32",
       "type": "integer"
      },
-     "machine": {
-      "description": "The machine it acts from (mac-m4). An upgrade card's names each machine with the profile, comma-separated, so it's text, as its hash covers it.",
-      "type": "string"
+     "machines": {
+      "description": "The machines it acts from: a command, read or setup card's one (mac-m4); an upgrade card's each that has the profile, none when none has. Its hash and a device's signature cover them as text: their names joined with \", \", in this order (one machine's is its name).",
+      "items": {
+       "$ref": "#/components/schemas/MachineRef"
+      },
+      "type": "array"
      },
      "person": {
       "$ref": "#/components/schemas/MemberRef",
@@ -915,7 +918,7 @@
       "type": "array"
      },
      "requestSha256": {
-      "description": "What a device signs: SHA-256 (lowercase hex) of the card's canonical JSON (approvals.card_sha256): its command, routes, limit, machine and expiry, and a setup card's setup and plan, an upgrade card's upgrade and plan, a read card's kind, lasts and asker.",
+      "description": "What a device signs: SHA-256 (lowercase hex) of the card's canonical JSON (approvals.card_sha256): its command, routes, limit, machine (its `machines` as text) and expiry, and a setup card's setup and plan, an upgrade card's upgrade and plan, a read card's kind, lasts and asker.",
       "type": "string"
      },
      "routes": {
@@ -1212,7 +1215,7 @@
      },
      "signed": {
       "$ref": "#/components/schemas/Signed",
-      "description": "Your device's signature over {op: \"approval\", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's."
+      "description": "Your device's signature over {op: \"approval\", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's and its machine the card's `machines` as text (their names joined with \", \")."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"

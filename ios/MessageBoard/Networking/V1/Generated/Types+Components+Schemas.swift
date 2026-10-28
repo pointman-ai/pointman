@@ -1567,10 +1567,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Approval/limit`.
             internal var limit: Swift.Int32?
-            /// The machine it acts from (mac-m4). An upgrade card's names each machine with the profile, comma-separated, so it's text, as its hash covers it.
+            /// The machines it acts from: a command, read or setup card's one (mac-m4); an upgrade card's each that has the profile, none when none has. Its hash and a device's signature cover them as text: their names joined with ", ", in this order (one machine's is its name).
             ///
-            /// - Remark: Generated from `#/components/schemas/Approval/machine`.
-            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Approval/machines`.
+            internal var machines: [Components.Schemas.MachineRef]?
             /// Whose devices decide: yours.
             ///
             /// - Remark: Generated from `#/components/schemas/Approval/person`.
@@ -1579,7 +1579,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Approval/plan`.
             internal var plan: [Components.Schemas.ApprovalPlannedCall]?
-            /// What a device signs: SHA-256 (lowercase hex) of the card's canonical JSON (approvals.card_sha256): its command, routes, limit, machine and expiry, and a setup card's setup and plan, an upgrade card's upgrade and plan, a read card's kind, lasts and asker.
+            /// What a device signs: SHA-256 (lowercase hex) of the card's canonical JSON (approvals.card_sha256): its command, routes, limit, machine (its `machines` as text) and expiry, and a setup card's setup and plan, an upgrade card's upgrade and plan, a read card's kind, lasts and asker.
             ///
             /// - Remark: Generated from `#/components/schemas/Approval/requestSha256`.
             internal var requestSha256: Swift.String?
@@ -1617,10 +1617,10 @@ extension Components {
             ///   - kind:
             ///   - lasts: A read card's: how long it reads for once approved (12 h at most), or until its node's done.
             ///   - limit: How many calls at most (a read card's: 0, as its calls aren't counted).
-            ///   - machine: The machine it acts from (mac-m4). An upgrade card's names each machine with the profile, comma-separated, so it's text, as its hash covers it.
+            ///   - machines: The machines it acts from: a command, read or setup card's one (mac-m4); an upgrade card's each that has the profile, none when none has. Its hash and a device's signature cover them as text: their names joined with ", ", in this order (one machine's is its name).
             ///   - person: Whose devices decide: yours.
             ///   - plan: A setup or upgrade card's: the calls approving it runs, in order.
-            ///   - requestSha256: What a device signs: SHA-256 (lowercase hex) of the card's canonical JSON (approvals.card_sha256): its command, routes, limit, machine and expiry, and a setup card's setup and plan, an upgrade card's upgrade and plan, a read card's kind, lasts and asker.
+            ///   - requestSha256: What a device signs: SHA-256 (lowercase hex) of the card's canonical JSON (approvals.card_sha256): its command, routes, limit, machine (its `machines` as text) and expiry, and a setup card's setup and plan, an upgrade card's upgrade and plan, a read card's kind, lasts and asker.
             ///   - routes: The routes its calls may take.
             ///   - setup: A setup card's: what a spawn from an agent profile needs in place first.
             ///   - state:
@@ -1640,7 +1640,7 @@ extension Components {
                 kind: Components.Schemas.ApprovalKind? = nil,
                 lasts: Swift.String? = nil,
                 limit: Swift.Int32? = nil,
-                machine: Swift.String? = nil,
+                machines: [Components.Schemas.MachineRef]? = nil,
                 person: Components.Schemas.MemberRef? = nil,
                 plan: [Components.Schemas.ApprovalPlannedCall]? = nil,
                 requestSha256: Swift.String? = nil,
@@ -1663,7 +1663,7 @@ extension Components {
                 self.kind = kind
                 self.lasts = lasts
                 self.limit = limit
-                self.machine = machine
+                self.machines = machines
                 self.person = person
                 self.plan = plan
                 self.requestSha256 = requestSha256
@@ -1687,7 +1687,7 @@ extension Components {
                 case kind
                 case lasts
                 case limit
-                case machine
+                case machines
                 case person
                 case plan
                 case requestSha256
@@ -2166,7 +2166,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveApprovalRequest/approval`.
             internal var approval: Components.Schemas.ApprovalRef
-            /// Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's.
+            /// Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's and its machine the card's `machines` as text (their names joined with ", ").
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveApprovalRequest/signed`.
             internal var signed: Components.Schemas.Signed
@@ -2176,7 +2176,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - approval: The card.
-            ///   - signed: Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's.
+            ///   - signed: Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's and its machine the card's `machines` as text (their names joined with ", ").
             ///   - workspace:
             internal init(
                 approval: Components.Schemas.ApprovalRef,
