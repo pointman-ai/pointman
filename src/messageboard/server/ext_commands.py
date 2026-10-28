@@ -264,10 +264,10 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
         machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
         raise board.BoardError(f"/{ext_id} {cmd.slash}: which machine? It's on {', '.join(machines)}")
-    params = _params(ext_id, cmd, rest)
     if cmd.form and m.client is not None and m.run is None:
         raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in {cmd.form}; "
                                "its value is sealed into the vault")
+    params = _params(ext_id, cmd, rest)
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
                           "asked_by": p.handle, "status": "running", "text": text.strip()[:300],

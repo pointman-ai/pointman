@@ -170,3 +170,14 @@ def test_form_counts_only_usable_items_sealed_to_this_machine(store, variant, ex
     item(c, 3, "other.key")
     (ext,) = people.client_extensions(c, 1, "studio", {"codex": client})
     assert ext["credentials"][0]["have"] == expected
+
+
+def test_client_add_does_not_echo_accidentally_supplied_key_words(store, monkeypatch):
+    c, _ = store
+    health(c, "client/codex")
+    def no_parse(*args):
+        pytest.fail("private-form input must not reach argument parsing")
+    monkeypatch.setattr(ext_commands, "_params", no_parse)
+    with pytest.raises(board.BoardError, match="in the app") as caught:
+        ext_commands.run(c, None, None, "/codex add fixture-secret-value", thread_id=1, channel_id=1, workspace_id=1)
+    assert "fixture-secret-value" not in str(caught.value)
