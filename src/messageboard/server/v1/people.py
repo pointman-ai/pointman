@@ -472,14 +472,17 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
             who=r["handle"] or r["name"] or r["session_id"][:8], agent=bool(r["handle"]), ram_mb=r["ram_mb"],
             procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],
             scratch_partial=bool(r["scratch_partial"]), seen_at=iso(r["seen_at"])))
-    clients = {i: e.manifest for i, e in extension_releases.catalogue(c, workspace_id=workspace_id).items()
-               if e.manifest.client is not None}
+    clients = None       # most reads have no key clients; don't read the catalogue for those
     out = []
-    for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, mc.name AS machine, k.opens
+    for r in c.execute(f"""SELECT t.id, t.name, a.last_seen, a.info, mc.name AS machine, k.opens, h.parts AS health_parts, host.name AS health_machine
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
                           LEFT JOIN agents a ON a.name = t.name
                           LEFT JOIN machine_keys k ON k.token_name = t.name LEFT JOIN machines mc ON mc.id = k.machine_id
-                          WHERE t.kind = 'node'""", (workspace_id,)):
+                          LEFT JOIN node_machines nm ON nm.token_id = t.id
+                          LEFT JOIN machines host ON host.id = COALESCE(nm.machine_id, k.machine_id)
+                          LEFT JOIN node_health h ON h.machine_id = host.id
+                                                 AND h.workspace_id = ?
+                          WHERE t.kind = 'node'""", (workspace_id, workspace_id)):
         info = json.loads(r["info"] or "{}")
         s = on_stream.get(r["name"])
         seen = max(filter(None, (r["last_seen"], s and s["last_seen"])), default=None)
@@ -487,13 +490,20 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
         # a node goes by its machine's short name, the one `--node` takes (mac-m4, nixos: James, 2850 [3791]);
         # one from before short names, by its token's
         name = machine if machine and sessions.MACHINE_NAME.fullmatch(machine) else r["name"]
+        parts = (core_db.loads(r["health_parts"], []) or []) if machine == r["health_machine"] else []
+        forms = []
+        if any(isinstance(p, dict) and str(p.get("id", "")).startswith("client/") for p in parts):
+            if clients is None:
+                clients = {i: e.manifest for i, e in extension_releases.catalogue(c, workspace_id=workspace_id).items()
+                           if e.manifest.client is not None and e.manifest.credentials}
+            forms = client_extensions(c, workspace_id, machine, clients, parts=parts)
         out.append(NodeOut(id=encode("node", r["id"]), name=name, machine=machine,
                            platform=info.get("platform"), version=(s and s["version"]) or info.get("version"),
                            online=bool(s) or bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
                            last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
                            opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else [],
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
-                           extensions=node_extensions(s, info, client_extensions(c, workspace_id, machine, clients)),
+                           extensions=node_extensions(s, info, forms),
                            publishing=publishing_out(info),
                            sessions=resident.get(machine, []), usage=usage.get(machine, [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
@@ -577,14 +587,15 @@ def _credentials(raw) -> list[dict]:
     return out
 
 
-def client_extensions(c, workspace_id: int, machine: str | None, clients: dict) -> list[dict]:
+def client_extensions(c, workspace_id: int, machine: str | None, clients: dict, *, parts=None) -> list[dict]:
     """A process-free client's forms, from the workspace catalogue, only where health says it is installed.
     Counts include only live items sealed to this machine; core never opens their values."""
     if not machine or not clients:
         return []
-    row = c.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
-                       WHERE h.workspace_id = ? AND mc.name = ?""", (workspace_id, machine)).fetchone()
-    parts = core_db.loads(row["parts"], []) if row else []
+    if parts is None:
+        row = c.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                           WHERE h.workspace_id = ? AND mc.name = ?""", (workspace_id, machine)).fetchone()
+        parts = core_db.loads(row["parts"], []) if row else []
     installed = {p["id"].removeprefix("client/"): p for p in parts or []
                  if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"].startswith("client/")}
     if not installed.keys() & clients.keys():

@@ -181,3 +181,34 @@ def test_client_add_does_not_echo_accidentally_supplied_key_words(store, monkeyp
     with pytest.raises(board.BoardError, match="in the app") as caught:
         ext_commands.run(c, None, None, "/codex add fixture-secret-value", thread_id=1, channel_id=1, workspace_id=1)
     assert "fixture-secret-value" not in str(caught.value)
+
+
+def test_nodes_without_client_health_do_not_read_the_catalogue(store, monkeypatch):
+    c, _ = store
+    health(c, "extension/rota")
+    def unexpected(*args, **kwargs):
+        raise AssertionError("a node without client health does not need the client catalogue")
+    monkeypatch.setattr(extension_releases, "catalogue", unexpected)
+    queries = []
+    c.set_trace_callback(queries.append)
+    assert len(people.nodes_out(c, SimpleNamespace(streams=None), 1)) == 1
+    assert len(queries) == 3, "health joins the node read; only nodes, sessions and usage are read"
+
+
+def test_multiple_nodes_share_one_catalogue_read(store, monkeypatch):
+    c, client = store
+    c.executescript("""
+        INSERT INTO tokens VALUES (9, 'linux', 10, 'node');
+        INSERT INTO workspace_members VALUES (10, 1);
+        INSERT INTO agents VALUES ('linux', 0, '{"hostname":"nixos"}');
+        INSERT INTO node_machines VALUES (9, 2, 0);
+    """)
+    health(c, "client/codex", machine=1)
+    health(c, "client/codex", machine=2)
+    calls = []
+    def catalogue(conn, *, workspace_id):
+        calls.append(workspace_id)
+        return {'codex': SimpleNamespace(manifest=client)}
+    monkeypatch.setattr(extension_releases, "catalogue", catalogue)
+    assert len(people.nodes_out(c, SimpleNamespace(streams=None), 1)) == 2
+    assert calls == [1]

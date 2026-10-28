@@ -235,6 +235,18 @@ def clients(conn, workspace_id: int) -> dict[str, str]:
             sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.client is not None}
 
 
+def member_client_columns(alias: str = "m") -> str:
+    """An agent or session's client, read with its member row (never for people or robots)."""
+    return (f"CASE WHEN {alias}.kind = 'agent' THEN COALESCE(cs.client, cps.client, "
+            f"CASE WHEN cs.member_id IS NOT NULL OR cps.member_id IS NOT NULL THEN 'claude' END) "
+            f"END AS client_extension")
+
+
+def member_client_joins(alias: str = "m") -> str:
+    return (f"LEFT JOIN agent_settings cs ON cs.member_id = {alias}.id "
+            f"LEFT JOIN agent_settings cps ON cps.member_id = {alias}.parent_id")
+
+
 def member_clients(conn, ids: list[int]) -> dict[int, str]:
     """These agents' clients, inheriting the registered parent's for a session's own member."""
     if not ids:

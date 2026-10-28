@@ -786,6 +786,11 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
     """Each outside extension's newest approved version (by version, then by when it came): a workspace's, or
     those of every workspace a member is in. `only` (id, version): that version, for a pin. `held`: versions waiting
     for an owner's OK (upgrades.py) too. A compiled one's source has its builds: each platform's package's hash."""
+    from . import answer
+    have = answer.rows()
+    key = (id(conn), workspace_id, member_id, only, held)
+    if have is not None and key in have.catalogues:
+        return dict(have.catalogues[key])
     cond, arg = _whose(workspace_id, member_id)
     args = (arg,)
     if only is not None:
@@ -819,6 +824,8 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
         if "builds" in e.source:                        # each platform's, in the manifest's order
             got = builds[(e.workspace_id, e.manifest.extension.id, e.manifest.extension.version)]
             e.source["builds"] = {p: got[p] for p in e.manifest.extension.platforms if p in got}
+    if have is not None:
+        have.catalogues[key] = dict(out)
     return out
 
 

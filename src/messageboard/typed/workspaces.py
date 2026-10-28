@@ -123,15 +123,17 @@ def handle_ids(c, handles: list[str]) -> dict[str, str]:
                                                              handles)}
 
 
-def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None]]:
+def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None, str | None]]:
     """Each of these members (mem_7): whether everything the apps unlock is open to them, and the extension a robot
-    is the own account of (EXT-83)."""
+    is the own account of (EXT-83), and an agent's client extension."""
     if not ids:
         return {}
     numbers = [int(i.split("_", 1)[1]) for i in ids]
     marks = ",".join("?" * len(numbers))
-    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"])
-            for r in c.execute(f"SELECT id, unlock_all, extension FROM members WHERE id IN ({marks})", numbers)}
+    from ..server import agent_registry
+    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"])
+            for r in c.execute(f"SELECT m.id, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
+                               f"FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({marks})", numbers)}
 
 
 def members(x: Call, rows) -> list[people_pb2.Member]:
@@ -139,13 +141,10 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     parents' ids."""
     flags = unlocked(x.c, [m.id for m in rows])
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
-    from ..server import agent_registry
-    clients = {f"mem_{n}": client for n, client in agent_registry.member_clients(
-        x.c, [convert.number(m.id) for m in rows]).items()}
     out = []
     for m in rows:
-        unlock_all, extension = flags.get(m.id, (False, None))
-        out.append(member_pb(m, unlock_all, parents, extension, clients.get(m.id)))
+        unlock_all, extension, client = flags.get(m.id, (False, None, None))
+        out.append(member_pb(m, unlock_all, parents, extension, client))
     return out
 
 

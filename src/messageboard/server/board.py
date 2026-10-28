@@ -62,7 +62,10 @@ def member_by_handle(conn, handle: str) -> sqlite3.Row | None:
 def members(conn) -> list[sqlite3.Row]:
     """Everyone on the board, less agents that were despawned (their posts still show them): people, agents, then
     robots."""
-    return conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle FROM members m
+    from . import agent_registry
+    return conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle,
+                                   {agent_registry.member_client_columns()} FROM members m
+                            {agent_registry.member_client_joins()}
                             LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
                            ORDER BY m.kind = 'robot', m.kind DESC, m.handle""").fetchall()
 

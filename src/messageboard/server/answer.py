@@ -19,6 +19,7 @@ ROWS: ContextVar["Rows | None"] = ContextVar("answer_rows", default=None)
 
 class Rows:
     def __init__(self):
+        self.catalogues: dict[tuple, dict] = {}  # request-local, keyed by connection and complete visibility/pin scope
         self.channels: dict[int, object] = {}     # those the reader may see (id, kind, name, workspace_id)
         self.messages: dict[int, object] = {}     # posts and threads' first posts, any the answer read
         self.members: dict[int, object] = {}      # by id: any the answer read (id, kind, handle, name, avatar_sha)
@@ -51,7 +52,9 @@ class Rows:
     def member(self, n: int, workspace: int, wrote: set[int]):
         """A member the reader may see: in the workspace, or one who `wrote` a post they may see (`authors`)."""
         r = self.members.get(n)
-        return r if r is not None and "avatar_sha" in r and ((n, workspace) in self.here or n in wrote) else None
+        return r if (r is not None and "avatar_sha" in r
+                     and (r["kind"] != "agent" or "client_extension" in r)
+                     and ((n, workspace) in self.here or n in wrote)) else None
 
     def authors(self, workspace: int) -> set[int]:
         """Who wrote the posts the reader may see in the workspace."""
@@ -102,7 +105,7 @@ def members(rows, workspace: int | None = None) -> None:
 
 
 # the tables these rows come from
-TABLES = {"channels", "channel_members", "messages", "post_blocks", "members", "workspace_members", "items"}
+TABLES = {"channels", "channel_members", "messages", "post_blocks", "members", "workspace_members", "items", "agent_settings"}
 
 
 def items(rows) -> None:
@@ -117,8 +120,11 @@ def forget(tables: set[str] | None = None) -> None:
     """A write to `tables` (None: it doesn't say which): what was read from them before it may have changed."""
     if (got := ROWS.get()) is not None and (tables is None or tables & TABLES):
         got.__init__()
-    elif got is not None and tables & NAMED:
-        got.numbers.clear()
+    elif got is not None:
+        if tables & {"extension_releases", "extension_holds"}:
+            got.catalogues.clear()
+        if tables & NAMED:
+            got.numbers.clear()
 
 
 NAMED = {"members", "machines", "vault_items"}     # the tables names.py looks a name's number up in (TYPES-20)

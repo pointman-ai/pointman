@@ -530,9 +530,11 @@ def items_out(conn, names: list[str], *, log_limit: int = 50) -> list[dict]:
     # (with what a typed answer's Linked takes of them: answer.py)
     spaces = {it["workspace_id"] for it in its.values()}
     space = spaces.pop() if len(spaces) == 1 else None
-    people = conn.execute(f"""SELECT id, handle, name, kind, avatar_sha,
-                                     id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
-                              FROM members WHERE id IN ({','.join('?' * len(who))})""", (space, *who)).fetchall() \
+    from . import agent_registry
+    people = conn.execute(f"""SELECT m.id, m.handle, m.name, m.kind, m.avatar_sha,
+                                     {agent_registry.member_client_columns()},
+                                     m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
+                              FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({','.join('?' * len(who))})""", (space, *who)).fetchall() \
         if who else []
     answer.members(people, space)
     handles = {r["id"]: r["handle"] for r in people}
