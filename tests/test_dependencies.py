@@ -288,6 +288,7 @@ def test_a_setup_card_core_asks_for(core):
     conn = db.connect(core.data / "board.db")
     try:
         with db.transaction(conn):
+            names.machine_number(conn, "studio")       # a machine core knows, as its node's report made it
             a = approvals.ask_setup(conn, workspace_id=1, person_id=conn.execute(
                 "SELECT id FROM members WHERE handle = 'james'").fetchone()[0], machine="studio", asked_by="james",
                 command="/spawn ux2 studio ~/agents/ux2 --profile loupe", summary="Set up @ux2", plan=plan, setup=setup)

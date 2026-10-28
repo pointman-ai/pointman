@@ -435,7 +435,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
     db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent", about)
     conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL WHERE handle = ?",
-                 (spawner_id, names.machine_number(conn, machine), handle))
+                 (spawner_id, names.known_machine(conn, machine), handle))
     if back:
         conn.execute("UPDATE members SET description = ? WHERE handle = ?", (about, handle))
     status = (f"⏳ Bringing **{handle}** back{source}: {label} on {machine}, working in `{folder}`." if back else
@@ -484,7 +484,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                            **({"task": task} if task else {}),
                            # waiting on its setup card: the job goes once that's done (release)
                            **({"setup": {"approvals": cards}} if setup else {})})),
-                        spawner["handle"], spawner_id, names.machine_number(conn,
+                        spawner["handle"], spawner_id, names.known_machine(conn,
                                                                             machine), t, t, "setup" if setup else "queued",
                         ws)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
@@ -680,7 +680,7 @@ def ready(conn, rid: int) -> int | None:
         _end_spawn(conn, r, f"@{p['handle']} was set up on {r['machine']}, but nothing would wake it: {e}")
         return None
     conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?",
-                 (names.machine_number(conn, r["machine"]), member_id))
+                 (names.known_machine(conn, r["machine"]), member_id))
     if p.get("profile"):
         seed_memory(conn, r, p, member_id)
     where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
@@ -831,7 +831,7 @@ def _take_away(conn, m, actor) -> int:
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                            VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"],
-                         names.machine_number(conn, m["spawned_machine"]),
+                         names.known_machine(conn, m["spawned_machine"]),
                          t, t)).fetchone()[0]
 
 

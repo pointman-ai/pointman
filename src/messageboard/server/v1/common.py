@@ -23,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import answer, board, db as core_db, numbers, timings
+from .. import answer, board, db as core_db, names, numbers, timings
 
 PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "memory": "memo", "item": "item", "move": "move", "sprint": "sprint",
@@ -139,6 +139,11 @@ def install_errors(app: FastAPI) -> None:
     @app.exception_handler(board.BoardError)
     async def board_error(_, e: board.BoardError):
         return body(400, "invalid_request", str(e))
+
+    @app.exception_handler(names.NotFound)
+    async def no_such(_, e: names.NotFound):
+        # a name a store was given that nothing has ("no machine called X", names.known_machine)
+        return body(404, "not_found", str(e))
 
 
 async def bounded(request: Request) -> None:

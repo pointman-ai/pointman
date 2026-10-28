@@ -225,7 +225,7 @@ def queue_on(c, machine: str, kind: str, params: dict, p) -> int:
     return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at,
                                               updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                      (kind, db.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
-                      core_names.machine_number(c, machine), t, t)).fetchone()[0]
+                      core_names.known_machine(c, machine), t, t)).fetchone()[0]
 
 
 async def finished(x: Call, rid: int, wait: float):

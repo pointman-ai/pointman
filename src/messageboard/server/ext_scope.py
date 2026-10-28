@@ -180,7 +180,7 @@ def queue(conn, workspace_id: int, machine: str, extension: str, kind: str, want
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, db.dumps(jobparams.params(kind, params)), by[0], by[1],
-                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                         names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def connected(conn, workspace_id: int | None, machine: str | None, has: set[str],

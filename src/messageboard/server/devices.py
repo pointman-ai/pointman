@@ -201,7 +201,7 @@ def pinned_report(conn, machine: str, value) -> None:
     if not isinstance(value, list):
         return
     pinned = json.dumps(list(dict.fromkeys(n for n in map(normalized, value) if n))[:MAX_PINNED])
-    n = names.machine_number(conn, machine)
+    n = names.machine_number(conn, machine, make=True)
     row = conn.execute("SELECT devices FROM machine_devices WHERE machine_id = ?", (n,)).fetchone()
     if row is not None and row["devices"] == pinned:
         return

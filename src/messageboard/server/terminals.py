@@ -212,8 +212,8 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
         qid = conn.execute("""INSERT INTO questions (workspace_id, channel_id, message_id, machine_id, member_id, thread,
                                                      pane, kind, text, options, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, names.machine_number(conn, machine), agent["id"],
-                            root["id"], pane, kind, text, json.dumps(options), t, t)).fetchone()[0]
+                           (workspace_id, root["channel_id"], mid, names.machine_number(conn, machine, make=True),
+                            agent["id"], root["id"], pane, kind, text, json.dumps(options), t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "question")
     return qid, True
@@ -261,7 +261,7 @@ def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> 
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
-                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                         names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def owners(conn, workspace_id: int) -> list[int]:
@@ -325,7 +325,7 @@ def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle
                                                       pane_ref, command)
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                             (workspace_id, p.member_id, getattr(p, "token_id", None),
-                             names.machine_number(conn, machine), kind, names.member_number(conn, handle), folder, t,
+                             names.known_machine(conn, machine), kind, names.member_number(conn, handle), folder, t,
                              names.member_number(conn, driver), driver_until, driver_mode, pane_ref,
                              command)).fetchone()
         rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle,
@@ -370,7 +370,7 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
                                                     created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (DRIVE_KIND, json.dumps(jobparams.params(DRIVE_KIND, {"terminal": f"term_{term['id']}",
                                                                              "handle": agent.handle, "op": op, **params})),
-                            agent.handle, agent.member_id, names.machine_number(conn,
+                            agent.handle, agent.member_id, names.known_machine(conn,
                                                                                 term["machine"]), term["workspace_id"], db.now(),
                             db.now())).fetchone()[0]
         audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",

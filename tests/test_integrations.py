@@ -142,6 +142,7 @@ def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F
     assert r.status_code == 409 and "sheep is on no machine" in r.text
     # two machines run it, and you've signed in on neither: core starts it on one whose node is there
     monkeypatch.setattr(ext_scope, "running_on", lambda ws, ext: {"laptop", "studio"} if ext == "sheep" else set())
+    machine(env, "laptop")                    # as its node's report of what it runs made it
     laptop = make_token(env["data"], "laptop", "daemon", "agent")
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "laptop"}}, headers=laptop)
     r = start(c, james, "sheep")
