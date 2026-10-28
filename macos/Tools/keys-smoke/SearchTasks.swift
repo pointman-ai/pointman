@@ -16,9 +16,9 @@ import SwiftUI
     let post = TypedJSON.post(1601, thread: 160, by: 9, "AGC-16 is in release 18, with AGC-21.", at: "2026-10-21T03:13:00Z")
     let linked: [String: Any] = [
         "members": [TypedJSON.james], "threads": [TypedJSON.threadSummary(160, title: "Release 18")],
-        "tasks": [["id": TypedJSON.id("task", 16), "ref": "AGC-16", "title": "Node: one ClientSpec per client",
+        "tasks": [["id": "task_\(16)", "ref": "AGC-16", "title": "Node: one ClientSpec per client",
                    "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]
-    let thread: [String: Any] = ["id": TypedJSON.id("thr", 160), "channel": TypedJSON.id("ch", 3), "title": "Release 18",
+    let thread: [String: Any] = ["id": "thr_\(160)", "channel": TypedJSON.id("ch", 3), "title": "Release 18",
                                  "createdAt": "2026-10-21T03:00:00Z", "replies": 1]
     let head = TypedJSON.data(["thread": thread, "linked": linked,
                                "posts": [TypedJSON.post(1600, thread: 160, by: 9, "Release 18 is out.", at: "2026-10-21T03:00:00Z"), post]])

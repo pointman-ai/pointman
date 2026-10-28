@@ -115,9 +115,9 @@ final class MoveTaskCore: @unchecked Sendable {
             let listed = cards.withLock { $0 }.filter { $0.project == project && $0.level == level }
             return (200, [level == "epic" ? "epics" : "tasks": listed.map(json), "linked": linked()])
         case ("GET", TypedJSON.path("/sprints")):
-            return (200, ["sprints": [["id": TypedJSON.id("sprint", 9), "name": "Sprint 9", "team": "editors"]]])
+            return (200, ["sprints": [["id": "sprint_\(9)", "name": "Sprint 9", "team": "editors"]]])
         case ("GET", TypedJSON.path("/milestones")):
-            return (200, ["milestones": [["id": TypedJSON.id("milestone", 1), "project": TypedJSON.id("project", 1), "slug": "beta",
+            return (200, ["milestones": [["id": "milestone_\(1)", "project": TypedJSON.id("project", 1), "slug": "beta",
                                           "title": "Beta"]]])
         case ("GET", TypedJSON.path("/posts")): return (200, ["posts": [Any]()])
         case ("GET", TypedJSON.path("/moves")): return (200, ["moves": [Any]()])
@@ -279,7 +279,7 @@ private struct MoveTaskTransport: ClientTransport {
         move["fromProject"] = TypedJSON.id("project", 1)
         move["toProject"] = TypedJSON.id("project", 2)
         move["oldRef"] = "PFE-14"
-        let summary: [String: Any] = ["id": TypedJSON.id("task", 14), "ref": moved.ref, "title": moved.title,
+        let summary: [String: Any] = ["id": "task_\(14)", "ref": moved.ref, "title": moved.title,
                                       "state": TypedJSON.state(moved.state, moved.category)]
         if let event = TypedJSON.event("ev_900", "item.moved", ["task": MoveTaskCore.json(moved), "move": move],
                                        linked: MoveTaskCore.linked(tasks: [summary])) {

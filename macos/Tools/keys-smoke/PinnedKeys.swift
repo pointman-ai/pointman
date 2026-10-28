@@ -30,7 +30,7 @@ enum PinnedCore {
     /// what the answers link: James and Configurate, thread 7600 "Pins" in #c3
     static let linked: [String: Any] = ["members": [TypedJSON.james, TypedJSON.configurate],
                                         "threads": [TypedJSON.threadSummary(7600, channel: 3, title: "Pins")],
-                                        "channels": [["id": TypedJSON.id("ch", 3), "name": "c3", "kind": "KIND_CHANNEL"]]]
+                                        "channels": [["id": "ch_\(3)", "name": "c3", "kind": "KIND_CHANNEL"]]]
 
     static func text(_ id: Int) -> String { id >= 7700 ? "Reply \(id) in the side thread." : "Post \(id) of the pinned thread." }
 }
@@ -49,7 +49,7 @@ enum PinnedCore {
     }
     let rootSide = TypedJSON.side(of: 7605, count: 2, lastAt: at(7701), last: 7701, people: [5])
     @Sendable func json(_ value: Any) -> Data { TypedJSON.data(value) }
-    let head: [String: Any] = ["thread": ["id": TypedJSON.id("thr", 7600), "channel": TypedJSON.id("ch", 3), "title": "Pins",
+    let head: [String: Any] = ["thread": ["id": "thr_\(7600)", "channel": TypedJSON.id("ch", 3), "title": "Pins",
                                           "createdAt": at(7600), "replies": 9, "lastPostAt": at(7609), "startedBy": TypedJSON.id("mem", 9)],
                                "posts": (7600...7609).map(post), "activity": [rootSide], "linked": PinnedCore.linked]
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, body in

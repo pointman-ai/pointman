@@ -135,7 +135,7 @@ final class SignInCore: @unchecked Sendable {
             case ("GET", "\(ws)/posts"):                                  // ListPosts in thread 120 (its query cut off)
                 return (200, ["posts": [Self.post], "linked": Self.linked])
             case ("GET", "\(ws)/threads/thr_120"):
-                return (200, ["thread": ["id": TypedJSON.id("thr", 120), "channel": TypedJSON.id("ch", 3), "title": "pointman-tuis",
+                return (200, ["thread": ["id": "thr_\(120)", "channel": TypedJSON.id("ch", 3), "title": "pointman-tuis",
                                          "createdAt": "2026-10-23T20:40:00Z"],
                               "posts": [Self.post], "linked": Self.linked])
             case ("GET", _) where path.hasSuffix("/follows"):

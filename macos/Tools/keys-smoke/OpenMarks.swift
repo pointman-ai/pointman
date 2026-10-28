@@ -32,7 +32,7 @@ import SwiftUI
         let last = thread == 7200 ? newest7200.withLock { $0 } : 7119
         let read = readThrough.withLock { $0 }
         let unread = thread == 7200 ? (read + 1...max(read + 1, last)).filter { $0 % 2 == 1 && $0 <= last }.count : 0
-        let t: [String: Any] = ["id": TypedJSON.id("thr", thread), "channel": TypedJSON.id("ch", 3), "title": thread == 7200 ? "Unread" : "Opens",
+        let t: [String: Any] = ["id": "thr_\(thread)", "channel": TypedJSON.id("ch", 3), "title": thread == 7200 ? "Unread" : "Opens",
                                 "createdAt": at(thread), "replies": last - thread, "unread": unread, "lastPostAt": at(last)]
         var activity: [[String: Any]] = []
         if thread == 7100 { activity = [TypedJSON.side(of: 7110, count: 2, lastAt: at(7301), last: 7301, people: [5])] }

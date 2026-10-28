@@ -76,10 +76,10 @@ import SwiftUI
         return p
     }
     func summary(_ id: Int, _ name: String) -> [String: Any] {
-        ["id": TypedJSON.id("file", id), "kind": "other", "name": name, "version": TypedJSON.id("ver", id * 10 + 1)]
+        ["id": "file_\(id)", "kind": "other", "name": name, "version": TypedJSON.id("ver", id * 10 + 1)]
     }
     let head: [String: Any] = [
-        "thread": ["id": TypedJSON.id("thr", 150), "channel": TypedJSON.id("ch", 3), "title": "Captions", "createdAt": "2026-10-21T01:00:00Z",
+        "thread": ["id": "thr_\(150)", "channel": TypedJSON.id("ch", 3), "title": "Captions", "createdAt": "2026-10-21T01:00:00Z",
                    "replies": 3],
         "posts": [post(1500, "The captions for the Spacesheep video.", by: 5, file: 9501),
                   post(1501, "And last week's, which went.", by: 5, file: 9502),

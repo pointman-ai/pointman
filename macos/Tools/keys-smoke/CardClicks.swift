@@ -542,12 +542,12 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     let found = TypedJSON.data([
         "posts": (100..<104).map { TypedJSON.post($0 * 10, thread: $0, by: 9, "The relay for thread \($0 - 100) is up.",
                                                   at: "2026-10-19T14:0\($0 % 10):00Z") },
-        "threads": (100..<104).map { ["id": TypedJSON.id("thr", $0), "channel": TypedJSON.id("ch", 3), "title": "Thread \($0 - 100)",
+        "threads": (100..<104).map { ["id": "thr_\($0)", "channel": TypedJSON.id("ch", 3), "title": "Thread \($0 - 100)",
                                       "createdAt": "2026-10-19T13:00:00Z", "replies": 1] },
         "items": [TypedJSON.id("task", 12)],
         "linked": ["members": [TypedJSON.james],
                    "threads": (100..<104).map { TypedJSON.threadSummary($0, title: "Thread \($0 - 100)") },
-                   "tasks": [["id": TypedJSON.id("task", 12), "ref": "PFE-12", "title": "Ship the Singapore relay",
+                   "tasks": [["id": "task_\(12)", "ref": "PFE-12", "title": "Ship the Singapore relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]])
     BoardV1.answer(api, with: ClickStub { method, path in
         if path.hasSuffix("/me") {

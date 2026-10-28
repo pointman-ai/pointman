@@ -41,7 +41,7 @@ import SwiftUI
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_109") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/threads/thr_109") {
             return (200, TypedJSON.data([
-                "thread": ["id": TypedJSON.id("thr", 109), "channel": TypedJSON.id("ch", 3), "title": "UI/UX", "createdAt": "2026-10-21T06:00:00Z"],
+                "thread": ["id": "thr_\(109)", "channel": TypedJSON.id("ch", 3), "title": "UI/UX", "createdAt": "2026-10-21T06:00:00Z"],
                 "posts": [out(1900)],
                 "activity": [TypedJSON.side(of: 1900, count: 20, lastAt: "2026-10-21T08:57:00Z", last: 1920, people: [6, 9])],
                 "linked": linked]))
