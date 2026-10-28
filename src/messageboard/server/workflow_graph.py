@@ -976,7 +976,7 @@ def _checked(got: Read, catalog: dict[str, Kind]) -> Read:
             if n.get("kind") == "run":
                 got.problems.append(problem(
                     "E_RUN_AS", n["id"], "A run step runs only in a workflow that runs as a robot.",
-                    "Add run_as = \"<the extension's robot>\" at the top, or take the step out."))
+                    "Add run_as = \"<a robot's handle>\" at the top, or take the step out."))
     return got
 
 
@@ -998,7 +998,7 @@ def _meta(data: dict, known: set[str], say) -> tuple[str | None, bool, str | Non
     run_as = data.get("run_as")
     if run_as is not None and not (isinstance(run_as, str) and RUN_AS.fullmatch(run_as)):
         say(problem("E_LITERAL", "run_as", "run_as is a robot's handle, like \"release\".",
-                    "Name the extension's robot it runs as, or take run_as out to run as whoever switches it on."))
+                    "Name the robot it runs as, or take run_as out to run as whoever switches it on."))
         run_as = None
     return ((name.strip() if isinstance(name, str) else None), on is True,
             run_as.removeprefix("@").lower() if run_as else None)
