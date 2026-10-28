@@ -36,6 +36,41 @@ final class AgentProfilesTests: XCTestCase {
                .init(name: "profile", hint: "the agent profile it's made from", choices: ["cairn", "loupe", "shipwright"],
                      optional: true, rest: nil, prefixes: nil, choicesBy: nil, flag: "--profile")])
 
+    func testClientChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
+        let list = try extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_CLIENT"},{"id":"custom","name":"A custom client","kind":"KIND_CLIENT"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
+        let choices = AgentSettings.clients(in: list, current: "grok")
+        XCTAssertEqual(choices.map(\.id), ["custom", "grok"])
+        XCTAssertEqual(choices.map(\.name), ["A custom client", "Grok Build"])
+        XCTAssertEqual(AgentSettings.clients(in: [], current: "claude").map(\.id), ["claude"])
+        XCTAssertEqual(AgentSettings.clients(in: list, current: "removed").map(\.id), ["custom", "grok", "removed"])
+    }
+
+    func testClientReferencesDecodeAndUpdateWithoutAnEnum() throws {
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","client":{"id":"grok"}}"#.utf8))
+        let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
+        XCTAssertEqual(agent.client, "grok")
+        let request = BoardV1.AgentChanges(client: "custom-client").request("helper")
+        XCTAssertEqual(request.changes?.client?.id, "custom-client")
+        XCTAssertEqual(request.updateMask, "client")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        let changes = try XCTUnwrap(json["changes"] as? [String: Any])
+        XCTAssertEqual(changes["client"] as? [String: String], ["id": "custom-client"])
+        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","client":{"id":"grok"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).client, "grok")
+        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","client":{"id":"custom-client"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(summary).client, "custom-client")
+        let person = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_2","handle":"james","kind":"KIND_PERSON"}"#.utf8))
+        XCTAssertNil(V1Models.member(person).client)
+    }
+
+    func testSpawnAcceptsNewCatalogueClientChoicesFromCore() throws {
+        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["grok", "grok:fast", "custom-client"],
+                                   optional: true, rest: nil, prefixes: nil, choicesBy: nil)
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: ""), ["grok", "grok:fast", "custom-client"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "cu"), ["custom-client"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "", within: ["grok"]), ["grok", "grok:fast"])
+    }
+
     func testAProfileIsAKindOfItsOwnWithItsAgentTable() throws {
         let list = try extensions()
         XCTAssertEqual(list.filter(ExtensionList.isProfile).map(\.id), ["loupe", "cairn", "shipwright"])
@@ -315,7 +350,7 @@ final class AgentProfilesTests: XCTestCase {
                 return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"id": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "client": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"id": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
             }
             if path.contains("/health") { return (200, Data(PendingProfileTests.health.utf8)) }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }

@@ -21,6 +21,8 @@ struct Member: Codable, Hashable, Identifiable {
     var machine: String? = nil
     /// in the workspace's agent registry (ListAgents); nil when the app hasn't read it with this member
     var registered: Bool? = nil
+    /// The client extension this agent runs on, as linked members carry it.
+    var client: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an

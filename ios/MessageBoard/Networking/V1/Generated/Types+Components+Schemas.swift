@@ -58,7 +58,7 @@ extension Components {
             /// The client it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/client`.
-            internal var client: Components.Schemas.Client?
+            internal var client: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/Agent/description`.
             internal var description: Swift.String?
             /// Its project folder there: an absolute path, or ~/….
@@ -158,7 +158,7 @@ extension Components {
             ///   - wakes: A node wakes it when it's mentioned.
             internal init(
                 behaviors: [Components.Schemas.ExtensionRef]? = nil,
-                client: Components.Schemas.Client? = nil,
+                client: Components.Schemas.ExtensionRef? = nil,
                 description: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
@@ -5822,10 +5822,6 @@ extension Components {
         internal typealias ClearNeedsYouRequestReason = Swift.String
         /// - Remark: Generated from `#/components/schemas/ClearNeedsYouResponse`.
         internal typealias ClearNeedsYouResponse = OpenAPIRuntime.OpenAPIObjectContainer
-        /// Known values: CLIENT_UNSPECIFIED, CLIENT_CLAUDE, CLIENT_CODEX
-        ///
-        /// - Remark: Generated from `#/components/schemas/Client`.
-        internal typealias Client = Swift.String
         /// - Remark: Generated from `#/components/schemas/CloseCallRequest`.
         internal struct CloseCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CloseCallRequest/call`.
@@ -21954,6 +21950,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Member/avatarUrl`.
             internal var avatarUrl: Swift.String?
+            /// An agent's coding client, from its settings; unset for people and robots.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/client`.
+            internal var client: Components.Schemas.ExtensionRef?
             /// Their profile: what they work on, what they're good at.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/description`.
@@ -22000,6 +22000,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - avatarUrl: Their picture, a 512 px square WebP, signed; unset: their initials.
+            ///   - client: An agent's coding client, from its settings; unset for people and robots.
             ///   - description: Their profile: what they work on, what they're good at.
             ///   - despawnedAt:
             ///   - _extension: The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
@@ -22015,6 +22016,7 @@ extension Components {
             ///   - unlockAll: Everything the apps unlock is open to them, for testing.
             internal init(
                 avatarUrl: Swift.String? = nil,
+                client: Components.Schemas.ExtensionRef? = nil,
                 description: Swift.String? = nil,
                 despawnedAt: Foundation.Date? = nil,
                 _extension: Components.Schemas.ExtensionRef? = nil,
@@ -22030,6 +22032,7 @@ extension Components {
                 unlockAll: Swift.Bool? = nil
             ) {
                 self.avatarUrl = avatarUrl
+                self.client = client
                 self.description = description
                 self.despawnedAt = despawnedAt
                 self._extension = _extension
@@ -22046,6 +22049,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case avatarUrl
+                case client
                 case description
                 case despawnedAt
                 case _extension = "extension"
@@ -22106,6 +22110,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberSummary/avatarUrl`.
             internal var avatarUrl: Swift.String?
+            /// An agent's coding client, for its badge beside posts and mentions.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberSummary/client`.
+            internal var client: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/handle`.
             internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/id`.
@@ -22118,18 +22126,21 @@ extension Components {
             ///
             /// - Parameters:
             ///   - avatarUrl: Their picture, signed; unset: their initials.
+            ///   - client: An agent's coding client, for its badge beside posts and mentions.
             ///   - handle:
             ///   - id:
             ///   - kind:
             ///   - name:
             internal init(
                 avatarUrl: Swift.String? = nil,
+                client: Components.Schemas.ExtensionRef? = nil,
                 handle: Swift.String? = nil,
                 id: Swift.String? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
                 name: Swift.String? = nil
             ) {
                 self.avatarUrl = avatarUrl
+                self.client = client
                 self.handle = handle
                 self.id = id
                 self.kind = kind
@@ -22137,6 +22148,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case avatarUrl
+                case client
                 case handle
                 case id
                 case kind
@@ -30153,7 +30165,7 @@ extension Components {
             /// The client it runs on; unset: as it was, else Claude Code.
             ///
             /// - Remark: Generated from `#/components/schemas/RegisterAgentRequest/client`.
-            internal var client: Components.Schemas.Client?
+            internal var client: Components.Schemas.ExtensionRef?
             /// Its folder there: an absolute path, or ~/….
             ///
             /// - Remark: Generated from `#/components/schemas/RegisterAgentRequest/folder`.
@@ -30189,7 +30201,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.MemberRef,
-                client: Components.Schemas.Client? = nil,
+                client: Components.Schemas.ExtensionRef? = nil,
                 folder: Swift.String? = nil,
                 machine: Components.Schemas.MachineRef,
                 model: Swift.String? = nil,
