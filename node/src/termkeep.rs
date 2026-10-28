@@ -1357,6 +1357,8 @@ pub async fn found(dir: &Path) -> Vec<String> {
             ids.push(id.to_string());
         } else {
             let _ = std::fs::remove_file(e.path());
+            // and what the node kept beside it (sessions.rs: its bracketed paste)
+            let _ = std::fs::remove_file(dir.join(format!("{id}.paste")));
         }
     }
     ids.sort();

@@ -54,6 +54,8 @@ const SCROLLBACK: usize = 2000;
 const AGENT_KIND: &str = "agent";
 const PASTE_START: &str = "\x1b[200~";
 const PASTE_END: &str = "\x1b[201~";
+/// Bracketed paste on, as a program asks its terminal for it: what an adopted session's screen is given again.
+const PASTE_ON: &[u8] = b"\x1b[?2004h";
 /// Keys go to a keeper at most this much at once.
 const KEYS_AT_ONCE: usize = 32 * 1024;
 /// Between named keys, as a person presses them: Claude Code reads one at a time.
@@ -314,21 +316,46 @@ struct Live {
     /// Its keeper's gone: the socket closed.
     gone: AtomicBool,
     changed: tokio::sync::Notify,
+    /// Its program has bracketed paste on, kept beside its keeper (`<pane>.paste`) for the node after this one,
+    /// whose screen starts from what the keeper still held: Claude Code turns it on once, at start (PT-12).
+    paste: AtomicBool,
+    paste_mark: PathBuf,
 }
 
 impl Live {
-    fn new(handle: &str, pane: &str, since: f64, keeper: termkeep::Writer) -> Arc<Live> {
+    /// `dir`: where its keeper is (the node's `sessions/`).
+    fn new(handle: &str, pane: &str, since: f64, keeper: termkeep::Writer, dir: &Path) -> Arc<Live> {
+        let paste_mark = dir.join(format!("{pane}.paste"));
+        let mut screen = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
+        // a session a node before this one saw turn bracketed paste on has it still
+        let paste = paste_mark.exists();
+        if paste {
+            screen.process(PASTE_ON);
+        }
         Arc::new(Live {
             handle: handle.to_string(),
             pane: pane.to_string(),
             since,
             keeper: tokio::sync::Mutex::new(keeper),
-            screen: Mutex::new(vt100::Parser::new(ROWS, COLS, SCROLLBACK)),
+            screen: Mutex::new(screen),
             seen: AtomicU64::new(0),
             exited: Mutex::new(None),
             gone: AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
+            paste: AtomicBool::new(paste),
+            paste_mark,
         })
+    }
+
+    /// Whether its program has bracketed paste on now: kept beside its keeper when it changes.
+    fn note_paste(&self) {
+        let on = self.screen.lock().unwrap().screen().bracketed_paste();
+        if self.paste.swap(on, Ordering::SeqCst) != on {
+            let kept = if on { std::fs::write(&self.paste_mark, b"") } else { std::fs::remove_file(&self.paste_mark) };
+            if let Err(e) = kept {
+                warn!("session @{} in {}: keeping its bracketed paste: {e}", self.handle, self.pane);
+            }
+        }
     }
 
     /// Its output into the screen, as it comes (acked, so the keeper lets it go), until the keeper's gone.
@@ -343,6 +370,7 @@ impl Live {
                         let skip = seen.saturating_sub(at) as usize;
                         self.screen.lock().unwrap().process(&bytes[skip.min(bytes.len())..]);
                         self.seen.store(end, Ordering::SeqCst);
+                        self.note_paste();
                     }
                     let _ = self.keeper.lock().await.ack(end).await;
                     self.changed.notify_waiters();
@@ -518,6 +546,7 @@ impl Sessions {
         if let Some(status) = self.status() {
             status.forget_pane(pane);
         }
+        let _ = std::fs::remove_file(self.dir().join(format!("{pane}.paste")));
     }
 
     fn lock_for(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -569,7 +598,7 @@ impl Sessions {
             let _ = to.hangup().await;
             return Err(format!("a {:?} keeper, not an agent's session", held.kind));
         };
-        let live = Live::new(&handle, id, held.opened as f64, to);
+        let live = Live::new(&handle, id, held.opened as f64, to, dir);
         tokio::spawn(live.clone().read(from));
         live.repaint().await;
         if let Some(old) = self.live.lock().unwrap().insert(handle.clone(), live) {
@@ -812,7 +841,7 @@ impl Sessions {
             let _ = to.hangup().await;
             return Err(format!("@{handle}'s session's keeper didn't take it"));
         }
-        let live = Live::new(handle, &spec.id, now(), to);
+        let live = Live::new(handle, &spec.id, now(), to, &self.dir());
         tokio::spawn(live.clone().read(from));
         Ok(live)
     }

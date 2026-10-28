@@ -109,6 +109,9 @@ node every 2 s. Enter opens the picked one live:
   10 s the view comes back and says so.
 - **Pastes:** the view turns bracketed paste on in your terminal while a session is open, so a paste of several
   lines goes in as one, as Claude Code takes it. For a program without it (`paste` false), the brackets are taken out.
+  Claude Code turns it on once, at start, so the node keeps it beside the session's keeper (`sessions/<pane>.paste`):
+  a node that takes a session over after an update starts its screen from what the keeper still held, and gives it
+  bracketed paste again from that file.
 - **Your terminal** keeps its title and its settings: they're put back when you come back to the view. One smaller
   than the session says so on its last row ("session 120×40, terminal 80×24: cut to fit").
 - **Who:** anyone with `pm` open on the machine, with no card and no check beyond the socket being this user's (James,

@@ -285,6 +285,12 @@ async fn resident_sessions_in_their_own_terminals() {
     let log = node.log_text();
     assert!(!log.contains("never sent") && !log.contains("rm -rf build"), "a prompt or a tool's input in the log");
 
+    // 5c. its program turned bracketed paste on at start (as Claude Code does): the node's screen says so, and keeps
+    // it beside the keeper for the node after it (PT-12)
+    let screen = op(&sock, json!({"id": 3, "op": "session.screen", "pane": pane})).await;
+    assert_eq!((screen["ok"].clone(), screen["paste"].clone()), (json!(true), json!(true)), "{screen}");
+    assert!(dir.path(&format!("sessions/{pane}.paste")).exists(), "kept beside its keeper");
+
     // 6. a restarted node carries on with them, in the same keepers
     let log_before = node.log_text();
     drop(node);
@@ -301,6 +307,9 @@ async fn resident_sessions_in_their_own_terminals() {
     assert_eq!(s["agent"]["id"], "mem_101", "{listed}");
     assert_eq!((s["pane"].as_str(), s["state"].as_str()), (Some(pane.as_str()), Some("idle")));
     assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
+    // its bracketed paste too, which the keeper's output no longer has: the screen starts from what it still held
+    let screen = op(&sock, json!({"id": 3, "op": "session.screen", "pane": pane})).await;
+    assert_eq!(screen["paste"], true, "after a restart: {screen}");
     // still prompted, as if nothing happened
     let prompted =
         op(&sock, json!({"id": 3, "op": "session.prompt", "agent": {"name": "scout"}, "text": "after a restart"})).await;
@@ -321,6 +330,7 @@ async fn resident_sessions_in_their_own_terminals() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(!dir.path(&format!("sessions/{pane}.sock")).exists(), "its keeper ended with it");
+    assert!(!dir.path(&format!("sessions/{pane}.paste")).exists(), "and what was kept beside it");
 
     // 8. a session whose program ended is `exited`, and starts again, in a new keeper
     op(&sock, json!({"id": 6, "op": "session.prompt", "agent": {"name": "ranger"}, "text": "exit"})).await;
