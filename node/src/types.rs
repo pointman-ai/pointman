@@ -103,6 +103,11 @@ mod tests {
             let member: Member = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(member.client.id, id);
             assert_eq!(serde_json::to_value(&member).unwrap(), wire);
+            assert_eq!(Member::decode_from_slice(&member.encode_to_vec()).unwrap(), member);
+            let summary: MemberSummary = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(summary.client.id, id);
+            assert_eq!(serde_json::to_value(&summary).unwrap(), wire);
+            assert_eq!(MemberSummary::decode_from_slice(&summary.encode_to_vec()).unwrap(), summary);
             let register: RegisterAgentRequest = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(register.client.id, id);
             assert_eq!(serde_json::to_value(&register).unwrap(), wire);
@@ -113,7 +118,8 @@ mod tests {
             let wire = json!({"client": legacy});
             assert!(serde_json::from_value::<Agent>(wire.clone()).is_err());
             assert!(serde_json::from_value::<RegisterAgentRequest>(wire.clone()).is_err());
-            assert!(serde_json::from_value::<Member>(wire).is_err());
+            assert!(serde_json::from_value::<Member>(wire.clone()).is_err());
+            assert!(serde_json::from_value::<MemberSummary>(wire).is_err());
         }
         // The old field numbers are unknown fields, never interpreted as the new client.
         assert!(Agent::decode_from_slice(&[7 << 3, 1]).unwrap().client.is_unset());
