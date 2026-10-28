@@ -42,6 +42,7 @@ def test_an_install_seals_the_extensions_items_for_its_machine_first(world):
     assert max(asked) < install
     # asked once; a removal, and a machine not approved for secrets, ask nothing
     with db.transaction(conn):
+        names.machine_number(conn, "kiosk")       # (kiosk: a machine core knows, as its node's report made it)
         ext_scope.queue(conn, 1, "air", "rota", "extension.install")
         ext_scope.queue(conn, 1, "air", "rota", "extension.remove")
         ext_scope.queue(conn, 1, "kiosk", "rota", "extension.install")

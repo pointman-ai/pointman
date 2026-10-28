@@ -513,11 +513,12 @@ def edit_agent(handle: str, body: AgentChanges, request: Request, w: Workspace =
 
 
 def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: int, body: AgentRegistration,
-             said: dict, by) -> AgentOut:
+             said: dict, by, own: bool = False) -> AgentOut:
     """registration's work for both routes: the registry and its wake (agent_registry.register), audited as
     `agent.settings` by `by(action, target, detail)`. With a session (`pointman agents move`, MB-418): refused
     when the handle is another session's member (the wrong pane moved in under a name), else kept as the
-    agent's one session, so core's wakes resume it."""
+    agent's one session, so core's wakes resume it. `own`: the node's route, on its own machine (made when core
+    hasn't met it); a person's names a machine core knows, else 404."""
     if body.session_id:
         own = c.execute("SELECT session_id FROM members WHERE id = ?", (row["id"],)).fetchone()["session_id"]
         if own and own != body.session_id:
@@ -526,7 +527,7 @@ def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: i
     try:
         with core_db.transaction(c):
             before, after = agent_registry.register(c, row["id"], w.id, editor_id, body.machine, body.folder,
-                                                    body.client, body.model, body.resident)
+                                                    body.client, body.model, body.resident, own=own)
             if body.session_id:
                 waking.keep_session(c, row["handle"], body.session_id)
             by("agent.settings", encode("member", row["id"]),
@@ -542,7 +543,8 @@ def register_agent(handle: str, body: AgentRegistration, w: Workspace = Depends(
     """Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
     machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
     member too (one that chose a name with update_me). Owners and admins, through an app (`pointman agents
-    register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake."""
+    register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake. 404 for a
+    machine core doesn't know: its node makes it, as it connects."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")
     row = agent_row(c, w, handle, sessions_too=True)
@@ -813,7 +815,7 @@ def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(call
     w = owners_job(c, job, "register an agent")
     row = agent_row(c, w, h, sessions_too=True)
     return register(c, w, row, job["member_id"], body, {"job": job["id"], "machine": machine},
-                    lambda *a: audit.record(c, job["member_id"], *a, workspace_id=w.id))
+                    lambda *a: audit.record(c, job["member_id"], *a, workspace_id=w.id), own=True)
 
 
 @router.get("/node/agents/{handle}/token", include_in_schema=False)

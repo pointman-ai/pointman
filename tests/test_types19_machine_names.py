@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from messageboard.server import db, names, sessions
+from messageboard.server import agent_registry, db, names, sessions
+from tests.test_node_sessions import STUDIO_M, core, register  # noqa: F401  (core: a fixture)
 from tests.test_oauth import node  # noqa: F401  (a fixture)
 from tests.test_secrets import board  # noqa: F401  (node's fixture)
 from tests.test_workflow_engine import (  # noqa: F401  (fixtures)
@@ -103,3 +104,20 @@ def test_a_request_naming_a_machine_none_has_is_404_and_makes_none(node):  # noq
     assert machines(conn) == before and "studoi" not in before
     assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'oauth_start'").fetchone()[0] == 0
     conn.close()
+
+
+def test_a_person_registering_an_agent_on_a_machine_none_has_is_404_and_makes_none(core):  # noqa: F811
+    """RegisterAgent makes a machine only on its node's own route, from the node that vouches for it; a person naming
+    one core never met is told so (shipwright, thread 24392 [25253])."""
+    c, conn, james = core["c"], core["conn"], core["james"]
+    before = machines(conn)
+    r = register(c, james, "scene", machine={"name": "studoi"}, folder="/Users/j/scene")
+    assert (r.status_code, r.json()["error"]["message"]) == (404, "machine: no machine studoi"), r.text
+    scene, me = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "james"))
+    with pytest.raises(names.NotFound, match="^no machine called studoi$"):     # the store's own, under the route
+        agent_registry.register(conn, scene, 1, me, "studoi", "/Users/j/scene")
+    assert machines(conn) == before and conn.execute(
+        "SELECT COUNT(*) FROM agent_settings s JOIN members m ON m.id = s.member_id WHERE m.handle = 'scene'"
+    ).fetchone()[0] == 0
+    r = register(c, james, "scene", machine={"name": "studio"}, folder="/Users/j/scene")     # one core knows
+    assert r.status_code == 200 and r.json()["agent"]["machine"] == STUDIO_M, r.text

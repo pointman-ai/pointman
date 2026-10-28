@@ -287,18 +287,22 @@ UNREGISTERED_DAYS = 14     # an agent that posted (or was renamed) this recently
 
 
 def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: str, folder: str,
-             client: str | None = None, model: str | None = None, resident: bool | None = None) -> tuple[dict, dict]:
+             client: str | None = None, model: str | None = None, resident: bool | None = None,
+             own: bool = False) -> tuple[dict, dict]:
     """An agent core wakes from now on: its machine and folder in the registry (edit(), checked and audited by
     the caller), and woken on that machine as spawning.ready does for a spawned one. A session's member too: a
     session that chose a name posts under it, and once it's registered a mention wakes it there when its
-    session is closed. Returns (before, after)."""
+    session is closed. `own`: the machine is the caller's own, vouched for by its node (the node's route), so
+    one core hasn't met is made; else it's looked up, names.NotFound for a name no machine has. Returns
+    (before, after)."""
     if not machine or not folder:
         raise Invalid("machine and folder: where it runs")
     changes = {"machine": machine, "folder": folder}
     changes |= {k: v for k, v in (("client", client), ("model", model), ("resident", resident)) if v is not None}
-    # where it runs may be a machine core hasn't met yet (refs.MAY_BE_NEW: RegisterAgentRequest's machine), once
-    # its name is one
-    number = names.machine_number(conn, check(changes)["machine"], make=True)
+    # a person or an agent naming another machine: a lookup ("no machine called X"); only a node registering on its
+    # own machine makes one (shipwright, thread 24392 [25253])
+    machine = check(changes)["machine"]
+    number = names.machine_number(conn, machine, make=True) if own else names.known_machine(conn, machine)
     before, after = edit(conn, member_id, workspace_id, editor_id, changes)
     conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?", (number, member_id))
     return before, after

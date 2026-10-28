@@ -93,6 +93,7 @@ def test_a_mention_never_wakes_a_robot_and_its_author_is_told(conn):
     ext = robots.extension_robot(conn, 1, "spacesheep")
     # even on the wake list, with a node's settings, as an agent would be
     conn.execute("UPDATE members SET wake = 1 WHERE id IN (?, ?, ?)", (scene, mac, ext))
+    names.machine_number(conn, "studio")          # the spawns' machine, as its node's report made it
     for m in (scene, mac, ext):
         agent_registry.from_spawn(conn, m, "studio", "~/x", "claude", None)
     ch = board.create_channel(conn, "loft", "the loft", james)
