@@ -1009,6 +1009,34 @@ settings = { features = { mcp = true } }
     }
 
     #[test]
+    fn toml_mcp_updates_keep_auth_and_clear_revoked_grants() {
+        let text = TOY.to_string()
+            + r#"
+[client.mcp]
+via = "config-file"
+file = ".vendor/config.toml"
+key = "mcp_servers"
+settings = { compat = { claude = { mcps = false } } }
+"#;
+        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let home = std::env::temp_dir().join(format!("mb-client-toml-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".vendor")).unwrap();
+        let path = home.join(".vendor/config.toml");
+        std::fs::write(&path, "model = 'chosen'\n[auth]\nprovider = 'login'\n[mcp_servers.revoked]\nurl = 'old'\n")
+            .unwrap();
+        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).unwrap();
+        let got: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(got["model"].as_str(), Some("chosen"));
+        assert_eq!(got["auth"]["provider"].as_str(), Some("login"));
+        assert_eq!(got["compat"]["claude"]["mcps"].as_bool(), Some(false));
+        assert!(got["mcp_servers"].as_table().unwrap().is_empty());
+        std::fs::write(&path, "invalid = [").unwrap();
+        assert!(client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid = [");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn a_manifest_says_each_thing_it_gets_wrong() {
         assert!(with("").is_ok());
         let refused = |text: &str, why: &str| {
