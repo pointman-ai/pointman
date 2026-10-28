@@ -600,7 +600,7 @@ final class McpCore: @unchecked Sendable {
 
     /// An extension made elsewhere (`pointman add`), as core would list it.
     func seed(_ record: [String: Any]) {
-        lock.withLock { extensions[(record["id"] as? [String: String])?["value"] ?? ""] = record }
+        lock.withLock { extensions[record["id"] as? String ?? ""] = record }
     }
 
     /// An MCP server as core keeps it: what was sent, under its name, its machines as the extension's scope.

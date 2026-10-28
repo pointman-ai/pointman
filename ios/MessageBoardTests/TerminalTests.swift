@@ -290,7 +290,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertFalse(session.contains("thread") || shell.contains("thread"), "an agent has one session: no thread (1018 [5655])")
         let answer = try TerminalSigning.answerPayload(question: "q_12", pane: "w1:p2", key: "1", machine: "studio", ws: "ws_1",
                                                        now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
-        XCTAssertEqual(answer, #"{"name":"1","machine":"studio","nonce":"n","op":"session.answer","pane":"w1:p2","question":"q_12","ts":1791340800,"ws":"ws_1"}"#)
+        XCTAssertEqual(answer, #"{"key":"1","machine":"studio","nonce":"n","op":"session.answer","pane":"w1:p2","question":"q_12","ts":1791340800,"ws":"ws_1"}"#)
         let id = TerminalSigning.openID()
         XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
     }

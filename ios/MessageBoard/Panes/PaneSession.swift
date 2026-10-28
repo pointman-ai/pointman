@@ -23,9 +23,10 @@ struct PaneContext: Hashable {
     var post: String?
     var file: String?
 
-    /// As stream.proto and CreatePane carry it: ids as messages, the agent by handle.
+    /// As stream.proto and CreatePane carry it: ids as messages, the agent by its handle (without the @) and the item by its
+    /// ref, as their names.
     var typed: Components.Schemas.PaneContext {
-        .init(agent: agent.map { .init($0) }, file: file.map { .init($0) }, item: item.map { .init($0) }, post: post.map { .init($0) },
+        .init(agent: agent.map { a in .init(String(a.drop { $0 == "@" })) }, file: file.map { .init($0) }, item: item.map { .init($0) }, post: post.map { .init($0) },
               thread: thread.map { .init($0) })
     }
 }

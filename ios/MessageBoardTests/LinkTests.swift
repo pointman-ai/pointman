@@ -669,7 +669,7 @@ final class SearchTaskTests: XCTestCase {
         let titles = [1: "AGC-8 \u{00B7} talk", 2: "Release 18"]
         return ["posts": posts.map { Typed.post($0, thread: $0, author: 1, text: texts[$0]) },
                 "threads": posts.map { Typed.thread($0, channel: 1, title: titles[$0] ?? "") },
-                "items": items.map { ["task": Typed.id("task", $0.0)] },
+                "items": items.map { Typed.id("task", $0.0) },
                 "linked": Typed.linked(threads: posts.map { Typed.threadSummary($0, channel: 1, title: titles[$0] ?? "") },
                                        channels: [Typed.channelSummary(1, name: "agc")],
                                        tasks: items.map { summary($0.0, $0.1, $0.2, "Backlog", "backlog") })]

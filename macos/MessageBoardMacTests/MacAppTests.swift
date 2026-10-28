@@ -3425,7 +3425,7 @@ final class ExtensionSignInTests: XCTestCase {
                                                                  signIn: true))
 
     func testAFormSaysItSignsIn() throws {
-        let json = #"{"id":"rota","credentials":[{"id":"claude","title":"Claude account","secret": {"name": "rota.{label}"},"needed":1,"have":0,"sign_in":true},{"id":"key","title":"API key","secret": {"name": "rota.key"}}]}"#
+        let json = #"{"id":"rota","credentials":[{"id":"claude","title":"Claude account","item":"rota.{label}","needed":1,"have":0,"sign_in":true},{"id":"key","title":"API key","item":"rota.key"}]}"#
         let ext = try JSONDecoder().decode(NodeExtension.self, from: Data(json.utf8))
         XCTAssertEqual(ext.credentials?.map(\.signIn), [true, nil])
         XCTAssertEqual(ext.credentials?.first?.missing, true)

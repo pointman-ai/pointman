@@ -237,7 +237,7 @@ final class SecretPointerTests: XCTestCase {
         SecretCore.answer = { req, body in
             switch (req.httpMethod, req.url?.path) {
             case ("POST", Typed.path("/secrets/OPENAI_KEY/versions")):
-                return (201, ["secretVersion": ["id": "sec_5", "secret": "OPENAI_KEY", "version": 2, "status": "STATUS_READING"],
+                return (201, ["secretVersion": ["id": "sec_5", "secret": ["name": "OPENAI_KEY"], "version": 2, "status": "STATUS_READING"],
                               "sealTo": [["machine": ["name": "mac-m4"], "key": machine.publicKey.rawRepresentation.base64EncodedString()]]]
                              as [String: Any])
             case ("POST", Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal")):
@@ -263,9 +263,9 @@ final class SecretPointerTests: XCTestCase {
         let made1 = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked[0].body) as? [String: Any])
         XCTAssertNil(made1["thread"], "the box posts the pointer itself: no announcement from core")
         let sealing = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked[1].body) as? [String: Any])
-        XCTAssertEqual((sealing["secretVersion"] as? [String: String])?["value"], "sec_5")
+        XCTAssertEqual((sealing["secretVersion"] as? [String: String])?["id"], "sec_5")
         let seals = try XCTUnwrap(sealing["seals"] as? [[String: Any]])
-        XCTAssertEqual(seals.map { ($0["machine"] as? [String: String])?["value"] }, ["mac-m4"])
+        XCTAssertEqual(seals.map { ($0["machine"] as? [String: String])?["name"] }, ["mac-m4"])
         let sealed = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(seals.first?["sealed"] as? String)))
         let shared = try machine.sharedSecretFromKeyAgreement(with: try Curve25519.KeyAgreement.PublicKey(rawRepresentation: sealed.prefix(32)))
         let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(sealed.prefix(32)) + machine.publicKey.rawRepresentation,

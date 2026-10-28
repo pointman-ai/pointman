@@ -479,7 +479,7 @@ final class PostLinkChipsTests: XCTestCase {
     /// a robot from ListMembers: its kind and the extension it's the account of
     func testARobotMember() throws {
         var robot = Typed.member(7, "spacesheep", name: "Spacesheep", kind: "robot")
-        robot["extension"] = Typed.id("spacesheep")
+        robot["extension"] = ["id": "spacesheep"]
         let m = V1Models.member(try BoardV1.decode(Components.Schemas.Member.self, from: Typed.json(robot)))
         XCTAssertTrue(m.isRobot)
         XCTAssertFalse(m.isAgent)

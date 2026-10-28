@@ -104,7 +104,7 @@ final class RefCardsTests: XCTestCase {
                        NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false)]
         XCTAssertEqual(model.look(machine: "mac-m4").state, "online")
         XCTAssertEqual(model.look(machine: "nixos").state, "offline")
-        XCTAssertNil(model.look(machine: "air").state)
+        XCTAssertEqual(model.look(machine: "air").state, "gone", "a hostname no machine has now (TYPES-20)")
         XCTAssertNil(model.look(terminal: "term_42").state, "only the app that opened a terminal knows it")
         XCTAssertEqual(model.look(call: "call_5").label, "call_5")
         XCTAssertEqual(model.look(Ref.machine("nixos"), label: "nixos")?.state, "offline")
@@ -181,8 +181,8 @@ final class RefCardsTests: XCTestCase {
             "jobs": [["id": "job_9", "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
             "approvals": [["id": "apr_4", "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
             "needRecords": [["id": "workflows/canary/draft", "title": "Canary's draft", "state": "STATE_BLOCKED"]],
-            "secrets": [["name": ["name": "github-token"], "shared": false]],
-            "machines": [["name": ["name": "nixos"], "online": false]],
+            "secrets": [["id": "secret_4", "name": "github-token", "shared": false]],
+            "machines": [["id": "machine_7", "name": "nixos", "online": false]],
             "runs": [["id": "run_5611", "state": "STATE_CANCELLING"]],
             "projects": [["id": "proj_2", "key": "OLD", "archived": true]]])))
         let refs = PostRefs.of([
@@ -191,8 +191,8 @@ final class RefCardsTests: XCTestCase {
             try ref("job_9", ["job": ["id": "job_9"]]),
             try ref("apr_4", ["approval": ["id": "apr_4"]]),
             try ref("the draft", ["needRecord": ["id": "workflows/canary/draft"]]),
-            try ref("github-token", ["secret": ["name": "github-token"]]),
-            try ref("nixos", ["machine": ["name": "nixos"]]),
+            try ref("github-token", ["secret": ["id": "secret_4", "name": "github-token"]]),
+            try ref("nixos", ["machine": ["id": "machine_7", "name": "nixos"]]),
             try ref("run_5611", ["run": ["id": "run_5611"]]),
             try ref("OLD", ["project": ["id": "proj_2"]]),
         ], block: nil, linked: linked)
