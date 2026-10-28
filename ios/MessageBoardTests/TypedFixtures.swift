@@ -169,7 +169,7 @@ extension Typed {
     /// Task `task`'s move from one state to another (name, category), by member `by`; nil: on evidence.
     static func move(_ n: Int, task: Int, from: (String, String)?, to: (String, String), by: Int? = 1, at: String = at,
                      extra: [String: Any] = [:]) -> [String: Any] {
-        var m: [String: Any] = ["id": "move_\(n)", "item": ["task": id("task", task)], "toState": state(to.0, to.1), "at": at]
+        var m: [String: Any] = ["id": "move_\(n)", "item": id("task", task), "toState": state(to.0, to.1), "at": at]
         if let from { m["fromState"] = state(from.0, from.1) }
         if let by { m["by"] = id("mem", by) }
         m.merge(extra) { _, new in new }

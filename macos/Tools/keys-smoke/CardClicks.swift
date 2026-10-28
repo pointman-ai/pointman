@@ -544,7 +544,7 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
                                                   at: "2026-10-19T14:0\($0 % 10):00Z") },
         "threads": (100..<104).map { ["id": TypedJSON.id("thr", $0), "channel": TypedJSON.id("ch", 3), "title": "Thread \($0 - 100)",
                                       "createdAt": "2026-10-19T13:00:00Z", "replies": 1] },
-        "items": [["task": TypedJSON.id("task", 12)]],
+        "items": [TypedJSON.id("task", 12)],
         "linked": ["members": [TypedJSON.james],
                    "threads": (100..<104).map { TypedJSON.threadSummary($0, title: "Thread \($0 - 100)") },
                    "tasks": [["id": TypedJSON.id("task", 12), "ref": "PFE-12", "title": "Ship the Singapore relay",

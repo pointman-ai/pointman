@@ -21,7 +21,7 @@ enum RefCardsCore {
 
     static let cards = [
         Card(n: 12, title: "Relay costs on the dashboard", state: "Todo", category: "todo", rank: "a",
-             work: ["needs": [["task": TypedJSON.id("task", 13)], ["task": TypedJSON.id("task", 11)]],
+             work: ["needs": [TypedJSON.id("task", 13), TypedJSON.id("task", 11)],
                     "reviewers": [TypedJSON.id("mem", 6)], "attention": ["ATTENTION_BLOCKED"],
                     "body": "Its numbers come from PFE-14's meter; PFE-99 had the old ones.",
                     "links": ["https://github.com/pointman-ai/pointman/pull/42"]],

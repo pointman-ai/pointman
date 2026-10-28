@@ -67,7 +67,7 @@ final class LiveEventsTests: XCTestCase {
     func testMemberAndAgentEventsChangeMembersInPlace() throws {
         let model = try model()
         func member(_ name: String) -> [String: Any] {
-            ["id": "mem_\(7)", "member": ["id": "mem_\(7)", "handle": "scout", "name": name, "kind": "KIND_AGENT"]]
+            ["member": ["id": "mem_7", "name": "scout"], "now": ["id": "mem_7", "handle": "scout", "name": name, "kind": "KIND_AGENT"]]
         }
         model.apply([try event("ev_2", "member.created", member("Scout"), channel: nil, thread: nil)])
         XCTAssertEqual(model.members.map(\.name), ["Scout"])

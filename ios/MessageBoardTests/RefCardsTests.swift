@@ -275,7 +275,7 @@ final class RefCardsTests: XCTestCase {
         let epic = try Self.epic(Typed.epic(40, "Voice calls with agents", ref: "VOICE-1", project: 10))
         let agc = try Self.task(Typed.task(69, "Live clients", ref: "AGC-69", project: 11))
         let card = try Self.task(Typed.task(6, "Live agent sessions", ref: "VOICE-6", project: 10,
-                                            work: ["needs": [["task": Typed.id("task", 69)], ["task": Typed.id("task", 999)]],
+                                            work: ["needs": [Typed.id("task", 69), Typed.id("task", 999)],
                                                    "owner": Typed.id("mem", 4), "doers": [Typed.id("mem", 4)],
                                                    "reviewers": [Typed.id("mem", 5), Typed.id("mem", 4)],
                                                    "body": "Only clients flagged live (AGC-69) can join. Moved from MB-563.",
@@ -314,7 +314,7 @@ final class RefCardsTests: XCTestCase {
 
     func testADoneRefSaysItsDone() throws {
         let card = try Self.task(Typed.task(6, "Live agent sessions", ref: "VOICE-6",
-                                            work: ["needs": [["task": Typed.id("task", 12)]]]),
+                                            work: ["needs": [Typed.id("task", 12)]]),
                                  linked: Typed.linkedItems(tasks: [Typed.taskSummary(12, "Clients say what they are", "Done", "done",
                                                                                      ref: "AGC-12")]))
         let ref = try XCTUnwrap(TaskReferences.of(card).first)
@@ -434,7 +434,7 @@ final class RefCardsTests: XCTestCase {
     // MARK: the status chip
 
     func testTheStatusChipOpensWhatItNames() throws {
-        let blocked = try Self.task(Typed.task(6, "t", ref: "VOICE-6", work: ["needs": [["task": Typed.id("task", 69)]],
+        let blocked = try Self.task(Typed.task(6, "t", ref: "VOICE-6", work: ["needs": [Typed.id("task", 69)],
                                                                              "attention": ["ATTENTION_BLOCKED"]]),
                                     linked: Self.voiceLinked)
         XCTAssertEqual(CardStatus.of(blocked, me: "james")?.text, "Needs AGC-69")
@@ -453,7 +453,7 @@ final class RefCardsTests: XCTestCase {
     func testOpenAReferenceIsAskedForTheTaskAndListsItsReferences() async throws {
         let model = try await Self.model(answer: { _ in nil })
         model.projects.took(try Self.task(Typed.task(6, "Live agent sessions", ref: "VOICE-6",
-                                                     work: ["needs": [["task": Typed.id("task", 69)]], "owner": Typed.id("mem", 4)]),
+                                                     work: ["needs": [Typed.id("task", 69)], "owner": Typed.id("mem", 4)]),
                                           linked: Self.voiceLinked))
         XCTAssertEqual(model.references(of: "VOICE-6").map(\.name), ["AGC-69", "@boardsmith"])
         model.askReferences("VOICE-6")
@@ -532,7 +532,7 @@ final class RefCardsTests: XCTestCase {
     private static func voiceBoard() async throws -> AppModel {
         let card = Typed.task(6, "Node: live agent sessions for the voice extension, shown as runs (\"in a call in #thread\")",
                               ref: "VOICE-6", project: 10, kind: "feature", work: [
-                                "needs": [["task": Typed.id("task", 69)], ["task": Typed.id("task", 12)], ["task": Typed.id("task", 999)]],
+                                "needs": [Typed.id("task", 69), Typed.id("task", 12), Typed.id("task", 999)],
                                 "owner": Typed.id("mem", 4), "reviewers": [Typed.id("mem", 5)],
                                 "body": "The node starts each agent's call session the way it starts every run: the same hooks, account, servers and identity, forked from its session. It's registered as a run, so it shows in the node's sessions and in Active Agents, and Stop ends it.\n\n**Done when:** a live session takes words mid-turn, streams text and stops on request, shows as a run, and is tested. Only clients flagged `live` (AGC-69) can join.\n\nMoved from MB-563.",
                                 "attention": ["ATTENTION_BLOCKED"], "target": ["year": 2026, "month": 10, "day": 23], "labels": ["voice", "node"],
@@ -617,7 +617,7 @@ final class RefCardsTests: XCTestCase {
         try task(Typed.task(6, "Live agent sessions", ref: "VOICE-6", project: 10, kind: "feature", work: [
             "owner": Typed.id("mem", 3), "doers": [Typed.id("mem", 4)], "reviewers": [Typed.id("mem", 5), Typed.id("mem", 3)],
             "working": [Typed.id("mem", 4)],
-            "needs": [["task": Typed.id("task", 69)], ["task": Typed.id("task", 999)]], "relates": [["task": Typed.id("task", 7)]],
+            "needs": [Typed.id("task", 69), Typed.id("task", 999)], "relates": [Typed.id("task", 7)],
             "links": ["https://github.com/pointman-ai/pointman/pull/42"], "labels": ["voice", "node"], "thread": Typed.id("thr", 868),
             "body": "Waits on SEC-4's keys too.", "attention": ["ATTENTION_BLOCKED"],
         ], extra: ["epic": Typed.id("epic", 40), "sprint": Typed.id("sprint", 41), "milestone": Typed.id("ms", 3),

@@ -65,7 +65,7 @@ extension TypedJSON {
     /// Task `task`'s move from one state to another (name, category), by member `by`.
     static func move(_ n: Int, task: Int, from: (String, String), to: (String, String), by: Int = 9,
                      at: String = "2026-10-21T09:30:00Z") -> [String: Any] {
-        ["id": "move_\(n)", "item": ["task": id("task", task)], "fromState": state(from.0, from.1), "toState": state(to.0, to.1),
+        ["id": "move_\(n)", "item": id("task", task), "fromState": state(from.0, from.1), "toState": state(to.0, to.1),
          "by": id("mem", by), "at": at]
     }
 
