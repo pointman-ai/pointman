@@ -37,6 +37,24 @@ pub fn named(name: &str) -> Option<&'static dyn ClientSpec> {
         .or_else(|| crate::clientmanifest::installed().into_iter().find(|s| s.client().name == name))
 }
 
+/// Resolve an installed client extension or a built-in spec. Unknown ids name the command that adds them.
+pub fn resolve(name: &str) -> Result<&'static dyn ClientSpec, String> {
+    named(name).ok_or_else(|| format!("no client called {name} here: `pm add {name}`"))
+}
+
+/// A spawn or wake needs a spec whose protocol this node can run.
+pub fn runnable(name: &str) -> Result<&'static dyn ClientSpec, String> {
+    let spec = resolve(name)?;
+    if !spec.runs() {
+        return Err(format!(
+            "{} agents don't run on nodes yet: they run {}",
+            spec.client().label,
+            crate::clients::runs().join(", ")
+        ));
+    }
+    Ok(spec)
+}
+
 /// How a client's runs talk, which is code in the node: the rest of a client can be data (clientmanifest.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]

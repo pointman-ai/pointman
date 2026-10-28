@@ -93,6 +93,34 @@ mod tests {
     }
 
     #[test]
+    fn agent_clients_are_extension_refs_in_json_and_binary() {
+        for id in ["claude", "codex", "grok", "zcode", "my-custom-client"] {
+            let wire = json!({"client": {"id": id}});
+            let agent: Agent = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(agent.client.id, id);
+            assert_eq!(serde_json::to_value(&agent).unwrap(), wire);
+            assert_eq!(Agent::decode_from_slice(&agent.encode_to_vec()).unwrap(), agent);
+            let member: Member = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(member.client.id, id);
+            assert_eq!(serde_json::to_value(&member).unwrap(), wire);
+            let register: RegisterAgentRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(register.client.id, id);
+            assert_eq!(serde_json::to_value(&register).unwrap(), wire);
+            assert_eq!(RegisterAgentRequest::decode_from_slice(&register.encode_to_vec()).unwrap(), register);
+        }
+        assert!(super::pool().enum_by_name("pointman.v1.Client").is_none());
+        for legacy in [json!("CLIENT_CLAUDE"), json!("CLIENT_CODEX"), json!(1)] {
+            let wire = json!({"client": legacy});
+            assert!(serde_json::from_value::<Agent>(wire.clone()).is_err());
+            assert!(serde_json::from_value::<RegisterAgentRequest>(wire.clone()).is_err());
+            assert!(serde_json::from_value::<Member>(wire).is_err());
+        }
+        // The old field numbers are unknown fields, never interpreted as the new client.
+        assert!(Agent::decode_from_slice(&[7 << 3, 1]).unwrap().client.is_unset());
+        assert!(RegisterAgentRequest::decode_from_slice(&[5 << 3, 2]).unwrap().client.is_unset());
+    }
+
+    #[test]
     fn enums_are_their_prefixed_names() {
         let item = list::Item { title: "Tests".into(), tone: Tone::TONE_GOOD.into(), ..Default::default() };
         let wire = json!({"title": "Tests", "tone": "TONE_GOOD"});

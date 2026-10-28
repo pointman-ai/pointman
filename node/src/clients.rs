@@ -71,15 +71,6 @@ pub fn runs() -> Vec<&'static str> {
     crate::clientspec::all().into_iter().filter(|s| s.runs()).map(|s| s.client().name).collect()
 }
 
-/// Every client's name, said: "claude, codex or gemini".
-fn names_said() -> String {
-    let names: Vec<&str> = all().map(|c| c.name).collect();
-    match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
-        _ => names.join(""),
-    }
-}
-
 /// The kind in the node's hello that says a spawn or wake for a client it hasn't got installs it first ([`ensure`]):
 /// no job of its own (as `agent.profile`).
 pub const INSTALL_KIND: &str = "client.install";
@@ -372,10 +363,7 @@ fn tilde(p: &Path, home: &Path) -> String {
 
 /// Whether a client a wake or spawn asks for runs here: one the node runs agents on, installed. Its program.
 pub fn check(search: &Search, name: &str, machine: &str) -> Result<PathBuf, String> {
-    let runs = runs();
-    if !runs.contains(&name) {
-        return Err(format!("{} agents don't run on nodes yet: they run {}", label(name), runs.join(", ")));
-    }
+    crate::clientspec::runnable(name)?;
     search
         .find(name)
         .ok_or_else(|| format!("{} isn't installed on {machine}: {}", label(name), add_hint(name, machine)))
@@ -385,12 +373,10 @@ pub fn check(search: &Search, name: &str, machine: &str) -> Result<PathBuf, Stri
 /// [14113]: on demand, so nothing is downloaded that isn't used): its program, and what installing it said, if it
 /// was. One at a time with any other install of it; one that came in the meantime is used.
 pub fn ensure(search: &Search, name: &str, machine: &str) -> Result<(PathBuf, Option<String>), String> {
-    match check(search, name, machine) {
-        Ok(p) => return Ok((p, None)),
-        Err(e) if !runs().contains(&name) => return Err(e),
-        Err(_) => {}
+    let c = crate::clientspec::runnable(name)?.client();
+    if let Some(p) = search.find(name) {
+        return Ok((p, None));
     }
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
     let _one = Lock::take(&search.dir, name)?;
     if let Some(p) = search.find(name) {
         return Ok((p, None));
@@ -470,7 +456,7 @@ fn said(c: &Client, machine: &str, before: Option<String>, after: Option<String>
 /// `pm add <client>` on this machine, or core's `extension.install` of one: the node's own copy, the newest from its
 /// vendor, unless the person has one of their own, which is left as it is. Installed again, it's updated. What to say.
 pub fn install(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
+    let c = crate::clientspec::resolve(name)?.client();
     let _one = Lock::take(&search.dir, name)?;
     install_locked(search, c, machine)
 }
@@ -673,7 +659,7 @@ fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<Stri
 /// `pm upgrade` of the node's own copy: its vendor's newest. One the person installed is theirs to update. What to
 /// say.
 pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
+    let c = crate::clientspec::resolve(name)?.client();
     match search.find(name) {
         Some(p) if search.is_ours(&p) => install(search, name, machine),
         Some(theirs) => Ok(format!(
@@ -690,7 +676,7 @@ pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, Str
 /// Claude Code, the native build its installer linked, but never ~/.claude, its settings and sign-in). One the person
 /// installed stays. What to say.
 pub fn remove(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
+    let c = crate::clientspec::resolve(name)?.client();
     let _one = Lock::take(&search.dir, name)?;
     let folder = search.dir.join(name);
     let mut had = folder.exists();
@@ -1236,7 +1222,10 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             install(&s2, "codex", "nixos").unwrap_err(),
             "Codex CLI couldn't be downloaded on nixos: this node has nowhere to download it from"
         );
-        assert_eq!(install(&s, "aider", "nixos").unwrap_err(), "no client \"aider\": claude, codex or gemini");
+        assert_eq!(install(&s, "aider", "nixos").unwrap_err(), "no client called aider here: `pm add aider`");
+        // Wakes and spawns reject an unknown extension before attempting any download.
+        assert_eq!(check(&s, "aider", "nixos").unwrap_err(), "no client called aider here: `pm add aider`");
+        assert_eq!(ensure(&s, "aider", "nixos").unwrap_err(), "no client called aider here: `pm add aider`");
         assert_eq!(
             upgrade(&s, "codex", "nixos").unwrap_err(),
             "Codex CLI isn't installed on nixos: `pm add codex --nodes nixos` installs it"

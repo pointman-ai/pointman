@@ -414,9 +414,9 @@ pub fn keep(logs: &Path, run_id: i64, client: &str, extensions: Option<&Path>, a
     if let Some(dir) = extensions {
         crate::clientmanifest::set_dir(dir);
     }
-    match crate::clientspec::named(client) {
-        Some(spec) => spec.keep(logs, run_id, argv),
-        None => keep_failed(logs, run_id, &format!("no client {client:?}")),
+    match crate::clientspec::resolve(client) {
+        Ok(spec) => spec.keep(logs, run_id, argv),
+        Err(why) => keep_failed(logs, run_id, &why),
     }
 }
 

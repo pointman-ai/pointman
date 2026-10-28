@@ -340,7 +340,7 @@ pub fn agent_of(row: &Value, catalogue: &[Value]) -> Agent {
         .filter_map(|e| e["id"].as_str().map(str::to_string))
         .collect();
     let s = |k: &str| row[k].as_str().filter(|v| !v.is_empty()).map(str::to_string);
-    let client = s("client").map(|c| c.trim_start_matches("CLIENT_").to_lowercase());
+    let client = row["client"]["id"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
     Agent {
         name: s("name").unwrap_or_else(|| handle.clone()),
         description: s("description").unwrap_or_else(|| format!("@{handle}, as an agent profile.")),
@@ -429,9 +429,29 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_client_survives_profile_export() {
+        let row = json!({"handle": "scout", "client": {"id": "my-custom-client"}});
+        let a = agent_of(&row, &[]);
+        assert_eq!(a.client, "my-custom-client");
+        let r = Repo {
+            id: "scout".into(),
+            publisher: "pointman-ai".into(),
+            avatar: None,
+            today: (2026, 10, 28),
+            template: false,
+        };
+        let made = files(&a, &r);
+        let text = std::str::from_utf8(&made[0].1).unwrap();
+        let manifest: toml::Value = toml::from_str(text).unwrap();
+        assert_eq!(manifest["agent"]["client"].as_str(), Some("my-custom-client"));
+        assert_eq!(manifest["agent"]["clients"][0].as_str(), Some("my-custom-client"));
+        assert_eq!(agent_of(&json!({"handle": "scout"}), &[]).client, crate::clientspec::DEFAULT);
+    }
+
+    #[test]
     fn an_agent_exports_its_settings_and_face() {
         // GetAgent's agent, and ListExtensions' extensions
-        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "client": "CLIENT_CLAUDE",
+        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "client": {"id": "claude"},
             "model": "opus", "resident": true, "folder": "~/Documents/message-board",
             "description": "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, \
                             accessibility and UX copy. Builds SwiftUI changes.",

@@ -1350,7 +1350,7 @@ pub struct SpawnWith<'a> {
     pub open: &'a mut dyn FnMut(&str) -> Result<()>,
 }
 
-/// `pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <id>]` (cmd_spawn; James, thread 2255
+/// `pointman spawn <name> [client] [node] [~/folder] [--profile <id>]` (cmd_spawn; James, thread 2255
 /// [3327]): the same as /spawn, as you. An agent that already runs on this node opens here, in its folder,
 /// as it on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
 /// here once this node has set it up. `--no-open` only spawns it. `--profile` (AP1, MB-399; a flag since thread 7431
@@ -1367,7 +1367,7 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
     let kind = a.rest.iter().find(is_type);
     let others: Vec<&String> = a.rest.iter().filter(|w| Some(*w) != folder && Some(*w) != kind).collect();
     if others.len() > 1 {
-        bail!("pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <profile>]");
+        bail!("pointman spawn <name> [client] [node] [~/folder] [--profile <profile>]");
     }
     let node = a.node.filter(|n| !n.is_empty()).or(others.first().map(|s| s.as_str()));
     let here = node.is_none_or(|n| n == w.here);
@@ -2924,7 +2924,7 @@ mod tests {
             &mut m,
             &spawning,
         );
-        assert_eq!(r.unwrap_err(), "pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <profile>]");
+        assert_eq!(r.unwrap_err(), "pointman spawn <name> [client] [node] [~/folder] [--profile <profile>]");
         // gemini goes to core as a type, and core's words come back (AGC-21)
         let no = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)";
         let r = go(

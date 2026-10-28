@@ -122,9 +122,8 @@ impl Spawns {
             return failed(format!("{handle:?} isn't a handle this node runs"));
         }
         let kind = kind.unwrap_or(crate::clientspec::DEFAULT);
-        let runs = clients::runs();
-        if !runs.contains(&kind) {
-            return failed(format!("{} agents don't run on nodes yet: they run {}", label(kind), runs.join(", ")));
+        if let Err(why) = crate::clientspec::runnable(kind) {
+            return failed(why);
         }
         // its profile, as its wakes will read it: none here, and nothing is made
         let from = match profile {

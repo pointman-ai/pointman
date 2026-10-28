@@ -1610,7 +1610,7 @@ impl Waker {
     /// what the node adds to a run's first message (its persona, notes and behaviours) after its system prompt
     /// instead, then the call's instructions.
     async fn start_live(&self, wake: Wake, j: &LiveJoin, out: crate::runs::LiveOut) -> Result<(), String> {
-        let spec = crate::clientspec::named(&wake.client).ok_or_else(|| format!("no client {:?}", wake.client))?;
+        let spec = crate::clientspec::runnable(&wake.client)?;
         if !spec.live() {
             let label = spec.client().label;
             return Err(format!("@{}'s client {label} can't join a call: it doesn't take words mid-turn", wake.handle));
@@ -1951,7 +1951,7 @@ impl Waker {
         // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy,
         // installed first when the machine hasn't got it
         let (cli, _) = crate::clients::ensure(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
-        let spec = crate::clientspec::named(&wake.client).ok_or_else(|| format!("no client {:?}", wake.client))?;
+        let spec = crate::clientspec::runnable(&wake.client)?;
         if !spec.resident() {
             // a run a turn at a time (Codex exec's), whatever core's registry entry says
             wake.resident = false;
