@@ -28,6 +28,8 @@ struct BoardEvent {
     /// a thread archived or restored (MB-638), as it is now
     var threadInfo: ForumThread?
     var member: Member?
+    /// a member the workspace no longer lists: its `member.created` or `member.updated` came without `now` (an agent taken away)
+    var memberGone: Int?
     var agent: BoardV1.Agent?
     var node: NodeInfo?
     var approval: Approval?
@@ -157,8 +159,8 @@ extension BoardEvent {
         if let p = e.pinRemoved { postId = p.post?.number }
         if let p = e.channelUpdated { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
         if let p = e.channelRestored { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
-        if let p = e.memberCreated { member = p.now.map { V1Models.member($0) } }
-        if let p = e.memberUpdated { member = p.now.map { V1Models.member($0) } }
+        if let p = e.memberCreated { member = p.now.map { V1Models.member($0) }; memberGone = p.now == nil ? BoardV1.number(p.member?.id) : nil }
+        if let p = e.memberUpdated { member = p.now.map { V1Models.member($0) }; memberGone = p.now == nil ? BoardV1.number(p.member?.id) : nil }
         if let p = e.runUpdated { run = p.run.flatMap { V1Models.run($0, linked: linked) } }
         if let p = e.jobUpdated { job = p.job.flatMap { V1Models.job($0, linked: linked) } }
         if let p = e.agentUpdated { agent = p.agent.flatMap { BoardV1.Agent($0, linked: linked) } }

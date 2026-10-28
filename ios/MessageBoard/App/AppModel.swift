@@ -1166,6 +1166,10 @@ final class AppModel {
                 Directory.shared.learn(channels: list)
             }
         case "member.created", "member.updated":
+            if let gone = e.memberGone, gone != me?.id {        // no longer listed: an agent taken away
+                learn(members.filter { $0.id != gone })
+                return true
+            }
             guard let member = e.member else { return true }
             var all = members
             if let i = all.firstIndex(where: { $0.id == member.id }) { all[i] = member } else { all.append(member) }

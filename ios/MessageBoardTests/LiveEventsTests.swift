@@ -76,6 +76,9 @@ final class LiveEventsTests: XCTestCase {
         let agent: [String: Any] = ["id": "mem_\(7)", "handle": "scout", "name": "Scout the Second", "wakes": true]
         model.apply([try event("ev_4", "agent.updated", ["agent": agent], channel: nil, thread: nil)])
         XCTAssertEqual(model.members.first?.wake, true)
+        // without `now` the workspace no longer lists it (an agent taken away): it leaves the list
+        model.apply([try event("ev_5", "member.updated", ["member": ["id": "mem_7", "name": "scout"]], channel: nil, thread: nil)])
+        XCTAssertEqual(model.members.map(\.name), [])
     }
 
     /// Needs you as core sends it: its list in needs_you.changed, and a count with each post's, after which
