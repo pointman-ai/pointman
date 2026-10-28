@@ -645,6 +645,29 @@ class ClientLimits(_Strict):
         return v
 
 
+class ClientKey(_Strict):
+    """A client-owned vault key, delivered only when its agent's run starts."""
+    secret: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}\.key$")
+    env: str | None = Field(default=None, pattern=ENV)
+    file: str | None = None
+    env_file: str | None = Field(default=None, pattern=ENV)
+    path: str | None = None
+    settings: dict = Field(default={})
+
+    @model_validator(mode="after")
+    def _delivery(self) -> ClientKey:
+        if self.env is not None:
+            if self.file is not None or self.env_file is not None or self.path is not None or self.settings:
+                raise ValueError("client.key: env or file delivery, not both")
+        elif self.file is not None and self.env_file is not None and self.path is not None:
+            _client_path(self.file, "client.key.file")
+            if not self.file.endswith(".json") or not self.path.startswith("/"):
+                raise ValueError("client.key: a JSON file and JSON Pointer path")
+        else:
+            raise ValueError("client.key: env, or file + env_file + path")
+        return self
+
+
 class Client(_Strict):
     """A coding client agents run on (the `client` kind: James, thread 10399 [10869]): Claude Code, Codex CLI, Gemini
     CLI. A node runs any it has, the person's own install or the copy `pm add` put in the node's folder, and tells core
@@ -668,6 +691,7 @@ class Client(_Strict):
         default=[], max_length=16, description="its vendor's keys, by env name: never passed to a run (runs are on its "
                                                "own login)")
     install: ClientInstall
+    key: ClientKey | None = None
     sign_in: ClientSignIn | None = None
     run: ClientRun | None = Field(default=None, description="its command line: optional here; a node needs it to run "
                                                             "a client it hasn't got built in")
@@ -678,6 +702,8 @@ class Client(_Strict):
     @model_validator(mode="after")
     def _home(self) -> Client:
         if self.home_env is None:
+            if self.key and self.key.file:
+                raise ValueError("client.key.file: requires home_env")
             if self.mcp.via == "config-file":
                 raise ValueError('client.mcp: via = "config-file" is a file in its home: say which env var names it '
                                  "(home_env)")
@@ -696,6 +722,8 @@ class Client(_Strict):
 
     @model_validator(mode="after")
     def _prompt(self) -> Client:
+        if self.key and self.protocol not in ("text", "grok-stream", "zcode-stream"):
+            raise ValueError("client.key: only per-turn text/Grok/ZCode protocols support vault delivery")
         if self.run is None:
             return self
         if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
@@ -839,8 +867,13 @@ class Manifest(_Strict):
     @model_validator(mode="after")
     def _names(self) -> Manifest:
         ext = self.extension.id
-        if self.run is None and (self.commands or self.tools or self.events or self.mcp or self.sessions
-                                 or self.credentials or self.panels or self.panes):
+        client_forms = (self.client is not None and self.client.key is not None
+                        and all(c.form for c in self.commands)
+                        and all(not c.sign_in for c in self.credentials))
+        process_commands = self.commands and not client_forms
+        process_credentials = self.credentials and not client_forms
+        if self.run is None and (process_commands or self.tools or self.events or self.mcp or self.sessions
+                                 or process_credentials or self.panels or self.panes):
             raise ValueError("commands, tools, events, an MCP server, sessions, credentials, panels and panes need a "
                              "process: add [run]")
         _unique([p.id for p in self.panes], "panes id")
@@ -860,6 +893,10 @@ class Manifest(_Strict):
                 raise ValueError(f"credentials {c.id}: its item must be {ext}.<name>")
             if not self.permissions.allows_secret(c.item.replace("{label}", "x")):
                 raise ValueError(f"credentials {c.id}: permissions.secrets must cover {c.item}")
+        if self.client and self.client.key:
+            key = self.client.key
+            if key.secret != f"{ext}.key" or not self.permissions.allows_secret(key.secret):
+                raise ValueError("client.key.secret: its own <client>.key, declared in permissions.secrets")
         # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them; a
         # process with [run] may carry a [behavior], and its files then (thread 10399 [14550])
         if self.guidance_only and self.files:

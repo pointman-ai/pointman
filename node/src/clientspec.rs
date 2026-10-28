@@ -203,6 +203,19 @@ pub trait ClientSpec: Sync {
     /// gets it (clients.rs).
     fn client(&self) -> &'static Client;
 
+    /// A client-owned key, opened at each run start. Values never belong in saved launch metadata.
+    fn client_key(&self) -> Option<&crate::clientmanifest::Key> {
+        None
+    }
+    fn apply_client_key(
+        &self,
+        _state: &Path,
+        _handle: &str,
+        _value: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
+
     /// The program the node was given for it (`--claude-bin`), looked for before any other.
     fn given(&self, _search: &Search) -> Option<PathBuf> {
         None

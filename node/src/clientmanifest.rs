@@ -61,6 +61,8 @@ pub struct Manifest {
     pub api_keys: Vec<String>,
     pub install: Install,
     #[serde(default)]
+    pub key: Option<Key>,
+    #[serde(default)]
     pub sign_in: Option<SignInTable>,
     #[serde(default)]
     pub run: Option<Run>,
@@ -111,6 +113,23 @@ pub enum PromptVia {
     #[default]
     Arg,
     Stdin,
+}
+
+/// A client-owned vault key, injected at run start rather than saved in launch metadata.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    pub secret: String,
+    #[serde(default)]
+    pub env: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub env_file: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub settings: Map<String, Value>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -375,6 +394,24 @@ impl Manifest {
                 _ => {}
             }
         }
+        if let Some(k) = &self.key {
+            if !matches!(self.protocol, Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream) {
+                return Err("client.key: only per-turn text/Grok/ZCode protocols support vault delivery".into());
+            }
+            if !matches(r"^[a-z][a-z0-9_]{1,31}\.key$", &k.secret) {
+                return Err("client.key.secret: its own client.key".into());
+            }
+            match (&k.env, &k.file, &k.env_file, &k.path) {
+                (Some(env), None, None, None) if env_name(env) && k.settings.is_empty() => {}
+                (None, Some(file), Some(env), Some(path))
+                    if inside(file)
+                        && file.ends_with(".json")
+                        && env_name(env)
+                        && path.starts_with('/')
+                        && self.home_env.is_some() => {}
+                _ => return Err("client.key: env, or an isolated JSON file + env_file + JSON Pointer path".into()),
+            }
+        }
         let needs_home = |what: &str| match self.home_env {
             Some(_) => Ok(()),
             None => Err(format!("{what}: in its own home, so client.home_env names it")),
@@ -484,6 +521,9 @@ impl ManifestClient {
             return Err(format!("{} is built into the node", ext.id));
         }
         let m = Manifest::parse(text)?;
+        if m.key.as_ref().is_some_and(|k| k.secret != format!("{}.key", ext.id)) {
+            return Err("client.key.secret must belong to this client".into());
+        }
         let i = &m.install;
         let source = match i.from {
             InstallFrom::Native => {
@@ -516,8 +556,13 @@ impl ManifestClient {
         }));
         let sign_in = m.sign_in.clone();
         let words = m.limits.iter().flat_map(|l| &l.words).filter_map(|w| Regex::new(w).ok()).collect();
-        let secrets: Vec<String> =
-            m.mcp.iter().filter(|x| x.via == McpWay::ConfigFile).filter_map(|x| x.file.clone()).collect();
+        let secrets: Vec<String> = m
+            .mcp
+            .iter()
+            .filter(|x| x.via == McpWay::ConfigFile)
+            .filter_map(|x| x.file.clone())
+            .chain(m.key.iter().filter_map(|k| k.file.clone()))
+            .collect();
         Ok(ManifestClient {
             client,
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
@@ -632,6 +677,52 @@ impl ClientSpec for ManifestClient {
 
     fn sign_in(&self) -> SignIn {
         SignIn { how: self.how, check: self.check.map_or(Check::None, Check::Exit) }
+    }
+
+    fn client_key(&self) -> Option<&Key> {
+        self.m.key.as_ref()
+    }
+
+    fn apply_client_key(
+        &self,
+        state: &Path,
+        handle: &str,
+        value: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let Some(key) = &self.m.key else {
+            return Ok(Vec::new());
+        };
+        if let Some(env) = &key.env {
+            return Ok(value.map(|v| vec![(env.clone(), v.to_string())]).unwrap_or_default());
+        }
+        // Only the node owns this file; manual vendor-login configuration remains separate.
+        let home = state.join("homes").join(self.client.name).join(handle);
+        let file = key.file.as_deref().unwrap_or_default();
+        let path = home.join(file);
+        let mut parent = state.to_path_buf();
+        let relative = path.strip_prefix(state).map_err(|_| "client key path must stay in its home")?;
+        for part in relative.components() {
+            parent.push(part);
+            if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err("client key path must not contain symbolic links".into());
+            }
+        }
+        let Some(value) = value else {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("could not remove the managed client key file".into()),
+            }
+            return Ok(Vec::new());
+        };
+        self.home(state, handle)?;
+        let mut config = Value::Object(key.settings.clone());
+        let slot = config
+            .pointer_mut(key.path.as_deref().unwrap_or_default())
+            .ok_or("client.key.path must name a value in client.key.settings")?;
+        *slot = Value::String(value.to_string());
+        write_in(&home, file, &config.to_string()).map_err(|_| "could not write the managed client key file")?;
+        Ok(vec![(key.env_file.clone().unwrap_or_default(), path.to_string_lossy().into_owned())])
     }
 
     fn not_inherited(&self) -> &'static [&'static str] {
@@ -1034,6 +1125,46 @@ settings = { compat = { claude = { mcps = false } } }
         assert!(client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid = [");
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn managed_client_keys_are_private_isolated_rotated_and_removed() {
+        let text = TOY.to_string()
+            + r#"
+[client.key]
+secret = "toy.key"
+file = ".vendor/pointman.json"
+env_file = "VENDOR_PROVIDER_FILE"
+path = "/providers/0/apiKey"
+settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
+"#;
+        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let state = std::env::temp_dir().join(format!("mb-client-key-{}", std::process::id()));
+        let home = state.join("homes/toy/one");
+        let manual = home.join(".vendor/manual.json");
+        std::fs::create_dir_all(manual.parent().unwrap()).unwrap();
+        std::fs::write(&manual, "manual login").unwrap();
+        assert!(client.apply_client_key(&state, "one", None).unwrap().is_empty());
+        let env = client.apply_client_key(&state, "one", Some("first-fixture-key")).unwrap();
+        let file = home.join(".vendor/pointman.json");
+        assert_eq!(env, [("VENDOR_PROVIDER_FILE".into(), file.to_string_lossy().into_owned())]);
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(read()["providers"][0]["apiKey"], "first-fixture-key");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!state.join("homes/toy/two/.vendor/pointman.json").exists());
+        client.apply_client_key(&state, "one", Some("rotated-fixture-key")).unwrap();
+        assert_eq!(read()["providers"][0]["apiKey"], "rotated-fixture-key");
+        assert!(client.home_secrets().contains(&".vendor/pointman.json"));
+        client.apply_client_key(&state, "one", None).unwrap();
+        assert!(!file.exists());
+        assert_eq!(std::fs::read_to_string(&manual).unwrap(), "manual login");
+        let outside = state.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::remove_dir_all(home.join(".vendor")).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join(".vendor")).unwrap();
+        assert!(client.apply_client_key(&state, "one", Some("never-written")).is_err());
+        assert!(!outside.join("pointman.json").exists());
+        let _ = std::fs::remove_dir_all(state);
     }
 
     #[test]

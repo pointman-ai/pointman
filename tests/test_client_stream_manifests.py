@@ -49,3 +49,60 @@ def test_streams_require_an_argv_prompt():
 def test_both_release_asset_platform_conventions_work():
     for asset in ("vendor-{platform}.tar.gz", "vendor-{triple}.tar.gz"):
         assert ClientInstall.model_validate({"from": "release", "repo": "vendor/cli", "asset": asset}).asset == asset
+
+
+def test_key_delivery_has_one_destination_and_requires_isolation():
+    from messageboard.extensions.manifest import ClientKey
+    assert ClientKey(secret="grok.key", env="XAI_API_KEY").env == "XAI_API_KEY"
+    for values in (
+        {"secret": "grok.key"},
+        {"secret": "grok.key", "env": "bad-name"},
+        {"secret": "grok.key", "env": "XAI_API_KEY", "file": "key.json"},
+        {"secret": "grok.key", "file": "../key.json", "env_file": "CONFIG", "path": "/key"},
+    ):
+        with pytest.raises(ValueError):
+            ClientKey.model_validate(values)
+    with pytest.raises(ValueError, match="home_env"):
+        client(home_env=None, run={"args": ["{prompt}"]}, mcp={"via": "none"}, instructions={"via": "prompt"},
+               key={"secret": "vendor.key", "file": "key.json", "env_file": "CONFIG", "path": "/key"})
+
+
+def test_client_forms_need_only_their_own_declared_key():
+    from messageboard.extensions.manifest import parse, ManifestError
+    source = '''[extension]
+id="vendor"
+name="Vendor"
+version="0.1.0"
+publisher="aurelio"
+summary="A client"
+[client]
+binaries=["vendor"]
+protocol="text"
+[client.install]
+from="npm"
+package="vendor"
+[client.run]
+args=["{prompt}"]
+[client.key]
+secret="vendor.key"
+env="VENDOR_KEY"
+[permissions]
+secrets=["vendor.key"]
+[[credentials]]
+id="key"
+title="Vendor key"
+item="vendor.key"
+[[commands]]
+kind="vendor.add"
+title="Add key"
+slash="add"
+form="key"
+params={type="object"}
+'''
+    assert parse(source).commands[0].form == "key"
+    for bad in (source.replace('secret="vendor.key"', 'secret="other.key"'),
+                source.replace('secrets=["vendor.key"]', 'secrets=[]'),
+                source.replace('form="key"', ''),
+                source.replace('item="vendor.key"', 'item="vendor.key"\nsign_in=true')):
+        with pytest.raises(ManifestError):
+            parse(bad)

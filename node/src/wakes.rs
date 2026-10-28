@@ -1574,7 +1574,9 @@ impl Waker {
         let wake = parse_live(&answer)?;
         let run_id = wake.run_id;
         match self.start_live(wake, &j, out).await {
-            Ok(()) => Ok(AgentsJoinResponse { live: wire::run_id(run_id).into(), voice, voice_speed, ..Default::default() }),
+            Ok(()) => {
+                Ok(AgentsJoinResponse { live: wire::run_id(run_id).into(), voice, voice_speed, ..Default::default() })
+            }
             Err(why) => {
                 self.finish_run(run_id, "failed", Some(why.clone()));
                 Err(why)
@@ -1889,10 +1891,14 @@ impl Waker {
         let mut info = launched.info();
         info["run"] = json!(wake.run_id);
         if let Some(prepared) = self.runs.prepare(info).await {
+            if let Some(error) = &prepared.error {
+                return Err(error.clone());
+            }
             env.extend(prepared.env);
             launched.account = prepared.account;
         }
-        let start = |argv: Vec<String>| sessions::start_request(&wake.handle, &launched.folder, argv, &env, &launched.label);
+        let start =
+            |argv: Vec<String>| sessions::start_request(&wake.handle, &launched.folder, argv, &env, &launched.label);
         let answer = self.sessions.start_session(&start(argv.clone())).await?;
         let mut pane = answer.pane.clone();
         let mut state = answer.state.clone();
@@ -2350,6 +2356,9 @@ impl Waker {
             info["run"] = json!(w.run_id);
         }
         if let Some(prepared) = self.runs.prepare(info).await {
+            if let Some(error) = &prepared.error {
+                return Err(error.clone());
+            }
             env.extend(prepared.env);
             launched.account = prepared.account;
         }
@@ -2441,6 +2450,9 @@ impl Waker {
             return Ok(None);
         }
         let Some(prepared) = self.runs.prepare(l.info()).await else { return Ok(None) };
+        if let Some(error) = &prepared.error {
+            return Err(error.clone());
+        }
         let Some(to) = move_to(l.account.as_deref(), prepared.account.as_deref()) else { return Ok(None) };
         let from = l.account.clone().unwrap_or_else(|| "default".into());
         // resumed with this build's settings and its MCP servers as core gives them now, as a restart resumes it:
@@ -2492,6 +2504,9 @@ impl Waker {
             }
             let info = json!({"handle": v.handle, "client": claude::CLIENT.name});
             let Some(prepared) = self.runs.prepare(info).await else { return };
+            if prepared.error.is_some() {
+                continue;
+            }
             if let Some(to) = move_to(None, prepared.account.as_deref()) {
                 if let Some(on) = self.in_background(&v.pane).await {
                     debug!("session @{} isn't put away for now: {on}", v.handle);
@@ -2635,6 +2650,9 @@ impl Waker {
         };
         // the account it goes on (rota), asked before it's ended
         let prepared = self.runs.prepare(l.info()).await;
+        if let Some(error) = prepared.as_ref().and_then(|p| p.error.as_ref()) {
+            return Err(error.clone());
+        }
         self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
         if let (Some(status), Some(id)) = (self.status.get(), &id) {
             status.expect(id, handle, true);
@@ -2663,6 +2681,9 @@ impl Waker {
         env.insert("PATH".into(), session_path());
         env.extend(crate::otlp::env(&l.client, &handle));
         if let Some(p) = &prepared {
+            if let Some(error) = &p.error {
+                return Err(error.clone());
+            }
             env.extend(p.env.clone());
         }
         let start = |argv: Vec<String>| sessions::start_request(&handle, &l.folder, argv, &env, &l.label);
