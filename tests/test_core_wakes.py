@@ -287,6 +287,32 @@ def test_a_mention_no_agent_will_hear_is_said_in_its_thread(core):
     assert "`@rtx` was despawned" in said(g)[0] and "`/spawn rtx`" in said(g)[0]
 
 
+def test_a_mention_in_a_dm_board_isnt_in_says_nothing_and_agents_still_wake(core):
+    """MB-699 (James, thread 1018 [25649]: "no response from editor"): an agent that won't hear it was mentioned in
+    a DM @board isn't in. Its note there was refused, which ended the whole look before anyone was woken, and every
+    look after met the same mention: no agent woke for three hours. Nothing's said there, and wakes go on."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    make_token(core["data"], "rtx", "member", "agent")        # nothing runs it: a mention of it is said, where @board may
+    c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # core's first look: from here
+    time.sleep(0.5)
+    dm = c.post("/api/dms", json={"handle": "rtx"}, headers=james).json()["id"]
+    c.post(f"/api/channels/{dm}/messages", headers=james, json={"body": "@rtx are you there?"})
+    time.sleep(1.0)
+    with node(c, mac) as ws:
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "scene", queue(core, cmd)
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        assert conn.execute("""SELECT count(*) FROM messages m JOIN members a ON a.id = m.author_id
+                               WHERE a.handle = 'board' AND m.channel_id = ?""", (dm,)).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
     """patchbay's run 1964 (thread 6216 [6324]): the node refused every wake and prompt for over an hour, and
     each had moved the agent's inbox past the posts it carried, so they were lost. Refused, they're the

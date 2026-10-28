@@ -700,8 +700,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 recheck: list[float] = []
                 conn = db.connect(db_path)
                 try:
-                    # a mention no agent will hear is said in its thread (MB-416), whether or not any is woken here
-                    unheard.sweep(conn)
+                    # a mention no agent will hear is said in its thread (MB-416), whether or not any is woken here.
+                    # On its own: a note it couldn't post stopped every wake for hours (MB-699)
+                    try:
+                        unheard.sweep(conn)
+                    except Exception:  # noqa: BLE001
+                        log.exception("unheard sweep failed")
                     agents = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
                     if not agents:
                         return recheck
