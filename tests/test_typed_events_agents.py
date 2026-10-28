@@ -193,7 +193,7 @@ def test_an_approval_asked_and_denied(env):  # noqa: F811
     a, ids = e["approvalCreated"]["approval"], members(page)
     assert a["id"] == aid and (a["kind"], a["state"]) == ("KIND_COMMAND", "STATE_PENDING")
     assert a["person"] == {"id": ids["james"], "name": "james"}
-    assert (a["machine"], a["command"], a["limit"]) == ("studio", ASK["command"], 2)
+    assert ([m["name"] for m in a["machines"]], a["command"], a["limit"]) == (["studio"], ASK["command"], 2)
     assert a["routes"] == ASK["routes"] and a["summary"] == ASK["summary"] and a["askedBy"] == "mac"
     assert len(a["requestSha256"]) == 64 and a["createdAt"].endswith("Z") and a["expiresAt"].endswith("Z")
     assert not of(since(c, editor, start), "approvalCreated")             # his card alone

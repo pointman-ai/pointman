@@ -170,7 +170,7 @@ def test_allow_replays_an_old_setup_plan_moved_onto_the_refs(phone):
     a = got.json()["approval"]
     assert a["plan"] == [{**install, "body": {"nodes": [{"name": "studio"}]}}]
     fields = {"op": "approval", "id": a["id"], "request_sha256": a["requestSha256"], "ws": "ws_1",
-              "machine": a["machine"]}
+              "machine": ", ".join(m["name"] for m in a["machines"])}
     r = w.c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=w.james, json={"signed": sign(w.key, w.fp, **fields)})
     assert r.status_code == 200, r.text
     done = r.json()["approval"]
