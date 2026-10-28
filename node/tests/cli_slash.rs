@@ -126,6 +126,42 @@ fn reply(r: &str) -> (u16, Value) {
 }
 
 #[test]
+fn spawn_uses_the_catalogue_for_a_client_installed_only_on_a_remote_node() {
+    let core = Core::start(vec![
+        me(),
+        (
+            200,
+            json!({"extensions": [
+                {"id": "grok", "kind": "KIND_CLIENT"},
+                {"id": "docs", "kind": "KIND_EXTENSION"}
+            ]}),
+        ),
+        reply("Spawning scout on nixos"),
+    ]);
+    let (dir, node) = scratch(&core);
+    // This scratch HOME has no Grok manifest or executable. Its catalogue entry is enough to parse the command.
+    let out = pointman(&dir, &["spawn", "scout", "grok", "nixos", "~/work", "--no-open"]);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(text(&out.stdout), "Spawning scout on nixos\n");
+    let got = core.got();
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[1].method, "GET");
+    assert_eq!(got[1].path, "/v1/workspaces/ws_1/extensions");
+    assert_eq!(got[1].auth, format!("Bearer {TOKEN}"));
+    assert_eq!(got[2].method, "POST");
+    assert_eq!(got[2].path, "/v1/workspaces/ws_1/commands/spawn:run");
+    assert_eq!(got[2].auth, format!("Bearer {PERSON}"));
+    assert_eq!(
+        got[2].body,
+        json!({"workspace": {"id": "ws_1"}, "command": "spawn",
+                                  "args": "scout grok nixos ~/work"})
+    );
+    assert_eq!(node.cards().len(), 1);
+    drop(node);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn each_slash_command_as_you_in_the_same_words() {
     // (the command line, the slash command core is sent, its thread)
     let cases: Vec<(Vec<&str>, &str, Option<&str>)> = vec![
