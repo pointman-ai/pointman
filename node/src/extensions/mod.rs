@@ -2830,8 +2830,10 @@ for line in sys.stdin:
 
     /// Core's stand-in for the agents' ids (members.rs): two workspaces, ws_1 listing @listed-a and ws_2 @listed-two
     /// (GetMember refuses both, so their ids can only come from the lists); @byname-b only by GetMember, and only in
-    /// ws_2; @gone-c in no workspace; @stall-d one core never answers for.
+    /// ws_2; @gone-c in no workspace (its asks counted); @stall-d one core never answers for.
     struct Ids;
+
+    static GONE_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     impl crate::calls::Core for Ids {
         fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>> {
@@ -2847,7 +2849,12 @@ for line in sys.stdin:
                         ("byname-b", "ws_2") => Ok((200, json!({"member": {"id": "mem_503"}}))),
                         ("stall-d", _) => std::future::pending().await,
                         ("listed-a" | "listed-two", _) => Ok((500, json!({"code": "internal"}))),
-                        _ => Ok((404, json!({"code": "not_found"}))),
+                        (name, _) => {
+                            if name == "gone-c" {
+                                GONE_ASKED.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Ok((404, json!({"code": "not_found"})))
+                        }
                     },
                     _ => Ok((404, json!({"code": "not_found"}))),
                 }
@@ -2892,10 +2899,12 @@ for line in sys.stdin:
         let took = t.elapsed();
         assert_eq!(got, named(&[("mem_501", "listed-a"), ("mem_502", "listed-two"), ("mem_503", "byname-b")]));
         assert!(took < crate::members::WAIT + Duration::from_millis(500), "within the wait: {took:?}");
+        assert_eq!(GONE_ASKED.load(Ordering::SeqCst), 2, "@gone-c asked of each workspace once");
         // asked again: the ids it has are kept, @gone-c isn't asked for again (core said no workspace has it), and
         // only @stall-d is waited for
         let got = sessions().await;
         assert_eq!(got, named(&[("mem_501", "listed-a"), ("mem_502", "listed-two"), ("mem_503", "byname-b")]));
+        assert_eq!(GONE_ASKED.load(Ordering::SeqCst), 2, "@gone-c not asked again");
         std::fs::remove_dir_all(&dir).ok();
     }
 
