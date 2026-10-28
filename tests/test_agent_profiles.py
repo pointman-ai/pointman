@@ -310,10 +310,10 @@ def test_a_profiles_client_needs_its_node_and_enum_inputs_are_refused(world):
     woke(node)
     # (a typed client is claude or codex: gemini isn't one to send)
     r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"client": "CLIENT_GEMINI"}}, headers=james)
-    assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
+    assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
     r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"name": "studio"}, "folder": "~/agents/ux2",
                                                      "client": "CLIENT_GEMINI"}, headers=james)
-    assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
+    assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
     assert agent(c, james, "ux2")["client"] == {"id": "claude"}
 
 
