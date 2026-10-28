@@ -18060,6 +18060,13 @@ internal struct Client: APIProtocol {
                     name: "tz",
                     value: input.query.tz
                 )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "group_by",
+                    value: input.query.groupBy
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept

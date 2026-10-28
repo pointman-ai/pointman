@@ -7,11 +7,16 @@ import SwiftUI
 /// cards a posted chart draws. Shared with the Mac.
 struct TelemetryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.paneHidden) private var paneHidden
     @State private var days = 7
-    @State private var panels: [TelemetryPanel] = []
-    @State private var board: TelemetryBoard?
-    @State private var error: String?
-    @State private var loading = false
+    @State private var breakdown = TelemetryBreakdown.agent
+    @State private var request = TelemetryRequestState()
+    @State private var visible = false
+    @State private var windowShows = true
+    private var canRefresh: Bool { visible && windowShows && !paneHidden && scenePhase == .active }
+    private var panels: [TelemetryPanel] { request.board?.panels ?? [] }
+    private var board: TelemetryBoard? { request.board }
     @State private var width: CGFloat = 0
     /// a point tapped on a panel that can show its events (MB-57)
     @State private var picked: DrillPick?
@@ -21,6 +26,10 @@ struct TelemetryView: View {
     #else
     private let tapHint = "Tap a bar for its events"
     #endif
+
+    init(board: TelemetryBoard? = nil) {
+        _request = State(initialValue: TelemetryRequestState(board: board))
+    }
 
     /// A grid of 4 columns, or 2 when narrow (a phone, the Mac's middle column): a small panel
     /// takes one, medium half the row, full all of it.
@@ -34,6 +43,32 @@ struct TelemetryView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            period
+            Picker("Break down by", selection: $breakdown) {
+                ForEach(TelemetryBreakdown.allCases) { group in
+                    Text(group.title).tag(group)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("telemetry-breakdown")
+            #if os(iOS)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            #else
+            .frame(minHeight: 24)
+            .help("Choose how usage is grouped")
+            #endif
+        }
+    }
+
+    private struct RefreshKey: Equatable {
+        let days: Int
+        let breakdown: TelemetryBreakdown
+        let active: Bool
     }
 
     /// a chart the board can add, from the ones it has (its layout's `addable`)
@@ -60,14 +95,17 @@ struct TelemetryView: View {
                 #if os(macOS)
                 // a panel on the Mac (James, thread 5179 [12954]): its own header, not the window's title or toolbar
                 HStack(spacing: 12) {
-                    period
+                    controls
                     addPanel
                 }
                 #else
-                period
+                controls
                 #endif
-                if let error {
-                    Text(error).font(.callout).foregroundStyle(.secondary)
+                if let error = request.error {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        Text(error).font(.callout).foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await load() } }
+                    }
                 }
                 Grid(horizontalSpacing: 12, verticalSpacing: 12) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -104,9 +142,28 @@ struct TelemetryView: View {
         .navigationTitle("Telemetry")
         .toolbar { if let board, !board.addable.isEmpty { ToolbarItem { addPanel } } }
         #endif
-        .overlay { if loading && panels.isEmpty { MarkLoader() } }
+        .overlay { if request.loading && panels.isEmpty { MarkLoader() } }
         .refreshable { await load() }
-        .task(id: days) { await load() }
+        .onAppear { visible = true }
+        .onDisappear {
+            visible = false
+            request.cancel()
+        }
+        #if os(macOS)
+        .background(WindowShows { windowShows = $0 })
+        #endif
+        .onChange(of: canRefresh) { _, active in
+            if !active { request.cancel() }
+        }
+        .task(id: RefreshKey(days: days, breakdown: breakdown, active: canRefresh)) {
+            guard canRefresh else { return }
+            await load()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) }
+                catch { return }
+                await load()
+            }
+        }
         .sheet(item: $picked) { pick in
             TelemetryEventsSheet(pick: pick) { thread in
                 picked = nil
@@ -161,7 +218,7 @@ struct TelemetryView: View {
             try await api.setTelemetryLayout(layout)
             await load()
         } catch {
-            self.error = LoadFailure.line("Couldn't change the board", error)
+            request.error = LoadFailure.line("Couldn't change the board", error)
         }
     }
 
@@ -175,16 +232,66 @@ struct TelemetryView: View {
     }
 
     private func load() async {
-        guard let api = model.api else { return }
+        guard canRefresh, let api = model.api else { return }
+        let days = days, breakdown = breakdown
+        await request.load { try await api.telemetry(days: days, groupBy: breakdown) }
+    }
+}
+
+/// The typed API's groupBy values, shared by the selector and the request.
+enum TelemetryBreakdown: String, CaseIterable, Identifiable {
+    case agent, model, client, machine, total
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+/// Serializes refreshes, including pull-to-refresh and layout changes. Cancelled requests must
+/// finish before the next starts, and can never replace the newly selected period or grouping.
+@MainActor @Observable
+final class TelemetryRequestState {
+    var board: TelemetryBoard?
+    var error: String?
+    private(set) var loading = false
+    private var current: Task<Void, Never>?
+    private var generation = UUID()
+
+    init(board: TelemetryBoard? = nil) { self.board = board }
+
+    func cancel() {
+        generation = UUID()
+        current?.cancel()
+        loading = false
+    }
+
+    func load(fetch: @escaping @MainActor () async throws -> TelemetryBoard) async {
+        guard !Task.isCancelled else { return }
+        let previous = current
+        previous?.cancel()
+        let id = UUID()
+        generation = id
         loading = true
-        defer { loading = false }
-        do {
-            let got = try await api.telemetry(days: days)
-            board = got
-            panels = got.panels
-            error = nil
-        } catch {
-            self.error = LoadFailure.line("Couldn't load telemetry", error)
+        let task = Task { @MainActor in
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            do {
+                let got = try await fetch()
+                guard !Task.isCancelled, generation == id else { return }
+                board = got
+                error = nil
+            } catch {
+                guard !Task.isCancelled, generation == id else { return }
+                self.error = LoadFailure.line("Couldn't load telemetry", error)
+            }
+        }
+        current = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if generation == id {
+            loading = false
+            current = nil
         }
     }
 }

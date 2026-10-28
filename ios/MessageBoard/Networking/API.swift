@@ -819,8 +819,9 @@ struct API {
 
     /// The telemetry board: its panels in order, each with a size and a chart spec (in this device's
     /// time zone), its typed Charts read as a posted chart is (TypedBlocks.spec).
-    func telemetry(days: Int) async throws -> TelemetryBoard {
-        let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60))
+    func telemetry(days: Int, groupBy: TelemetryBreakdown = .agent) async throws -> TelemetryBoard {
+        let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60),
+                                                        groupBy: groupBy.rawValue)
         switch try await v1.client.getTelemetry(path: .init(workspace: try await ws()), query: query) {
         case .ok(let ok): return TelemetryBoard(try ok.body.json.telemetry ?? .init())
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)

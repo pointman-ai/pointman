@@ -3644,10 +3644,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/telemetry")
     def get_telemetry(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
+                      group_by: usage.GroupBy = Query("agent"),
                       p: Principal = Depends(viewer), conn=Depends(get_db)):
         """The telemetry board: its panels in order, each with a size and a chart spec, and every
         panel there is (telemetry.py)."""
-        return telemetry.board(conn, days=days, tz_minutes=tz)
+        return telemetry.board(conn, days=days, tz_minutes=tz, group_by=group_by)
 
     @app.put("/api/telemetry/layout")
     def update_telemetry_layout(body: LayoutIn, p: Principal = Depends(viewer), conn=Depends(get_db)):

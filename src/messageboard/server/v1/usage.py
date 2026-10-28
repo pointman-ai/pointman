@@ -39,10 +39,12 @@ def _extension_panels(request: Request, c, w: Workspace):
 
 @router.get("/workspaces/{ws}/telemetry", response_model=dict, tags=["usage"])
 def get_telemetry(request: Request, days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
+                  group_by: usage.GroupBy = Query("agent"),
                   w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """The telemetry board: its panels in order, each with a size and a chart, and every panel there is,
     extensions' among them (`rota/accounts@mac-m4`, MB-276)."""
-    return telemetry.board(c, days=days, tz_minutes=tz, workspace_id=w.id, extensions=_extension_panels(request, c, w))
+    return telemetry.board(c, days=days, tz_minutes=tz, workspace_id=w.id, extensions=_extension_panels(request, c, w),
+                           group_by=group_by)
 
 
 class TelemetryEventOut(BaseModel):

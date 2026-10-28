@@ -4058,3 +4058,134 @@ final class SettingRefsTests: XCTestCase {
         XCTAssertFalse(SettingsView.landsHere(URL(string: "https://github.com/pointman-ai")!))
     }
 }
+
+/// MB-697: refreshes drain cancelled requests, including transports that ignore cancellation.
+@MainActor
+final class TelemetryRefreshTests: XCTestCase {
+    func testNewSelectionWaitsForOldRequestAndDiscardsItsResult() async {
+        let state = TelemetryRequestState()
+        var release: CheckedContinuation<Void, Never>?
+        var firstStarted = false
+        var secondStarted = false
+        var secondEntered = false
+        let first = Task {
+            await state.load {
+                firstStarted = true
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "old", size: "full")])
+            }
+        }
+        while !firstStarted { await Task.yield() }
+        let second = Task {
+            secondEntered = true
+            await state.load {
+                secondStarted = true
+                return TelemetryBoard(panels: [], layout: [.init(panel: "new", size: "full")])
+            }
+        }
+        while !secondEntered { await Task.yield() }
+        XCTAssertFalse(secondStarted)
+        release?.resume()
+        await first.value
+        await second.value
+        XCTAssertTrue(secondStarted)
+        XCTAssertEqual(state.board?.layout?.first?.panel, "new")
+        XCTAssertFalse(state.loading)
+    }
+
+    func testOffscreenCancellationDiscardsLateResponseAndKeepsExistingBoard() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: [], layout: [.init(panel: "cached", size: "full")]))
+        var release: CheckedContinuation<Void, Never>?
+        let load = Task {
+            await state.load {
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "late", size: "full")])
+            }
+        }
+        while release == nil { await Task.yield() }
+        state.cancel()
+        XCTAssertFalse(state.loading)
+        release?.resume()
+        await load.value
+        XCTAssertEqual(state.board?.layout?.first?.panel, "cached")
+        XCTAssertNil(state.error)
+    }
+
+    func testParentCancellationDoesNotShowError() async {
+        let state = TelemetryRequestState()
+        var started = false
+        let load = Task {
+            await state.load {
+                started = true
+                try await Task.sleep(for: .seconds(60))
+                return TelemetryBoard(panels: [])
+            }
+        }
+        while !started { await Task.yield() }
+        load.cancel()
+        await load.value
+        XCTAssertNil(state.board)
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+
+    func testFailedRefreshRetainsBoardAndRetryClearsError() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: []))
+        await state.load { throw URLError(.notConnectedToInternet) }
+        XCTAssertNotNil(state.board)
+        XCTAssertNotNil(state.error)
+        await state.load { TelemetryBoard(panels: []) }
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+}
+
+/// Render the actual shared board controls with six stacked series (top five plus Other).
+@MainActor
+final class TelemetryRenderTests: XCTestCase {
+    func testRenderTelemetryBreakdown() throws {
+        let names = ["loupe", "shipwright", "boardsmith", "telemetry", "scene", "Other"]
+        let rows: [[Any]] = (0..<3).flatMap { day in
+            names.enumerated().map { index, name in
+                ["2026-10-\(25 + day)", name, (index + 1) * (day + 1) * 12500] as [Any]
+            }
+        }
+        let json: [String: Any] = [
+            "type": "bar", "title": "Output tokens", "palette": "categorical", "annotations": [],
+            "data": ["columns": ["day", "agent", "tokens"], "rows": rows],
+            "encoding": ["x": ["field": "day", "type": "temporal"],
+                         "y": ["field": "tokens", "type": "quantitative"],
+                         "series": ["field": "agent", "type": "nominal"]],
+            "options": ["stacked": true, "normalized": false, "grouped": false, "legend": true, "sort_direction": "asc"]
+        ]
+        let spec = try JSONDecoder().decode(ChartSpec.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertTrue(spec.options.stacked)
+        XCTAssertEqual(ChartTheme.unique(rows.compactMap { $0[1] as? String }).count, 6)
+        let board = TelemetryBoard(panels: [.init(panel: "output_tokens", size: "full", spec: spec, drill: nil)])
+        for width in [CGFloat(390), 800] {
+            for scheme in [ColorScheme.light, .dark] {
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    let content = TelemetryView(board: board)
+                        .environment(AppModel())
+                        .environment(\.colorScheme, scheme)
+                        .dynamicTypeSize(size)
+                        .frame(width: width, height: 780)
+                        .background(scheme == .dark ? Color.black : Color.white)
+                    let renderer = ImageRenderer(content: content)
+                    renderer.scale = 2
+                    #if os(macOS)
+                    let image = try XCTUnwrap(renderer.nsImage)
+                    let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    #else
+                    let png = try XCTUnwrap(renderer.uiImage?.pngData())
+                    #endif
+                    let name = "telemetry-\(Int(width))-\(scheme)-\(size.isAccessibilitySize ? "ax5" : "default").png"
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                    try png.write(to: url)
+                    print("telemetry render:", url.path)
+                }
+            }
+        }
+    }
+}
