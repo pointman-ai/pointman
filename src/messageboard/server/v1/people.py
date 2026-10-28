@@ -10,7 +10,7 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import (audit, avatars, board, db as core_db, devices, ext_scope, grants, machines, names, node_binding,
+from .. import (audit, avatars, board, db as core_db, devices, ext_scope, extension_releases, grants, machines, names, node_binding,
                 pairing, sessions, vault)
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
@@ -472,6 +472,8 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
             who=r["handle"] or r["name"] or r["session_id"][:8], agent=bool(r["handle"]), ram_mb=r["ram_mb"],
             procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],
             scratch_partial=bool(r["scratch_partial"]), seen_at=iso(r["seen_at"])))
+    clients = {i: e.manifest for i, e in extension_releases.catalogue(c, workspace_id=workspace_id).items()
+               if e.manifest.client is not None}
     out = []
     for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, mc.name AS machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
@@ -491,7 +493,7 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
                            last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
                            opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else [],
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
-                           extensions=node_extensions(s, info),
+                           extensions=node_extensions(s, info, client_extensions(c, workspace_id, machine, clients)),
                            publishing=publishing_out(info),
                            sessions=resident.get(machine, []), usage=usage.get(machine, [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
@@ -575,11 +577,38 @@ def _credentials(raw) -> list[dict]:
     return out
 
 
-def node_extensions(s: dict | None, info: dict) -> list[dict]:
+def client_extensions(c, workspace_id: int, machine: str | None, clients: dict) -> list[dict]:
+    """A process-free client's forms, from the workspace catalogue, only where health says it is installed.
+    Counts include only live items sealed to this machine; core never opens their values."""
+    if not machine or not clients:
+        return []
+    row = c.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                       WHERE h.workspace_id = ? AND mc.name = ?""", (workspace_id, machine)).fetchone()
+    parts = core_db.loads(row["parts"], []) if row else []
+    installed = {p["id"].removeprefix("client/"): p for p in parts or []
+                 if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"].startswith("client/")}
+    if not installed.keys() & clients.keys():
+        return []
+    items = [r["name"] for r in c.execute("""SELECT DISTINCT i.name FROM vault_items i
+                JOIN secrets s ON s.item_id = i.id AND s.status = 'ready'
+                     AND (s.expires_at IS NULL OR s.expires_at > ?)
+                     AND s.version = (SELECT MAX(v.version) FROM secrets v
+                                      WHERE v.item_id = i.id AND v.status = 'ready')
+                JOIN secret_seals x ON x.secret_id = s.id
+                JOIN machines mc ON mc.id = x.machine_id AND mc.name = ?
+                WHERE i.workspace_id = ? AND i.revoked_at IS NULL""", (core_db.now(), machine, workspace_id))]
+    return [{"id": i, "version": installed[i].get("version"), "state": "installed",
+             "credentials": [{**f.model_dump(), "have": sum(f.matches(name) for name in items)}
+                             for f in m.credentials]}
+            for i, m in clients.items() if i in installed]
+
+
+def node_extensions(s: dict | None, info: dict, clients: list[dict] | None = None) -> list[dict]:
     """What a node runs (`pointman nodes`, the Machines page): its extensions as it said on the stream,
     then the Python node's from its heartbeat, each {id, version, state}, with `credentials` when it has
     forms for a person to fill in. The stream says only {id, version, state}, so one there takes its forms
-    from the heartbeat (rota, since the Rust node runs it: thread 1018 [4458])."""
+    from the heartbeat (rota, since the Rust node runs it: thread 1018 [4458]). Installed clients get
+    catalogue-backed forms from `client_extensions`, since they have no extension host."""
     out = [dict(e) for e in s.get("extensions") or []] if s else []
     have = {e.get("id"): e for e in out}
     for e in info.get("extensions") or []:
@@ -595,6 +624,12 @@ def node_extensions(s: dict | None, info: dict) -> list[dict]:
             ext["credentials"] = forms
         out.append(ext)
         have[e["id"]] = ext
+    for e in clients or []:
+        # Catalogue metadata wins for clients even if an old heartbeat still lists an extension host.
+        if e["id"] in have:
+            have[e["id"]]["credentials"] = _credentials(e.get("credentials"))
+        else:
+            out.append(e)
     return out
 
 
