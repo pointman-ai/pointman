@@ -350,6 +350,8 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None
+            except names.NotFound as e:            # a name a store was given that nothing has: "no machine called X"
+                raise ToolError(str(e)) from None
             except HTTPException as e:
                 raise ToolError(str(e.detail)) from None
             except ValidationError as e:
