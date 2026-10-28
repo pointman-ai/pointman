@@ -78,6 +78,7 @@ version = "0.1.0"
 publisher = "aurelio"
 summary = "Test profile"
 [agent]
+description = "Test helper"
 persona = "AGENT.md"
 clients = ["grok", "zcode"]
 """)
