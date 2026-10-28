@@ -100,7 +100,7 @@ final class AttachRelayTests: XCTestCase {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
             }
             guard ok == 0 else { return ["connect failed \(errno)"] }
-            let hello = "{\"v\":2,\"pid\":\(getpid()),\"tty\":\"/dev/ttys009\"}\n{\"term\":{\"id\":{\"value\":\"term_7\"},\"data\":\"eA==\"}}\n"
+            let hello = "{\"v\":2,\"pid\":\(getpid()),\"tty\":\"/dev/ttys009\"}\n{\"term\":{\"terminal\":{\"id\":\"term_7\"},\"data\":\"eA==\"}}\n"
             _ = hello.withCString { write(fd, $0, strlen($0)) }
             var got = Data()
             var buf = [UInt8](repeating: 0, count: 4096)

@@ -20,7 +20,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
     private var coreList: [Any] {
         ((try? JSONSerialization.jsonObject(with: Data(NeedsRecordsTests.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
     }
-    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
+    private func id(_ record: Any) -> String? { (record as? [String: Any])?["id"] as? String }
 
     /// DiskCache writes on its own queue: what's on disk once it has caught up (or 2 s on)
     private func cached(_ api: API?, has id: String) async throws -> [String] {
@@ -119,12 +119,12 @@ final class NeedsRecordsRaceTests: XCTestCase {
     // MARK: every way records come (ss-oai, [9388]): a page of events and the fallback refresh, across a sign-in
 
     /// B's one record, as the typed ListNeedRecords answers it
-    private let otherTyped = #"{"needRecords": [{"id": {"value": "nixos/health/disk"}, "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
+    private let otherTyped = #"{"needRecords": [{"id": "nixos/health/disk", "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
 
     /// A page of needs_you.changed with these records, as ListEvents answers
     private func page(_ records: [Any], next: String) -> String {
         let event = Typed.event(next, "needs_you.changed", ["records": records])
-        return String(decoding: Typed.json(["events": [event], "next": ["value": next]]), as: UTF8.self)
+        return String(decoding: Typed.json(["events": [event], "next": ["id": next]]), as: UTF8.self)
     }
 
     private func until(_ what: String, seconds: Double = 5, _ done: () -> Bool) async throws {
@@ -278,8 +278,8 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         }
         switch path {
         case Typed.mePath:
-            return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
-        case let p where p.hasSuffix("/launch"): return ok(#"{"launch": {"cursor": {"value": "\#(name)_1"}}}"#)
+            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+        case let p where p.hasSuffix("/launch"): return ok(#"{"launch": {"cursor": {"id": "\#(name)_1"}}}"#)
         case let p where p.hasSuffix("/needRecords"): return ok(records)
         case let p where p.hasSuffix("/channels"): return ok("{}")
         case let p where p.hasSuffix("/agents"): return ok("{}")       // ListAgents, beside the members, which a refresh may hold
@@ -287,7 +287,7 @@ private final class BoardCore: ClientTransport, @unchecked Sendable {
         case let p where p.hasSuffix("/events"):
             if let next = lock.withLock({ pages.isEmpty ? nil : pages.removeFirst() }) { return ok(next) }
             try await Task.sleep(for: .seconds(60))                          // nothing new: the long poll waits
-            return ok(#"{"next": {"value": "\#(name)_9"}}"#)
+            return ok(#"{"next": {"id": "\#(name)_9"}}"#)
         default:
             return (HTTPResponse(status: .notFound, headerFields: [.contentType: "application/json"]),
                     HTTPBody(Data(#"{"error": {"code": "not_found", "message": "no such route"}}"#.utf8)))
@@ -331,7 +331,7 @@ private final class ReviewCore: ClientTransport, @unchecked Sendable {
             return ok(200, records)
         }
         if path == Typed.mePath {
-            return ok(200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return ok(200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         return ok(404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)
     }

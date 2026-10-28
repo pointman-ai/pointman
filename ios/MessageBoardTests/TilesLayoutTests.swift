@@ -36,6 +36,9 @@ final class TilesLayoutTests: XCTestCase {
     /// a pane and its extension, each once. A list names nothing.
     func testAPanelsMenuOpensWhatItsStripNames() {
         let model = AppModel()
+        // a layout from before TYPES-20 names a terminal's agent by handle: one the workspace has still links
+        Directory.shared.learn(members: [Member(id: 4, handle: "scene", name: "Scene", kind: "agent", description: nil, lastSeen: nil,
+                                                wake: true)])
         let terminal = PaneLayout.Spec(["kind": .string("terminal"),
                                         "terminal": .object(["kind": .string("session"), "machine": .string("studio"),
                                                              "handle": .string("scene")]),

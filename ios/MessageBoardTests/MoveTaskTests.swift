@@ -16,7 +16,7 @@ final class MoveTaskTests: XCTestCase {
     func testMoveSendsTheProjectAndEpicWithItsRevision() async throws {
         let (model, core) = try await board("epic")
         await model.moveTask("item_1", to: "VOICE", under: "VOICE-3")
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"ref":"VOICE-3"},"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"name":"VOICE-3"},"revision":3,"task":{"id":"task_1"},"to":{"name":"VOICE"}}"#])
         let projects = model.projects
         let it = try XCTUnwrap(projects.items["item_1"])
         XCTAssertEqual(it.ref, "VOICE-7")
@@ -39,7 +39,7 @@ final class MoveTaskTests: XCTestCase {
     func testNoneSendsOnlyTheProject() async throws {
         let (model, core) = try await board("none")
         await model.moveTask("item_2", to: "VOICE", under: nil)
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"revision":1,"task":{"id":{"value":"task_2"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"revision":1,"task":{"id":"task_2"},"to":{"name":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_2"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-2 is now VOICE-7")
     }
@@ -55,8 +55,8 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(model.projects.items["item_1"]?.revision, 4)
         XCTAssertTrue(model.projects.boards["MB"]?.contains("item_1") ?? false)
         await model.moveTask("item_1", to: "VOICE", under: nil)
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#,
-                                      #"POST \#(Typed.path("/tasks/task_1:move")) {"revision":4,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"revision":3,"task":{"id":"task_1"},"to":{"name":"VOICE"}}"#,
+                                      #"POST \#(Typed.path("/tasks/task_1:move")) {"revision":4,"task":{"id":"task_1"},"to":{"name":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_1"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-1 is now VOICE-7")
     }
@@ -442,9 +442,9 @@ final class MoveCore: @unchecked Sendable {
             let listed = state.withLock { s in s.items.filter { $0.project == project && $0.level == level } }
             return (200, [level == "epic" ? "epics" : "tasks": listed.map(json), "linked": linked])
         case ("GET", Typed.path("/sprints")):
-            return (200, ["sprints": [["id": Typed.id("sprint", 4), "name": "Sprint 4", "team": "apps"]]])
+            return (200, ["sprints": [["id": "sprint_\(4)", "name": "Sprint 4", "team": "apps"]]])
         case ("GET", Typed.path("/milestones")):
-            return (200, ["milestones": [["id": Typed.id("milestone", 2), "project": Typed.id("project", 100), "slug": "beta", "title": "Beta"]]])
+            return (200, ["milestones": [["id": "milestone_\(2)", "project": Typed.id("project", 100), "slug": "beta", "title": "Beta"]]])
         case ("GET", Typed.path("/moves")):
             return (200, ["moves": [Any]()])
         case ("GET", Typed.path("/posts")):
@@ -466,7 +466,7 @@ final class MoveCore: @unchecked Sendable {
             state.withLock { $0.moves.append("POST \(path) \(body)") }
             if role == "guest" { return (403, ["error": ["code": "forbidden", "message": "guests read projects; members and agents change them"]]) }
             let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
-            guard let key = (o["to"] as? [String: Any])?["key"] as? String else {
+            guard let key = (o["to"] as? [String: Any])?["name"] as? String else {
                 return (400, ["error": ["code": "invalid_request", "message": "to: a project"]])
             }
             if key == "GTM" { return (400, ["error": ["code": "invalid_request", "message": "GTM is archived: restore it first"]]) }
@@ -474,7 +474,7 @@ final class MoveCore: @unchecked Sendable {
                 return (409, ["error": ["code": "conflict",
                                         "message": "changed since revision \(sent): it's at \(found.revision) (revision \(found.revision))"]])
             }
-            move(id, to: key, parent: (o["epic"] as? [String: Any])?["ref"] as? String)
+            move(id, to: key, parent: (o["epic"] as? [String: Any])?["name"] as? String)
             return (200, ["task": find(name, level: "task").map(json) ?? [:], "linked": linked])
         default:
             return notFound

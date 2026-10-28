@@ -64,7 +64,7 @@ import SwiftUI
         let below = nav.panels.focused
         await until(4) { model.shownPane(nav.panels.tree.leaves.first { $0.id == below }) != nil }
         await settle(0.6)
-        model.paneHub?.take(Frame(paneCtl: .init(id: .init("pane_\(open)"), opened: .init(format: "PANE_FORMAT_BLOCKS", title: "Trace"))))
+        model.paneHub?.take(Frame(paneCtl: .init(opened: .init(format: "PANE_FORMAT_BLOCKS", title: "Trace"), pane: .init("pane_\(open)"))))
         await settle(0.8)
         PostKeys.last = nil
         let before = open == "live" ? TraceProbe.list?.selected : TraceProbe.seen["tr"]?.selected
@@ -102,7 +102,7 @@ import SwiftUI
     nav.panels.split(.h, content: PanelContent(kind: .pane, pane: .ext("trace", open: "trace", target: .object([:]))))
     let beside = nav.panels.focused
     await until(4) { model.shownPane(nav.panels.tree.leaves.first { $0.id == beside }) != nil }
-    model.paneHub?.take(Frame(paneCtl: .init(id: .init("pane_trace"), opened: .init(format: "PANE_FORMAT_BLOCKS", title: "Trace"))))
+    model.paneHub?.take(Frame(paneCtl: .init(opened: .init(format: "PANE_FORMAT_BLOCKS", title: "Trace"), pane: .init("pane_trace"))))
     await settle(1.0)
     func fits() -> (Bool, String) {
         let room = PanelKeys.frames[beside]?.width ?? 0, drawn = TraceProbe.width["tr"] ?? 0

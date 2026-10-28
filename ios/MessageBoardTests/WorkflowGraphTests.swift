@@ -131,7 +131,7 @@ final class WorkflowGraphTests: XCTestCase {
     /// wire names (a typo) drawn where core points.
     func testPortsOfANode() throws {
         let g = WorkflowGraph(nodes: [.init(id: "tp", kind: "template", with: ["text": .string("Hi {who}, about {what} and {who}")]),
-                                      .init(id: "n", kind: "const", with: ["value": .number(3), "type": .string("number")]),
+                                      .init(id: "n", kind: "const", with: ["id": .number(3), "type": .string("number")]),
                                       .init(id: "t", kind: "trigger.canary")],
                               wires: [.init(from: "t.mems", to: "tp.who", data: true)])
         XCTAssertEqual(kinds.ports(of: g.nodes[0], in: g).filter { !$0.out }.map(\.name), ["who", "what"])
@@ -503,7 +503,7 @@ final class GraphCore: URLProtocol, @unchecked Sendable {
         asked.withLock { $0.append(line) }
         func ok(_ s: String) -> (Int, Data) { (200, Data(s.utf8)) }
         if path.hasSuffix("/me") {
-            return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if let a = WorkflowGraphStandIn.answer(method, path) { return a }
         let chain = ##"name = \"PR\"\non = true\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"#x\", text = \"hi\" }\n"##

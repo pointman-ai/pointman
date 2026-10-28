@@ -162,11 +162,11 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(c.groups.map(\.name), ["work", "studio"], "in [groups]' order")
         XCTAssertEqual(c.groups.first?.devices, ["macbook-pro-3", "nixos"])
         let typed = try BoardV1.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
-        {"config": {"version": 7, "device": "iphone", "values": {"app.panes.bar": "hidden", "app.vignette": 0.4},
+        {"config": {"version": 7, "device": {"id": "dev_4", "name": "iphone"}, "values": {"app.panes.bar": "hidden", "app.vignette": 0.4},
                     "sources": {"app.panes.bar": "app.mobile.toml", "app.vignette": "app.toml"},
-                    "groups": [{"name": "work", "devices": ["macbook-pro-3", "nixos"]}, {"name": "studio", "devices": ["iphone"]}],
-                    "updatedBy": {"value": "mem_1"}},
-         "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+                    "groups": [{"name": "work", "devices": [{"name": "macbook-pro-3"}, {"name": "nixos"}]}, {"name": "studio", "devices": [{"name": "iphone"}]}],
+                    "updatedBy": {"id": "mem_1"}},
+         "linked": {"members": [{"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
         """#.utf8))
         XCTAssertEqual(AppConfig(try XCTUnwrap(typed.config), linked: Linked(typed.linked)), c, "GetConfig and config.updated keep them")
 

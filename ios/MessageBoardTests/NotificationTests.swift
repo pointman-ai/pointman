@@ -84,11 +84,11 @@ final class NotificationTests: XCTestCase {
     func testARecordGetsOneBannerAsItIs() throws {
         let json = """
         {"needRecords": [
-         {"id": {"value": "studio/sessions/scene/auth"}, "state": "STATE_BLOCKED", "kind": "KIND_AUTH", "app": "claude-code",
+         {"id": "studio/sessions/scene/auth", "state": "STATE_BLOCKED", "kind": "KIND_AUTH", "app": "claude-code",
           "title": "Sign in to Claude", "version": "9", "alert": true, "updatedAt": "2026-10-21T07:00:00Z"},
-         {"id": {"value": "studio/checks/render"}, "state": "STATE_DONE", "app": "cargo", "title": "cargo build", "version": "8",
+         {"id": "studio/checks/render", "state": "STATE_DONE", "app": "cargo", "title": "cargo build", "version": "8",
           "updatedAt": "2026-10-21T06:59:00Z"},
-         {"id": {"value": "nixos/terminals/term_9/root"}, "state": "STATE_ERROR", "app": "cargo", "title": "cargo test",
+         {"id": "nixos/terminals/term_9/root", "state": "STATE_ERROR", "app": "cargo", "title": "cargo test",
           "msg": "3 tests failed", "version": "7", "alert": true, "updatedAt": "2026-10-21T06:58:00Z"}]}
         """
         let records = (try BoardV1.decode(Components.Schemas.ListNeedRecordsResponse.self, from: Data(json.utf8)).needRecords ?? [])

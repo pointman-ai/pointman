@@ -94,7 +94,7 @@ struct API {
                               uniquingKeysWith: { a, _ in a })
         }
         return Launch(
-            cursor: got.cursor?.value ?? "",
+            cursor: got.cursor?.id ?? "",
             me: me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? "member", member: V1Models.member($0)) },
             members: got.members.map { ($0.members ?? []).map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { c in
@@ -547,7 +547,7 @@ struct API {
 
         /// CreateUpload's and CompleteUpload's
         init(_ u: Components.Schemas.Upload?) {
-            id = u?.id?.value
+            id = u?.id
             done = u?.done ?? false
             bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
             received = u?.received.flatMap { Int($0) } ?? 0
@@ -573,7 +573,7 @@ struct API {
         let ask = Components.Schemas.CreateUploadRequest(mime: mime, sha256: sha, size: String(data.count))
         for _ in 0..<5 {
             let up: Upload
-            switch try await v1.client.createUpload(path: .init(workspace: ws), body: .json(ask)) {
+            switch try await v1.client.createUpload(path: .init(workspace_id: ws), body: .json(ask)) {
             case .created(let created): up = Upload(try created.body.json.upload)
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
             }
@@ -701,7 +701,7 @@ struct API {
                                             name: $0.name, role: $0.role, sha256: $0.sha256, width: $0.width.map(Int32.init))
         }
         let f = try await v1.newFile(name, kind: kind, renditions: renditions, in: try await ws())
-        guard let id = f.id?.number, let version = f.latest?.id?.number else {
+        guard let id = BoardV1.number(f.id), let version = BoardV1.number(f.latest?.id) else {
             throw APIError.http(0, "core made the file without a version")
         }
         return CreatedAttachment(id: id, versionId: version)
@@ -821,7 +821,7 @@ struct API {
     /// time zone), its typed Charts read as a posted chart is (TypedBlocks.spec).
     func telemetry(days: Int) async throws -> TelemetryBoard {
         let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60))
-        switch try await v1.client.getTelemetry(path: .init(workspace: try await ws()), query: query) {
+        switch try await v1.client.getTelemetry(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok): return TelemetryBoard(try ok.body.json.telemetry ?? .init())
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -830,7 +830,7 @@ struct API {
     /// Which panels the board shows, at what size, in order (UpdateTelemetryLayout).
     func setTelemetryLayout(_ layout: [TelemetryBoard.Slot]) async throws {
         let panels = layout.map { Components.Schemas.PanelPlace(panel: $0.panel, size: BoardV1.enumValue($0.size, "PANEL_SIZE_")) }
-        switch try await v1.client.updateTelemetryLayout(path: .init(workspace: try await ws()), body: .json(.init(panels: panels))) {
+        switch try await v1.client.updateTelemetryLayout(path: .init(workspace_id: try await ws()), body: .json(.init(panels: panels))) {
         case .ok: return
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -846,7 +846,7 @@ struct API {
         }
         let query = Operations.ListTelemetryEvents.Input.Query(events: kind, fromDay: day(from), toDay: day(to),
                                                                tz: Int32(TimeZone.current.secondsFromGMT() / 60))
-        switch try await v1.client.listTelemetryEvents(path: .init(workspace: try await ws()), query: query) {
+        switch try await v1.client.listTelemetryEvents(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok): return (try ok.body.json.telemetryEvents ?? []).map(TelemetryEvent.init)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -869,13 +869,13 @@ struct API {
     func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
         // a call's pane names its call in place of an extension and its pane (VOICE-16): exactly one of the two
         let body = Components.Schemas.CreatePaneRequest(call: r.call.map { .init($0) }, context: r.context.typed,
-                                                        _extension: r.call == nil ? r.ext : nil,
+                                                        _extension: r.call == nil ? Components.Schemas.ExtensionRef(r.ext) : nil,
                                                         machine: (adding.machine ?? r.machine).map { .init($0) },
                                                         open: r.call == nil ? r.open : nil,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
                                                         signed: adding.signed.map { .init($0) },
                                                         target: try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode(r.target.object ?? [:])))
-        switch try await v1.client.createPane(path: .init(workspace: try await ws()), body: .json(body)) {
+        switch try await v1.client.createPane(path: .init(workspace_id: try await ws()), body: .json(body)) {
         case .created(let created):
             let got = try created.body.json
             return PaneOpened(got.pane ?? .init(), linked: Linked(got.linked))
@@ -885,7 +885,7 @@ struct API {
 
     /// Closes a pane (its node hears `close`). One already gone is fine.
     func closePane(_ id: String) async throws {
-        switch try await v1.client.deletePane(path: .init(workspace: try await ws(), pane: id)) {
+        switch try await v1.client.deletePane(path: .init(workspace_id: try await ws(), pane_id: id)) {
         case .ok, .undocumented(404, _): return
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -895,7 +895,7 @@ struct API {
     /// nothing, or why not.
     func paneControl(_ id: String, signed: SignedRequest?) async throws {
         let body = Components.Schemas.ControlPaneRequest(pane: .init(id), signed: signed.map { .init($0) })
-        switch try await v1.client.controlPane(path: .init(workspace: try await ws(), pane: id), body: .json(body)) {
+        switch try await v1.client.controlPane(path: .init(workspace_id: try await ws(), pane_id: id), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -903,7 +903,7 @@ struct API {
 
     /// Your layout, as core keeps it (version 0 and one empty window when there's none yet).
     func paneLayout() async throws -> PaneLayout {
-        switch try await v1.client.getPaneLayout(path: .init(workspace: try await ws())) {
+        switch try await v1.client.getPaneLayout(path: .init(workspace_id: try await ws())) {
         case .ok(let ok):
             let got = try ok.body.json
             return PaneLayout(got.layout ?? .init(), linked: Linked(got.linked))
@@ -921,7 +921,7 @@ struct API {
     /// Saves your layout with the version it was made on.
     func savePaneLayout(_ layout: PaneLayout) async throws -> LayoutSave {
         let body = Components.Schemas.UpdatePaneLayoutRequest(version: Int32(layout.version), windows: try layout.typedWindows())
-        switch try await v1.client.updatePaneLayout(path: .init(workspace: try await ws()), body: .json(body)) {
+        switch try await v1.client.updatePaneLayout(path: .init(workspace_id: try await ws()), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return .saved(PaneLayout(got.layout ?? .init(), linked: Linked(got.linked)))
@@ -936,7 +936,7 @@ struct API {
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
         let d = try await v1.shareDevicePanes(id, on)
-        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
+        return PaneLayout.Device(id: d.id ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
@@ -986,11 +986,11 @@ struct API {
         let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: params))
         let ask = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: try BoardV1.jobParams(kind, fields))
         var job: Components.Schemas.Job?
-        switch try await v1.client.createJob(path: .init(workspace: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
+        switch try await v1.client.createJob(path: .init(workspace_id: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
         case .created(let made): job = try made.body.json.job
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        guard let id = job?.id?.value else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        guard let id = job?.id else { throw CommandFailed(message: "Core didn't take \(kind).") }
         let until = ContinuousClock.now + wait
         while true {
             let state = BoardV1.word(job?.state, "STATE_") ?? ""
@@ -1000,7 +1000,7 @@ struct API {
             }
             guard ContinuousClock.now < until else { throw CommandFailed(message: "\(kind) didn't answer in time.") }
             try await Task.sleep(for: .milliseconds(500))
-            switch try await v1.client.getJob(path: .init(workspace: ws, job: id)) {
+            switch try await v1.client.getJob(path: .init(workspace_id: ws, job_id: id)) {
             case .ok(let ok): job = try ok.body.json.job
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
             }
@@ -1017,7 +1017,7 @@ struct API {
     func setVoice(_ handle: String, _ change: VoiceChange, wire: Wire = .shared) async throws -> BoardV1.Agent {
         let ws = try await ws()
         let v1 = wire === Wire.shared ? v1 : BoardV1(base: baseURL, token: token, transport: H3Transport(wire: wire))
-        switch try await v1.client.updateAgent(path: .init(workspace: ws, agent: handle), body: .json(change.request(handle))) {
+        switch try await v1.client.updateAgent(path: .init(workspace_id: ws, agent_id: handle), body: .json(change.request(handle))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try BoardV1.Agent(got.agent, linked: Linked(got.linked)).orThrow()
@@ -1056,7 +1056,7 @@ struct API {
                 let page = try ok.body.json
                 yours.version = Int(page.version ?? 0)
                 yours.themes += (page.themes ?? []).map {
-                    YourThemes.Entry(id: $0.id?.value ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
+                    YourThemes.Entry(id: $0.id ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
                 }
                 after = page.page?.next
             case .undocumented(404, _): return nil
@@ -1101,7 +1101,7 @@ struct API {
     /// Today in your order, for this device's day: every section, or just `sections` (a `today.updated`'s);
     /// `available` adds what you could add (Edit Today).
     func today(sections: [String]? = nil, available: Bool = false) async throws -> TodayPage {
-        switch try await v1.client.getToday(path: .init(workspace: try await ws()), query: .init(
+        switch try await v1.client.getToday(path: .init(workspace_id: try await ws()), query: .init(
             tz: TimeZone.current.identifier, sections: sections, available: available ? true : nil)) {
         case .ok(let ok): return TodayPage(try ok.body.json)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
@@ -1114,7 +1114,7 @@ struct API {
         guard let did = TodayPage.input(input) else { return .refused("This app sent something Today doesn't take.") }
         let tz = TimeZone.current.identifier
         do {
-            switch try await v1.client.inputTodaySection(path: .init(workspace: try await ws(), todaySection: section), body: .json(.init(
+            switch try await v1.client.inputTodaySection(path: .init(workspace_id: try await ws(), todaySection: section), body: .json(.init(
                 block: block, input: did, todaySection: section, tz: tz))) {
             case .ok(let ok):
                 let r = try ok.body.json

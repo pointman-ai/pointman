@@ -544,14 +544,14 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
                                                   at: "2026-10-19T14:0\($0 % 10):00Z") },
         "threads": (100..<104).map { ["id": TypedJSON.id("thr", $0), "channel": TypedJSON.id("ch", 3), "title": "Thread \($0 - 100)",
                                       "createdAt": "2026-10-19T13:00:00Z", "replies": 1] },
-        "items": [["task": TypedJSON.id("task", 12)]],
+        "items": [TypedJSON.id("task", 12)],
         "linked": ["members": [TypedJSON.james],
                    "threads": (100..<104).map { TypedJSON.threadSummary($0, title: "Thread \($0 - 100)") },
                    "tasks": [["id": TypedJSON.id("task", 12), "ref": "PFE-12", "title": "Ship the Singapore relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]])
     BoardV1.answer(api, with: ClickStub { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "POST", path.hasSuffix("/posts:search") { return (200, found) }
         let bare = path.split(separator: "?").first.map(String.init) ?? path

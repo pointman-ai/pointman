@@ -32,20 +32,20 @@ import SwiftUI
     }
     // the typed calls' answers (TYPES-11): posts by their ids, the root's side thread in its activity, the people in Linked
     @Sendable func out(_ id: Int) -> [String: Any] {
-        var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_110"], "author": ["value": id == 1100 ? "mem_9" : "mem_6"],
+        var p: [String: Any] = ["id": "post_\(id)", "thread": ["id": "thr_110"], "author": ["id": id == 1100 ? "mem_9" : "mem_6"],
                                 "createdAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 3_600 + Double(id - 1100) * 60)),
                                 "blocks": [["text": ["markdown": id == 1100 ? rootText : "Reply \(id - 1100) in the side thread."]]]]
-        if id != 1100 { p["sideOf"] = ["value": "post_1100"]; p["replyTo"] = ["value": "post_1100"] }
+        if id != 1100 { p["sideOf"] = ["id": "post_1100"]; p["replyTo"] = ["id": "post_1100"] }
         return p
     }
     let linked: [String: Any] = [
-        "members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
-                    ["id": ["value": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
-        "threads": [["id": ["value": "thr_110"], "channel": ["value": "ch_3"], "title": "UI/UX"]]]
+        "members": [["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                    ["id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+        "threads": [["id": "thr_110", "channel": ["id": "ch_3"], "title": "UI/UX"]]]
     @Sendable func json(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data() }
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_110"), path.contains("side_of=post_1100") {
             return (200, json(["posts": (1100...1103).map(out), "linked": linked]))
@@ -53,12 +53,12 @@ import SwiftUI
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_110") { return (200, json(["posts": [out(1100)], "linked": linked])) }
         if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/threads/thr_110") {
-            return (200, json(["thread": ["id": ["value": "thr_110"], "channel": ["value": "ch_3"], "title": "UI/UX",
+            return (200, json(["thread": ["id": "thr_110", "channel": ["id": "ch_3"], "title": "UI/UX",
                                           "createdAt": "2026-10-22T03:00:00Z"],
                                "posts": [out(1100)],
-                               "activity": [["post": ["value": "post_1100"],
-                                             "side": ["count": 3, "lastAt": "2026-10-22T04:00:00Z", "last": ["value": "post_1103"],
-                                                      "people": [["value": "mem_6"]]]]],
+                               "activity": [["post": ["id": "post_1100"],
+                                             "side": ["count": 3, "lastAt": "2026-10-22T04:00:00Z", "last": ["id": "post_1103"],
+                                                      "people": [["id": "mem_6"]]]]],
                                "linked": linked]))
         }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }

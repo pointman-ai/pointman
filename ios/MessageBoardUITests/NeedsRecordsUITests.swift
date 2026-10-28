@@ -70,7 +70,7 @@ final class NeedsRecordsUITests: XCTestCase {
         let got = expectation(description: "records")
         URLSession.shared.dataTask(with: req) { data, _, _ in
             let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-            ids = (answer?["needRecords"] as? [[String: Any]] ?? []).compactMap { ($0["id"] as? [String: Any])?["value"] as? String }
+            ids = (answer?["needRecords"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
             got.fulfill()
         }.resume()
         wait(for: [got], timeout: 10)

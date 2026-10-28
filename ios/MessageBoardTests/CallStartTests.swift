@@ -189,7 +189,7 @@ final class CallStartTests: XCTestCase {
         XCTAssertEqual(CallStartList.subtitle(Self.helper), "@callview · mac-m4")                       // a session: its own
         XCTAssertEqual(CallStartList.subtitle(Self.member(30, "nomad", "Nomad")), "@nomad")             // nowhere said
         let typed = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"""
-            {"id": {"value": "mem_18"}, "handle": "voicelab", "name": "Voicelab", "kind": "KIND_AGENT", "machine": {"value": "nixos"}}
+            {"id": "mem_18", "handle": "voicelab", "name": "Voicelab", "kind": "KIND_AGENT", "machine": {"name": "nixos"}}
             """#.utf8))
         XCTAssertEqual(V1Models.member(typed).machine, "nixos")
     }
@@ -200,9 +200,9 @@ final class CallStartTests: XCTestCase {
     func testARegisteredAgentWithASessionIsOffered() throws {
         func typed(_ id: Int, _ handle: String) throws -> Components.Schemas.Member {
             try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"""
-                {"id": {"value": "mem_\#(id)"}, "handle": "\#(handle)", "name": "\#(handle)", "kind": "KIND_AGENT",
-                 "machine": {"value": "mac-m4"}, "session": {"machine": {"value": "mac-m4"}, "folder": "/Users/jamesbriggs/Documents/message-board",
-                 "open": true, "parent": {"value": "mem_3"}, "agent": {"value": "mem_\#(id)"}}}
+                {"id": "mem_\#(id)", "handle": "\#(handle)", "name": "\#(handle)", "kind": "KIND_AGENT",
+                 "machine": {"name": "mac-m4"}, "session": {"machine": {"name": "mac-m4"}, "folder": "/Users/jamesbriggs/Documents/message-board",
+                 "open": true, "parent": {"id": "mem_3"}, "agent": {"id": "mem_\#(id)"}}}
                 """#.utf8))
         }
         let registry = ["boardsmith": BoardV1.Agent(id: "mem_44", handle: "boardsmith", name: "Boardsmith", wakes: true)]

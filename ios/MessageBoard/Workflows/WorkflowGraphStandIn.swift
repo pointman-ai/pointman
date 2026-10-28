@@ -150,12 +150,12 @@ extension WorkflowGraphStandIn {
                 var workflow: [String: Any] = ["name": name, "title": "Alert triage, drafted", "on": true, "revision": 4, "liveRevision": 3,
                                                "hasSecret": false]
                 if rejected.contains(name) { workflow["rejectedRevision"] = 4 }
-                let linked: [String: Any] = ["members": [["id": ["value": "mem_12"], "handle": "graph-builer"] as [String: Any]]]
+                let linked: [String: Any] = ["members": [["id": "mem_12", "handle": "graph-builer"] as [String: Any]]]
                 if query(path).contains("revision=3") {
                     return ok(["workflow": workflow, "file": ["revision": 3, "text": file(f)] as [String: Any], "graph": graph])
                 }
                 let draftFile: [String: Any] = ["name": d["name"] ?? "", "graph": ["nodes": draftGraph["nodes"] ?? [], "wires": draftGraph["wires"] ?? []]]
-                return ok(["workflow": workflow, "file": ["revision": 4, "text": file(draftFile), "savedBy": ["value": "mem_12"]] as [String: Any],
+                return ok(["workflow": workflow, "file": ["revision": 4, "text": file(draftFile), "savedBy": ["id": "mem_12"]] as [String: Any],
                            "graph": draftGraph, "diff": d["diff"] ?? [:], "linked": linked])
             case ("POST", ":reject"):
                 rejected.insert(name)
@@ -173,7 +173,7 @@ extension WorkflowGraphStandIn {
         case ("GET", "/events"): return ok(["events": [Any]()])
         case ("GET", "/runs"):
             guard let dry else { return ok(["runs": [Any]()]) }
-            var run: [String: Any] = ["id": ["value": "flowrun_7"], "state": "STATE_DONE", "revision": 3, "step": 0,
+            var run: [String: Any] = ["id": "flowrun_7", "state": "STATE_DONE", "revision": 3, "step": 0,
                                       "startedAt": "2026-10-25T09:00:00Z", "updatedAt": "2026-10-25T09:00:04Z", "log": log(f, dry)]
             run["wires"] = dry["wires"]
             run["nodes"] = dry["nodes"]

@@ -23,9 +23,10 @@ struct PaneContext: Hashable {
     var post: String?
     var file: String?
 
-    /// As stream.proto and CreatePane carry it: ids as messages, the agent by handle.
+    /// As stream.proto and CreatePane carry it: ids as messages, the agent by its handle (without the @) and the item by its
+    /// ref, as their names.
     var typed: Components.Schemas.PaneContext {
-        .init(agent: agent.map { .init(handle: $0) }, file: file.map { .init($0) }, item: item, post: post.map { .init($0) },
+        .init(agent: agent.map { a in .init(String(a.drop { $0 == "@" })) }, file: file.map { .init($0) }, item: item.map { .init($0) }, post: post.map { .init($0) },
               thread: thread.map { .init($0) })
     }
 }
@@ -98,7 +99,7 @@ struct PaneOpened: Decodable, Hashable {
                      blocks: s.blocks.map { .array($0.compactMap { TypedBlocks.dict($0, linked: linked) }) },
                      board: s.board.flatMap { BoardV1.plain($0) }, content: .init(blocks: s.blocks, board: s.board))
         }
-        self.init(id: p.id?.value, extension: p._extension ?? "", open: p.open, machine: p.machine?.value, state: BoardV1.word(p.state, "STATE_"),
+        self.init(id: p.id, extension: p._extension?.id ?? "", open: p.open, machine: MachineNames.shared.key(p.machine), state: BoardV1.word(p.state, "STATE_"),
                   format: format(p.format), title: p.title, openedBy: linked.member(p.openedBy)?.handle, snapshot: snapshot,
                   group: p.group.map { $0.map { PaneOpened($0, linked: linked) } })
     }
@@ -223,8 +224,8 @@ final class PaneSession: Identifiable {
     // MARK: from the node (through core)
 
     func receive(_ frame: Frame) {
-        if let p = frame.pane, p.id?.value == id { pane(p) }
-        if let c = frame.paneCtl, c.id?.value == id { control(c) }
+        if let p = frame.pane, p.pane?.id == id { pane(p) }
+        if let c = frame.paneCtl, c.pane?.id == id { control(c) }
     }
 
     private func pane(_ frame: Components.Schemas.PaneFrame) {
@@ -327,7 +328,7 @@ final class PaneSession: Identifiable {
         }
         return try await withCheckedThrowingContinuation { done in
             files[req] = ([], 200, "application/octet-stream", done)
-            link.send(Frame(paneCtl: .init(get: .init(path: path, req: String(req)), id: .init(id))))
+            link.send(Frame(paneCtl: .init(get: .init(path: path, req: String(req)), pane: .init(id))))
         }
     }
 
@@ -337,7 +338,7 @@ final class PaneSession: Identifiable {
     func send(_ input: PaneInput) {
         guard phase.takesInput, let link, let typed = input.typed else { return }
         refusal = nil
-        link.send(Frame(pane: .init(id: .init(id), input: typed, seq: StreamFrames.text(seqOut))))
+        link.send(Frame(pane: .init(input: typed, pane: .init(id), seq: StreamFrames.text(seqOut))))
         seqOut += 1
     }
 
@@ -350,7 +351,7 @@ final class PaneSession: Identifiable {
     /// what the pacer lets go, as a `pane.input`
     private func put(_ event: RemoteEvent) {
         guard control?.on == true, phase.takesInput, let link, let typed = event.typed else { return }
-        link.send(Frame(pane: .init(id: .init(id), input: typed, seq: StreamFrames.text(seqOut))))
+        link.send(Frame(pane: .init(input: typed, pane: .init(id), seq: StreamFrames.text(seqOut))))
         seqOut += 1
     }
 
@@ -393,20 +394,20 @@ final class PaneSession: Identifiable {
     func resend() {
         members.forEach { $0.resend() }
         guard phase.takesInput || phase == .opening, format == nil || format == .blocks || format == .board else { return }
-        link?.send(Frame(paneCtl: .init(id: .init(id), resend: .init())))
+        link?.send(Frame(paneCtl: .init(pane: .init(id), resend: .init())))
     }
 
     func context(_ c: PaneContext) {
         members.forEach { $0.context(c) }
         guard phase.takesInput else { return }
-        link?.send(Frame(paneCtl: .init(context: .init(context: c == PaneContext() ? nil : c.typed), id: .init(id))))
+        link?.send(Frame(paneCtl: .init(context: .init(context: c == PaneContext() ? nil : c.typed), pane: .init(id))))
     }
 
     func close() {
         members.forEach { $0.close() }
         if case .closed = phase { return }
         guard !unopened else { phase = .closed(TermFrame.reason("closed")); return }
-        link?.send(Frame(paneCtl: .init(close: .init(reason: "closed"), id: .init(id))))
+        link?.send(Frame(paneCtl: .init(close: .init(reason: "closed"), pane: .init(id))))
         phase = .closed(TermFrame.reason("closed"))
         dropFiles()
         video?.stop()

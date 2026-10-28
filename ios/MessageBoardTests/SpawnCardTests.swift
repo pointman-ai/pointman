@@ -12,7 +12,7 @@ final class SpawnCardTests: XCTestCase {
     }
 
     func testASpawnPostCarriesItsCard() throws {
-        let m = try post(["agent": Typed.id("mem", 7), "client": "codex", "machine": ["value": "studio"], "folder": "~/Documents/x",
+        let m = try post(["agent": Typed.id("mem", 7), "client": "codex", "machine": ["name": "studio"], "folder": "~/Documents/x",
                           "state": "STATE_READY", "task": "Check the tests"])
         XCTAssertEqual(m.kind, "spawn")
         let card = try XCTUnwrap(m.spawn)

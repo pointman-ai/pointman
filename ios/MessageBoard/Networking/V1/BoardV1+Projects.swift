@@ -147,10 +147,10 @@ extension BoardV1 {
     /// Each level's id prefix (`task_412`, `init_3`).
     static func idPrefix(_ level: String) -> String? {
         switch level {
-        case "task": Components.Schemas.TaskId.prefix
-        case "epic": Components.Schemas.EpicId.prefix
-        case "project": Components.Schemas.ProjectId.prefix
-        case "initiative": Components.Schemas.InitiativeId.prefix
+        case "task": Components.Schemas.TaskRef.prefix
+        case "epic": Components.Schemas.EpicRef.prefix
+        case "project": Components.Schemas.ProjectRef.prefix
+        case "initiative": Components.Schemas.InitiativeRef.prefix
         default: nil
         }
     }
@@ -163,12 +163,10 @@ extension BoardV1 {
     }
 
     /// The app's key for an item, from any level's id (`task_412` -> `item_412`).
-    static func itemKey(_ id: (any TypedId)?) -> String? { id?.number.map { "item_\($0)" } }
+    static func itemKey(_ id: (any TypedRef)?) -> String? { id?.number.map { "item_\($0)" } }
 
     /// The item a move or a need names, whichever level it is.
-    static func itemKey(_ r: Components.Schemas.ItemRef?) -> String? {
-        itemKey(r?.task) ?? itemKey(r?.epic) ?? itemKey(r?.project) ?? itemKey(r?.initiative)
-    }
+    static func itemKey(_ r: Components.Schemas.ItemRef?) -> String? { r?.id.flatMap(idNumber).map { "item_\($0)" } }
 
     /// The levels an item's name can be: a key (MB) a project's, a ref (MB-12) a task's or an epic's, a typed id its
     /// own, and the app's key (`item_412`) any.
@@ -183,23 +181,23 @@ extension BoardV1 {
 
     /// An item by its id (any level's, or the app's key) or its ref, as a request's TaskRef, EpicRef or ProjectRef.
     static func taskRef(_ item: String) -> Components.Schemas.TaskRef {
-        if let n = idNumber(item) { return Components.Schemas.TaskRef(id: Components.Schemas.TaskId(n)) }
-        return Components.Schemas.TaskRef(ref: item)
+        if let n = idNumber(item) { return Components.Schemas.TaskRef(n) }
+        return Components.Schemas.TaskRef(name: item)
     }
 
     static func epicRef(_ item: String) -> Components.Schemas.EpicRef {
-        if let n = idNumber(item) { return Components.Schemas.EpicRef(id: Components.Schemas.EpicId(n)) }
-        return Components.Schemas.EpicRef(ref: item)
+        if let n = idNumber(item) { return Components.Schemas.EpicRef(n) }
+        return Components.Schemas.EpicRef(name: item)
     }
 
     static func projectRef(_ item: String) -> Components.Schemas.ProjectRef {
-        if let n = idNumber(item) { return Components.Schemas.ProjectRef(id: Components.Schemas.ProjectId(n)) }
-        return Components.Schemas.ProjectRef(key: item)
+        if let n = idNumber(item) { return Components.Schemas.ProjectRef(n) }
+        return Components.Schemas.ProjectRef(name: item)
     }
 
-    static func initiativeId(_ item: String) -> Components.Schemas.InitiativeId {
-        if let n = idNumber(item) { return Components.Schemas.InitiativeId(n) }
-        return Components.Schemas.InitiativeId(value: item)
+    static func initiativeId(_ item: String) -> Components.Schemas.InitiativeRef {
+        if let n = idNumber(item) { return Components.Schemas.InitiativeRef(n) }
+        return Components.Schemas.InitiativeRef(name: item)
     }
 
     /// core's number in an id (`item_412`, `task_412`); a ref (MB-12) or a key has none
@@ -219,7 +217,7 @@ extension BoardV1 {
         if filter.level == "project" { all = try await projects(in: ws) }
         if filter.level == "initiative" {
             all = try await every { (after: String?) -> ([Item], String?) in
-                switch try await client.listInitiatives(path: .init(workspace: ws), query: .init(
+                switch try await client.listInitiatives(path: .init(workspace_id: ws), query: .init(
                     member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
                     let page = try ok.body.json
@@ -231,7 +229,7 @@ extension BoardV1 {
         }
         if filter.level == nil || filter.level == "epic" {
             all += try await every { (after: String?) -> ([Item], String?) in
-                switch try await client.listEpics(path: .init(workspace: ws), query: .init(
+                switch try await client.listEpics(path: .init(workspace_id: ws), query: .init(
                     project: filter.project, member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
                     let page = try ok.body.json
@@ -244,7 +242,7 @@ extension BoardV1 {
         }
         if filter.level == nil || filter.level == "task" {
             all += try await every { (after: String?) -> ([Item], String?) in
-                switch try await client.listTasks(path: .init(workspace: ws), query: .init(
+                switch try await client.listTasks(path: .init(workspace_id: ws), query: .init(
                     project: filter.project, member: member, category: category, closed: true, after: after, limit: 200)) {
                 case .ok(let ok):
                     let page = try ok.body.json
@@ -266,7 +264,7 @@ extension BoardV1 {
     /// The projects as typed /v1 answers them (their sources too: ConnectedProject reads those), and as items.
     func typedProjects(archived: Bool = false, in ws: String) async throws
         -> (projects: [Components.Schemas.Project], items: [Item]) {
-        switch try await client.listProjects(path: .init(workspace: ws), query: .init(archived: archived ? true : nil)) {
+        switch try await client.listProjects(path: .init(workspace_id: ws), query: .init(archived: archived ? true : nil)) {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
@@ -281,9 +279,9 @@ extension BoardV1 {
     func connectProject(key: String, name: String, source: ConnectedProject.Source, in ws: String) async throws -> ConnectedProject {
         var project = Components.Schemas.Project(key: key, work: .init(title: name))
         if case .ext(let ext, let open, let target) = source {
-            project.source = .init(_extension: ext, open: open, target: V1Models.decoded(target, as: OpenAPIObjectContainer.self))
+            project.source = .init(_extension: .init(ext), open: open, target: V1Models.decoded(target, as: OpenAPIObjectContainer.self))
         }
-        switch try await client.createProject(path: .init(workspace: ws), body: .json(.init(project: project))) {
+        switch try await client.createProject(path: .init(workspace_id: ws), body: .json(.init(project: project))) {
         case .created(let made):
             return try made.body.json.project.flatMap(ConnectedProject.init) ?? ConnectedProject(key: key, name: name, source: source)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -296,12 +294,12 @@ extension BoardV1 {
         let ref = Self.projectRef(key)
         let got: Components.Schemas.Project?
         if restore {
-            switch try await client.restoreProject(path: .init(workspace: ws, project: key), body: .json(.init(project: ref))) {
+            switch try await client.restoreProject(path: .init(workspace_id: ws, project_id: key), body: .json(.init(project: ref))) {
             case .ok(let ok): got = try ok.body.json.project
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         } else {
-            switch try await client.archiveProject(path: .init(workspace: ws, project: key), body: .json(.init(project: ref))) {
+            switch try await client.archiveProject(path: .init(workspace_id: ws, project_id: key), body: .json(.init(project: ref))) {
             case .ok(let ok): got = try ok.body.json.project
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
@@ -312,8 +310,8 @@ extension BoardV1 {
 
     /// A project's threads, by its key: its channel's and its items' own, latest activity first, at most 500 in one page.
     func projectThreads(_ key: String, in ws: String) async throws -> [Int] {
-        switch try await client.listThreads(path: .init(workspace: ws), query: .init(project: key)) {
-        case .ok(let ok): return (try ok.body.json.threads ?? []).compactMap { $0.id?.number }
+        switch try await client.listThreads(path: .init(workspace_id: ws), query: .init(project: key)) {
+        case .ok(let ok): return (try ok.body.json.threads ?? []).compactMap { BoardV1.number($0.id) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -337,22 +335,22 @@ extension BoardV1 {
         let name = Self.named(item, level)
         switch level {
         case "task":
-            switch try await client.getTask(path: .init(workspace: ws, task: name)) {
+            switch try await client.getTask(path: .init(workspace_id: ws, task_id: name)) {
             case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "epic":
-            switch try await client.getEpic(path: .init(workspace: ws, epic: name)) {
+            switch try await client.getEpic(path: .init(workspace_id: ws, epic_id: name)) {
             case .ok(let ok): let r = try ok.body.json; return try await took(epic: r.epic, r.linked, in: ws)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "project":
-            switch try await client.getProject(path: .init(workspace: ws, project: name)) {
+            switch try await client.getProject(path: .init(workspace_id: ws, project_id: name)) {
             case .ok(let ok): let r = try ok.body.json; return try took(project: r.project, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         default:
-            switch try await client.getInitiative(path: .init(workspace: ws, initiative: name)) {
+            switch try await client.getInitiative(path: .init(workspace_id: ws, initiative_id: name)) {
             case .ok(let ok): let r = try ok.body.json; return try took(initiative: r.initiative, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
@@ -365,7 +363,7 @@ extension BoardV1 {
         let query = Operations.ListMoves.Input.Query(task: level == "task" ? name : nil, epic: level == "epic" ? name : nil,
                                                      project: level == "project" ? name : nil,
                                                      initiative: level == "initiative" ? name : nil)
-        switch try await client.listMoves(path: .init(workspace: ws), query: query) {
+        switch try await client.listMoves(path: .init(workspace_id: ws), query: query) {
         case .ok(let ok):
             let r = try ok.body.json
             let linked = Linked(r.linked)
@@ -381,7 +379,7 @@ extension BoardV1 {
                limit: Int = 20) async throws -> (posts: [TaskPosts.Entry], next: String?) {
         let query = Operations.ListPosts.Input.Query(task: Self.named(item, "task"), after: after, limit: Int32(limit),
                                                      elsewhere: elsewhere ? true : nil)
-        switch try await client.listPosts(path: .init(workspace: ws), query: query) {
+        switch try await client.listPosts(path: .init(workspace_id: ws), query: query) {
         case .ok(let ok):
             let page = try ok.body.json
             return (TaskPosts.entries(page), page.page?.next)
@@ -391,7 +389,7 @@ extension BoardV1 {
 
     /// The sprints, earliest first (a team's, given one).
     func sprints(team: String? = nil, in ws: String) async throws -> [Sprint] {
-        switch try await client.listSprints(path: .init(workspace: ws), query: .init(team: team)) {
+        switch try await client.listSprints(path: .init(workspace_id: ws), query: .init(team: team)) {
         case .ok(let ok):
             let got = (try ok.body.json.sprints ?? []).compactMap { Sprint($0) }
             BoardV1.planNames.withLock { $0[ws, default: Plans()].sprints.merge(got.map { ($0.id, $0.name) }) { _, new in new } }
@@ -402,7 +400,7 @@ extension BoardV1 {
 
     /// The milestones, by target date (a project's, given its key).
     func milestones(project: String? = nil, in ws: String) async throws -> [Milestone] {
-        switch try await client.listMilestones(path: .init(workspace: ws), query: .init(project: project)) {
+        switch try await client.listMilestones(path: .init(workspace_id: ws), query: .init(project: project)) {
         case .ok(let ok):
             let r = try ok.body.json
             let linked = Linked(r.linked)
@@ -425,25 +423,25 @@ extension BoardV1 {
         let answer: (Components.Schemas.Move?, Components.Schemas.Linked?)
         switch level {
         case "task":
-            switch try await client.transitionTask(path: .init(workspace: ws, task: name), body: .json(.init(
+            switch try await client.transitionTask(path: .init(workspace_id: ws, task_id: name), body: .json(.init(
                 duplicateOf: duplicateOf.map(Self.taskRef), outcome: outcome, reason: reason, task: Self.taskRef(name), to: state))) {
             case .ok(let ok): let r = try ok.body.json; answer = (r.move, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "epic":
-            switch try await client.transitionEpic(path: .init(workspace: ws, epic: name), body: .json(.init(
+            switch try await client.transitionEpic(path: .init(workspace_id: ws, epic_id: name), body: .json(.init(
                 duplicateOf: duplicateOf.map(Self.epicRef), epic: Self.epicRef(name), outcome: outcome, reason: reason, to: state))) {
             case .ok(let ok): let r = try ok.body.json; answer = (r.move, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "project":
-            switch try await client.transitionProject(path: .init(workspace: ws, project: name), body: .json(.init(
+            switch try await client.transitionProject(path: .init(workspace_id: ws, project_id: name), body: .json(.init(
                 outcome: outcome, project: Self.projectRef(name), reason: reason, to: state))) {
             case .ok(let ok): let r = try ok.body.json; answer = (r.move, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         default:
-            switch try await client.transitionInitiative(path: .init(workspace: ws, initiative: name), body: .json(.init(
+            switch try await client.transitionInitiative(path: .init(workspace_id: ws, initiative_id: name), body: .json(.init(
                 initiative: Self.initiativeId(name), outcome: outcome, reason: reason, to: state))) {
             case .ok(let ok): let r = try ok.body.json; answer = (r.move, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -459,7 +457,7 @@ extension BoardV1 {
     /// are refused in a sentence.
     func transfer(_ item: String, to project: String, under epic: String? = nil, revision: Int, in ws: String) async throws -> Item {
         let name = Self.named(item, "task")
-        switch try await client.moveTask(path: .init(workspace: ws, task: name), body: .json(.init(
+        switch try await client.moveTask(path: .init(workspace_id: ws, task_id: name), body: .json(.init(
             epic: epic.map(Self.epicRef), revision: Int32(revision), task: Self.taskRef(name), to: Self.projectRef(project)))) {
         case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -468,7 +466,7 @@ extension BoardV1 {
 
     /// Takes a move back: the item returns to where it was, and the undo is logged too.
     func undo(_ move: String, in ws: String) async throws -> Move {
-        switch try await client.undoMove(path: .init(workspace: ws, move: move), body: .json(.init(move: .init(move)))) {
+        switch try await client.undoMove(path: .init(workspace_id: ws, move_id: move), body: .json(.init(move: .init(move)))) {
         case .ok(let ok):
             let r = try ok.body.json
             guard let m = r.move.flatMap({ Move($0, linked: Linked(r.linked)) }) else { throw Failure.answer("move") }
@@ -483,12 +481,12 @@ extension BoardV1 {
         let name = Self.named(item, level)
         switch level {
         case "task":
-            switch try await client.deleteTask(path: .init(workspace: ws, task: name)) {
+            switch try await client.deleteTask(path: .init(workspace_id: ws, task_id: name)) {
             case .ok: return
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "epic":
-            switch try await client.deleteEpic(path: .init(workspace: ws, epic: name)) {
+            switch try await client.deleteEpic(path: .init(workspace_id: ws, epic_id: name)) {
             case .ok: return
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
@@ -502,25 +500,25 @@ extension BoardV1 {
         let name = Self.named(item, level)
         switch level {
         case "task":
-            switch try await client.rankTask(path: .init(workspace: ws, task: name), body: .json(.init(
+            switch try await client.rankTask(path: .init(workspace_id: ws, task_id: name), body: .json(.init(
                 after: after.map(Self.taskRef), before: before.map(Self.taskRef), task: Self.taskRef(name)))) {
             case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "epic":
-            switch try await client.rankEpic(path: .init(workspace: ws, epic: name), body: .json(.init(
+            switch try await client.rankEpic(path: .init(workspace_id: ws, epic_id: name), body: .json(.init(
                 after: after.map(Self.epicRef), before: before.map(Self.epicRef), epic: Self.epicRef(name)))) {
             case .ok(let ok): let r = try ok.body.json; return try await took(epic: r.epic, r.linked, in: ws)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "project":
-            switch try await client.rankProject(path: .init(workspace: ws, project: name), body: .json(.init(
+            switch try await client.rankProject(path: .init(workspace_id: ws, project_id: name), body: .json(.init(
                 after: after.map(Self.projectRef), before: before.map(Self.projectRef), project: Self.projectRef(name)))) {
             case .ok(let ok): let r = try ok.body.json; return try took(project: r.project, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         default:
-            switch try await client.rankInitiative(path: .init(workspace: ws, initiative: name), body: .json(.init(
+            switch try await client.rankInitiative(path: .init(workspace_id: ws, initiative_id: name), body: .json(.init(
                 after: after.map(Self.initiativeId), before: before.map(Self.initiativeId), initiative: Self.initiativeId(name)))) {
             case .ok(let ok): let r = try ok.body.json; return try took(initiative: r.initiative, r.linked)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -532,7 +530,7 @@ extension BoardV1 {
     func setAuto(_ project: String, _ on: Bool, in ws: String) async throws -> Item {
         let name = Self.named(project, "project")
         // named in the mask: standard JSON leaves a false out, which would change nothing
-        switch try await client.updateProject(path: .init(workspace: ws, project: name), body: .json(.init(
+        switch try await client.updateProject(path: .init(workspace_id: ws, project_id: name), body: .json(.init(
             changes: .init(auto: on), project: Self.projectRef(name), updateMask: "auto"))) {
         case .ok(let ok): let r = try ok.body.json; return try took(project: r.project, r.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -549,25 +547,25 @@ extension BoardV1 {
         do {
             switch item.level {
             case "task":
-                switch try await client.updateTask(path: .init(workspace: ws, task: name), body: .json(.init(
+                switch try await client.updateTask(path: .init(workspace_id: ws, task_id: name), body: .json(.init(
                     changes: .init(work: work), revision: revision, task: Self.taskRef(name), updateMask: mask))) {
                 case .ok(let ok): let r = try ok.body.json; return try await took(task: r.task, r.linked, in: ws)
                 case .undocumented(let status, let payload): throw await Failure(status, payload)
                 }
             case "epic":
-                switch try await client.updateEpic(path: .init(workspace: ws, epic: name), body: .json(.init(
+                switch try await client.updateEpic(path: .init(workspace_id: ws, epic_id: name), body: .json(.init(
                     changes: .init(work: work), epic: Self.epicRef(name), revision: revision, updateMask: mask))) {
                 case .ok(let ok): let r = try ok.body.json; return try await took(epic: r.epic, r.linked, in: ws)
                 case .undocumented(let status, let payload): throw await Failure(status, payload)
                 }
             case "project":
-                switch try await client.updateProject(path: .init(workspace: ws, project: name), body: .json(.init(
+                switch try await client.updateProject(path: .init(workspace_id: ws, project_id: name), body: .json(.init(
                     changes: .init(work: work), project: Self.projectRef(name), revision: revision, updateMask: mask))) {
                 case .ok(let ok): let r = try ok.body.json; return try took(project: r.project, r.linked)
                 case .undocumented(let status, let payload): throw await Failure(status, payload)
                 }
             default:
-                switch try await client.updateInitiative(path: .init(workspace: ws, initiative: name), body: .json(.init(
+                switch try await client.updateInitiative(path: .init(workspace_id: ws, initiative_id: name), body: .json(.init(
                     changes: .init(work: work), initiative: Self.initiativeId(name), revision: revision, updateMask: mask))) {
                 case .ok(let ok): let r = try ok.body.json; return try took(initiative: r.initiative, r.linked)
                 case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -585,29 +583,29 @@ extension BoardV1 {
         let work: Components.Schemas.Work?
         switch level {
         case "task":
-            switch try await client.discussTask(path: .init(workspace: ws, task: name), body: .json(.init(task: Self.taskRef(name)))) {
+            switch try await client.discussTask(path: .init(workspace_id: ws, task_id: name), body: .json(.init(task: Self.taskRef(name)))) {
             case .ok(let ok): work = try ok.body.json.task?.work
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "epic":
-            switch try await client.discussEpic(path: .init(workspace: ws, epic: name), body: .json(.init(epic: Self.epicRef(name)))) {
+            switch try await client.discussEpic(path: .init(workspace_id: ws, epic_id: name), body: .json(.init(epic: Self.epicRef(name)))) {
             case .ok(let ok): work = try ok.body.json.epic?.work
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         case "project":
-            switch try await client.discussProject(path: .init(workspace: ws, project: name), body: .json(.init(
+            switch try await client.discussProject(path: .init(workspace_id: ws, project_id: name), body: .json(.init(
                 project: Self.projectRef(name)))) {
             case .ok(let ok): work = try ok.body.json.project?.work
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         default:
-            switch try await client.discussInitiative(path: .init(workspace: ws, initiative: name), body: .json(.init(
+            switch try await client.discussInitiative(path: .init(workspace_id: ws, initiative_id: name), body: .json(.init(
                 initiative: Self.initiativeId(name)))) {
             case .ok(let ok): work = try ok.body.json.initiative?.work
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        guard let thread = work?.thread?.value else { throw Failure.answer("thread") }
+        guard let thread = work?.thread?.id else { throw Failure.answer("thread") }
         return thread
     }
 
@@ -615,7 +613,7 @@ extension BoardV1 {
     /// closes the other (patchbay, 2065 [2208]). 409: already linked, or the GitHub App isn't installed.
     func openOnGitHub(_ item: String, repo: String? = nil, in ws: String) async throws -> URL? {
         let name = Self.named(item, "task")
-        switch try await client.createGithubIssue(path: .init(workspace: ws, task: name), body: .json(.init(
+        switch try await client.createGithubIssue(path: .init(workspace_id: ws, task_id: name), body: .json(.init(
             repo: repo, task: Self.taskRef(name)))) {
         case .created(let made): return try made.body.json.issue?.url.flatMap(URL.init(string:))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -661,23 +659,23 @@ extension BoardV1 {
         var sprints: [String: String] = [:]
         var milestones: [String: String] = [:]
 
-        func sprint(_ id: Components.Schemas.SprintId?) -> ItemRef? {
-            id?.value.map { sprints[$0].map(ItemRef.init) ?? ItemRef($0) }
+        func sprint(_ id: Components.Schemas.SprintRef?) -> ItemRef? {
+            id?.id.map { sprints[$0].map(ItemRef.init) ?? ItemRef($0) }
         }
 
-        func milestone(_ id: Components.Schemas.MilestoneId?) -> ItemRef? {
-            id?.value.map { milestones[$0].map(ItemRef.init) ?? ItemRef($0) }
+        func milestone(_ id: Components.Schemas.MilestoneRef?) -> ItemRef? {
+            id?.id.map { milestones[$0].map(ItemRef.init) ?? ItemRef($0) }
         }
     }
 
     private static let planNames = Locked<[String: Plans]>([:])
 
     /// The names for these sprints and milestones: read once more when one isn't known (a sprint made since).
-    private func plans(_ sprints: [Components.Schemas.SprintId?], _ milestones: [Components.Schemas.MilestoneId?],
+    private func plans(_ sprints: [Components.Schemas.SprintRef?], _ milestones: [Components.Schemas.MilestoneRef?],
                        in ws: String) async -> Plans {
         let known = BoardV1.planNames.withLock { $0[ws] } ?? Plans()
-        if sprints.contains(where: { $0?.value.map { known.sprints[$0] == nil } ?? false }) { _ = try? await self.sprints(in: ws) }
-        if milestones.contains(where: { $0?.value.map { known.milestones[$0] == nil } ?? false }) {
+        if sprints.contains(where: { $0?.id.map { known.sprints[$0] == nil } ?? false }) { _ = try? await self.sprints(in: ws) }
+        if milestones.contains(where: { $0?.id.map { known.milestones[$0] == nil } ?? false }) {
             _ = try? await self.milestones(in: ws)
         }
         return BoardV1.planNames.withLock { $0[ws] } ?? Plans()
@@ -695,7 +693,7 @@ extension BoardV1.Failure {
 
 extension BoardV1.Item {
     init?(_ t: Components.Schemas.Task, linked: Linked, plans: BoardV1.Plans = .init()) {
-        guard let n = t.id?.number else { return nil }
+        guard let n = BoardV1.number(t.id) else { return nil }
         self.init(n, level: "task", work: t.work, linked: linked)
         ref = t.ref
         rank = t.rank ?? ""
@@ -703,14 +701,14 @@ extension BoardV1.Item {
         parentRef = t.parentTask.map { ItemRef(task: $0, linked) } ?? t.epic.map { ItemRef(epic: $0, linked) }
         sprintRef = plans.sprint(t.sprint)
         milestoneRef = plans.milestone(t.milestone)
-        plansLink(sprint: t.sprint?.value, milestone: t.milestone?.value)
+        plansLink(sprint: t.sprint?.id, milestone: t.milestone?.id)
         duplicateRefs = t.duplicateOf.map { [ItemRef(task: $0, linked)] } ?? []
         priority = BoardV1.word(t.priority, "PRIORITY_")
         estimate = t.estimate
     }
 
     init?(_ e: Components.Schemas.Epic, linked: Linked, plans: BoardV1.Plans = .init()) {
-        guard let n = e.id?.number else { return nil }
+        guard let n = BoardV1.number(e.id) else { return nil }
         self.init(n, level: "epic", work: e.work, linked: linked)
         ref = e.ref
         rank = e.rank ?? ""
@@ -718,19 +716,19 @@ extension BoardV1.Item {
         parentRef = e.parentEpic.map { ItemRef(epic: $0, linked) }
         sprintRef = plans.sprint(e.sprint)
         milestoneRef = plans.milestone(e.milestone)
-        plansLink(sprint: e.sprint?.value, milestone: e.milestone?.value)
+        plansLink(sprint: e.sprint?.id, milestone: e.milestone?.id)
         priority = BoardV1.word(e.priority, "PRIORITY_")
         estimate = e.estimate
         progress = Self.counts(e.progress)
     }
 
     init?(_ p: Components.Schemas.Project, linked: Linked) {
-        guard let n = p.id?.number else { return nil }
+        guard let n = BoardV1.number(p.id) else { return nil }
         self.init(n, level: "project", work: p.work, linked: linked)
         ref = p.key
         rank = p.rank ?? ""
         leadRef = p.lead.map { ItemRef(member: $0, linked) }
-        channelRef = p.channel?.value.map(ItemRef.init)
+        channelRef = p.channel?.id.map(ItemRef.init)
         parentRef = p.initiative?.number.map { ItemRef("item_\($0)") }
         goal = p.goal
         team = p.team
@@ -741,7 +739,7 @@ extension BoardV1.Item {
     }
 
     init?(_ i: Components.Schemas.Initiative, linked: Linked) {
-        guard let n = i.id?.number else { return nil }
+        guard let n = BoardV1.number(i.id) else { return nil }
         self.init(n, level: "initiative", work: i.work, linked: linked)
         rank = i.rank ?? ""
         goal = i.goal
@@ -780,7 +778,7 @@ extension BoardV1.Item {
         relateRefs = (w?.relates ?? []).compactMap { ItemRef(item: $0, linked) }
         linkRefs = (w?.links ?? []).map(ItemRef.init)
         labelRefs = (w?.labels ?? []).map(ItemRef.init)
-        threadRef = w?.thread?.value.map(ItemRef.init)
+        threadRef = w?.thread?.id.map(ItemRef.init)
     }
 
     /// the project it's in, by its key (MB), as the boards key them
@@ -791,9 +789,9 @@ extension BoardV1.Item {
         if let milestone { milestoneRef?.url = Ref.project(key, milestone: milestone) }
     }
 
-    private static func project(_ id: Components.Schemas.ProjectId?, _ linked: Linked) -> ItemRef? {
+    private static func project(_ id: Components.Schemas.ProjectRef?, _ linked: Linked) -> ItemRef? {
         guard let id else { return nil }
-        return (linked.project(id)?.key ?? id.value).map(ItemRef.init)
+        return (linked.project(id)?.key ?? id.name ?? id.id).map(ItemRef.init)
     }
 
     /// core's `progress`, by category: those with none left out, as standard JSON leaves them
@@ -808,20 +806,20 @@ extension BoardV1.Item {
 extension BoardV1.Move {
     /// A typed move, its mover by handle. A move to another project (MB-625) has no state: it says the project's key.
     init?(_ m: Components.Schemas.Move, linked: Linked) {
-        guard let id = m.id?.value, let item = BoardV1.itemKey(m.item) else { return nil }
+        guard let id = m.id, let item = BoardV1.itemKey(m.item) else { return nil }
         let toKey = linked.project(m.toProject)?.key
-        self.init(id: id, item: item, by: m.by.map { linked.member($0)?.handle ?? $0.value ?? "" },
+        self.init(id: id, item: item, by: m.by.map { linked.member($0)?.handle ?? $0.name ?? $0.id ?? "" },
                   fromState: m.fromState?.name, toState: m.toState?.name ?? toKey ?? "",
                   toCategory: BoardV1.word(m.toState?.category, "CATEGORY_") ?? "", reason: m.reason, event: m.event,
-                  evidence: m.evidence, at: m.at, undoOf: m.undoOf?.value, undoneAt: m.undoneAt,
+                  evidence: m.evidence, at: m.at, undoOf: m.undoOf?.id, undoneAt: m.undoneAt,
                   fromRef: m.toProject == nil ? nil : m.oldRef,
-                  toRef: m.toProject == nil ? nil : linked.task(m.item?.task)?.ref ?? toKey ?? m.toProject?.value)
+                  toRef: m.toProject == nil ? nil : linked.task(m.item)?.ref ?? toKey ?? m.toProject?.id)
     }
 }
 
 extension BoardV1.Sprint {
     init?(_ s: Components.Schemas.Sprint) {
-        guard let id = s.id?.value else { return nil }
+        guard let id = s.id else { return nil }
         self.init(id: id, name: s.name ?? "", start: BoardV1.day(s.start) ?? "", finish: BoardV1.day(s.finish) ?? "",
                   team: s.team ?? "")
     }
@@ -829,8 +827,8 @@ extension BoardV1.Sprint {
 
 extension BoardV1.Milestone {
     init?(_ m: Components.Schemas.Milestone, linked: Linked) {
-        guard let id = m.id?.value else { return nil }
-        self.init(id: id, project: linked.project(m.project)?.key ?? m.project?.value ?? "", slug: m.slug ?? "",
+        guard let id = m.id else { return nil }
+        self.init(id: id, project: linked.project(m.project)?.key ?? m.project?.id ?? "", slug: m.slug ?? "",
                   title: m.title ?? "", target: BoardV1.day(m.target), deadline: BoardV1.day(m.deadline), why: m.why,
                   body: m.body)
     }

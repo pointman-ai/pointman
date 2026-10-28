@@ -324,7 +324,7 @@ final class PaneControl {
             problem = said.reason.flatMap { $0.isEmpty ? nil : $0 }
             return
         }
-        grant = Grant(until: until, person: said.by?.person?.handle, device: said.by?.device)
+        grant = Grant(until: until, person: said.by?.person?.name, device: said.by?.device?.name)
         problem = nil
         let left = until.timeIntervalSince(now)
         ending = Task { [weak self] in                        // the node ends it then too; this side doesn't wait

@@ -941,7 +941,7 @@ final class ConfigCore: @unchecked Sendable {
                 }
             }
             var config: [String: Any] = ["version": version, "values": values, "sources": from]
-            if let device { config["device"] = device }
+            if let device { config["device"] = ["name": device] }
             return ["config": config, "linked": [String: Any]()]
         }
     }

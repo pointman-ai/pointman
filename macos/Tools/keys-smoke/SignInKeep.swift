@@ -115,11 +115,11 @@ final class SignInCore: @unchecked Sendable {
                 started += 1
                 if nextWaits { waiting.insert(id) }
                 let label = body?["label"] as? String ?? "work"
-                return (201, ["signIn": ["id": ["value": id], "state": "STATE_STARTING", "secret": "github.\(label)"]])
+                return (201, ["signIn": ["id": id, "state": "STATE_STARTING", "secret": "github.\(label)"]])
             case ("GET", _) where path.hasPrefix("\(ws)/signIns/sgn_"):
                 let id = String(path.split(separator: "/").last ?? "")
                 func signIn(_ fields: [String: Any]) -> (Int, Any?) {
-                    (200, ["signIn": fields.merging(["id": ["value": id]]) { $1 }])
+                    (200, ["signIn": fields.merging(["id": id]) { $1 }])
                 }
                 if waiting.contains(id) {
                     if approved.contains(id) { return signIn(["state": "STATE_DONE", "secret": "github.work", "version": 1]) }
@@ -131,7 +131,7 @@ final class SignInCore: @unchecked Sendable {
             case ("POST", _) where path.hasPrefix("\(ws)/signIns/sgn_") && path.hasSuffix(":answer"):
                 let id = String((path.split(separator: "/").last ?? "").dropLast(":answer".count))
                 sent[id, default: []].append(body?["code"] as? String ?? "")
-                return (200, ["signIn": ["id": ["value": id], "state": "STATE_STORING"]])
+                return (200, ["signIn": ["id": id, "state": "STATE_STORING"]])
             case ("GET", "\(ws)/posts"):                                  // ListPosts in thread 120 (its query cut off)
                 return (200, ["posts": [Self.post], "linked": Self.linked])
             case ("GET", "\(ws)/threads/thr_120"):
@@ -166,7 +166,7 @@ final class SignInCore: @unchecked Sendable {
             placeholder: "github_pat_…", needed: 0, signIn: true)]),
     ])]
     model.extensions = (try? BoardV1.decode(Components.Schemas.ListExtensionsResponse.self,
-                                            from: Data(#"{"extensions": [{"id": {"value": "github"}, "name": "GitHub", "version": "0.7.0"}]}"#.utf8)))
+                                            from: Data(#"{"extensions": [{"id": "github", "name": "GitHub", "version": "0.7.0"}]}"#.utf8)))
         .map(BoardV1.Extension.listed)
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")

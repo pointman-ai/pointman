@@ -43,7 +43,7 @@ final class PaneControlTests: XCTestCase {
         var c: [String: Any] = [:]
         if let until {
             c["until"] = try? ProtoDates().encode(Date(timeIntervalSince1970: until))
-            c["by"] = ["person": ["handle": "james"], "device": "James's iPad"]
+            c["by"] = ["person": ["name": "james"], "device": ["name": "James's iPad"]]
         }
         if let reason { c["reason"] = reason }
         return PaneFrames.ctl(id, "controlled", c)
@@ -78,7 +78,7 @@ final class PaneControlTests: XCTestCase {
 
     func testEachInputAsItGoes() {
         func j(_ e: RemoteEvent) -> String {
-            PaneFrames.eventText(Frame(pane: .init(id: .init("pane_31"), input: e.typed))) ?? ""
+            PaneFrames.eventText(Frame(pane: .init(input: e.typed, pane: .init("pane_31")))) ?? ""
         }
         XCTAssertEqual(j(.pointer(x: 0.25, y: 0.5, phase: .move)), #"{"kind":"pointer","phase":"move","x":0.25,"y":0.5}"#)
         XCTAssertEqual(j(.pointer(x: 0.123456, y: 0.987654, phase: .down, button: .left, clicks: 2)),
@@ -221,7 +221,7 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(link.events, [#"{"chars":"a","code":0,"kind":"key","mods":["shift"],"phase":"down"}"#, #"{"kind":"text","text":"hi"}"#])
         let inputs = link.frames.compactMap(\.pane).filter { $0.input != nil }
         XCTAssertEqual(inputs.count, 2, "pane inputs, through core")
-        XCTAssertEqual(inputs.map(\.id?.value), ["pane_31", "pane_31"])
+        XCTAssertEqual(inputs.map { $0.pane?.id }, ["pane_31", "pane_31"])
         XCTAssertEqual(inputs.map { StreamFrames.number($0.seq) }, [0, 1], "this side's seq")
 
         // the extension says no: off, and why

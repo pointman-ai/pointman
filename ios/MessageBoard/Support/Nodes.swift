@@ -113,9 +113,9 @@ enum Nodes {
         guard let name = n.name else { return nil }
         let via = BoardV1.word(n.via, "VIA_") ?? "http", stream = via == "stream"
         let extensions = n.extensions?.compactMap { e -> NodeExtension? in
-            guard let id = e.id?.value else { return nil }
+            guard let id = e.id else { return nil }
             let forms = e.credentials?.compactMap { c -> CredentialForm? in
-                guard let form = c.id, let title = c.title, let item = c.item else { return nil }
+                guard let form = c.id, let title = c.title, let item = c.secret.flatMap({ $0.id ?? $0.name }) else { return nil }   // its secret, by id (TYPES-20)
                 return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
                                       needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
             }
@@ -126,7 +126,7 @@ enum Nodes {
                          top: (u.top ?? []).compactMap { p in p.name.map { SessionUsage.Process(name: $0, mb: p.mb ?? 0) } },
                          scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
         }
-        return NodeInfo(node: name, machine: n.machine?.value ?? name, version: n.version, via: via,
+        return NodeInfo(node: name, machine: MachineNames.shared.key(n.machine) ?? name, version: n.version, via: via,
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online ?? false, lastSeen: BoardV1.seconds(n.lastSeenAt),
                         extensions: extensions, usage: usage)
     }
@@ -181,7 +181,7 @@ struct MachineNodesRow: View {
             } else {
                 HStack(spacing: Space.m) {
                     MachineDot(online: machine.online)
-                    Text(machine.machine).fontWeight(.semibold)
+                    Text(MachineNames.shared.name(machine.machine)).fontWeight(.semibold)
                 }
             }
             if machine.nodes.count > 1 || machine.nodes.contains(where: \.onStream) {

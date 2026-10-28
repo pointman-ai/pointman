@@ -47,7 +47,7 @@ extension BoardV1 {
     /// Each machine's parts: only what needs something (or is failing), unless `all`.
     func health(machine: String? = nil, all: Bool = false, in ws: String) async throws -> [NodeHealth] {
         try await Self.everyPage { after in
-            switch try await client.listHealth(path: .init(workspace: ws),
+            switch try await client.listHealth(path: .init(workspace_id: ws),
                                                query: .init(machine: machine, all: all ? true : nil, after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json, linked = Linked(got.linked)
@@ -63,7 +63,7 @@ extension BoardV1 {
             Components.Schemas.FixHealthRequestFix(action: BoardV1.enumValue($0.action, "ACTION_"), force: force, machine: .init($0.machine),
                                                    part: $0.part)
         }
-        switch try await client.fixHealth(path: .init(workspace: ws), body: .json(.init(fixes: fixes))) {
+        switch try await client.fixHealth(path: .init(workspace_id: ws), body: .json(.init(fixes: fixes))) {
         case .ok(let ok): return (try ok.body.json.jobs ?? []).compactMap(HealthJob.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -71,14 +71,14 @@ extension BoardV1 {
 
     /// Asks machines to look again now (all of them, or one).
     func checkHealth(machine: String? = nil, in ws: String) async throws -> [HealthJob] {
-        switch try await client.checkHealth(path: .init(workspace: ws), body: .json(.init(machine: machine.map { .init($0) }))) {
+        switch try await client.checkHealth(path: .init(workspace_id: ws), body: .json(.init(machine: machine.map { .init($0) }))) {
         case .ok(let ok): return (try ok.body.json.jobs ?? []).compactMap(HealthJob.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func job(_ id: String, in ws: String) async throws -> ReviewRequest {
-        switch try await client.getJob(path: .init(workspace: ws, job: id)) {
+        switch try await client.getJob(path: .init(workspace_id: ws, job_id: id)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
@@ -90,7 +90,7 @@ extension BoardV1 {
 extension BoardV1.NodeHealth {
     /// core's Health; nil without its machine.
     init?(_ h: Components.Schemas.Health, linked: Linked) {
-        guard let machine = h.machine?.value else { return nil }
+        guard let machine = MachineNames.shared.key(h.machine) else { return nil }
         self.init(machine: machine, parts: (h.parts ?? []).compactMap { BoardV1.Part($0, linked: linked) }, reportedAt: h.reportedAt,
                   stale: h.stale ?? false, summary: h.summary ?? "")
     }
@@ -101,7 +101,7 @@ extension BoardV1.Part {
     init?(_ p: Components.Schemas.HealthPart, linked: Linked) {
         guard let id = p.id else { return nil }
         self.init(id: id, kind: p.kind ?? "", latest: p.latest, name: p.name, needs: p.needs?.compactMap { BoardV1.word($0, "ACTION_") },
-                  parent: p.parent, pending: p.pending, person: p.person?.handle ?? linked.member(p.person?.id)?.handle, state: BoardV1.word(p.state, "STATE_"),
+                  parent: p.parent, pending: p.pending, person: p.person?.name ?? linked.member(p.person)?.handle, state: BoardV1.word(p.state, "STATE_"),
                   version: p.version, want: p.want, why: p.why)
     }
 }
@@ -109,7 +109,7 @@ extension BoardV1.Part {
 extension BoardV1.HealthJob {
     /// core's HealthJob; nil without its job or machine.
     init?(_ j: Components.Schemas.HealthJob) {
-        guard let job = j.job?.value, let machine = j.machine?.value else { return nil }
+        guard let job = j.job?.id, let machine = MachineNames.shared.key(j.machine) else { return nil }
         self.init(action: BoardV1.word(j.action, "ACTION_") ?? "", job: job, machine: machine, part: j.part)
     }
 }
@@ -121,7 +121,7 @@ struct PartNeed: Identifiable, Hashable {
     let part: BoardV1.Part
     let actions: [String]
 
-    var id: String { "\(machine)/\(part.id)" }
+    var id: String { "\(MachineNames.shared.name(machine))/\(part.id)" }
     var action: String { ["auth", "update", "restart"].first(where: actions.contains) ?? actions.first ?? "" }
 
     /// something a person fills in (an extension's [[credentials]], MB-154): Add opens its form
@@ -420,7 +420,7 @@ struct UpkeepRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 PartName(part: need.part, machine: need.machine, title: need.title, font: .body.weight(.semibold))
                 Text(progress.map { AttributedString($0.words) }
-                     ?? RefLinks.linked("\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))",
+                     ?? RefLinks.linked("\(MachineNames.shared.name(need.machine)) · \(UpkeepModel.line(need.part, action: need.action))",
                                           [(need.machine, Ref.machine(need.machine))]))
                     .font(.subheadline)
                     .foregroundStyle(progress?.failed == true ? Tone.needsYou : Color.secondary)
@@ -450,7 +450,7 @@ struct UpkeepRow: View {
             if let f = ExtensionForms.form(part: need.part.id, machine: need.machine, in: model.extensionForms) {
                 form = SecretDraft(form: f)
             } else {
-                model.notice = "\(need.machine) hasn't said what \(need.title) needs yet: try again in a minute"
+                model.notice = "\(MachineNames.shared.name(need.machine)) hasn't said what \(need.title) needs yet: try again in a minute"
             }
             return
         }
@@ -474,7 +474,7 @@ struct MachinePartsList: View {
     var body: some View {
         let parts = model.upkeep.parts(on: machine)
         if parts.isEmpty {
-            Text(model.upkeep.loadedOnce ? "\(machine) hasn't reported what it runs yet." : "Loading…")
+            Text(model.upkeep.loadedOnce ? "\(MachineNames.shared.name(machine)) hasn't reported what it runs yet." : "Loading…")
                 .foregroundStyle(.secondary)
         }
         ForEach(["node", "client", "extension", "behavior", "profile", "mcp"], id: \.self) { kind in
@@ -502,7 +502,7 @@ struct MachineAccountsPane: View {
     @State private var slot = UUID()
 
     var body: some View {
-        ExtensionPane(slot: slot, request: .accounts(source: "rota/accounts@\(machine)"), isGone: { true })
+        ExtensionPane(slot: slot, request: .accounts(source: "rota/accounts@\(MachineNames.shared.name(machine))"), isGone: { true })
             .frame(height: 380)
             .listRowInsets(EdgeInsets())
     }

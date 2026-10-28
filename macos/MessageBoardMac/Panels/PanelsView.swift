@@ -203,7 +203,7 @@ enum PanelTitles {
             let open = content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }?.target
             // a shell that starts a program says which (EXT-16): the app signs what the layout says, opening or not
             if let t = open ?? PanelLayoutBridge.terminalTarget(content.pane), let command = t.command {
-                return "\(command) · \(t.machine)"
+                return "\(command) · \(MachineNames.shared.name(t.machine))"
             }
             return open.map { "Terminal · \($0.machine)" } ?? content.kind.title
         case .page: return content.title ?? content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
@@ -295,7 +295,7 @@ enum PanelTitles {
             guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }) else { return nil }
             switch s.phase {
             case .connecting, .opening: return "connecting…"
-            case .away: return "\(s.target.machine) is away · waiting for it"
+            case .away: return "\(MachineNames.shared.name(s.target.machine)) is away · waiting for it"
             case .closed: return "closed"
             case .live:
                 return [s.path.label, s.target.kind == .session ? (s.keysOn ? "you have the keys" : "read-only") : nil,

@@ -32,8 +32,8 @@ struct ItemRef: Hashable, Codable {
 
     /// Someone a typed answer names, by their summary in its Linked: their handle, their profile, their picture. One it
     /// has no summary for has left the workspace.
-    init(member: Components.Schemas.MemberId, _ linked: Linked) {
-        id = member.value ?? ""
+    init(member: Components.Schemas.MemberRef, _ linked: Linked) {
+        id = member.id ?? ""
         guard let s = linked.member(member), let handle = s.handle else {
             state = .missing
             return
@@ -61,12 +61,12 @@ struct ItemRef: Hashable, Codable {
         state = ProjectsModel.closed(BoardV1.word(category, "CATEGORY_") ?? "") ? .done : .open
     }
 
-    init(task: Components.Schemas.TaskId, _ linked: Linked) {
+    init(task: Components.Schemas.TaskRef, _ linked: Linked) {
         let s = linked.task(task)
         self.init(item: task.number ?? 0, ref: s?.ref, title: s?.title, category: s?.state?.category, linked: s != nil)
     }
 
-    init(epic: Components.Schemas.EpicId, _ linked: Linked) {
+    init(epic: Components.Schemas.EpicRef, _ linked: Linked) {
         let s = linked.epic(epic)
         self.init(item: epic.number ?? 0, ref: s?.ref, title: s?.title, category: s?.state?.category, linked: s != nil)
     }
@@ -74,16 +74,19 @@ struct ItemRef: Hashable, Codable {
     /// Any level's item (core's ItemRef): a project by its key and title (it opens as its board does, not as a card);
     /// an initiative, which no answer summarizes, by its key alone.
     init?(item r: Components.Schemas.ItemRef, _ linked: Linked) {
-        if let t = r.task { self.init(task: t, linked) }
-        else if let e = r.epic { self.init(epic: e, linked) }
-        else if let p = r.project, let n = p.number {
-            let s = linked.project(p)
+        // its id says its level (TYPES-20: task_12, epic_3, project_2, init_1); its name is its ref, key or slug
+        guard let id = r.id, let cut = id.firstIndex(of: "_"), let n = Int(id[id.index(after: cut)...]) else { return nil }
+        switch id[..<cut] {
+        case "task": self.init(task: .init(id: id, name: r.name), linked)
+        case "epic": self.init(epic: .init(id: id, name: r.name), linked)
+        case "project":
+            let s = linked.project(.init(id: id, name: r.name))
             self.init(item: n, ref: nil, title: s.map { [$0.key, $0.title].compactMap { $0 }.joined(separator: " · ") },
                       category: nil, linked: s != nil)
-            if let key = s?.key { url = Ref.project(key) }       // a project it needs opens its board (MB-660)
+            if let key = s?.key ?? r.name { url = Ref.project(key) }    // a project it needs opens its board (MB-660)
+        case "init": self.init("item_\(n)")
+        default: return nil
         }
-        else if let n = r.initiative?.number { self.init("item_\(n)") }
-        else { return nil }
     }
 
     /// the last part of its pointman:// address: a handle (member/loupe), a task's ref (item/MB-12), a project's key

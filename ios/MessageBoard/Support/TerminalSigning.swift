@@ -173,7 +173,7 @@ extension AppModel {
     func sealingKey(_ machine: String, v1: BoardV1, ws: String) async throws -> String? {
         let keys = try await v1.machineKeys(in: ws)
         guard let key = keys.first(where: { $0.machine == machine })?.key, let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
-            throw TerminalProblem("\(machine)'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
+            throw TerminalProblem("\(MachineNames.shared.name(machine))'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
         }
         if !MachineTrust.isTrusted(fingerprint, for: machine) {
             guard await confirmMachineKey(machine, fingerprint: fingerprint) else { return nil }
@@ -220,13 +220,13 @@ struct MachineKeyCheckSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.l) {
             VStack(alignment: .leading, spacing: Space.xs) {
-                Text("Check \(check.machine)'s key").font(.title3.weight(.semibold))
-                Text("Before this device seals anything to \(check.machine), make sure the key the board has is the one the machine shows.")
+                Text("Check \(MachineNames.shared.name(check.machine))'s key").font(.title3.weight(.semibold))
+                Text("Before this device seals anything to \(MachineNames.shared.name(check.machine)), make sure the key the board has is the one the machine shows.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("1. On \(check.machine), run").font(.subheadline.weight(.medium))
+                Text("1. On \(MachineNames.shared.name(check.machine)), run").font(.subheadline.weight(.medium))
                 HStack(spacing: Space.s) {
                     Text(Self.command).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1)
                         .minimumScaleFactor(0.7)

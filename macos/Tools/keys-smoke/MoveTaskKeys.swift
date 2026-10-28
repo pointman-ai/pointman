@@ -20,7 +20,7 @@ final class MoveTaskCore: @unchecked Sendable {
 
     static let cards = Locked<[Card]>([])
     static let next = Locked<[String: Int]>([:])
-    /// "POST /v1/workspaces/ws_1/tasks/task_12:move {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id":{"value":"task_12"}},"to":{"key":"VOICE"}}"
+    /// "POST /v1/workspaces/ws_1/tasks/task_12:move {"epic":{"name":"VOICE-3"},"revision":2,"task":{"id":"task_12"},"to":{"name":"VOICE"}}"
     static let changes = Locked<[String]>([])
     /// the projects list: PFE alone until its board is open, so the sidebar's walk to it is taskclose's
     static let listsAll = Locked(false)
@@ -135,14 +135,14 @@ final class MoveTaskCore: @unchecked Sendable {
         case ("POST", "move"?):
             changes.withLock { $0.append("POST \(bare) \(body)") }
             let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
-            guard let key = (o["to"] as? [String: Any])?["key"] as? String else {
+            guard let key = (o["to"] as? [String: Any])?["name"] as? String else {
                 return (400, ["error": ["code": "invalid_request", "message": "to: a project"]])
             }
             if key == "GTM" { return (400, ["error": ["code": "invalid_request", "message": refusal]]) }
             if let sent = o["revision"] as? Int, sent != c.revision {
                 return (409, ["error": ["code": "conflict", "message": "changed since revision \(sent): it's at \(c.revision) (revision \(c.revision))"]])
             }
-            move("item_\(c.n)", to: key, parent: (o["epic"] as? [String: Any])?["ref"] as? String)
+            move("item_\(c.n)", to: key, parent: (o["epic"] as? [String: Any])?["name"] as? String)
             return find("item_\(c.n)").map { (200, ["task": json($0), "linked": linked()]) } ?? notFound
         default:
             return notFound
@@ -257,7 +257,7 @@ private struct MoveTaskTransport: ClientTransport {
     for _ in 0..<20 where card(12)?.ref != "VOICE-7" || card(17)?.ref != "VOICE-9" { await settle(0.25) }
     await settle(0.6)
     check("↓ and Return moves it under VOICE-3: one MoveTask with its revision, \"PFE-12 is now VOICE-7\", it and its subtasks off PFE's board",
-          changes() == [#"POST \#(TypedJSON.path("/tasks/task_12:move")) {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id":{"value":"task_12"}},"to":{"key":"VOICE"}}"#]
+          changes() == [#"POST \#(TypedJSON.path("/tasks/task_12:move")) {"epic":{"name":"VOICE-3"},"revision":2,"task":{"id":"task_12"},"to":{"name":"VOICE"}}"#]
           && window.attachedSheet == nil && model.taskAsked == nil && model.notice == "PFE-12 is now VOICE-7"
           && card(12)?.projectKey == "VOICE" && card(12)?.sprintName == nil && card(16)?.ref == "VOICE-8" && card(17)?.ref == "VOICE-9"
           && onBoard("PFE").sorted() == ["PFE-13", "PFE-14"], said())
@@ -302,7 +302,7 @@ private struct MoveTaskTransport: ClientTransport {
     await settle(0.4)
     check("a refused move shows core's words, the card left on PFE's board",
           model.notice == "Couldn't move PFE-13: \(MoveTaskCore.refusal)" && card(13)?.ref == "PFE-13" && onBoard("PFE") == ["PFE-13"]
-          && changes().last == #"POST \#(TypedJSON.path("/tasks/task_13:move")) {"revision":1,"task":{"id":{"value":"task_13"}},"to":{"key":"GTM"}}"#, said())
+          && changes().last == #"POST \#(TypedJSON.path("/tasks/task_13:move")) {"revision":1,"task":{"id":"task_13"},"to":{"name":"GTM"}}"#, said())
     await shoot("refused")
 
     // the task's menu (its card's ⋯, a card's menu, My work, the Schedule and Timeline rows): Move to Project… first

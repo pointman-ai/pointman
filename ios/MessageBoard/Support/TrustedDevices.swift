@@ -61,9 +61,9 @@ struct MyDevice: Identifiable, Equatable {
 
     /// core's Device: kinds and states as their words
     init(_ d: Components.Schemas.Device) {
-        self.init(id: d.id?.value ?? "", name: d.name ?? "", key: d.key ?? "", fingerprint: d.fingerprint ?? "", current: d.current ?? false,
+        self.init(id: d.id ?? "", name: d.name ?? "", key: d.key ?? "", fingerprint: d.fingerprint ?? "", current: d.current ?? false,
                   state: BoardV1.word(d.state, "STATE_").flatMap(State.init(rawValue:)), approvedBy: d.approvedBy,
-                  kind: BoardV1.word(d.kind, "KIND_"), app: d.app?.value)
+                  kind: BoardV1.word(d.kind, "KIND_"), app: d.app?.id)
     }
 }
 
@@ -297,7 +297,7 @@ extension BoardV1 {
     @discardableResult
     func joinDevice(_ id: String, signed: SignedRequest) async throws -> MyDevice {
         let body = Components.Schemas.JoinDeviceRequest(device: .init(id), signed: .init(signed))
-        switch try await client.joinDevice(path: .init(device: id), body: .json(body)) {
+        switch try await client.joinDevice(path: .init(device_id: id), body: .json(body)) {
         case .ok(let ok):
             guard let device = try ok.body.json.device else { throw Failure.answer("device") }
             return MyDevice(device)
@@ -309,7 +309,7 @@ extension BoardV1 {
     @discardableResult
     func leaveDevice(_ id: String, signed: SignedRequest) async throws -> MyDevice {
         let body = Components.Schemas.LeaveDeviceRequest(device: .init(id), signed: .init(signed))
-        switch try await client.leaveDevice(path: .init(device: id), body: .json(body)) {
+        switch try await client.leaveDevice(path: .init(device_id: id), body: .json(body)) {
         case .ok(let ok):
             guard let device = try ok.body.json.device else { throw Failure.answer("device") }
             return MyDevice(device)
@@ -319,7 +319,7 @@ extension BoardV1 {
 
     /// A device off your list.
     func removeDevice(_ id: String) async throws {
-        switch try await client.deleteDevice(path: .init(device: id)) {
+        switch try await client.deleteDevice(path: .init(device_id: id)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -328,7 +328,7 @@ extension BoardV1 {
     /// Whether a device shows its panes on your others (Settings › Panels); the device as it is now.
     func shareDevicePanes(_ id: String, _ on: Bool) async throws -> Components.Schemas.Device {
         let body = Components.Schemas.UpdateDeviceRequest(changes: .init(shares: on), device: .init(id), updateMask: "shares")
-        switch try await client.updateDevice(path: .init(device: id), body: .json(body)) {
+        switch try await client.updateDevice(path: .init(device_id: id), body: .json(body)) {
         case .ok(let ok): return try ok.body.json.device ?? .init()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

@@ -20,7 +20,7 @@ final class ImageSpeedTests: XCTestCase {
         let ws = try await v1.workspace().id
         var found: [FileRef] = [], after: String?
         repeat {
-            guard case .ok(let ok) = try await v1.client.listFiles(path: .init(workspace: ws),
+            guard case .ok(let ok) = try await v1.client.listFiles(path: .init(workspace_id: ws),
                                                                   query: .init(after: after, limit: 100, kind: "FILE_KIND_IMAGE"))
             else { break }
             let page = try ok.body.json

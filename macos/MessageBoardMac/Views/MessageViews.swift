@@ -354,7 +354,7 @@ struct MessageRow: View {
     @ViewBuilder private var openRefs: some View {
         if !message.deleted {
             if let handle = message.author?.handle, !handle.isEmpty { Button("Open @\(handle)") { openURL(Ref.member(handle)) } }
-            if let machine = message.machine, !machine.isEmpty { Button("Open \(machine)") { openURL(Ref.machine(machine)) } }
+            if let machine = message.machine, !machine.isEmpty { Button("Open \(MachineNames.shared.name(machine))") { openURL(Ref.machine(machine)) } }
         }
     }
 

@@ -67,7 +67,7 @@ final class TourUITests: XCTestCase {
         let done = expectation(description: "channels")
         URLSession.shared.dataTask(with: req) { data, _, _ in
             let list = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["channels"] as? [[String: Any]] ?? []
-            id = list.first { $0["name"] as? String == name }.flatMap { (($0["id"] as? [String: Any])?["value"] as? String)?.split(separator: "_").last }
+            id = list.first { $0["name"] as? String == name }.flatMap { ($0["id"] as? String)?.split(separator: "_").last }
                 .flatMap { Int($0) }
             done.fulfill()
         }.resume()

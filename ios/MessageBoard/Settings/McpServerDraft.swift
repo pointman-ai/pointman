@@ -274,7 +274,7 @@ enum McpText {
         health.compactMap { m in
             guard let p = m.parts.first(where: { $0.id == "mcp-server/\(s.name)" }), let state = p.state, state != "ok" else { return nil }
             let why = p.why ?? (state == "stopped" ? "off there" : state)
-            return ("\(state == "failing" ? "Failing" : "Not") on \(m.machine): \(why)", state == "failing", m.machine)
+            return ("\(state == "failing" ? "Failing" : "Not") on \(MachineNames.shared.name(m.machine)): \(why)", state == "failing", m.machine)
         }
     }
 

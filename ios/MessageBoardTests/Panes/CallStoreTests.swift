@@ -326,7 +326,7 @@ final class CallStoreTests: XCTestCase {
     }
 
     func testCoresCallAndItsEventRead() throws {
-        let typed = Components.Schemas.Call(agents: [.init("mem_16")], endReason: "END_REASON_UNSPECIFIED", id: .init("call_4"),
+        let typed = Components.Schemas.Call(agents: [.init("mem_16")], endReason: "END_REASON_UNSPECIFIED", id: "call_4",
                                             joined: [.init("mem_1"), .init("mem_16")], machine: .init("mac-m4"),
                                             members: [.init(agent: true, member: .init("mem_16"), muted: true)], post: .init(812),
                                             startedBy: .init("mem_1"), state: "STATE_LIVE", thread: .init(7))
@@ -339,9 +339,9 @@ final class CallStoreTests: XCTestCase {
         ended.endReason = "END_REASON_SHUTDOWN"
         XCTAssertEqual(CallState(ended)?.state, .ended, "an end reason without a state is an end")
         XCTAssertEqual(CallState(ended)?.endReason, .shutdown)
-        XCTAssertNil(CallState(.init(id: .init("call_5"))), "no thread, no call")
+        XCTAssertNil(CallState(.init(id: "call_5")), "no thread, no call")
 
-        let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: .init("evt_9")), linked: .none))
+        let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: .none))
         XCTAssertEqual(event.type, "call.updated")
         XCTAssertEqual(event.thread, 7)
         XCTAssertEqual(event.call, call)
@@ -356,15 +356,15 @@ final class CallStoreTests: XCTestCase {
     /// wait with no run is one whose run has just ended. An event's Call reads the same, with its page's Linked.
     func testCoresWaitingReadsWithItsThreadsChannel() throws {
         let since = Date(timeIntervalSince1970: 1_000)
-        let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], id: .init("call_4"),
+        let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], id: "call_4",
                                             machine: .init("mac-m4"), state: "STATE_LIVE", thread: .init(7),
                                             waiting: [.init(agent: .init("mem_16"), run: .init("run_77"), since: since, thread: .init(101)),
                                                       .init(agent: .init("mem_17"), run: .init("run_78"), since: since, thread: .init(102)),
                                                       .init(agent: .init("mem_18"), since: since)])
-        let linked = Linked(.init(channels: [.init(id: .init(3), kind: "KIND_CHANNEL", name: "board-eng"),
-                                             .init(id: .init(9), kind: "KIND_DM", name: "dm-1-16")],
-                                  threads: [.init(channel: .init(3), id: .init(101), title: "v1"),
-                                            .init(channel: .init(9), id: .init(102), title: "a DM")]))
+        let linked = Linked(.init(channels: [.init(id: "ch_3", kind: "KIND_CHANNEL", name: "board-eng"),
+                                             .init(id: "ch_9", kind: "KIND_DM", name: "dm-1-16")],
+                                  threads: [.init(channel: .init(3), id: "thr_101", title: "v1"),
+                                            .init(channel: .init(9), id: "thr_102", title: "a DM")]))
         let call = try XCTUnwrap(CallState(typed, linked: linked))
         XCTAssertEqual(call.waiting, [
             .init(agent: "mem_16", run: "run_77", thread: 101, channel: 3, channelName: "board-eng", since: since),
@@ -374,7 +374,7 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(CallState(typed)?.waiting.first?.channelName, nil, "no Linked: the thread alone, its channel the app's")
         XCTAssertEqual(CallState(typed)?.waiting.first?.thread, 101)
 
-        let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: .init("evt_9")), linked: linked))
+        let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: "evt_9"), linked: linked))
         XCTAssertEqual(event.call?.waiting, call.waiting, "a call.updated's Call reads its busy agents with the page's Linked")
 
         var inNow = call

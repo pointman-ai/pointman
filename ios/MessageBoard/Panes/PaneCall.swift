@@ -1007,7 +1007,7 @@ final class CallFeed {
         if let ended = room.ended { return CallRoom.words(ended, me: nil) }
         guard let path else {
             // why each place failed, else why iroh couldn't be tried at all
-            return noPath ? ["No direct path to \(machine)", pathProblem ?? IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ")
+            return noPath ? ["No direct path to \(MachineNames.shared.name(machine))", pathProblem ?? IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ")
                 : "connecting…"
         }
         var parts: [String] = []

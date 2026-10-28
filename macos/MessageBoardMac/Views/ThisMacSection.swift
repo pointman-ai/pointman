@@ -63,7 +63,9 @@ struct ThisMacSection: View {
             Text(footer)
         }
         .onAppear { node.refresh() }
-        .task(id: node.setUpFor) { machine = ThisMacNode.machine(in: try? String(contentsOf: node.toml, encoding: .utf8)) }
+        .task(id: node.setUpFor) {                      // its hostname in app.toml, kept as its id once core names it (TYPES-20)
+            machine = ThisMacNode.machine(in: try? String(contentsOf: node.toml, encoding: .utf8)).map(MachineNames.shared.key(stored:))
+        }
         .confirmationDialog(checkTitle, isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } })) {
             Button("It Matches: Turn On") { turnOn() }
             Button("Cancel", role: .cancel) { checking = nil }

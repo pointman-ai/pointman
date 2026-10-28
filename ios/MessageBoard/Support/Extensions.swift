@@ -324,7 +324,7 @@ enum ExtensionList {
 
     /// One machine's line: "mac-m4: yours (a Homebrew cask)", "nixos: added, 0.154.0".
     static func clientLine(_ c: ClientOn) -> String {
-        if c.added { return "\(c.machine): added" + (c.version.map { ", \($0)" } ?? "") }
+        if c.added { return "\(MachineNames.shared.name(c.machine)): added" + (c.version.map { ", \($0)" } ?? "") }
         let how: String? = switch c.how {
         case "cask": "a Homebrew cask"
         case "formula": "Homebrew"
@@ -333,7 +333,7 @@ enum ExtensionList {
         case "nix": "nix"
         default: nil
         }
-        return "\(c.machine): yours" + (how.map { " (\($0))" } ?? "")
+        return "\(MachineNames.shared.name(c.machine)): yours" + (how.map { " (\($0))" } ?? "")
     }
     static func isBehaviour(_ e: BoardV1.Extension) -> Bool { (e.adds ?? []).contains("guidance") }
 

@@ -461,8 +461,8 @@ extension AppModel {
         defer { approvalsDeciding.remove(a.id) }
         let v1 = BoardV1(api)
         guard let ws = try await workspaceID(v1) else { return }
-        try await Self.approvalCheck(a.isRead ? "let \(a.machine) read as you for \(ApprovalCard.span(a.lasts ?? 0))"
-                                              : "let \(a.machine) run \(a.command) as you")
+        try await Self.approvalCheck(a.isRead ? "let \(MachineNames.shared.name(a.machine)) read as you for \(ApprovalCard.span(a.lasts ?? 0))"
+                                              : "let \(MachineNames.shared.name(a.machine)) run \(a.command) as you")
         if let why = ApprovalSigning.refusal(a) { throw VaultWrite.Problem(why) }   // the prompt took its time
         let signed = try ApprovalSigning.sign(try ApprovalSigning.payload(a, ws: ws), with: try Self.approvalKey())
         approvalsDecidedHere.insert(a.id)
@@ -663,13 +663,13 @@ struct ApprovalCard: View {
                     // the agent and its machine open their pages (MB-660); a profile has no page of its own
                     (Text("Set up ") + Text(RefLinks.words("@\(setup.agent)", Ref.member(setup.agent))).fontWeight(.semibold)
                         + Text(" from \(setup.profile) \(setup.version) on ")
-                        + Text(RefLinks.words(setup.machine, Ref.machine(model.machine(ofNode: setup.machine)))))
+                        + Text(RefLinks.words(MachineNames.shared.name(setup.machine), Ref.machine(model.machine(ofNode: setup.machine)))))
                         .font(.headline)
                 } else if let upgrade = a.upgrade {
                     (Text("Upgrade ") + Text(upgrade.profile).fontWeight(.semibold) + Text(" \(upgrade.from) → \(upgrade.to)"))
                         .font(.headline)
                 } else {
-                    (Text(RefLinks.words(a.machine, Ref.machine(model.machine(ofNode: a.machine)))).fontWeight(.semibold)
+                    (Text(RefLinks.words(MachineNames.shared.name(a.machine), Ref.machine(model.machine(ofNode: a.machine)))).fontWeight(.semibold)
                         + Text(a.isRead ? " asks to read as you" : " asks to act as you"))
                         .font(.headline)
                 }
@@ -1201,18 +1201,18 @@ enum SetupWords {
     static func state(_ need: Approval.Setup.Need, in setup: Approval.Setup) -> String {
         let machine = setup.machine
         let now: String = switch need.state {
-        case "ok": need.kind == "node" || need.kind == "client" ? "Ready on \(machine)" : "Ready"
-        case "missing": need.kind == "mcp" ? "Not given to @\(setup.agent) yet" : "Not on \(machine)"
-        case "outdated": "Older than \(need.version ?? "it asks for") on \(machine)"
+        case "ok": need.kind == "node" || need.kind == "client" ? "Ready on \(MachineNames.shared.name(machine))" : "Ready"
+        case "missing": need.kind == "mcp" ? "Not given to @\(setup.agent) yet" : "Not on \(MachineNames.shared.name(machine))"
+        case "outdated": "Older than \(need.version ?? "it asks for") on \(MachineNames.shared.name(machine))"
         case "not_in_catalogue": "Not in the workspace's extensions"
-        case "unsupported": "Doesn't run on \(machine)"
+        case "unsupported": "Doesn't run on \(MachineNames.shared.name(machine))"
         case "unconnected": "Not connected"
         case let other: other.replacingOccurrences(of: "_", with: " ").capitalized
         }
         let then: String? = switch need.action {
         case "add": "Approve adds it"
-        case "install": "Approve installs it on \(machine)"
-        case "upgrade": "Approve upgrades it on \(machine)"
+        case "install": "Approve installs it on \(MachineNames.shared.name(machine))"
+        case "upgrade": "Approve upgrades it on \(MachineNames.shared.name(machine))"
         case "grant": "Approve gives it to @\(setup.agent)"
         case "connect": "Connect it in Settings › Extensions"
         case nil where need.state != "ok" && !need.required: "Skipped: @\(setup.agent) is told how to ask for it"

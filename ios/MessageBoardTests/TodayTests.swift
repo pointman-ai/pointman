@@ -60,8 +60,8 @@ final class TodayTests: XCTestCase {
         let json = #"""
         {"telemetryEvents": [
           {"at": "2026-10-05T10:00:00Z", "what": "WHAT_RENAMED", "agent": "cairn", "old": "pm"},
-          {"at": "2026-10-05T11:00:00Z", "what": "WHAT_SPAWNED", "agent": "docs-oct5", "by": "gtm", "how": "/spawn", "machine": {"value": "M4 Max"},
-           "thread": {"value": "thr_2850"}},
+          {"at": "2026-10-05T11:00:00Z", "what": "WHAT_SPAWNED", "agent": "docs-oct5", "by": "gtm", "how": "/spawn", "machine": {"name": "M4 Max"},
+           "thread": {"id": "thr_2850"}},
           {"at": "2026-10-05T09:00:00Z", "what": "WHAT_JOINED", "agent": "youtube-22", "by": "youtube-22", "how": "session", "folder": "~/Documents/youtube"},
           {"at": "2026-10-05T12:00:00Z", "what": "WHAT_DESPAWNED", "agent": "docs-oct5", "by": "gtm"}]}
         """#

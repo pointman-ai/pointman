@@ -104,7 +104,7 @@ final class RefCardsTests: XCTestCase {
                        NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false)]
         XCTAssertEqual(model.look(machine: "mac-m4").state, "online")
         XCTAssertEqual(model.look(machine: "nixos").state, "offline")
-        XCTAssertNil(model.look(machine: "air").state)
+        XCTAssertEqual(model.look(machine: "air").state, "gone", "a hostname no machine has now (TYPES-20)")
         XCTAssertNil(model.look(terminal: "term_42").state, "only the app that opened a terminal knows it")
         XCTAssertEqual(model.look(call: "call_5").label, "call_5")
         XCTAssertEqual(model.look(Ref.machine("nixos"), label: "nixos")?.state, "offline")
@@ -139,17 +139,17 @@ final class RefCardsTests: XCTestCase {
                 ["start": start, "end": start + (written as NSString).length, "written": written, "object": object, "state": state]))
         }
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
-            "tasks": [["id": ["value": "task_660"], "ref": "MB-660", "title": "Apps"]],
-            "projects": [["id": ["value": "proj_1"], "key": "MB", "title": "Message board"]]])))
+            "tasks": [["id": "task_660", "ref": "MB-660", "title": "Apps"]],
+            "projects": [["id": "proj_1", "key": "MB", "title": "Message board"]]])))
         let text = "Built on mac-m4 by run_5611 for MB, see MB-660, @loupe and `mac-m4`."
         let refs = PostRefs.of([
-            try ref(9, "mac-m4", ["machine": ["value": "mac-m4"]]),
-            try ref(19, "run_5611", ["run": ["value": "run_5611"]]),
-            try ref(32, "MB", ["project": ["value": "proj_1"]]),
-            try ref(40, "MB-660", ["task": ["value": "task_660"]], state: "STATE_DONE"),
-            try ref(48, "@loupe", ["member": ["value": "mem_290"]]),
-            try ref(60, "mac-m4", ["machine": ["value": "mac-m4"]]),                       // in code: left alone
-            try ref(0, "Built", ["task": ["value": "task_9"]], state: "STATE_NO_ACCESS"),   // not yours: words only
+            try ref(9, "mac-m4", ["machine": ["name": "mac-m4"]]),
+            try ref(19, "run_5611", ["run": ["id": "run_5611"]]),
+            try ref(32, "MB", ["project": ["id": "proj_1"]]),
+            try ref(40, "MB-660", ["task": ["id": "task_660"]], state: "STATE_DONE"),
+            try ref(48, "@loupe", ["member": ["id": "mem_290"]]),
+            try ref(60, "mac-m4", ["machine": ["name": "mac-m4"]]),                       // in code: left alone
+            try ref(0, "Built", ["task": ["id": "task_9"]], state: "STATE_NO_ACCESS"),   // not yours: words only
         ], block: nil, linked: linked)
         XCTAssertEqual(refs.map(\.url.absoluteString), ["pointman://machine/mac-m4", "pointman://run/run_5611", "pointman://project/MB",
                                                         "pointman://item/MB-660", "pointman://machine/mac-m4"])
@@ -171,34 +171,35 @@ final class RefCardsTests: XCTestCase {
 
     /// MB-659's kinds: each by its proto id, with its summary's state in the interface's words; a secret by its name.
     func testMB659KindsLinkWithTheirState() throws {
+        defer { MachineNames.shared.forget() }       // machine_7 is nixos only here
         func ref(_ written: String, _ object: [String: Any]) throws -> Components.Schemas.TextRef {
             try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
                 ["start": 0, "end": (written as NSString).length, "written": written, "object": object, "state": "STATE_OPEN"]))
         }
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
-            "extensions": [["id": ["value": "youtube"], "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
-            "calls": [["id": ["value": "call_5"], "state": "STATE_LIVE", "members": [["value": "mem_1"], ["value": "mem_2"]]]],
-            "jobs": [["id": ["value": "job_9"], "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
-            "approvals": [["id": ["value": "apr_4"], "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
-            "needRecords": [["id": ["value": "workflows/canary/draft"], "title": "Canary's draft", "state": "STATE_BLOCKED"]],
-            "secrets": [["name": ["value": "github-token"], "shared": false]],
-            "machines": [["name": ["value": "nixos"], "online": false]],
-            "runs": [["id": ["value": "run_5611"], "state": "STATE_CANCELLING"]],
-            "projects": [["id": ["value": "proj_2"], "key": "OLD", "archived": true]]])))
+            "extensions": [["id": "youtube", "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
+            "calls": [["id": "call_5", "state": "STATE_LIVE", "members": [["id": "mem_1"], ["id": "mem_2"]]]],
+            "jobs": [["id": "job_9", "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
+            "approvals": [["id": "apr_4", "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
+            "needRecords": [["id": "workflows/canary/draft", "title": "Canary's draft", "state": "STATE_BLOCKED"]],
+            "secrets": [["id": "secret_4", "name": "github-token", "shared": false]],
+            "machines": [["id": "machine_7", "name": "nixos", "online": false]],
+            "runs": [["id": "run_5611", "state": "STATE_CANCELLING"]],
+            "projects": [["id": "proj_2", "key": "OLD", "archived": true]]])))
         let refs = PostRefs.of([
-            try ref("youtube", ["extension": ["value": "youtube"]]),
-            try ref("call_5", ["call": ["value": "call_5"]]),
-            try ref("job_9", ["job": ["value": "job_9"]]),
-            try ref("apr_4", ["approval": ["value": "apr_4"]]),
-            try ref("the draft", ["needRecord": ["value": "workflows/canary/draft"]]),
-            try ref("github-token", ["secret": ["value": "github-token"]]),
-            try ref("nixos", ["machine": ["value": "nixos"]]),
-            try ref("run_5611", ["run": ["value": "run_5611"]]),
-            try ref("OLD", ["project": ["value": "proj_2"]]),
+            try ref("youtube", ["extension": ["id": "youtube"]]),
+            try ref("call_5", ["call": ["id": "call_5"]]),
+            try ref("job_9", ["job": ["id": "job_9"]]),
+            try ref("apr_4", ["approval": ["id": "apr_4"]]),
+            try ref("the draft", ["needRecord": ["id": "workflows/canary/draft"]]),
+            try ref("github-token", ["secret": ["id": "secret_4", "name": "github-token"]]),
+            try ref("nixos", ["machine": ["id": "machine_7", "name": "nixos"]]),
+            try ref("run_5611", ["run": ["id": "run_5611"]]),
+            try ref("OLD", ["project": ["id": "proj_2"]]),
         ], block: nil, linked: linked)
         XCTAssertEqual(refs.map(\.url.absoluteString), [
             "pointman://extension/youtube", "pointman://call/call_5", "pointman://job/job_9", "pointman://approval/apr_4",
-            "pointman://needs/workflows/canary/draft", "pointman://secret/github-token", "pointman://machine/nixos",
+            "pointman://needs/workflows/canary/draft", "pointman://secret/github-token", "pointman://machine/machine_7",
             "pointman://run/run_5611", "pointman://project/OLD"])
         XCTAssertEqual(refs.map(\.look.label), ["YouTube", "Call · 2 in", "youtube.upload", "Run deploy.sh", "Canary's draft",
                                                 "github-token", "nixos", "run_5611", "OLD"])
@@ -275,7 +276,7 @@ final class RefCardsTests: XCTestCase {
         let epic = try Self.epic(Typed.epic(40, "Voice calls with agents", ref: "VOICE-1", project: 10))
         let agc = try Self.task(Typed.task(69, "Live clients", ref: "AGC-69", project: 11))
         let card = try Self.task(Typed.task(6, "Live agent sessions", ref: "VOICE-6", project: 10,
-                                            work: ["needs": [["task": Typed.id("task", 69)], ["task": Typed.id("task", 999)]],
+                                            work: ["needs": [Typed.id("task", 69), Typed.id("task", 999)],
                                                    "owner": Typed.id("mem", 4), "doers": [Typed.id("mem", 4)],
                                                    "reviewers": [Typed.id("mem", 5), Typed.id("mem", 4)],
                                                    "body": "Only clients flagged live (AGC-69) can join. Moved from MB-563.",
@@ -314,7 +315,7 @@ final class RefCardsTests: XCTestCase {
 
     func testADoneRefSaysItsDone() throws {
         let card = try Self.task(Typed.task(6, "Live agent sessions", ref: "VOICE-6",
-                                            work: ["needs": [["task": Typed.id("task", 12)]]]),
+                                            work: ["needs": [Typed.id("task", 12)]]),
                                  linked: Typed.linkedItems(tasks: [Typed.taskSummary(12, "Clients say what they are", "Done", "done",
                                                                                      ref: "AGC-12")]))
         let ref = try XCTUnwrap(TaskReferences.of(card).first)
@@ -434,7 +435,7 @@ final class RefCardsTests: XCTestCase {
     // MARK: the status chip
 
     func testTheStatusChipOpensWhatItNames() throws {
-        let blocked = try Self.task(Typed.task(6, "t", ref: "VOICE-6", work: ["needs": [["task": Typed.id("task", 69)]],
+        let blocked = try Self.task(Typed.task(6, "t", ref: "VOICE-6", work: ["needs": [Typed.id("task", 69)],
                                                                              "attention": ["ATTENTION_BLOCKED"]]),
                                     linked: Self.voiceLinked)
         XCTAssertEqual(CardStatus.of(blocked, me: "james")?.text, "Needs AGC-69")
@@ -453,7 +454,7 @@ final class RefCardsTests: XCTestCase {
     func testOpenAReferenceIsAskedForTheTaskAndListsItsReferences() async throws {
         let model = try await Self.model(answer: { _ in nil })
         model.projects.took(try Self.task(Typed.task(6, "Live agent sessions", ref: "VOICE-6",
-                                                     work: ["needs": [["task": Typed.id("task", 69)]], "owner": Typed.id("mem", 4)]),
+                                                     work: ["needs": [Typed.id("task", 69)], "owner": Typed.id("mem", 4)]),
                                           linked: Self.voiceLinked))
         XCTAssertEqual(model.references(of: "VOICE-6").map(\.name), ["AGC-69", "@boardsmith"])
         model.askReferences("VOICE-6")
@@ -532,7 +533,7 @@ final class RefCardsTests: XCTestCase {
     private static func voiceBoard() async throws -> AppModel {
         let card = Typed.task(6, "Node: live agent sessions for the voice extension, shown as runs (\"in a call in #thread\")",
                               ref: "VOICE-6", project: 10, kind: "feature", work: [
-                                "needs": [["task": Typed.id("task", 69)], ["task": Typed.id("task", 12)], ["task": Typed.id("task", 999)]],
+                                "needs": [Typed.id("task", 69), Typed.id("task", 12), Typed.id("task", 999)],
                                 "owner": Typed.id("mem", 4), "reviewers": [Typed.id("mem", 5)],
                                 "body": "The node starts each agent's call session the way it starts every run: the same hooks, account, servers and identity, forked from its session. It's registered as a run, so it shows in the node's sessions and in Active Agents, and Stop ends it.\n\n**Done when:** a live session takes words mid-turn, streams text and stops on request, shows as a run, and is tested. Only clients flagged `live` (AGC-69) can join.\n\nMoved from MB-563.",
                                 "attention": ["ATTENTION_BLOCKED"], "target": ["year": 2026, "month": 10, "day": 23], "labels": ["voice", "node"],
@@ -589,7 +590,7 @@ final class RefCardsTests: XCTestCase {
     /// 404). Nothing goes to a real board.
     private static func model(answer: @escaping @Sendable (String) -> (Int, String)?) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://refcards-\(UUID().uuidString).invalid")!, token: "mb_refcards")
-        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let projects = Typed.string(["projects": ["VOICE", "AGC", "MB"].enumerated().map { i, key in
             Typed.project(10 + i, key: key, title: key)
         }])
@@ -617,7 +618,7 @@ final class RefCardsTests: XCTestCase {
         try task(Typed.task(6, "Live agent sessions", ref: "VOICE-6", project: 10, kind: "feature", work: [
             "owner": Typed.id("mem", 3), "doers": [Typed.id("mem", 4)], "reviewers": [Typed.id("mem", 5), Typed.id("mem", 3)],
             "working": [Typed.id("mem", 4)],
-            "needs": [["task": Typed.id("task", 69)], ["task": Typed.id("task", 999)]], "relates": [["task": Typed.id("task", 7)]],
+            "needs": [Typed.id("task", 69), Typed.id("task", 999)], "relates": [Typed.id("task", 7)],
             "links": ["https://github.com/pointman-ai/pointman/pull/42"], "labels": ["voice", "node"], "thread": Typed.id("thr", 868),
             "body": "Waits on SEC-4's keys too.", "attention": ["ATTENTION_BLOCKED"],
         ], extra: ["epic": Typed.id("epic", 40), "sprint": Typed.id("sprint", 41), "milestone": Typed.id("ms", 3),

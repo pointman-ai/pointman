@@ -85,7 +85,7 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path.split(separator: "?").first ?? "")") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/threads?"), path.contains("channel=ch_4") { return (200, Data("{}".utf8)) }
             if path.contains("/threads?"), path.contains("channel=ch_3") {
@@ -143,13 +143,13 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/channels/ch_3/mentions") {           // core's list, one thread's with thread= as core does
                 let items: [[String: Any]] = [["post": Typed.id("post", 1601), "thread": Typed.id("thr", 160)],
                                               ["post": Typed.id("post", 1700), "thread": Typed.id("thr", 170), "sideOf": Typed.id("post", 1650)]]
                 return (200, Typed.json(["unreadMentions": items.filter {
-                    !path.contains("thread=thr_170") || ($0["thread"] as? [String: Any])?["value"] as? String == "thr_170"
+                    !path.contains("thread=thr_170") || ($0["thread"] as? [String: Any])?["id"] as? String == "thr_170"
                 }]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -229,10 +229,10 @@ final class RefPostsTests: XCTestCase {
                                 linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,
                                                                   from: Typed.json(Typed.linked(members: [Typed.member(9, "irohnix")])))))
         }
-        let named = try XCTUnwrap(record(#"{"id": {"value": "core/approvals/7"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"value": "nixos"}, "agent": {"value": "mem_9"}}"#))
+        let named = try XCTUnwrap(record(#"{"id": "core/approvals/7", "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"id": "nixos"}, "agent": {"id": "mem_9"}}"#))
         XCTAssertEqual(named.machine, "nixos")
         XCTAssertEqual(named.agent, "irohnix")
-        let older = try XCTUnwrap(record(#"{"id": {"value": "mac-m4/sessions/refposts/1"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z"}"#))
+        let older = try XCTUnwrap(record(#"{"id": "mac-m4/sessions/refposts/1", "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z"}"#))
         XCTAssertEqual(older.machine, "mac-m4")
         XCTAssertEqual(older.agent, "refposts")
     }
@@ -271,7 +271,7 @@ final class RefPostsTests: XCTestCase {
     private func post(item: Int?, items: [Int]) throws -> Message {
         let about = (item.map { [$0] } ?? []) + items.filter { $0 != item }
         let summaries: [[String: Any]] = about.map { n in
-            ["id": Typed.id("task", n), "ref": "MB-\(n)", "title": "Task \(n)",
+            ["id": "task_\(n)", "ref": "MB-\(n)", "title": "Task \(n)",
              "state": ["name": n == 612 ? "Done" : "In progress", "category": n == 612 ? "CATEGORY_DONE" : "CATEGORY_ACTIVE"]]
         }
         var extra: [String: Any] = ["tasks": about.map { Typed.id("task", $0) }]
@@ -433,7 +433,7 @@ final class PostLinkChipsTests: XCTestCase {
     /// A post from @spacesheep as core sends it: two tasks, its page, and a link that isn't https (which it never sends).
     private func typed() throws -> Message {
         let tasks: [[String: Any]] = [83, 618].map { n in
-            ["id": Typed.id("task", n), "ref": n == 83 ? "EXT-83" : "MB-618", "title": "Task \(n)",
+            ["id": "task_\(n)", "ref": n == 83 ? "EXT-83" : "MB-618", "title": "Task \(n)",
              "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]
         }
         let p = Typed.post(21200, thread: 6914, author: 7, text: "A comment on EXT-83's plan", extra: [
@@ -479,7 +479,7 @@ final class PostLinkChipsTests: XCTestCase {
     /// a robot from ListMembers: its kind and the extension it's the account of
     func testARobotMember() throws {
         var robot = Typed.member(7, "spacesheep", name: "Spacesheep", kind: "robot")
-        robot["extension"] = Typed.id("spacesheep")
+        robot["extension"] = ["id": "spacesheep"]
         let m = V1Models.member(try BoardV1.decode(Components.Schemas.Member.self, from: Typed.json(robot)))
         XCTAssertTrue(m.isRobot)
         XCTAssertFalse(m.isAgent)
