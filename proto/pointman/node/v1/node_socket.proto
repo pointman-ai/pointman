@@ -227,6 +227,37 @@ message SocketSessionPromptAnswer {
   string state = 2;
 }
 
+// session.screen: what a session's terminal shows now, for a person's `pm` on this machine (PT-12): the node's
+// own copy of it, so nothing goes to core.
+message SocketSessionScreenRequest {
+  // Its keeper's id, as session.list gives it.
+  string pane = 1;
+}
+
+message SocketSessionScreenAnswer {
+  bool ok = 1;
+  // Row by row from the top, with its colours as ANSI escapes, the rows joined by "\n".
+  string screen = 2;
+  // As session.list's.
+  string state = 3;
+  // Its size in cells.
+  uint32 cols = 4;
+  uint32 rows = 5;
+}
+
+// session.keys: bytes as a person's keyboard sends them (control keys and escapes included), typed into a
+// session's terminal as they are (PT-12). Only into an agent's session: once it has exited, nothing is typed.
+message SocketSessionKeysRequest {
+  // Its keeper's id, as session.list gives it.
+  string pane = 1;
+  string keys = 2;
+}
+
+message SocketSessionKeysAnswer {
+  bool ok = 1;
+  string state = 2;
+}
+
 // session.stop
 message SocketSessionStopAnswer {
   bool ok = 1;

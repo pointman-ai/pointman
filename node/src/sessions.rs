@@ -1,6 +1,8 @@
 //! Resident sessions: agents living in interactive Claude Code sessions the node runs itself, each in a terminal
 //! of its own (docs/dev/sessions.md; MB-461, James in #board-eng 7940 [9725]). The
-//! node's local socket takes `session.start`, `session.status`, `session.prompt`, `session.stop` and `session.list`.
+//! node's local socket takes `session.start`, `session.status`, `session.prompt`, `session.stop` and `session.list`,
+//! and `session.screen` and `session.keys`, which a person's `pm` on this machine opens a session with, no core in
+//! the path (PT-12).
 //!
 //! - **Where:** one session per agent (James, thread 1018 [5655]), in a terminal its keeper holds (termkeep.rs,
 //!   `pointman term-keep --command`, in `sessions/` in the node's state folder). The keeper outlives the node: an
@@ -35,8 +37,9 @@ use tracing::{info, warn};
 
 use crate::termkeep::{self, FromKeeper};
 use crate::types::pointman::node::v1::{
-    SocketSessionListAnswer, SocketSessionPromptAnswer, SocketSessionStartAnswer, SocketSessionStartRequest,
-    SocketSessionStatusAnswer, SocketSessionStopAnswer, SocketSessionSummary,
+    SocketSessionKeysAnswer, SocketSessionListAnswer, SocketSessionPromptAnswer, SocketSessionScreenAnswer,
+    SocketSessionStartAnswer, SocketSessionStartRequest, SocketSessionStatusAnswer, SocketSessionStopAnswer,
+    SocketSessionSummary,
 };
 
 /// How long a session's keeper keeps it with no node (a shell terminal's keeper, 2 minutes): longer than any
@@ -622,6 +625,34 @@ impl Sessions {
     pub async fn stop_session(&self, handle: &str) -> Answer<SocketSessionStopAnswer> {
         check_handle(handle)?;
         self.stop(handle).await
+    }
+
+    /// `session.screen`: what a pane shows now, with its colours, and its state (PT-12: a person's `pm` draws it).
+    pub fn screen_session(&self, pane: &str) -> Answer<SocketSessionScreenAnswer> {
+        let live = self.by_pane(pane).ok_or_else(|| format!("no session in {pane}"))?;
+        let (rows, cols) = live.screen.lock().unwrap().screen().size();
+        Ok(SocketSessionScreenAnswer {
+            ok: true,
+            screen: live.ansi(),
+            state: live.state(self.status()).as_str().into(),
+            cols: cols.into(),
+            rows: rows.into(),
+            ..Default::default()
+        })
+    }
+
+    /// `session.keys`: a person's keys into a pane, as they are (PT-12). Only into the agent: once it's gone, the
+    /// pane is a shell, and nothing is typed, as the apps' session terminals do (terminals.rs).
+    pub async fn keys_session(&self, pane: &str, keys: &str) -> Answer<SocketSessionKeysAnswer> {
+        if keys.is_empty() {
+            return Err("keys: what to type".into());
+        }
+        let live = self.by_pane(pane).ok_or_else(|| format!("no session in {pane}"))?;
+        if matches!(live.state(self.status()), State::Exited | State::Missing) {
+            return Err(format!("@{}'s session has exited", live.handle));
+        }
+        live.keys(keys.as_bytes()).await?;
+        Ok(SocketSessionKeysAnswer { ok: true, state: live.state(self.status()).as_str().into(), ..Default::default() })
     }
 
     fn status_of(&self, handle: &str) -> Answer<SocketSessionStatusAnswer> {

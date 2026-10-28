@@ -26,8 +26,9 @@ use crate::socketwire::{self, Line};
 use crate::stream::{clean_kinds, Stream};
 use crate::types::pointman::node::v1::{
     SocketCallAnswer, SocketCallRequest, SocketFailure, SocketHandleRequest, SocketNodeExtensionsAnswer,
-    SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionPromptRequest, SocketSessionReportRequest,
-    SocketSessionStartRequest, SocketUpdateBody, SocketOfferChange,
+    SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionKeysRequest, SocketSessionPromptRequest,
+    SocketSessionReportRequest, SocketSessionScreenRequest, SocketSessionStartRequest, SocketUpdateBody,
+    SocketOfferChange,
 };
 
 /// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
@@ -387,6 +388,15 @@ async fn op_line(op: &str, line: &str, ctx: &Ctx) -> Result<Line, String> {
                     Ok(socketwire::answer(&ctx.sessions.prompt_session(&req.agent.name, &req.text).await?, &[]))
                 }
             }
+        }
+        // a person's `pm` on this machine, in an agent's session: its screen and their keys (PT-12)
+        "session.screen" => {
+            let req = socketwire::read::<SocketSessionScreenRequest>(line).map_err(|e| bad("not an op line", e))?;
+            Ok(socketwire::answer(&ctx.sessions.screen_session(&req.pane)?, &[]))
+        }
+        "session.keys" => {
+            let req = socketwire::read::<SocketSessionKeysRequest>(line).map_err(|e| bad("not an op line", e))?;
+            Ok(socketwire::answer(&ctx.sessions.keys_session(&req.pane, &req.keys).await?, &[]))
         }
         other => Err(format!("no op {other:?}")),
     }

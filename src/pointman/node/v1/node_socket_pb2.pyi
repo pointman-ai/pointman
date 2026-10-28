@@ -251,6 +251,42 @@ class SocketSessionPromptAnswer(_message.Message):
     state: str
     def __init__(self, ok: _Optional[bool] = ..., state: _Optional[str] = ...) -> None: ...
 
+class SocketSessionScreenRequest(_message.Message):
+    __slots__ = ("pane",)
+    PANE_FIELD_NUMBER: _ClassVar[int]
+    pane: str
+    def __init__(self, pane: _Optional[str] = ...) -> None: ...
+
+class SocketSessionScreenAnswer(_message.Message):
+    __slots__ = ("ok", "screen", "state", "cols", "rows")
+    OK_FIELD_NUMBER: _ClassVar[int]
+    SCREEN_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    COLS_FIELD_NUMBER: _ClassVar[int]
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    screen: str
+    state: str
+    cols: int
+    rows: int
+    def __init__(self, ok: _Optional[bool] = ..., screen: _Optional[str] = ..., state: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ...) -> None: ...
+
+class SocketSessionKeysRequest(_message.Message):
+    __slots__ = ("pane", "keys")
+    PANE_FIELD_NUMBER: _ClassVar[int]
+    KEYS_FIELD_NUMBER: _ClassVar[int]
+    pane: str
+    keys: str
+    def __init__(self, pane: _Optional[str] = ..., keys: _Optional[str] = ...) -> None: ...
+
+class SocketSessionKeysAnswer(_message.Message):
+    __slots__ = ("ok", "state")
+    OK_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    state: str
+    def __init__(self, ok: _Optional[bool] = ..., state: _Optional[str] = ...) -> None: ...
+
 class SocketSessionStopAnswer(_message.Message):
     __slots__ = ("ok", "stopped")
     OK_FIELD_NUMBER: _ClassVar[int]

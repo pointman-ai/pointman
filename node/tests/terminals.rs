@@ -869,6 +869,67 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     assert!(!log.contains("Reading the files") && !log.contains("hi\x1b"), "{log}");
 }
 
+/// A person's `pm` on this machine, in an agent's session with no core in the path (PT-12; James, thread 4555
+/// [25669]): `session.screen` is the node's own copy of its terminal, and `session.keys` types into it as the
+/// keyboard sends them, with core gone.
+#[tokio::test]
+async fn a_persons_pm_reads_and_types_into_a_session_with_core_gone() {
+    let dir = Scratch::new("tspm");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &["--machine", MACHINE, "--shell", "/bin/sh"]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let pane = scene_session(&dir, &node, "\x1b[1mhello\x1b[0m from @scene\r\n> ").await;
+    // core goes away: from here the session's terminal is the node's alone
+    drop(core);
+    let sock = &node.socket;
+    let screen = |id: u64| op(sock, json!({"id": id, "op": "session.screen", "pane": pane}));
+
+    let mut shown = Value::Null;
+    for _ in 0..50 {
+        shown = screen(1).await;
+        if shown["screen"].as_str().is_some_and(|s| s.contains("from @scene")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let rows = shown["screen"].as_str().unwrap_or_default();
+    assert!(rows.contains("hello") && rows.contains("from @scene") && rows.contains('\n'), "{shown}");
+    assert!(rows.contains("\x1b["), "with its colours: {shown}");
+    assert_eq!((shown["ok"].clone(), shown["state"].clone()), (json!(true), json!("idle")), "{shown}");
+    assert!(shown["cols"].as_u64().unwrap() >= 80 && shown["rows"].as_u64().unwrap() >= 24, "{shown}");
+
+    // a person's keys, as they are: a slash command, an arrow and Enter, which session.prompt never types
+    let keys = "/model\x1b[A\r";
+    let took = op(sock, json!({"id": 2, "op": "session.keys", "pane": pane, "keys": keys})).await;
+    assert_eq!(took["ok"], true, "{took}");
+    for _ in 0..50 {
+        if typed(&dir) == keys {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(typed(&dir), keys, "keys as the keyboard sends them");
+
+    // nothing to type, or nobody there: said so
+    let empty = op(sock, json!({"id": 3, "op": "session.keys", "pane": pane, "keys": ""})).await;
+    assert_eq!(empty["error"], "keys: what to type", "{empty}");
+    let nobody = op(sock, json!({"id": 4, "op": "session.screen", "pane": "nobody-1"})).await;
+    assert_eq!(nobody["error"], "no session in nobody-1", "{nobody}");
+
+    // its program ends: the pane is a shell now, and nothing more goes in
+    std::fs::write(dir.path("scene/.standin-exit"), "").unwrap();
+    for _ in 0..50 {
+        if screen(5).await["state"] == "exited" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let refused = op(sock, json!({"id": 6, "op": "session.keys", "pane": pane, "keys": "rm -rf ~\r"})).await;
+    assert!(refused["error"].as_str().unwrap_or_default().contains("has exited"), "{refused}");
+    assert_eq!(typed(&dir), keys, "nothing typed after it ended");
+}
+
 // ------------------------------------------------------------------------------- signed (MB-269)
 
 /// A person's device: a P-256 key (as the Secure Enclave's), its fingerprint, and what it signs.

@@ -2,15 +2,22 @@
 //! of my pointman network and activity"), as its page shapes it:
 //! https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal
 //!
-//! This is its frame: seven screens, Tab and Shift+Tab between them (James, [16848]: digits stay free to answer
+//! This is its frame: eight screens, Tab and Shift+Tab between them (James, [16848]: digits stay free to answer
 //! decisions), and what this machine's node may read today: the network's machines, their extensions, their
 //! agents' sessions and memory (GET …/nodes). Runs, Needs you, projects and activity come once core lets a node
 //! read what an agent reads (PT-3, PT-6; James, [16875]).
+//!
+//! Chat (PT-12; James, thread 4555 [25669], [25677]) is for when the board can't be reached: this machine's agents'
+//! sessions, from the node's own socket, and Enter opens one live, its terminal drawn here and your keys typed into
+//! it, with no core in the path. Anyone with the view open may (James, [25674]: "TUI is a last resort and should
+//! be permissive").
 
 use std::ffi::{OsStr, OsString};
-use std::io::IsTerminal;
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -34,6 +41,12 @@ const LOW_DISK_GB: f64 = 20.0;
 /// How often the machines are asked for again.
 const EVERY: Duration = Duration::from_secs(5);
 
+/// How often this machine's sessions are asked of its node again (Chat).
+const LOCAL_EVERY: Duration = Duration::from_secs(2);
+
+/// How often an open session's screen is drawn again: as the apps' session terminals do (terminals.rs).
+const PAINT: Duration = Duration::from_millis(120);
+
 /// Whether plain `pm` opens the view: no words after it, its input and output both a terminal, and not in an
 /// agent's session. Anything else is as before: help, or the command.
 pub fn wanted(args: &[OsString], input_tty: bool, output_tty: bool, view: Option<&OsStr>) -> bool {
@@ -50,6 +63,7 @@ pub fn here() -> bool {
 pub enum Screen {
     Overview,
     Agents,
+    Chat,
     Runs,
     Needs,
     Projects,
@@ -57,9 +71,10 @@ pub enum Screen {
     Machines,
 }
 
-const SCREENS: [Screen; 7] = [
+const SCREENS: [Screen; 8] = [
     Screen::Overview,
     Screen::Agents,
+    Screen::Chat,
     Screen::Runs,
     Screen::Needs,
     Screen::Projects,
@@ -72,6 +87,7 @@ impl Screen {
         match self {
             Screen::Overview => "Overview",
             Screen::Agents => "Agents",
+            Screen::Chat => "Chat",
             Screen::Runs => "Runs",
             Screen::Needs => "Needs you",
             Screen::Projects => "Projects",
@@ -129,6 +145,39 @@ pub struct Session {
     pub handle: String,
     pub state: String,
     pub since: Option<String>,
+}
+
+/// An agent's session on this machine, as its node's socket lists it (`session.list`): what Chat opens.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Local {
+    /// Empty for a session whose agent the node doesn't know (it started while core was away).
+    pub handle: String,
+    /// Its keeper's id, which the screen and keys go by.
+    pub pane: String,
+    pub state: String,
+    /// When it began (unix seconds).
+    pub since: Option<f64>,
+}
+
+impl Local {
+    /// One of `session.list`'s sessions.
+    pub fn from(s: &Value) -> Local {
+        Local {
+            handle: text(&s["agent"]["name"]),
+            pane: text(&s["pane"]),
+            state: text(&s["state"]),
+            since: s["since"].as_f64(),
+        }
+    }
+
+    /// @handle, or its pane when the node doesn't know whose it is.
+    fn who(&self) -> String {
+        if self.handle.is_empty() {
+            self.pane.clone()
+        } else {
+            format!("@{}", self.handle)
+        }
+    }
 }
 
 fn text(v: &Value) -> String {
@@ -198,6 +247,11 @@ pub struct View {
     here: String,
     /// What the last ask got: when it answered, or what went wrong.
     news: Result<String, String>,
+    /// This machine's sessions, from its node, and what went wrong asking (Chat).
+    local: Vec<Local>,
+    local_news: Option<String>,
+    /// A session Enter picked, for [`run`] to open (its pane and who).
+    open: Option<(String, String)>,
 }
 
 impl View {
@@ -209,7 +263,34 @@ impl View {
             keys: false,
             here: here.to_string(),
             news: Ok("asking…".into()),
+            local: vec![],
+            local_news: None,
+            open: None,
         }
+    }
+
+    /// What the node said this machine's sessions are (`session.list`'s answer). A failed ask keeps the ones from
+    /// before, and says why.
+    pub fn took_local(&mut self, got: Result<Value, String>) {
+        match got {
+            Ok(answer) => {
+                self.local = list(&answer["sessions"]).iter().map(Local::from).collect();
+                self.local.sort_by_key(|l| (l.state != "working", l.handle.is_empty(), l.who()));
+                self.local_news = None;
+            }
+            Err(e) => self.local_news = Some(e),
+        }
+        self.picked = self.picked.min(self.lines().saturating_sub(1));
+    }
+
+    /// The session Enter picked on Chat, once.
+    pub fn take_open(&mut self) -> Option<(String, String)> {
+        self.open.take()
+    }
+
+    /// Something to say after a session was open: why it closed, in the news.
+    pub fn said(&mut self, what: Result<String, String>) {
+        self.news = what;
     }
 
     /// What the last ask for the machines got (ListNodes' answer), at `at` (HH:MM). A failed ask keeps the machines
@@ -243,6 +324,7 @@ impl View {
         match self.screen {
             Screen::Machines => self.machines.len(),
             Screen::Agents => self.sessions().len(),
+            Screen::Chat => self.local.len(),
             _ => 0,
         }
     }
@@ -261,6 +343,11 @@ impl View {
             KeyCode::BackTab => self.go(self.screen.step(-1)),
             KeyCode::Char('j') | KeyCode::Down => self.picked = (self.picked + 1).min(self.lines().saturating_sub(1)),
             KeyCode::Char('k') | KeyCode::Up => self.picked = self.picked.saturating_sub(1),
+            KeyCode::Enter if self.screen == Screen::Chat => {
+                if let Some(l) = self.local.get(self.picked) {
+                    self.open = Some((l.pane.clone(), l.who()));
+                }
+            }
             _ => {}
         }
         true
@@ -288,6 +375,7 @@ impl View {
         match self.screen {
             Screen::Overview => self.overview(f, body),
             Screen::Agents => self.agents(f, body),
+            Screen::Chat => self.chat(f, body),
             Screen::Machines => self.machines(f, body),
             other => {
                 let (shows, waits) = other.later().unwrap_or(("", ""));
@@ -312,7 +400,12 @@ impl View {
     }
 
     fn bottom(&self, f: &mut Frame, area: Rect) {
-        let hint = Line::from(" tab/⇧tab screens  j/k move  ? keys  q quit").style(Style::new().fg(Color::Gray));
+        let hint = if self.screen == Screen::Chat {
+            " tab/⇧tab screens  j/k move  enter open  ? keys  q quit"
+        } else {
+            " tab/⇧tab screens  j/k move  ? keys  q quit"
+        };
+        let hint = Line::from(hint).style(Style::new().fg(Color::Gray));
         let news = match &self.news {
             Ok(n) => Line::from(format!("{n} ")).style(Style::new().fg(Color::Gray)),
             Err(e) => Line::from(format!("{} ", one_line(e))).style(Style::new().fg(Color::Red)),
@@ -361,6 +454,34 @@ impl View {
         } else {
             lines.push(Line::from("No agent has a session open.").style(Style::new().fg(Color::DarkGray)));
         }
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
+    }
+
+    /// This machine's sessions, from its node alone: Enter opens one.
+    fn chat(&self, f: &mut Frame, area: Rect) {
+        let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
+        let items: Vec<ListItem> = self.local.iter().map(|l| ListItem::new(local_line(l))).collect();
+        picked_list(f, left, &format!("Sessions on {}", self.here), items, self.picked);
+        let dim = Style::new().fg(Color::DarkGray);
+        let mut lines = vec![];
+        if let Some(l) = self.local.get(self.picked) {
+            lines.push(Line::from(Span::styled(l.who(), Style::new().add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(format!("{} since {}", or_q(&l.state), since(l.since))));
+            lines.push(Line::from(""));
+            lines.push(Line::from(format!(
+                "Enter opens {}'s session here, live: you type into it as in its own terminal.",
+                l.who()
+            )));
+            lines.push(Line::from("Ctrl-] then . comes back here."));
+        } else if self.local_news.is_none() {
+            lines.push(Line::from("No agent has a session on this machine.").style(dim));
+        }
+        if let Some(e) = &self.local_news {
+            lines.push(Line::from(""));
+            lines.push(Line::from(one_line(e)).style(Style::new().fg(Color::Red)));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from("From this machine's node alone: it works when the board doesn't.").style(dim));
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
     }
 
@@ -488,6 +609,26 @@ fn session_line(m: &Machine, s: &Session) -> Line<'static> {
     ])
 }
 
+/// @handle state since HH:MM, a session on this machine.
+fn local_line(l: &Local) -> Line<'static> {
+    let style = match l.state.as_str() {
+        "working" => Style::new().fg(Color::Yellow),
+        "blocked" => Style::new().fg(Color::Magenta),
+        "exited" | "missing" => Style::new().fg(Color::DarkGray),
+        _ => Style::new().fg(Color::Gray),
+    };
+    Line::from(vec![
+        Span::raw(format!("{:<16} ", l.who())),
+        Span::styled(format!("{:<8}", l.state), style),
+        Span::raw(format!(" {}", since(l.since))),
+    ])
+}
+
+/// When a session began (unix seconds), as HH:MM here.
+fn since(t: Option<f64>) -> String {
+    t.map(|t| hhmm(t as i64)).unwrap_or_else(|| "?".into())
+}
+
 fn later_box(f: &mut Frame, area: Rect, title: &str, shows: &str, waits: &str) {
     let lines = vec![
         Line::from(shows.to_string()),
@@ -502,6 +643,8 @@ fn keys(f: &mut Frame, area: Rect) {
     let rows = [
         ("tab · ⇧tab", "Next or previous screen"),
         ("j k or arrows", "Move up and down"),
+        ("enter", "Chat: open the session, live"),
+        ("ctrl-] .", "In a session: back here"),
         ("? · esc", "These keys · close them"),
         ("q · ctrl-c", "Quit"),
     ];
@@ -548,8 +691,171 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>) {
     }
 }
 
+/// Asks this machine's node for its sessions every few seconds, on its socket (Chat): no core in the path.
+fn follow_local(tx: mpsc::Sender<Result<Value, String>>) {
+    let node = super::agents::Socket(crate::config::default_socket());
+    loop {
+        let got = node.ask_within(&json!({"op": "session.list"}), Duration::from_secs(10));
+        if tx.send(got.map_err(|e| format!("{e:#}"))).is_err() {
+            return;
+        }
+        std::thread::sleep(LOCAL_EVERY);
+    }
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// One connection to this machine's node, kept open: a line asked and its answer read, many times a second while a
+/// session is open. A node that restarts meanwhile is asked again on a new connection, once.
+struct NodeLine {
+    path: std::path::PathBuf,
+    conn: Option<(UnixStream, BufReader<UnixStream>)>,
+}
+
+impl NodeLine {
+    fn new(path: &Path) -> NodeLine {
+        NodeLine { path: path.to_path_buf(), conn: None }
+    }
+
+    fn ask(&mut self, mut line: Value) -> Result<Value, String> {
+        line["id"] = json!(1);
+        let mut again = true;
+        loop {
+            if self.conn.is_none() {
+                let s = UnixStream::connect(&self.path)
+                    .map_err(|_| format!("this machine's node isn't running (nothing on {})", self.path.display()))?;
+                let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+                let r = BufReader::new(s.try_clone().map_err(|e| format!("the node's socket: {e}"))?);
+                self.conn = Some((s, r));
+            }
+            let (w, r) = self.conn.as_mut().expect("connected above");
+            let mut got = String::new();
+            match writeln!(w, "{line}").and_then(|_| r.read_line(&mut got)) {
+                Ok(n) if n > 0 => {
+                    let v: Value = serde_json::from_str(&got).map_err(|e| format!("the node's answer: {e}"))?;
+                    return match v["error"].as_str() {
+                        Some(e) => Err(e.to_string()),
+                        None => Ok(v),
+                    };
+                }
+                _ if again => {
+                    again = false;
+                    self.conn = None;
+                }
+                Ok(_) => return Err("the node closed its socket".into()),
+                Err(e) => return Err(format!("the node's socket: {e}")),
+            }
+        }
+    }
+}
+
+/// Whether a key is waiting on this terminal, within `wait`.
+fn readable(wait: Duration) -> bool {
+    let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    // SAFETY: poll reads and writes only the one pollfd it's given, for at most `wait`
+    let n = unsafe { libc::poll(&mut fd, 1, wait.as_millis().min(i32::MAX as u128) as libc::c_int) };
+    n > 0 && fd.revents & (libc::POLLIN | libc::POLLHUP) != 0
+}
+
+/// The rows a terminal `height` high shows of a session's screen: all of it, or its bottom (where its prompt is).
+fn window(rows: Vec<String>, height: u16) -> Vec<String> {
+    let h = height.max(1) as usize;
+    if rows.len() > h {
+        rows[rows.len() - h..].to_vec()
+    } else {
+        rows
+    }
+}
+
+/// A session on this machine open here, live, till Ctrl-] then . or its end: its screen drawn as the node keeps it,
+/// and every key typed into it as it is, as the apps' session terminals do (terminals.rs), with nothing going to
+/// core (PT-12). What to say back in the view: why it closed.
+fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
+    use super::attach::{Escapes, Typed};
+    use crate::terminals::{repaint, rows_of, take_utf8};
+    let mut line = NodeLine::new(node);
+    let mut out = std::io::stdout();
+    let hint = format!(" {who} · Ctrl-] then . goes back to pm · Ctrl-] twice types one ");
+    // its rows cut at the edge rather than wrapped onto the next; the window says whose it is
+    let _ = write!(out, "\x1b[?7l\x1b]0;pm · {who}\x07");
+    let mut escapes = Escapes::default();
+    let mut carry: Vec<u8> = vec![];
+    let mut shown: Option<Vec<String>> = None;
+    let mut size = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
+    let mut painted: Option<Instant> = None;
+    // how to get back, on its last row for a moment, and again after Ctrl-] and a key it doesn't know
+    let mut hint_until = Some(Instant::now() + Duration::from_secs(3));
+    let mut buf = [0u8; 4096];
+    let why = 'open: loop {
+        let wait = painted.map_or(Duration::ZERO, |t| PAINT.saturating_sub(t.elapsed()));
+        if readable(wait) {
+            let n = match std::io::stdin().read(&mut buf) {
+                Ok(0) | Err(_) => break Ok(format!("back from {who}")),
+                Ok(n) => n,
+            };
+            for typed in escapes.feed(&buf[..n]) {
+                match typed {
+                    Typed::Keys(bytes) => {
+                        // a character split across two reads waits for its other half
+                        carry.extend(bytes);
+                        let keys = take_utf8(&mut carry);
+                        if keys.is_empty() {
+                            continue;
+                        }
+                        match line.ask(json!({"op": "session.keys", "pane": pane, "keys": keys})) {
+                            Ok(_) => {}
+                            Err(e) if e.contains("has exited") => break 'open Ok(format!("{who}'s session ended")),
+                            Err(e) => break 'open Err(e),
+                        }
+                    }
+                    Typed::Close => break 'open Ok(format!("back from {who}")),
+                    Typed::Help | Typed::ToggleKeys => hint_until = Some(Instant::now() + Duration::from_secs(3)),
+                }
+            }
+        }
+        if painted.is_some_and(|t| t.elapsed() < PAINT) {
+            continue;
+        }
+        painted = Some(Instant::now());
+        let got = match line.ask(json!({"op": "session.screen", "pane": pane})) {
+            Ok(got) => got,
+            Err(e) => break Err(e),
+        };
+        if matches!(got["state"].as_str(), Some("exited" | "missing")) {
+            break Ok(format!("{who}'s session ended"));
+        }
+        let now_size = ratatui::crossterm::terminal::size().unwrap_or(size);
+        if now_size != size {
+            (size, shown) = (now_size, None);
+        }
+        let rows = window(rows_of(&text(&got["screen"])), size.1);
+        if let Some(paint) = repaint(shown.as_deref(), &rows) {
+            let _ = out.write_all(paint.as_bytes());
+        }
+        shown = Some(rows);
+        match hint_until {
+            Some(t) if Instant::now() < t => {
+                let _ = write!(out, "\x1b[{};1H\x1b[0m\x1b[2K\x1b[7m{hint}\x1b[0m", size.1);
+                // that row is the hint's for now: drawn again once it goes
+                if let Some(row) = shown.as_mut().and_then(|s| s.get_mut((size.1 as usize).saturating_sub(1))) {
+                    row.clear();
+                    row.push('\u{0}');
+                }
+            }
+            Some(_) => {
+                hint_until = None;
+                let _ = write!(out, "\x1b[{};1H\x1b[0m\x1b[2K", size.1);
+                shown = None;
+            }
+            None => {}
+        }
+        let _ = out.flush();
+    };
+    let _ = write!(out, "\x1b[?7h\x1b[0m\x1b[2J\x1b[?25h");
+    let _ = out.flush();
+    why
 }
 
 /// The view, till its person quits: the terminal as it was afterwards, whatever happened.
@@ -557,12 +863,18 @@ pub fn run() -> Result<()> {
     let here = super::board().map(|b| b.name).unwrap_or_else(|_| crate::config::short_hostname().unwrap_or_default());
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || follow(tx));
+    let (to_local, local) = mpsc::channel();
+    std::thread::spawn(move || follow_local(to_local));
+    let node = crate::config::default_socket();
     let mut term = ratatui::try_init()?;
     let mut view = View::new(&here);
     let ran = (|| -> Result<()> {
         loop {
             while let Ok(got) = rx.try_recv() {
                 view.took(got, &hhmm(now()));
+            }
+            while let Ok(got) = local.try_recv() {
+                view.took_local(got);
             }
             term.draw(|f| view.draw(f))?;
             if event::poll(Duration::from_millis(200))? {
@@ -571,6 +883,13 @@ pub fn run() -> Result<()> {
                         return Ok(());
                     }
                 }
+            }
+            if let Some((pane, who)) = view.take_open() {
+                view.said(live(&node, &pane, &who));
+                // live left the screen cleared: both buffers blank, so the next draw paints the whole view again.
+                // (Terminal::clear asks the terminal where its cursor is first, which a terminal may never answer.)
+                term.swap_buffers();
+                term.swap_buffers();
             }
         }
     })();
@@ -609,6 +928,9 @@ mod tests {
         assert_eq!(v.screen(), Screen::Overview);
         assert!(v.key(key(KeyCode::Tab)));
         assert_eq!(v.screen(), Screen::Agents);
+        v.key(key(KeyCode::Tab));
+        assert_eq!(v.screen(), Screen::Chat);
+        v.key(key(KeyCode::BackTab));
         v.key(key(KeyCode::BackTab));
         v.key(key(KeyCode::BackTab));
         assert_eq!(v.screen(), Screen::Machines, "back from the first is the last");
@@ -660,7 +982,7 @@ mod tests {
         v.took(Ok(nodes()), "14:03");
         let lines = drawn(&v);
         assert!(lines[0].contains("Pointman · on mac-m4") && lines[0].contains("2 machines · 1 up"), "{}", lines[0]);
-        for name in ["Overview", "Agents", "Runs", "Needs you", "Projects", "Activity", "Machines"] {
+        for name in ["Overview", "Agents", "Chat", "Runs", "Needs you", "Projects", "Activity", "Machines"] {
             assert!(lines[1].contains(name), "{name} in {}", lines[1]);
         }
         assert!(has(&lines, "● mac-m4") && has(&lines, "○ jamess-macbook-air"));
@@ -698,6 +1020,7 @@ mod tests {
         v.took(Ok(nodes()), "14:03");
         v.key(key(KeyCode::Tab));
         v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Tab));
         assert_eq!(v.screen(), Screen::Runs);
         assert!(has(&drawn(&v), "PT-3"));
         v.key(key(KeyCode::Tab));
@@ -712,6 +1035,68 @@ mod tests {
         let lines = drawn(&v);
         assert!(has(&lines, "● mac-m4"));
         assert!(lines[29].contains("core didn't answer") && !lines[29].contains("more"), "{}", lines[29]);
+    }
+
+    /// `session.list`'s answer: one agent's, and one whose agent the node doesn't know.
+    fn local() -> Value {
+        json!({"id": 1, "ok": true, "sessions": [
+            {"agent": {"id": "mem_9", "name": "cairn"}, "pane": "cairn-k2", "state": "idle", "since": 1793170000.0},
+            {"pane": "w2V-p1", "state": "idle"},
+            {"agent": {"id": "mem_7", "name": "loupe"}, "pane": "loupe-mvr8", "state": "working", "since": 1793171000.0},
+        ]})
+    }
+
+    #[test]
+    fn chat_lists_this_machines_sessions_and_enter_opens_the_picked_one() {
+        let mut v = View::new("mac-m4");
+        // core away: the machines can't be asked, and Chat still has the node's sessions
+        v.took(Err("core didn't answer".into()), "14:04");
+        v.took_local(Ok(local()));
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Tab));
+        assert_eq!(v.screen(), Screen::Chat);
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        assert!(at("@loupe") < at("@cairn") && at("@cairn") < at("w2V-p1"), "working first, nameless last");
+        assert!(has(&lines, "Sessions on mac-m4") && has(&lines, "Enter opens @loupe's session here"));
+        assert!(lines[29].contains("enter open"), "{}", lines[29]);
+        assert_eq!(v.take_open(), None);
+        v.key(key(KeyCode::Enter));
+        assert_eq!(v.take_open(), Some(("loupe-mvr8".to_string(), "@loupe".to_string())));
+        assert_eq!(v.take_open(), None, "once");
+        v.key(key(KeyCode::Char('j')));
+        v.key(key(KeyCode::Char('j')));
+        v.key(key(KeyCode::Enter));
+        assert_eq!(v.take_open(), Some(("w2V-p1".to_string(), "w2V-p1".to_string())), "by its pane");
+        // Enter opens nothing on the other screens
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Enter));
+        assert_eq!(v.take_open(), None);
+    }
+
+    #[test]
+    fn chat_says_when_the_node_cant_be_asked() {
+        let mut v = View::new("mac-m4");
+        v.took_local(Ok(local()));
+        v.took_local(Err("this machine's node isn't running (nothing on /x/node.sock)".into()));
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Tab));
+        let lines = drawn(&v);
+        assert!(has(&lines, "@loupe"), "the sessions from before");
+        assert!(has(&lines, "node isn't running"));
+        let mut v = View::new("mac-m4");
+        v.took_local(Ok(json!({"ok": true, "sessions": []})));
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Tab));
+        assert!(has(&drawn(&v), "No agent has a session on this machine."));
+    }
+
+    #[test]
+    fn a_short_terminal_shows_a_sessions_bottom_rows() {
+        let rows: Vec<String> = (1..=40).map(|i| format!("row {i}")).collect();
+        assert_eq!(window(rows.clone(), 50).len(), 40);
+        let w = window(rows, 24);
+        assert_eq!((w.len(), w[0].as_str(), w[23].as_str()), (24, "row 17", "row 40"));
     }
 
     #[test]
