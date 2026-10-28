@@ -245,7 +245,7 @@ def test_spawn_from_a_profile(world):
     assert kept(data, "SELECT avatar_sha FROM members WHERE handle = 'ux2'") == hashlib.sha256(face).hexdigest()
     # the registry has the profile, and each wake sends it to the node, which adds the persona
     got = agent(c, james, "ux2")
-    assert (got["profile"], got["client"], got["model"], got["folder"], got.get("resident", False)) == (
+    assert (got["profile"], got["clientExtension"], got["model"], got["folder"], got.get("resident", False)) == (
         {"id": "loupe"}, {"id": "claude"}, "opus", "~/agents/ux2", False)
     wake = node.take("agent.wake")["params"]
     assert (wake["handle"], wake["profile"], wake["model"]) == ("ux2", "loupe", "opus")
@@ -279,7 +279,7 @@ def test_a_profiles_folder_client_and_residence(world):
     assert (p["type"], "model" in p, p["dir"], p["profile_version"], p["resident"]) == (
         "codex", False, "~/design/ux3", "0.4.0", True)
     got = agent(c, james, "ux3")
-    assert (got["client"], got.get("model"), got["resident"], got["profile"]) == (
+    assert (got["clientExtension"], got.get("model"), got["resident"], got["profile"]) == (
         {"id": "codex"}, None, True, {"id": "loupe"})
     # a folder the /spawn gives wins, and so does a model with the client
     say(c, james, tid, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
@@ -309,12 +309,12 @@ def test_a_profiles_client_needs_its_node_and_enum_inputs_are_refused(world):
     assert node.take("spawn")["params"]["type"] == "claude"
     woke(node)
     # (a typed client is claude or codex: gemini isn't one to send)
-    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"client": "CLIENT_GEMINI"}}, headers=james)
+    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"clientExtension": "CLIENT_GEMINI"}}, headers=james)
     assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
     r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"name": "studio"}, "folder": "~/agents/ux2",
-                                                     "client": "CLIENT_GEMINI"}, headers=james)
+                                                     "clientExtension": "CLIENT_GEMINI"}, headers=james)
     assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
-    assert agent(c, james, "ux2")["client"] == {"id": "claude"}
+    assert agent(c, james, "ux2")["clientExtension"] == {"id": "claude"}
 
 
 def test_spawn_with_just_the_profiles_name(world):

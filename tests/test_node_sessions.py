@@ -240,7 +240,7 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     session's (the wrong pane), else kept as the agent's one session, which core's wakes resume."""
     c, conn, james = core["c"], core["conn"], core["james"]
     mid = named_session(conn, core["claude_id"])
-    body = {"machine": STUDIO_M, "folder": "/Users/j/spark", "client": {"id": "claude"}, "resident": True}
+    body = {"machine": STUDIO_M, "folder": "/Users/j/spark", "clientExtension": {"id": "claude"}, "resident": True}
     r = register(c, james, "spark-triage", **body, sessionId="S-other")
     assert r.status_code == 409 and r.json()["error"]["message"] == "@spark-triage is session S-spark, not S-other"
     assert conn.execute("SELECT COUNT(*) FROM agent_settings WHERE member_id = ?", (mid,)).fetchone()[0] == 0
@@ -249,7 +249,7 @@ def test_a_registration_with_a_session_checks_it_and_keeps_it(core):
     r = register(c, james, "spark-triage", **body, sessionId="S-spark")
     assert r.status_code == 200, r.text
     a = r.json()["agent"]
-    assert (a["handle"], a["machine"], a["folder"], a["client"], a["resident"]) == \
+    assert (a["handle"], a["machine"], a["folder"], a["clientExtension"], a["resident"]) == \
         ("spark-triage", STUDIO_M, "/Users/j/spark", {"id": "claude"}, True)
     assert conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
                            WHERE m.handle = 'spark-triage'""").fetchone()[0] == "S-spark"
@@ -336,7 +336,7 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
     general = channel_id(c, james, "general")
     board.post(conn, int(general), mid, "triaged")
 
-    r = register(c, james, who, machine=STUDIO_M, folder="/Users/j/spark", client={"id": "claude"},
+    r = register(c, james, who, machine=STUDIO_M, folder="/Users/j/spark", clientExtension={"id": "claude"},
                  resident=True, sessionId=sid)
     assert r.status_code == 200, r.text
     before = members(conn)
@@ -389,7 +389,7 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
         make_token(tmp_path, "movetest", "member", "agent")
         conn = db.connect(tmp_path / "board.db")
         made(conn)
-        body = {"machine": STUDIO_M, "folder": "/Users/j/movetest", "client": {"id": "claude"}, "resident": True}
+        body = {"machine": STUDIO_M, "folder": "/Users/j/movetest", "clientExtension": {"id": "claude"}, "resident": True}
         if registered_with_session:
             body["sessionId"] = "S-move"
         assert register(c, james, "movetest", **body).status_code == 200

@@ -2737,7 +2737,7 @@ final class AgentSettingsTests: XCTestCase {
     private var scene: BoardV1.Agent {
         get throws {
             try agent(#"""
-            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": {"name": "studio"}, "folder": "~/Documents/youtube/scene", "client": {"id": "claude"}, "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
+            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": {"name": "studio"}, "folder": "~/Documents/youtube/scene", "clientExtension": {"id": "claude"}, "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
             """#)
         }
     }
@@ -2752,18 +2752,18 @@ final class AgentSettingsTests: XCTestCase {
     }
 
     func testClientReferencesDecodeAndUpdateWithoutAnEnum() throws {
-        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","client":{"id":"grok"}}"#.utf8))
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"grok"}}"#.utf8))
         let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
         XCTAssertEqual(agent.client, "grok")
         let request = BoardV1.AgentChanges(client: "custom-client").request("helper")
-        XCTAssertEqual(request.changes?.client?.id, "custom-client")
-        XCTAssertEqual(request.updateMask, "client")
+        XCTAssertEqual(request.changes?.clientExtension?.id, "custom-client")
+        XCTAssertEqual(request.updateMask, "clientExtension")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         let changes = try XCTUnwrap(json["changes"] as? [String: Any])
-        XCTAssertEqual(changes["client"] as? [String: String], ["id": "custom-client"])
-        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","client":{"id":"grok"}}"#.utf8))
+        XCTAssertEqual(changes["clientExtension"] as? [String: String], ["id": "custom-client"])
+        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"grok"}}"#.utf8))
         XCTAssertEqual(V1Models.member(member).client, "grok")
-        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","client":{"id":"custom-client"}}"#.utf8))
+        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"custom-client"}}"#.utf8))
         XCTAssertEqual(V1Models.member(summary).client, "custom-client")
         let person = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_2","handle":"james","kind":"KIND_PERSON"}"#.utf8))
         XCTAssertNil(V1Models.member(person).client)

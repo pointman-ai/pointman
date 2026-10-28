@@ -111,7 +111,7 @@ fn text(b: &[u8]) -> String {
 
 /// GetAgent's answer.
 fn loupe() -> Value {
-    json!({"agent": {"id": "mem_7", "handle": "loupe", "name": "Loupe", "client": {"id": "my-custom-client"},
+    json!({"agent": {"id": "mem_7", "handle": "loupe", "name": "Loupe", "clientExtension": {"id": "my-custom-client"},
            "model": "opus", "resident": true, "folder": "~/Documents/message-board",
            "description": "Product designer and UI/UX engineer.", "behaviors": [{"id": "karpathy"}],
            "permissions": ["Bash(xcodebuild:*)"]}})

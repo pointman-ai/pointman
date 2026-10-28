@@ -60,12 +60,16 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRe
     rest = [h for h in wanted if h not in known]
     rows = [*known.values(), *(c.execute(f"SELECT id, handle, name, kind FROM members WHERE handle IN "
                                           f"({','.join('?' * len(rest))})", rest).fetchall() if rest else [])]
+    from ..server import agent_registry
+    clients = agent_registry.member_clients(c, [r["id"] for r in rows])
     ids, out = {}, []
     for r in rows:
         mid = refs_pb2.MemberRef(id=f"mem_{r['id']}")
         ids[r["handle"]] = mid
         out.append(people_pb2.MemberSummary(id=mid.id, handle=r["handle"], name=r["name"] or r["handle"],
                                             kind=member_kind(r["kind"])))
+        if client := clients.get(r["id"]):
+            out[-1].client_extension.id = client
     return ids, out
 
 

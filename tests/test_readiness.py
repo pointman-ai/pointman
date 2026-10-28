@@ -118,7 +118,7 @@ def test_an_owner_registers_one_where_it_runs(env):
         assert r.json()["error"]["code"] == "invalid_request", (bad, r.text)
     r = register(c, james, "shipwright", body)
     out = ok(r)["agent"]
-    assert (out["machine"], out["folder"], out["client"], out["source"], handles(r.json())[out["updatedBy"]["id"]]) == \
+    assert (out["machine"], out["folder"], out["clientExtension"], out["source"], handles(r.json())[out["updatedBy"]["id"]]) == \
         ({"id": f"machine_{names.machine_number(conn, 'studio')}", "name": "studio"}, "/Users/j/message-board", {"id": "claude"}, "SOURCE_CORE", "james")
     # it wakes from that machine now, as a /spawn's agent does, and it's in the registry like one
     m = conn.execute(f"SELECT wake, {names.machine_named('wake_machine_id')} FROM members WHERE id = ?", (ship,)).fetchone()

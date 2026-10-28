@@ -35,7 +35,7 @@
       },
       "type": "array"
      },
-     "client": {
+     "clientExtension": {
       "$ref": "#/components/schemas/ExtensionRef",
       "description": "The client it runs on."
      },
@@ -12114,7 +12114,7 @@
       "description": "Their picture, a 512 px square WebP, signed; unset: their initials.",
       "type": "string"
      },
-     "client": {
+     "clientExtension": {
       "$ref": "#/components/schemas/ExtensionRef",
       "description": "An agent's coding client, from its settings; unset for people and robots."
      },
@@ -12199,7 +12199,7 @@
       "description": "Their picture, signed; unset: their initials.",
       "type": "string"
      },
-     "client": {
+     "clientExtension": {
       "$ref": "#/components/schemas/ExtensionRef",
       "description": "An agent's coding client, for its badge beside posts and mentions."
      },
@@ -16560,7 +16560,7 @@
       "$ref": "#/components/schemas/MemberRef",
       "description": "The agent: its id or handle."
      },
-     "client": {
+     "clientExtension": {
       "$ref": "#/components/schemas/ExtensionRef",
       "description": "The client it runs on; unset: as it was, else Claude Code."
      },

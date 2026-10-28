@@ -874,7 +874,7 @@ extension BoardV1.Agent {
     init?(_ a: Components.Schemas.Agent?, linked: Linked) {
         guard let a, let handle = a.handle else { return nil }
         self.init(id: a.id ?? "", handle: handle, name: a.name ?? handle, description: a.description,
-                  machine: MachineNames.shared.key(a.machine), folder: a.folder, client: a.client?.id, model: a.model,
+                  machine: MachineNames.shared.key(a.machine), folder: a.folder, client: a.clientExtension?.id, model: a.model,
                   mcp: BoardV1.word(a.tools, "TOOLS_"), resident: a.resident,
                   limits: a.limits.map { l in
                       BoardV1.AgentLimits(maxBudgetUsd: l.maxBudgetUsd, maxMinutes: BoardV1.minutes(l.maxDuration),
@@ -900,7 +900,7 @@ extension BoardV1.AgentChanges {
         }
         set(machine, "machine") { a.machine = .init($0) }
         set(folder, "folder") { a.folder = $0 }
-        set(client, "client") { a.client = .init($0) }
+        set(client, "clientExtension") { a.clientExtension = .init($0) }
         set(model, "model") { a.model = $0 }
         set(mcp, "tools") { a.tools = BoardV1.enumValue($0, "TOOLS_") }
         set(resident, "resident") { a.resident = $0 }

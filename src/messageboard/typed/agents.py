@@ -130,7 +130,7 @@ TOOLS = {"board": agents_pb2.Agent.TOOLS_BOARD, "all": agents_pb2.Agent.TOOLS_AL
 def agent_pb(c, a) -> agents_pb2.Agent:
     """Today's AgentOut as an Agent."""
     out = agents_pb2.Agent(id=a.id, handle=a.handle, name=a.name,
-                           client=refs_pb2.ExtensionRef(id=a.client), tools=TOOLS.get(a.mcp, 0), resident=a.resident,
+                           client_extension=refs_pb2.ExtensionRef(id=a.client), tools=TOOLS.get(a.mcp, 0), resident=a.resident,
                            behaviors=[refs_pb2.ExtensionRef(id=b) for b in a.behaviors], mcp_servers=a.mcp_servers,
                            permissions=a.permissions, voice_speed=a.voice_speed,
                            source=enum(agents_pb2.Agent.Source, a.source), wakes=a.wakes)
@@ -168,7 +168,7 @@ def GetAgent(req: svc.GetAgentRequest, x: Call) -> svc.GetAgentResponse:
 SETTINGS = {
     "machine": ("machine", lambda m: m.machine.name if m.HasField("machine") else None),
     "folder": ("folder", lambda m: m.folder if m.HasField("folder") else None),
-    "client": ("client", lambda m: m.client.id if m.HasField("client") else None),
+    "client_extension": ("client", lambda m: m.client_extension.id if m.HasField("client_extension") else None),
     "model": ("model", lambda m: m.model if m.HasField("model") else None),
     "tools": ("mcp", lambda m: word(agents_pb2.Agent.Tools, m.tools) if m.HasField("tools") else None),
     "resident": ("resident", lambda m: m.resident if m.HasField("resident") else None),
@@ -236,7 +236,7 @@ def UpdateAgent(req: svc.UpdateAgentRequest, x: Call) -> svc.UpdateAgentResponse
 
 def RegisterAgent(req: svc.RegisterAgentRequest, x: Call) -> svc.RegisterAgentResponse:
     b = body(AgentRegistration, machine=req.machine.name, folder=req.folder,
-             client=req.client.id if req.HasField("client") else None,
+             client=req.client_extension.id if req.HasField("client_extension") else None,
              model=req.model if req.HasField("model") else None,
              resident=req.resident if req.HasField("resident") else None,
              session_id=req.session_id if req.HasField("session_id") else None)

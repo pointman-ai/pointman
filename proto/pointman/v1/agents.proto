@@ -14,7 +14,8 @@ import "pointman/v1/refs.proto";
 
 // An agent and its settings: where its node runs it, on what, and what it may do.
 message Agent {
-  reserved 7; // the former closed Client enum; client now names an extension
+  reserved 7; // the former closed Client enum
+  reserved "client";
 
   option (google.api.resource) = { type: "pointman.ai/Agent" pattern: "workspaces/{workspace}/agents/{agent}" };
   string id = 1 [
@@ -31,7 +32,7 @@ message Agent {
   // Its project folder there: an absolute path, or ~/….
   optional string folder = 6 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // The client it runs on.
-  optional ExtensionRef client = 23;
+  optional ExtensionRef client_extension = 23;
   // The model it runs on; unset: its client's own default.
   optional string model = 8 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/-]{1,100}$"];
   // Which tools its runs get: the board's only (faster), or every connector.

@@ -336,11 +336,13 @@ pub fn agent_of(row: &Value, catalogue: &[Value]) -> Agent {
     let servers = catalogue
         .iter()
         // (the agent's own id is a string; a server's agents, references by it)
-        .filter(|e| e["kind"] == "KIND_MCP" && e["agents"].as_array().is_some_and(|a| a.iter().any(|m| m["id"] == row["id"])))
+        .filter(|e| {
+            e["kind"] == "KIND_MCP" && e["agents"].as_array().is_some_and(|a| a.iter().any(|m| m["id"] == row["id"]))
+        })
         .filter_map(|e| e["id"].as_str().map(str::to_string))
         .collect();
     let s = |k: &str| row[k].as_str().filter(|v| !v.is_empty()).map(str::to_string);
-    let client = row["client"]["id"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
+    let client = row["clientExtension"]["id"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
     Agent {
         name: s("name").unwrap_or_else(|| handle.clone()),
         description: s("description").unwrap_or_else(|| format!("@{handle}, as an agent profile.")),
@@ -430,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_custom_client_survives_profile_export() {
-        let row = json!({"handle": "scout", "client": {"id": "my-custom-client"}});
+        let row = json!({"handle": "scout", "clientExtension": {"id": "my-custom-client"}});
         let a = agent_of(&row, &[]);
         assert_eq!(a.client, "my-custom-client");
         let r = Repo {
@@ -451,7 +453,7 @@ mod tests {
     #[test]
     fn an_agent_exports_its_settings_and_face() {
         // GetAgent's agent, and ListExtensions' extensions
-        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "client": {"id": "claude"},
+        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "clientExtension": {"id": "claude"},
             "model": "opus", "resident": true, "folder": "~/Documents/message-board",
             "description": "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, \
                             accessibility and UX copy. Builds SwiftUI changes.",

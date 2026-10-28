@@ -110,7 +110,7 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
     if extension:
         out.extension.id = extension
     if m.kind == "agent" and client:
-        out.client.id = client
+        out.client_extension.id = client
     return out
 
 

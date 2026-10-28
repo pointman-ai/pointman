@@ -426,7 +426,7 @@ def linked(x, *messages) -> common_pb2.Linked:
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
         if r["kind"] == "agent" and (client := clients.get(r["id"])):
-            s.client.id = client
+            s.client_extension.id = client
             found["extension"].add(client)
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
     # uploads, or a project's own that nobody posted
