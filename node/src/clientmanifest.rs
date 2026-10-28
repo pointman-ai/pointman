@@ -567,7 +567,9 @@ impl ManifestClient {
             client,
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
-            keys: leak_all(&m.api_keys),
+            keys: leak_all(
+                &m.api_keys.iter().cloned().chain(m.key.iter().filter_map(|k| k.env.clone())).collect::<Vec<_>>(),
+            ),
             secrets: leak_all(&secrets),
             dir: dir.to_path_buf(),
             words,
@@ -692,6 +694,9 @@ impl ClientSpec for ManifestClient {
         let Some(key) = &self.m.key else {
             return Ok(Vec::new());
         };
+        if value.is_some_and(|v| v.trim().is_empty() || v.contains('\0')) {
+            return Err("client key must be nonempty text without NUL".into());
+        }
         if let Some(env) = &key.env {
             return Ok(value.map(|v| vec![(env.clone(), v.to_string())]).unwrap_or_default());
         }
