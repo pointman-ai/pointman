@@ -2828,6 +2828,77 @@ for line in sys.stdin:
         )
     }
 
+    /// Core's stand-in for the agents' ids (members.rs): two workspaces, ws_1 listing @listed-a and ws_2 @listed-two
+    /// (GetMember refuses both, so their ids can only come from the lists); @byname-b only by GetMember, and only in
+    /// ws_2; @gone-c in no workspace; @stall-d one core never answers for.
+    struct Ids;
+
+    impl crate::calls::Core for Ids {
+        fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>> {
+            Box::pin(async move {
+                let ws = req["workspace"]["id"].as_str().unwrap_or_default();
+                match method {
+                    "MeService.GetMe" => Ok((200, json!({"me": {"workspaces": [{"id": "ws_1"}, {"id": "ws_2"}]}}))),
+                    "AgentService.ListAgents" => {
+                        let (id, handle) = if ws == "ws_1" { ("mem_501", "listed-a") } else { ("mem_502", "listed-two") };
+                        Ok((200, json!({"agents": [{"id": id, "handle": handle}]})))
+                    }
+                    "MemberService.GetMember" => match (req["member"]["name"].as_str().unwrap_or_default(), ws) {
+                        ("byname-b", "ws_2") => Ok((200, json!({"member": {"id": "mem_503"}}))),
+                        ("stall-d", _) => std::future::pending().await,
+                        ("listed-a" | "listed-two", _) => Ok((500, json!({"code": "internal"}))),
+                        _ => Ok((404, json!({"code": "not_found"}))),
+                    },
+                    _ => Ok((404, json!({"code": "not_found"}))),
+                }
+            })
+        }
+    }
+
+    /// `agents.sessions` names each agent with both halves (TYPES-20): ids from every workspace's list, then GetMember
+    /// in each workspace for the rest, all of it within members::WAIT; one no workspace has, or that core never
+    /// answers for, is left out and the rest are answered (patchbay, 24392 [25163]; shipwright [25164]).
+    #[tokio::test]
+    async fn agents_sessions_names_each_agent_by_both_halves_or_leaves_it_out() {
+        crate::members::serve(Arc::new(Ids));
+        let dir = std::env::temp_dir().join(format!("mbn-agent-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let manifest = dir.join("ext/demo/0.1.0/extension.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap() + "[permissions]\nagents = true\n";
+        std::fs::write(&manifest, text).unwrap();
+        let x = demo_node(&dir, "/nowhere/python3");
+        let host = x.make("demo", &x.root_for("demo").unwrap()).unwrap();
+        assert!(host.manifest.permissions.agents);
+        let handles = ["listed-a", "listed-two", "byname-b", "gone-c", "stall-d"];
+        x.set_agents(Arc::new(move || {
+            let session = |h: &str| wire::AgentSessionOnMachine {
+                agent: crate::members::member(h).into(),
+                session_id: format!("s-{h}"),
+                ..Default::default()
+            };
+            handles.iter().map(|h| (h.to_string(), session(h))).collect::<Vec<_>>()
+        }));
+        let sessions = || async {
+            let call = wire::call("agents.sessions", json!({})).unwrap().unwrap();
+            let Ok(Reply::AgentsSessions(got)) = x.answer(&host.manifest, call).await else { panic!("agents.sessions") };
+            got.agents.iter().map(|a| (a.agent.id.clone(), a.agent.name.clone(), a.session_id.clone())).collect::<Vec<_>>()
+        };
+        let named = |rows: &[(&str, &str)]| -> Vec<(String, String, String)> {
+            rows.iter().map(|(id, h)| (id.to_string(), h.to_string(), format!("s-{h}"))).collect()
+        };
+        let t = std::time::Instant::now();
+        let got = sessions().await;
+        let took = t.elapsed();
+        assert_eq!(got, named(&[("mem_501", "listed-a"), ("mem_502", "listed-two"), ("mem_503", "byname-b")]));
+        assert!(took < crate::members::WAIT + Duration::from_millis(500), "within the wait: {took:?}");
+        // asked again: the ids it has are kept, @gone-c isn't asked for again (core said no workspace has it), and
+        // only @stall-d is waited for
+        let got = sessions().await;
+        assert_eq!(got, named(&[("mem_501", "listed-a"), ("mem_502", "listed-two"), ("mem_503", "byname-b")]));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[tokio::test]
     async fn a_development_copy_cannot_open_named_robot_secrets() {
         let dir = std::env::temp_dir().join(format!("mbn-dev-secret-{}", std::process::id()));

@@ -28,8 +28,8 @@ struct Known {
     machine: Option<MachineRef>,
     listed: Option<Instant>,
     listing: bool,
-    /// The node's workspace, as the last list's GetMe said.
-    workspace: Option<String>,
+    /// The node's workspaces, as the last GetMe said (its token's, in GetMe's order).
+    workspaces: Vec<String>,
     /// handle -> when core last said it isn't a member
     not_members: HashMap<String, Instant>,
 }
@@ -102,36 +102,51 @@ pub async fn settle(handles: &[&str]) {
     let left = unknown();
     let Some(c) = core().get().cloned().filter(|_| !left.is_empty()) else { return };
     let ask = async {
-        let kept = known().lock().unwrap().workspace.clone();
-        let ws = match kept {
-            Some(ws) => ws,
-            None => match workspace(c.as_ref()).await {
-                Ok(ws) => ws,
+        let kept = known().lock().unwrap().workspaces.clone();
+        let workspaces = match kept {
+            kept if !kept.is_empty() => kept,
+            _ => match workspaces(c.as_ref()).await {
+                Ok(all) => all,
                 Err(why) => return warn!("asking for agents' ids: {why}"),
             },
         };
-        futures_util::future::join_all(left.iter().map(|h| look_up(c.as_ref(), &ws, h))).await;
+        futures_util::future::join_all(left.iter().map(|h| look_up(c.as_ref(), &workspaces, h))).await;
     };
     if tokio::time::timeout_at(deadline, ask).await.is_err() {
         debug!("agents' ids: core didn't answer for {} in {} s", left.join(", "), WAIT.as_secs());
     }
 }
 
-/// One handle's member id, asked of core (MemberService.GetMember by name) and kept.
-async fn look_up(c: &dyn Core, ws: &str, handle: &str) {
-    let req = json!({"workspace": {"id": ws}, "member": {"name": handle}});
-    match c.call("MemberService.GetMember", req).await {
-        Ok((status, got)) if status < 300 => match got["member"]["id"].as_str().filter(|id| id.starts_with("mem_")) {
-            Some(id) => {
-                known().lock().unwrap().agents.insert(handle.to_string(), id.to_string());
+/// One handle's member id, asked of core (MemberService.GetMember by name) in each of the node's workspaces in turn,
+/// the first that has it, and kept; one every workspace says isn't theirs (404) isn't asked for again for a while.
+async fn look_up(c: &dyn Core, workspaces: &[String], handle: &str) {
+    let mut everywhere_404 = true;
+    for ws in workspaces {
+        let req = json!({"workspace": {"id": ws}, "member": {"name": handle}});
+        match c.call("MemberService.GetMember", req).await {
+            Ok((status, got)) if status < 300 => {
+                match got["member"]["id"].as_str().filter(|id| id.starts_with("mem_")) {
+                    Some(id) => {
+                        known().lock().unwrap().agents.insert(handle.to_string(), id.to_string());
+                        return;
+                    }
+                    None => warn!("GetMember @{handle} in {ws}: no id in {got}"),
+                }
+                everywhere_404 = false;
             }
-            None => warn!("GetMember @{handle}: no id in {got}"),
-        },
-        Ok((404, _)) => {
-            known().lock().unwrap().not_members.insert(handle.to_string(), Instant::now());
+            Ok((404, _)) => {}
+            Ok((status, got)) => {
+                warn!("GetMember @{handle} in {ws}: {status} {got}");
+                everywhere_404 = false;
+            }
+            Err(why) => {
+                warn!("GetMember @{handle} in {ws}: {why}");
+                everywhere_404 = false;
+            }
         }
-        Ok((status, got)) => warn!("GetMember @{handle}: {status} {got}"),
-        Err(why) => warn!("GetMember @{handle}: {why}"),
+    }
+    if everywhere_404 && !workspaces.is_empty() {
+        known().lock().unwrap().not_members.insert(handle.to_string(), Instant::now());
     }
 }
 
@@ -176,6 +191,7 @@ fn relist(now: bool) {
         return;
     };
     rt.spawn(async move {
+        let mut going = Listing(true);
         match list(c.as_ref()).await {
             Ok(agents) => {
                 debug!("{} agents' ids from core", agents.len());
@@ -183,14 +199,54 @@ fn relist(now: bool) {
             }
             Err(why) => warn!("listing the agents' ids: {why}"),
         }
-        known().lock().unwrap().listing = false;
+        going.0 = false;
     });
 }
 
-/// Core's agents (AgentService.ListAgents, every page) in the node's workspace (its token's first, from GetMe):
-/// each handle with its member id.
+/// A list going: done, or dropped unfinished (its runtime gone), it's no longer listing; one that didn't finish
+/// doesn't count as listed, so the next miss lists again.
+struct Listing(bool);
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        let mut k = known().lock().unwrap();
+        k.listing = false;
+        if self.0 {
+            k.listed = None;
+        }
+    }
+}
+
+/// Core's agents (AgentService.ListAgents, every page) in every one of the node's workspaces (GetMe's, in its
+/// order): each handle with its member id, a handle in two workspaces with the first one's. A workspace whose list
+/// fails is said and skipped; only all of them failing is an error.
 async fn list(c: &dyn Core) -> Result<Vec<(String, String)>, String> {
-    let ws = workspace(c).await?;
+    let mut out: Vec<(String, String)> = vec![];
+    let mut failed = vec![];
+    let all = workspaces(c).await?;
+    for ws in &all {
+        match list_in(c, ws).await {
+            Ok(agents) => {
+                for (handle, id) in agents {
+                    if !out.iter().any(|(h, _)| *h == handle) {
+                        out.push((handle, id));
+                    }
+                }
+            }
+            Err(why) => {
+                warn!("listing the agents of {ws}: {why}");
+                failed.push(why);
+            }
+        }
+    }
+    if !all.is_empty() && failed.len() == all.len() {
+        return Err(failed.join("; "));
+    }
+    Ok(out)
+}
+
+/// One workspace's agents, every page.
+async fn list_in(c: &dyn Core, ws: &str) -> Result<Vec<(String, String)>, String> {
     let mut req = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
     let mut out = vec![];
     loop {
@@ -210,13 +266,20 @@ async fn list(c: &dyn Core) -> Result<Vec<(String, String)>, String> {
     }
 }
 
-/// The node's workspace (its token's first, from GetMe), kept.
-async fn workspace(c: &dyn Core) -> Result<String, String> {
+/// The node's workspaces (its token's, from GetMe, in its order), kept.
+async fn workspaces(c: &dyn Core) -> Result<Vec<String>, String> {
     let (status, me) = c.call("MeService.GetMe", json!({})).await?;
-    let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|_| status < 300).map(str::to_string);
-    let ws = ws.ok_or_else(|| format!("GetMe {status}"))?;
-    known().lock().unwrap().workspace = Some(ws.clone());
-    Ok(ws)
+    let all: Vec<String> = me["me"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["id"].as_str().map(str::to_string))
+        .collect();
+    if status >= 300 || all.is_empty() {
+        return Err(format!("GetMe {status}: no workspace"));
+    }
+    known().lock().unwrap().workspaces = all.clone();
+    Ok(all)
 }
 
 #[cfg(test)]
