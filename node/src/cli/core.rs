@@ -86,7 +86,7 @@ fn ext_list(core: &Core) -> Result<String> {
 /// `core ext remove <id>` (DeleteExtension), as you; what core said went wrong as `server: …`.
 fn ext_remove(core: &Core, id: &str) -> Result<String> {
     let ws = api::workspace(core)?;
-    let req = json!({"workspace": {"value": ws}, "extension": {"value": id}});
+    let req = json!({"workspace": {"id": ws}, "extension": {"id": id}});
     let got = super::typed::call(core, "ExtensionService.DeleteExtension", req)?;
     Ok(format!(
         "{id} is out of the catalogue ({} version(s)); machines keep what they have",
@@ -127,10 +127,10 @@ mod tests {
     #[test]
     fn the_catalogue_as_cli_py_printed_it() {
         let items = json!([
-            {"id": {"value": "rota"}, "version": "0.9.1",
+            {"id": "rota", "version": "0.9.1",
              "source": {"repo": "pointman-ai/mb-rota", "tag": "v0.9.1", "commit": "0123456789abcdef"},
-             "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}}, {"node": {"value": "node_2"}}]},
-            {"id": {"value": "github"}, "version": "1.0.0"}
+             "nodes": [{"node": {"id": "node_1"}, "machine": {"name": "mac-m4"}}, {"node": {"id": "node_2"}}]},
+            {"id": "github", "version": "1.0.0"}
         ]);
         assert_eq!(
             ext_lines(items.as_array().unwrap()),

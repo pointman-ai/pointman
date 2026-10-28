@@ -12,8 +12,8 @@ use serde_json::Value;
 
 pub use crate::types::pointman::extension::v1::*;
 pub use crate::types::pointman::v1::{
-    health, Health, MachineId, MemberRef, PaneContent, PaneContext, PaneEdit, PaneFormat, PaneId, PaneInput, PostId, RunId,
-    SignInId, ThreadId,
+    health, CommandRef, MachineRef, MemberRef, PaneContent, PaneContext, PaneEdit, PaneInput, PaneRef, PostRef, RunRef,
+    SignInRef, ThreadRef,
 };
 
 /// A message read from standard JSON: a field it doesn't know is skipped, and so is an enum value (it reads as the
@@ -348,58 +348,46 @@ pub fn input_json(i: &PaneInput) -> Value {
     Value::Object(o)
 }
 
-// ---- Ids: the node holds a pane's, a command's and a run's as their text, a thread's and a post's as their number
+// ---- References (TYPES-20): the node holds a pane's, a command's and a run's id as its text, a thread's and a post's
+// as its number, a person or agent by handle (a MemberRef's name)
 
-pub fn pane_id(id: &str) -> PaneId {
-    PaneId { value: id.to_string(), ..Default::default() }
+pub fn pane_id(id: &str) -> PaneRef {
+    PaneRef { id: id.to_string(), ..Default::default() }
 }
 
-pub fn run_id(n: i64) -> RunId {
-    RunId { value: format!("run_{n}"), ..Default::default() }
+pub fn run_id(n: i64) -> RunRef {
+    RunRef { id: format!("run_{n}"), ..Default::default() }
 }
 
 /// `run_6296`, the run's number.
-pub fn run_number(r: &RunId) -> Option<i64> {
-    r.value.strip_prefix("run_")?.parse().ok().filter(|n| *n > 0)
+pub fn run_number(r: &RunRef) -> Option<i64> {
+    r.id.strip_prefix("run_")?.parse().ok().filter(|n| *n > 0)
 }
 
-pub fn command_id(id: &str) -> CommandId {
-    CommandId { value: id.to_string(), ..Default::default() }
+pub fn command_id(id: &str) -> CommandRef {
+    CommandRef { id: id.to_string(), ..Default::default() }
 }
 
 pub fn member(handle: &str) -> MemberRef {
-    MemberRef {
-        kind: Some(crate::types::pointman::v1::__buffa::oneof::member_ref::Kind::Handle(
-            handle.trim_start_matches('@').to_string(),
-        )),
-        ..Default::default()
-    }
+    MemberRef { name: handle.trim_start_matches('@').to_string(), ..Default::default() }
 }
 
-/// A person's or agent's handle, when the reference is by handle.
+/// A person's or agent's handle: the reference's name, when it has one.
 pub fn handle_of(m: &MemberRef) -> Option<&str> {
-    match m.kind.as_ref() {
-        Some(crate::types::pointman::v1::__buffa::oneof::member_ref::Kind::Handle(h)) => Some(h),
-        _ => None,
-    }
+    Some(m.name.as_str()).filter(|n| !n.is_empty())
 }
 
 /// `thr_5918`, the thread's number.
-pub fn thread_number(t: &ThreadId) -> Option<i64> {
-    t.value.strip_prefix("thr_")?.parse().ok().filter(|n| *n > 0)
+pub fn thread_number(t: &ThreadRef) -> Option<i64> {
+    t.id.strip_prefix("thr_")?.parse().ok().filter(|n| *n > 0)
 }
 
-pub fn thread_id(n: i64) -> ThreadId {
-    ThreadId { value: format!("thr_{n}"), ..Default::default() }
+pub fn thread_id(n: i64) -> ThreadRef {
+    ThreadRef { id: format!("thr_{n}"), ..Default::default() }
 }
 
-/// `post_19455`, the post's number.
-pub fn post_number(p: &PostId) -> Option<i64> {
-    p.value.strip_prefix("post_")?.parse().ok().filter(|n| *n > 0)
-}
-
-pub fn post_id(n: i64) -> PostId {
-    PostId { value: format!("post_{n}"), ..Default::default() }
+pub fn post_id(n: i64) -> PostRef {
+    PostRef { id: format!("post_{n}"), ..Default::default() }
 }
 
 #[cfg(test)]
@@ -629,11 +617,11 @@ mod tests {
 
     #[test]
     fn what_the_node_doesnt_know_is_skipped() {
-        assert!(note("pane.patch", serde_json::json!({"pane": {"value": "p"}, "patch": []})).unwrap().is_none());
+        assert!(note("pane.patch", serde_json::json!({"pane": {"id": "p"}, "patch": []})).unwrap().is_none());
         assert!(call("things.nobody.made", serde_json::json!({})).unwrap().is_none());
-        let n = note("progress", serde_json::json!({"id": {"value": "r"}, "added_in_2027": 1, "fraction": 0.5})).unwrap();
+        let n = note("progress", serde_json::json!({"command": {"id": "r"}, "added_in_2027": 1, "fraction": 0.5})).unwrap();
         assert!(matches!(n, Some(Note::Progress(p)) if p.fraction == Some(0.5)));
-        let r: OutputRequest = decode(serde_json::json!({"id": {"value": "r"}, "role": "ROLE_FUTURE"})).unwrap();
+        let r: OutputRequest = decode(serde_json::json!({"command": {"id": "r"}, "role": "ROLE_FUTURE"})).unwrap();
         assert_eq!(r.role.to_i32(), 0, "an enum value it doesn't know reads as unspecified");
         // both in one message, and the rest kept (TYPES-22)
         let r: OutputRequest =

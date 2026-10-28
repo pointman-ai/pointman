@@ -40,7 +40,7 @@ use crate::proto::Command;
 use crate::sessions::{self, Sessions, State};
 use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
-use crate::types::pointman::v1::{QuestionId, SessionAnswerParams, SessionAnswerResult};
+use crate::types::pointman::v1::{QuestionRef, SessionAnswerParams, SessionAnswerResult};
 use crate::wakes::Allow;
 
 /// The command kinds this module answers.
@@ -546,8 +546,8 @@ impl Questions {
         let allow = Allow::load(&self.allow_file).ok().filter(|a| a.questions).ok_or_else(|| {
             "this machine doesn't take answers from the apps: questions = true in its node-allow.toml".to_string()
         })?;
-        let id = p.question.as_option().map(|q| q.value.as_str()).ok_or("no question")?;
-        let handle = p.handle.clone();
+        let id = p.question.as_option().map(|q| q.id.as_str()).ok_or("no question")?;
+        let handle = p.agent.name.clone();
         let key = Some(p.key.as_str()).filter(|k| !k.is_empty()).ok_or("no key")?;
         let k = handle.clone();
         // signed by a device pinned here (MB-269), for this question, pane and option
@@ -604,7 +604,7 @@ impl Questions {
         let by = signer.map(|f| format!(", signed by {f}")).unwrap_or_default();
         info!("question {id}: option {key} chosen for @{handle} (pane {pane}){by}");
         let chosen = SessionAnswerResult {
-            question: QuestionId { value: id.to_string(), ..Default::default() }.into(),
+            question: QuestionRef { id: id.to_string(), ..Default::default() }.into(),
             key: key.to_string(),
             label: label.clone(),
             ..Default::default()

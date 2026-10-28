@@ -70,7 +70,7 @@ pub(super) struct Catalogue {
 impl Catalogue {
     /// The one called `id`.
     pub fn get(&self, id: &str) -> Option<&Value> {
-        self.extensions.iter().find(|e| e["id"]["value"] == id)
+        self.extensions.iter().find(|e| e["id"] == id)
     }
 
     /// Agents' member ids (an extension's `agents`) as their handles.
@@ -80,7 +80,7 @@ impl Catalogue {
 }
 
 pub(super) fn catalogue(core: &Core, ws: &str) -> Result<Catalogue> {
-    let pages = pages(core, "ExtensionService.ListExtensions", json!({"workspace": {"value": ws}}))?;
+    let pages = pages(core, "ExtensionService.ListExtensions", json!({"workspace": {"id": ws}}))?;
     let extensions = pages.iter().flat_map(|p| list(&p["extensions"]).iter().cloned()).collect();
     Ok(Catalogue { extensions, handles: linked_handles(&pages) })
 }
@@ -111,9 +111,9 @@ fn pages(core: &Core, method: &str, mut req: Value) -> Result<Vec<Value>> {
     }
 }
 
-/// An id as its text (`{"value": "rota"}`), or text as it is.
+/// A reference as its text (TYPES-20): its name (`{"name": "mac-m4"}`), else its id (`{"id": "rota"}`); text as it is.
 pub(super) fn text(v: &Value) -> &str {
-    v["value"].as_str().or(v.as_str()).unwrap_or("")
+    v["name"].as_str().filter(|n| !n.is_empty()).or(v["id"].as_str()).or(v.as_str()).unwrap_or("")
 }
 
 /// An enum's value as a word: `STATE_NEEDS_SIGN_IN` is `needs_sign_in` (`prefix` "STATE_"); unset, "".
@@ -149,12 +149,12 @@ pub fn add(board: &super::Board, name: &str, s: &McpShape, nodes: Option<Vec<Str
     }
     let had = now.map(|v| &v["mcpServer"]);
     let server = merged(had, s, nodes)?;
-    let ws_id = json!({"value": ws});
+    let ws_id = json!({"id": ws});
     match had {
         Some(_) => typed::call(
             &node,
             "McpServerService.UpdateMcpServer",
-            json!({"workspace": ws_id, "mcpServer": {"value": name}, "changes": server, "updateMask": EVERY_FIELD}),
+            json!({"workspace": ws_id, "mcpServer": {"id": name}, "changes": server, "updateMask": EVERY_FIELD}),
         )?,
         None => typed::call(
             &node,
@@ -249,7 +249,7 @@ fn merged(now: Option<&Value>, s: &McpShape, nodes: Option<Vec<String>>) -> Resu
     // (unset, for a new one: every node)
     let scope = match nodes {
         Some(names) if names.is_empty() => json!({"all": true}),
-        Some(names) => json!({"machines": names.into_iter().map(|n| json!({"value": n})).collect::<Vec<_>>()}),
+        Some(names) => json!({"machines": names.into_iter().map(|n| json!({"name": n})).collect::<Vec<_>>()}),
         None => had("scope"),
     };
     if !scope.is_null() {
@@ -281,7 +281,7 @@ fn check(program: bool, headers: &Map<String, Value>, env: &Map<String, Value>, 
 
 /// `pm remove <mcp server>`: gone from every node, and from every agent it was for.
 pub fn remove(core: &Core, ws: &str, name: &str) -> Result<()> {
-    let req = json!({"workspace": {"value": ws}, "mcpServer": {"value": name}});
+    let req = json!({"workspace": {"id": ws}, "mcpServer": {"id": name}});
     typed::call(core, "McpServerService.DeleteMcpServer", req)?;
     println!("Removed {name}. Each agent it was for restarts without it when it's next idle.");
     Ok(())
@@ -425,9 +425,9 @@ pub fn sign_in_card(name: &str, nodes: &[String]) -> Card {
 
 /// The request of a sign-in to `name`, on the machines `nodes` names (none: every one it's on).
 pub fn sign_in_request(ws: &str, name: &str, nodes: &[String]) -> Value {
-    let mut req = json!({"workspace": {"value": ws}, "extension": {"value": name}});
+    let mut req = json!({"workspace": {"id": ws}, "extension": {"id": name}});
     if !nodes.is_empty() {
-        req["nodes"] = nodes.iter().map(|n| json!({"value": n})).collect();
+        req["nodes"] = nodes.iter().map(|n| json!({"name": n})).collect();
     }
     req
 }
@@ -509,7 +509,7 @@ pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize>
     let have: BTreeSet<String> = catalogue(&node, &ws)?.extensions.iter().map(|v| text(&v["id"]).to_string()).collect();
     let core = &board.as_person(import_card(found, dry_run))?;
     // a page of core's most, so the card's one call for it reads them all
-    let names = json!({"workspace": {"value": ws}, "page": {"limit": 200}});
+    let names = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
     let secrets: BTreeSet<String> =
         typed::every(core, "SecretService.ListSecrets", names, "secrets")?.iter().map(|i| py(&i["name"])).collect();
     let env = |k: &str| std::env::var(k).ok();
@@ -590,7 +590,7 @@ fn add_one(core: &Core, ws: &str, p: &Plan) -> Result<(Vec<String>, Vec<String>)
         let note = format!("the {what} of the MCP server {} (pm import-mcp)", p.name);
         said.push(super::secrets::store(core, ws, s, v.clone(), &[], Some(&note))?);
     }
-    let req = json!({"workspace": {"value": ws}, "name": p.name, "mcpServer": p.body});
+    let req = json!({"workspace": {"id": ws}, "name": p.name, "mcpServer": p.body});
     let made = typed::call(core, "McpServerService.CreateMcpServer", req)?;
     let agents = handles_of(&linked_handles(std::slice::from_ref(&made)), &made["mcpServer"]["agents"]);
     Ok((said, agents))
@@ -817,9 +817,9 @@ mod tests {
     #[test]
     fn a_change_replaces_only_what_is_given() {
         // as ListExtensions has a server: its `mcpServer`, in protobuf's standard JSON
-        let now = json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://a/mcp",
-                         "headers": {"Authorization": "secret:A"}, "scope": {"machines": [{"value": "mac-m4"}]},
-                         "agents": [{"value": "mem_3"}]});
+        let now = json!({"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://a/mcp",
+                         "headers": {"Authorization": "secret:A"}, "scope": {"machines": [{"name": "mac-m4"}]},
+                         "agents": [{"id": "mem_3"}]});
         let url = |headers: Value, oauth: bool, scope: Option<Value>| {
             let mut v =
                 json!({"transport": "TRANSPORT_HTTP", "oauth": oauth, "url": "https://a/mcp", "headers": headers});
@@ -828,7 +828,7 @@ mod tests {
             }
             v
         };
-        let mac = || Some(json!({"machines": [{"value": "mac-m4"}]}));
+        let mac = || Some(json!({"machines": [{"name": "mac-m4"}]}));
         // a header added keeps the others and where it is; one dropped with K=
         let s = McpShape { headers: vec!["X-Team=secret:T".into()], ..shape() };
         assert_eq!(
@@ -844,9 +844,9 @@ mod tests {
         let s = McpShape { headers: vec!["X=secret:X".into()], ..shape() };
         assert_eq!(
             merged(Some(&now), &s, Some(vec!["nixos".into()])).unwrap()["scope"],
-            json!({"machines": [{"value": "nixos"}]})
+            json!({"machines": [{"name": "nixos"}]})
         );
-        let oauth = json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://a/mcp",
+        let oauth = json!({"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://a/mcp",
                            "oauth": true});
         let s = McpShape { no_oauth: true, ..shape() };
         assert_eq!(merged(Some(&oauth), &s, None).unwrap(), url(json!({}), false, None));
@@ -870,7 +870,7 @@ mod tests {
                    "env": {"LINEAR_API_KEY": "secret:A"}})
         );
         // a program's arguments or variables alone; a program given a URL loses them
-        let prog = json!({"name": {"value": "fs"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["a"],
+        let prog = json!({"name": {"id": "fs"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["a"],
                           "env": {"K": "secret:K"}});
         let s = McpShape { args: vec!["b".into()], ..shape() };
         assert_eq!(merged(Some(&prog), &s, None).unwrap()["args"], json!(["b"]));
@@ -897,32 +897,32 @@ mod tests {
 
     #[test]
     fn mcp_servers_among_the_extensions() {
-        let server = |id: &str, m: Value| json!({"id": {"value": id}, "name": id, "kind": "KIND_MCP", "mcpServer": m});
+        let server = |id: &str, m: Value| json!({"id": id, "name": id, "kind": "KIND_MCP", "mcpServer": m});
         let all = Catalogue {
             extensions: vec![
                 server(
                     "linear",
-                    json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
+                    json!({"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP",
                            "url": "https://mcp.linear.app/mcp", "oauth": true, "scope": {"all": true},
-                           "agents": [{"value": "mem_3"}],
-                           "signedIn": [{"value": "mac-m4"}]}),
+                           "agents": [{"id": "mem_3"}],
+                           "signedIn": [{"name": "mac-m4"}]}),
                 ),
                 server(
                     "grafana",
-                    json!({"name": {"value": "grafana"}, "transport": "TRANSPORT_STDIO", "command": "uvx",
+                    json!({"name": {"id": "grafana"}, "transport": "TRANSPORT_STDIO", "command": "uvx",
                            "args": ["mcp-grafana", "--org id"], "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"},
-                           "scope": {"machines": [{"value": "mac-m4"}]}}),
+                           "scope": {"machines": [{"name": "mac-m4"}]}}),
                 ),
                 server(
                     "new",
-                    json!({"name": {"value": "new"}, "transport": "TRANSPORT_HTTP", "url": "https://new.example/mcp",
-                           "oauth": true, "scope": {"machines": [{"value": "nixos"}]},
-                           "agents": [{"value": "mem_3"}, {"value": "mem_9"}]}),
+                    json!({"name": {"id": "new"}, "transport": "TRANSPORT_HTTP", "url": "https://new.example/mcp",
+                           "oauth": true, "scope": {"machines": [{"name": "nixos"}]},
+                           "agents": [{"id": "mem_3"}, {"id": "mem_9"}]}),
                 ),
             ],
             handles: linked_handles(&[json!({"linked": {"members": [
-                {"id": {"value": "mem_3"}, "kind": "KIND_AGENT", "handle": "scene"},
-                {"id": {"value": "mem_9"}, "kind": "KIND_AGENT", "handle": "loupe"}]}})]),
+                {"id": "mem_3", "kind": "KIND_AGENT", "handle": "scene"},
+                {"id": "mem_9", "kind": "KIND_AGENT", "handle": "loupe"}]}})]),
         };
         let refs: Vec<&Value> = all.extensions.iter().collect();
         assert_eq!(
@@ -945,7 +945,7 @@ mod tests {
         let nowhere = json!({"transport": "TRANSPORT_HTTP", "url": "https://x/mcp", "scope": {}});
         assert_eq!(describe(&nowhere, &[]), "https://x/mcp, no sign-in, on no nodes, for no agents yet");
         // a member the answer didn't link is said by its id
-        assert_eq!(all.agents(&json!([{"value": "mem_3"}, {"value": "mem_4"}])), ["scene", "mem_4"]);
+        assert_eq!(all.agents(&json!([{"id": "mem_3"}, {"id": "mem_4"}])), ["scene", "mem_4"]);
     }
 
     #[test]

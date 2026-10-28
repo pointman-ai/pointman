@@ -115,7 +115,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me(handle: &str) -> (u16, Value) {
-    (200, json!({"me": {"handle": handle, "workspaces": [{"id": {"value": "ws_1"}}]}}))
+    (200, json!({"me": {"handle": handle, "workspaces": [{"id": "ws_1"}]}}))
 }
 
 const CANARY: &str = "name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nid = \"say\"\n\
@@ -123,24 +123,24 @@ const CANARY: &str = "name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"
 
 /// canary, on and running revision 4, with an agent's draft (revision 5) beside it: GetWorkflow's answer.
 fn canary_file() -> Value {
-    json!({"workflow": {"id": {"value": "flow_1"}, "name": "canary", "revision": 5, "on": true, "liveRevision": 4,
+    json!({"workflow": {"id": "flow_1", "name": "canary", "revision": 5, "on": true, "liveRevision": 4,
                         "hasSecret": true},
-           "file": {"revision": 5, "text": CANARY, "savedBy": {"value": "mem_7"}},
-           "linked": {"members": [{"id": {"value": "mem_7"}, "handle": "pm-cli"}]}})
+           "file": {"revision": 5, "text": CANARY, "savedBy": {"id": "mem_7"}},
+           "linked": {"members": [{"id": "mem_7", "handle": "pm-cli"}]}})
 }
 
 /// SaveWorkflow's answer.
 fn saved(revision: i64, live: i64, draft: bool) -> (u16, Value) {
     (
         200,
-        json!({"workflow": {"id": {"value": "flow_1"}, "name": "canary", "revision": revision, "on": true,
+        json!({"workflow": {"id": "flow_1", "name": "canary", "revision": revision, "on": true,
                             "liveRevision": live}, "draft": draft, "saved": true}),
     )
 }
 
 /// A save's request: the file's text, and the revision it was read at.
 fn save(text: &str, revision: Option<i64>) -> Value {
-    let mut req = json!({"workspace": {"value": "ws_1"}, "workflow": {"name": "canary"}, "text": text});
+    let mut req = json!({"workspace": {"id": "ws_1"}, "workflow": {"name": "canary"}, "text": text});
     if let Some(r) = revision {
         req["revision"] = json!(r);
     }
@@ -180,7 +180,7 @@ fn an_agents_edit_is_a_draft_and_says_so() {
          switches it on in the apps, or by saving it with their own token.\n"
     );
     let put = &core.got()[1];
-    assert_eq!((put.method.as_str(), put.path.as_str()), ("POST", "/v1/workspaces/ws_1/workflows/canary:save"));
+    assert_eq!((put.method.as_str(), put.path.as_str()), ("POST", "/v1/workspaces/ws_1/workflows:save"));
     assert_eq!(put.auth, AGENT);
     assert_eq!(put.body, save(&CANARY.replace("Decoy", "A decoy"), Some(5)), "the revision line stays here");
     // the file has its new revision line, so the next edit sends 6; $POINTMAN_TOKEN works as --token does
@@ -261,7 +261,7 @@ fn edit_in_your_editor_and_a_new_one_from_a_starter() {
         )
     );
     let get = &core.got()[1];
-    assert_eq!((get.method.as_str(), get.path.as_str()), ("GET", "/v1/workspaces/ws_1/workflows/canary"));
+    assert_eq!((get.method.as_str(), get.path.as_str()), ("GET", "/v1/workspaces/ws_1/workflows:get?workflow=canary"));
     let put = &core.got()[2];
     assert_eq!((put.method.as_str(), &put.body), ("POST", &save(&CANARY.replace("Decoy", "A decoy"), Some(5))));
     let out = pointman(&home, &["workflows", "edit", "ci-failed", "--token", PERSON], &[("VISUAL", "true")]);

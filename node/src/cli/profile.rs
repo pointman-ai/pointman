@@ -259,7 +259,8 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
 /// The agent's card: its settings read once, as you.
 pub fn card(handle: &str) -> Card {
     Card::new(format!("Read @{handle}'s settings, to export it as an agent profile"), 1)
-        .route("GET", "/v1/workspaces/{ws}/agents/{agent}")
+        // by its handle: GetAgent's twin by name (TYPES-20)
+        .route("GET", "/v1/workspaces/{ws}/agents:get")
 }
 
 /// `pointman agents export`: the repo written to `dir` (none: `./pointman-<id>`), which must be new or empty.
@@ -286,12 +287,12 @@ pub fn export(name: &str, dir: Option<&Path>, publisher: Option<&str>, id: Optio
     let node = board.core(None)?;
     let ws = board.workspace()?;
     // the face and the workspace's MCP servers, as this machine; its settings, as you
-    let req = json!({"workspace": {"value": ws}, "page": {"limit": 200}});
+    let req = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
     let members = super::typed::every(&node, "MemberService.ListMembers", req, "members")?;
     let member = members.into_iter().find(|m| m["handle"] == handle.as_str());
     let catalogue = super::mcp_servers::catalogue(&node, &ws)?;
     let core = board.as_person(card(&handle))?;
-    let req = json!({"workspace": {"value": ws}, "agent": {"handle": handle}});
+    let req = json!({"workspace": {"id": ws}, "agent": {"name": handle}});
     let (status, got) = super::typed::send(&core, "AgentService.GetAgent", req)?;
     match status {
         404 => bail!("there's no agent called @{handle} in this workspace"),
@@ -326,16 +327,17 @@ pub fn export(name: &str, dir: Option<&Path>, publisher: Option<&str>, id: Optio
 
 /// The agent as core's registry row (`AgentOut`) says it, with the workspace's MCP servers that list it.
 pub fn agent_of(row: &Value, catalogue: &[Value]) -> Agent {
-    // a list of names, or of ids ({"value": …})
+    // a list of names, or of references by id ({"id": …}: an extension's is its name)
     let strings = |v: &Value| -> Vec<String> {
-        let name = |s: &Value| s["value"].as_str().or(s.as_str()).map(str::to_string);
+        let name = |s: &Value| s["id"].as_str().or(s.as_str()).map(str::to_string);
         v.as_array().into_iter().flatten().filter_map(name).collect()
     };
     let handle = row["handle"].as_str().unwrap_or_default().to_string();
     let servers = catalogue
         .iter()
-        .filter(|e| e["kind"] == "KIND_MCP" && e["agents"].as_array().is_some_and(|a| a.contains(&row["id"])))
-        .filter_map(|e| e["id"]["value"].as_str().map(str::to_string))
+        // (the agent's own id is a string; a server's agents, references by it)
+        .filter(|e| e["kind"] == "KIND_MCP" && e["agents"].as_array().is_some_and(|a| a.iter().any(|m| m["id"] == row["id"])))
+        .filter_map(|e| e["id"].as_str().map(str::to_string))
         .collect();
     let s = |k: &str| row[k].as_str().filter(|v| !v.is_empty()).map(str::to_string);
     let client = s("client").map(|c| c.trim_start_matches("CLIENT_").to_lowercase());
@@ -429,18 +431,18 @@ mod tests {
     #[test]
     fn an_agent_exports_its_settings_and_face() {
         // GetAgent's agent, and ListExtensions' extensions
-        let row = json!({"id": {"value": "mem_7"}, "handle": "loupe", "name": "Loupe", "client": "CLIENT_CLAUDE",
+        let row = json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "client": "CLIENT_CLAUDE",
             "model": "opus", "resident": true, "folder": "~/Documents/message-board",
             "description": "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, \
                             accessibility and UX copy. Builds SwiftUI changes.",
-            "behaviors": [{"value": "karpathy"}, {"value": "Not-An-Id"}], "mcpServers": ["claude.ai Gmail"],
+            "behaviors": [{"id": "karpathy"}, {"id": "Not-An-Id"}], "mcpServers": ["claude.ai Gmail"],
             "permissions": ["Bash(xcodebuild:*)", "Bash(spacesheep:*)"]});
-        let (loupe, cairn) = (json!({"value": "mem_7"}), json!({"value": "mem_9"}));
+        let (loupe, cairn) = (json!({"id": "mem_7"}), json!({"id": "mem_9"}));
         let catalogue = vec![
-            json!({"id": {"value": "linear"}, "kind": "KIND_MCP", "agents": [loupe, cairn]}),
-            json!({"id": {"value": "google-workspace"}, "kind": "KIND_MCP", "agents": [loupe]}),
-            json!({"id": {"value": "grafana"}, "kind": "KIND_MCP", "agents": [cairn]}),
-            json!({"id": {"value": "opendesign"}, "kind": "KIND_EXTENSION", "agents": [loupe]}),
+            json!({"id": "linear", "kind": "KIND_MCP", "agents": [loupe, cairn]}),
+            json!({"id": "google-workspace", "kind": "KIND_MCP", "agents": [loupe]}),
+            json!({"id": "grafana", "kind": "KIND_MCP", "agents": [cairn]}),
+            json!({"id": "opendesign", "kind": "KIND_EXTENSION", "agents": [loupe]}),
         ];
         let a = agent_of(&row, &catalogue);
         assert_eq!(a.servers, ["linear", "google-workspace"]);

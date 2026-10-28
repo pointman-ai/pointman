@@ -241,12 +241,13 @@ def refs_in(msg, path: str = "") -> list[tuple[str, str, object]]:
 
 
 # A request's Ref that may name what isn't there yet, by name alone: the ask for a vault item, its first version, a
-# machine you add (its call makes it, and refuses a name one has: 409).
+# machine you add (its call makes it, and refuses a name one has: 409), a secret your machine stores (TYPES-14).
 MAY_BE_NEW = {("pointman.v1.AskSecretRequest", "secret"), ("pointman.v1.CreateSecretVersionRequest", "secret"),
               ("pointman.v1.CreateMyMachineRequest", "my_machine.machine"),
               ("pointman.v1.SaveWorkflowRequest", "workflow"), ("pointman.v1.TestWorkflowRequest", "workflow"),
               ("pointman.v1.UpdateProjectFileRequest", "project"), ("pointman.v1.RegisterAgentRequest", "machine"),
-              ("pointman.v1.CreatePermissionRequest", "machine")}   # a person's rule waits for a node core hasn't met
+              ("pointman.v1.CreatePermissionRequest", "machine"),   # a person's rule waits for a node core hasn't met
+              ("pointman.v1.StoreSecretRequest", "secret")}
 
 
 def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
@@ -301,9 +302,22 @@ def fill(out, x, skip: tuple[str, ...] = ()):
     return out
 
 
+@cache
+def on_machine() -> frozenset[str]:
+    """The requests of the methods marked `from_machine` (options.proto, TYPES-14), which work on the caller's own
+    machine."""
+    from .doors import descriptors
+
+    return frozenset(m.input_type.lstrip(".") for f in descriptors().file for s in f.service for m in s.method
+                     if m.options.Extensions[options_pb2.from_machine])
+
+
 def called(fn, req, x):
     """An implementation called through any door: its request resolved, its answer filled. An async one's answer is
-    filled once awaited (`afill`)."""
+    filled once awaited (`afill`). One on the caller's own machine is refused first when core can't tell which, before
+    any name in it is looked up (Call.machine)."""
+    if req.DESCRIPTOR.full_name in on_machine():
+        x.machine()
     resolve(req, x)
     out = fn(req, x)
     if hasattr(out, "__await__"):

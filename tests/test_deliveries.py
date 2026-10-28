@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import db, deliveries, mcp_tools, names
 from messageboard.server.app import create_app
-from tests.test_board import call, channel_id
+from tests.test_board import call, channel_id, line
 from tests.test_node_sessions import command, node
 from tests.test_server import make_token, upload
 
@@ -340,26 +340,28 @@ def test_bad_deliveries_are_refused(core):
 
 
 def test_share_file_to_an_agent_is_a_delivery_from_the_callers_machine(core):
-    """share_file(path, to="@editor") from scene, registered on studio: the same chain, as scene, from studio, with
-    no publish request; it says how it's going. A path that isn't absolute or ~/… is refused."""
+    """share_file(path, to_agent="editor") from scene, registered on studio: the same chain, as scene, from studio, with
+    no publish request; it says how it's going (its job, until it lands). A path that isn't absolute or ~/… is
+    refused."""
     c, conn, studio, mac, james, tid, scene = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid", "scene"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
-        text, err = call(c, scene, "share_file", path="renders/x.mov", to="@editor", thread_id=tid, wait_seconds=0)
-        assert err and "give it absolute or as ~/…" in text
-        text, err = call(c, scene, "share_file", path="~/renders/C0028.mov", to="@editor", into="renders",
-                         thread_id=tid, text="for the edit", wait_seconds=0)
+        text, err = call(c, scene, "share_file", path="renders/x.mov", to_agent="editor", thread=f"thr_{tid}", wait="0")
+        assert err and "give it absolute or as ~/…" in text, text
+        text, err = call(c, scene, "share_file", path="~/renders/C0028.mov", to_agent="editor", into="renders",
+                         thread=f"thr_{tid}", text="for the edit", wait="0")
         assert not err, text
         (one,) = jobs(conn)
-        assert text == (f"Sending C0028.mov from studio to @editor on mac-m4 (delivery {one['id']}; now file.offer "
-                        "queued). It's posted when it lands, and a failure is posted too.")
+        # sending: the delivery's job, not landed yet (no post, nowhere delivered to)
+        assert line(text, "job") == f"job_{one['id']}" and line(text, "online") == "true", text
+        assert "delivered_to" not in text and "post:" not in text, text
         assert (one["kind"], one["machine"], one["created_by"]) == ("file.offer", "studio", "scene")
         assert one["params"]["path"] == "~/renders/C0028.mov"
         assert one["params"]["delivery"]["post"] == {"thread_id": tid}
         assert "followed_until" not in one["params"]          # it didn't wait, so a failure is posted
-        text, err = call(c, scene, "share_file", path="~/renders/C0029.mov", to="@editor", thread_id=tid,
-                         wait_seconds=1)
+        text, err = call(c, scene, "share_file", path="~/renders/C0029.mov", to_agent="editor", thread=f"thr_{tid}",
+                         wait="1s")
         waited = jobs(conn)[-1]
-        assert not err and "a failure is posted too" in text, text
+        assert not err and line(text, "job") == f"job_{waited['id']}" and "delivered_to" not in text, text
         assert waited["params"]["followed_until"] == 0        # it stopped waiting: a failure now is posted
         finish(c, studio, waited["id"], "failed", "the disk is full")
         assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["body"] == \

@@ -61,7 +61,7 @@ use crate::stream::Stream;
 use crate::types::pointman::node::v1::SocketSessionStartAnswer;
 use crate::types::pointman::v1::{
     agent, agent_wake_params, AgentPromptParams, AgentPromptResult, AgentStopParams,
-    AgentStopResult, AgentWakeParams, AgentWakeResult, RunId,
+    AgentStopResult, AgentWakeParams, AgentWakeResult, RunRef,
 };
 
 /// The command kinds this module answers.
@@ -440,18 +440,18 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
 }
 
 /// A run's number, as core gives it.
-fn run_number(r: Option<&RunId>) -> Option<i64> {
-    r.and_then(|r| jobs::id_number(&r.value))
+fn run_number(r: Option<&RunRef>) -> Option<i64> {
+    r.and_then(|r| jobs::id_number(&r.id))
 }
 
 /// An `agent.wake`'s message, checked field by field.
 pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
-    let run_id = run_number(p.run_id.as_option()).ok_or("no run_id")?;
-    let handle = p.handle;
+    let run_id = run_number(p.run.as_option()).ok_or("no run")?;
+    let handle = p.agent.name.clone();
     if !sessions::valid_handle(&handle) {
         return Err(format!("{handle:?} isn't a handle this node runs"));
     }
-    let thread = p.thread.as_option().and_then(|t| jobs::id_number(&t.value));
+    let thread = p.thread.as_option().and_then(|t| jobs::id_number(&t.id));
     let thread = thread.and_then(|t| u64::try_from(t).ok()).ok_or("no thread")?;
     let folder = p.folder.filter(|f| !f.is_empty()).ok_or("no folder")?;
     let client = p.client.clone().unwrap_or_else(|| crate::clientspec::DEFAULT.to_string());
@@ -482,7 +482,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
     }
     let resume = session.how.and_then(|h| h.as_known()) == Some(agent_wake_params::session::How::HOW_RESUME);
     let prompt = Some(p.prompt).filter(|t| !t.trim().is_empty()).ok_or("no prompt")?;
-    let profile = p.profile.filter(|id| !id.is_empty());
+    let profile = p.profile.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty());
     let (missing, left_out) = crate::profiles::missing_of(&p.missing);
     let notes = p.notes.unwrap_or_default();
     for why in left_out {
@@ -1402,7 +1402,7 @@ impl Waker {
                 let session_id = known.get(handle)?;
                 let last = latest.get(handle);
                 Some(AgentSessionOnMachine {
-                    handle: wire::member(handle).into(),
+                    agent: crate::members::member(handle).into(),
                     client: last.map(|l| l.client.clone()),
                     session_id: session_id.clone(),
                     thread: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::thread_id(t as i64)).into(),
@@ -1689,15 +1689,15 @@ impl Waker {
         };
         // its run, failed with it: as the params have it, even those that don't read whole
         let run_id = match &job {
-            Ok(Job::Wake(p)) => run_number(p.run_id.as_option()),
-            Ok(Job::Prompt(p)) => run_number(p.run_id.as_option()),
+            Ok(Job::Wake(p)) => run_number(p.run.as_option()),
+            Ok(Job::Prompt(p)) => run_number(p.run.as_option()),
             Ok(Job::Stop(_)) => None,
-            Err(_) => run_number(jobparams::params::<RunId>(&cmd.params["runId"]).ok().as_ref()),
+            Err(_) => run_number(jobparams::params::<RunRef>(&cmd.params["run"]).ok().as_ref()),
         };
         let handle = match &job {
-            Ok(Job::Wake(p)) => p.handle.clone(),
-            Ok(Job::Prompt(p)) => p.handle.clone(),
-            Ok(Job::Stop(p)) => p.handle.clone(),
+            Ok(Job::Wake(p)) => p.agent.name.clone(),
+            Ok(Job::Prompt(p)) => p.agent.name.clone(),
+            Ok(Job::Stop(p)) => p.agent.name.clone(),
             Err(_) => String::new(),
         };
         let out = match (cmd.machine.as_deref(), job) {
@@ -1764,7 +1764,7 @@ impl Waker {
                 if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
                     info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
                     self.finish_run(wake.run_id, "done", None);
-                    let into_run = RunId { value: format!("run_{into}"), ..Default::default() };
+                    let into_run = RunRef { id: format!("run_{into}"), ..Default::default() };
                     let r = AgentWakeResult {
                         state: Some("working".into()),
                         into_run: into_run.into(),
@@ -2114,10 +2114,10 @@ impl Waker {
     }
 
     async fn prompt(&self, params: &AgentPromptParams) -> Result<(String, Value), Refused> {
-        let handle = Self::handle_of(&params.handle)?;
+        let handle = Self::handle_of(&params.agent.name)?;
         self.mcp_settled(&handle).await;
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
-            let run = run_number(params.run_id.as_option());
+            let run = run_number(params.run.as_option());
             let text = params.text.clone();
             held.push(Held::Prompt { run, text });
             info!("agent.prompt: @{handle} is being moved into the node: this waits for it");
@@ -2126,7 +2126,7 @@ impl Waker {
                 prompted("working"),
             ));
         }
-        let run_id = run_number(params.run_id.as_option());
+        let run_id = run_number(params.run.as_option());
         let text = params.text.as_str();
         if text.chars().count() > 20_000 {
             return Err("the text is over 20,000 characters".into());
@@ -2173,7 +2173,7 @@ impl Waker {
     }
 
     async fn stop(&self, params: &AgentStopParams) -> Result<(String, Value), String> {
-        let handle = Self::handle_of(&params.handle)?;
+        let handle = Self::handle_of(&params.agent.name)?;
         let what = self.close(&handle).await?.unwrap_or("session");
         Ok((format!("@{handle}'s {what} stopped"), jobparams::value(&AgentStopResult::default())))
     }
@@ -3588,7 +3588,7 @@ mod tests {
         }
         let out = waker.perform(&Command { machine: Some("laptop".into()), ..cmd("agent.stop") }).await;
         assert_eq!(out.message, "this command is for machine laptop; this node is on studio");
-        let out = waker.perform(&Command { params: json!({"handle": 7}), ..cmd("agent.stop") }).await;
+        let out = waker.perform(&Command { params: json!({"agent": 7}), ..cmd("agent.stop") }).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("agent.stop's params: AgentStopParams: "), "{}", out.message);
         let mut bad = crate::jobs::fixture_params("agent.wake");

@@ -1,0 +1,57 @@
+// The node's own MCP tools (TYPES-14): what an agent's session asks of the node it runs on, not of core. The node adds
+// them to core's tool list on the session's `pointman` server (node/src/node_tools.rs) and answers them itself. Each is
+// named, described and takes its inputs by the same rules as core's tools (src/messageboard/typed/doors.py, `node_tools`;
+// typed/mcp.py): no route and no CLI command. Its answer is the response's text, each picture (a `media` field) right
+// after the words of the message that holds it.
+syntax = "proto3";
+
+package pointman.node.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
+
+service NodeToolService {
+  // See what's shared in your voice call right now: the newest picture of each screen, camera or video shared, or
+  // only one share. With region, a part of the full-size picture, to read text that's too small. At most once every
+  // 2 s. Your turns already bring each new picture as the person finished speaking: look when you need it newer, or
+  // closer.
+  rpc Look(LookRequest) returns (LookResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+}
+
+message LookRequest {
+  // One share, by the id in its caption (share_3). Unset: every share.
+  optional pointman.v1.CallShareRef share = 1;
+  // A part of the picture, as fractions of it from its top left, {x, y, w, h}: x 0.5, y 0, w 0.5, h 0.5 is its
+  // top-right quarter. Unset: the whole picture.
+  optional LookRegion region = 2;
+}
+
+// A part of a picture, as fractions of it from its top left.
+message LookRegion {
+  // Its left edge.
+  double x = 1 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).double = {gte: 0, lte: 1}];
+  // Its top edge.
+  double y = 2 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).double = {gte: 0, lte: 1}];
+  // Its width.
+  double w = 3 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).double = {gt: 0, lte: 1}];
+  // Its height.
+  double h = 4 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).double = {gt: 0, lte: 1}];
+}
+
+message LookResponse {
+  // Each share, newest first, at most 4.
+  repeated LookShown shown = 1 [(buf.validate.field).repeated.max_items = 4];
+}
+
+// One share as the agent sees it: its caption, and its picture when there's one.
+message LookShown {
+  // Whose share, its title and id, and when its picture is from: `[james's screen, "Display 1" (share_3), at
+  // 12:03:05]`, or why there's no picture (`… : no picture yet]`).
+  string caption = 1 [(buf.validate.field).string = {min_len: 1, max_len: 300}];
+  // One JPEG, at most 1280 px on its long edge.
+  optional bytes jpeg = 2 [(pointman.v1.media) = "image/jpeg", (buf.validate.field).bytes.max_len = 524288];
+}

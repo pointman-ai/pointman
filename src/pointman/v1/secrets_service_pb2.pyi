@@ -2,6 +2,7 @@ import datetime
 
 from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
@@ -200,3 +201,135 @@ class AnswerSignInResponse(_message.Message):
     SIGN_IN_FIELD_NUMBER: _ClassVar[int]
     sign_in: _secrets_pb2.SignIn
     def __init__(self, sign_in: _Optional[_Union[_secrets_pb2.SignIn, _Mapping]] = ...) -> None: ...
+
+class ShareSecretRequest(_message.Message):
+    __slots__ = ("workspace", "path", "to", "keys", "thread", "channel", "title", "text", "expires_in", "wait")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    TO_FIELD_NUMBER: _ClassVar[int]
+    KEYS_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    path: str
+    to: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    keys: _containers.RepeatedScalarFieldContainer[str]
+    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
+    title: str
+    text: str
+    expires_in: _duration_pb2.Duration
+    wait: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., to: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., keys: _Optional[_Iterable[str]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class ShareSecretResponse(_message.Message):
+    __slots__ = ("share", "post", "job", "to", "unsealed", "linked")
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    TO_FIELD_NUMBER: _ClassVar[int]
+    UNSEALED_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    share: _refs_pb2.SecretVersionRef
+    post: _refs_pb2.PostRef
+    job: _refs_pb2.JobRef
+    to: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    unsealed: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+    linked: _common_pb2.Linked
+    def __init__(self, share: _Optional[_Union[_refs_pb2.SecretVersionRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., to: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., unsealed: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class StoreSecretRequest(_message.Message):
+    __slots__ = ("workspace", "secret", "path", "keys", "access", "expires_in", "note", "thread", "wait")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    SECRET_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    KEYS_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    secret: _refs_pb2.SecretRef
+    path: str
+    keys: _containers.RepeatedScalarFieldContainer[str]
+    access: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    expires_in: _duration_pb2.Duration
+    note: str
+    thread: _refs_pb2.ThreadRef
+    wait: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., path: _Optional[str] = ..., keys: _Optional[_Iterable[str]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class StoreSecretResponse(_message.Message):
+    __slots__ = ("secret", "stored", "job", "saved_before", "unsealed", "linked")
+    SECRET_FIELD_NUMBER: _ClassVar[int]
+    STORED_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    SAVED_BEFORE_FIELD_NUMBER: _ClassVar[int]
+    UNSEALED_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    secret: _secrets_pb2.Secret
+    stored: _refs_pb2.SecretVersionRef
+    job: _refs_pb2.JobRef
+    saved_before: _containers.RepeatedScalarFieldContainer[str]
+    unsealed: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+    linked: _common_pb2.Linked
+    def __init__(self, secret: _Optional[_Union[_secrets_pb2.Secret, _Mapping]] = ..., stored: _Optional[_Union[_refs_pb2.SecretVersionRef, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., saved_before: _Optional[_Iterable[str]] = ..., unsealed: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class SaveSecretRequest(_message.Message):
+    __slots__ = ("workspace", "item", "share", "path", "overwrite", "wait")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ITEM_FIELD_NUMBER: _ClassVar[int]
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    OVERWRITE_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    item: _refs_pb2.SecretRef
+    share: _refs_pb2.SecretVersionRef
+    path: str
+    overwrite: bool
+    wait: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., item: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., share: _Optional[_Union[_refs_pb2.SecretVersionRef, _Mapping]] = ..., path: _Optional[str] = ..., overwrite: _Optional[bool] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class SaveSecretResponse(_message.Message):
+    __slots__ = ("saved", "share", "job", "linked")
+    SAVED_FIELD_NUMBER: _ClassVar[int]
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    saved: str
+    share: _refs_pb2.SecretVersionRef
+    job: _refs_pb2.JobRef
+    linked: _common_pb2.Linked
+    def __init__(self, saved: _Optional[str] = ..., share: _Optional[_Union[_refs_pb2.SecretVersionRef, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class UseSecretRequest(_message.Message):
+    __slots__ = ("workspace", "item", "share", "wait")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    ITEM_FIELD_NUMBER: _ClassVar[int]
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    item: _refs_pb2.SecretRef
+    share: _refs_pb2.SecretVersionRef
+    wait: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., item: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., share: _Optional[_Union[_refs_pb2.SecretVersionRef, _Mapping]] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class UseSecretResponse(_message.Message):
+    __slots__ = ("ticket", "machine", "sets", "expires_at", "linked")
+    TICKET_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    SETS_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    ticket: str
+    machine: _refs_pb2.MachineRef
+    sets: _containers.RepeatedScalarFieldContainer[str]
+    expires_at: _timestamp_pb2.Timestamp
+    linked: _common_pb2.Linked
+    def __init__(self, ticket: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., sets: _Optional[_Iterable[str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...

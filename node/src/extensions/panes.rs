@@ -288,11 +288,20 @@ fn pane_context(v: &Value) -> wire::PaneContext {
     let line = |k: &str| v.get(k).and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok());
     wire::PaneContext {
         thread: number("thread", "thr").map(|n| wire::thread_id(n as i64)).into(),
-        item: text("item"),
+        // an item by its id (task_412) or its name (MB-3): a name is never shaped like an id
+        item: text("item")
+            .map(|t| {
+                let id = t.split_once('_').is_some_and(|(k, n)| {
+                    k.bytes().all(|b| b.is_ascii_lowercase()) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                });
+                let (id, name) = if id { (t, String::new()) } else { (String::new(), t) };
+                crate::types::pointman::v1::ItemRef { id, name, ..Default::default() }
+            })
+            .into(),
         agent: text("agent").map(|h| wire::member(&h)).into(),
         post: number("post", "post").map(|n| wire::post_id(n as i64)).into(),
         file: number("file", "file")
-            .map(|n| crate::types::pointman::v1::FileId { value: format!("file_{n}"), ..Default::default() })
+            .map(|n| crate::types::pointman::v1::FileRef { id: format!("file_{n}"), ..Default::default() })
             .into(),
         path: text("path"),
         line: line("line"),
@@ -328,7 +337,11 @@ fn control_request(pane: &str, until: Option<i64>, by: &str, device: &str) -> wi
         pane: wire::pane_id(pane).into(),
         until: until.map(|seconds| Timestamp { seconds, nanos: 0, ..Default::default() }).into(),
         by: Some(by).filter(|b| !b.is_empty()).map(wire::member).into(),
-        device: Some(device.to_string()).filter(|d| !d.is_empty()),
+        // the device by its short name (TYPES-20: a DeviceRef's name, as pane addresses have it)
+        device: Some(device)
+            .filter(|d| !d.is_empty())
+            .map(|d| crate::types::pointman::v1::DeviceRef { name: d.to_string(), ..Default::default() })
+            .into(),
         ..Default::default()
     }
 }
@@ -1151,10 +1164,10 @@ impl Panes {
                 return Outcome { status: "failed", message: why, result: None };
             }
         };
-        let id = p.pane.value.clone();
+        let id = p.pane.id.clone();
         let host = match p.call.as_option() {
             Some(_) => self.hosted.get().map(|(_, engine)| engine.clone()),
-            None => host_of(&p.extension.value),
+            None => host_of(&p.extension.id),
         };
         let (live, mut notes) = match self.register(host, cmd, &p) {
             Ok(r) => r,
@@ -1432,27 +1445,27 @@ impl Panes {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.machine) {
             return Err(format!("this pane is for machine {m}; this node is on {}", self.machine));
         }
-        let id = p.pane.value.as_str();
+        let id = p.pane.id.as_str();
         if !valid_pane_id(id) {
             return Err("pane: an id like pane_12".into());
         }
-        let hosted_call = p.call.as_option().map(|c| c.value.clone());
+        let hosted_call = p.call.as_option().map(|c| c.id.clone());
         let (ext, open, format, thread) = match &hosted_call {
             // a call's pane (VOICE-16): the node hosts the call, and the engine's host does its sound
             Some(call) => {
                 let hosted = self.hosted().ok_or("this node hosts no calls")?;
-                let thread = hosted.check_open(call, &p.viewer.person)?;
+                let thread = hosted.check_open(call, &p.viewer.person.name)?;
                 let host = host.as_ref().ok_or("this node hosts no calls")?;
                 (host.id.clone(), "call".to_string(), Format::Call, Some(thread))
             }
             None => {
-                let (ext, open) = (p.extension.value.as_str(), p.open.as_str());
+                let (ext, open) = (p.extension.id.as_str(), p.open.as_str());
                 let h = host.as_ref().ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
                 let decl = h.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
                 let format = Format::parse(&decl.format).ok_or_else(|| {
                     format!("{ext}'s {open} pane has the format {:?}: blocks, board, page, video or call", decl.format)
                 })?;
-                (ext.to_string(), open.to_string(), format, thread_id(p.context.thread.as_deref()))
+                (ext.to_string(), open.to_string(), format, thread_id(p.context.thread.as_option().map(|t| t.id.as_str())))
             }
         };
         let host = host.expect("checked above");
@@ -1470,7 +1483,7 @@ impl Panes {
             open,
             // the target as the app sent it
             target: jobparams::value(p)["target"].take(),
-            person: Some(&p.viewer.person).filter(|h| !h.is_empty()).map_or(Value::Null, |h| json!(h)),
+            person: Some(&p.viewer.person.name).filter(|h| !h.is_empty()).map_or(Value::Null, |h| json!(h)),
             thread,
             hosted_call,
             held: AtomicBool::new(false),
@@ -1515,7 +1528,7 @@ impl Panes {
         }
         if let (Some(call), Some(sound), Some(hosted)) = (&live.hosted_call, live.call.get(), self.hosted()) {
             // the node answers it (calls.rs): a person's other pane in the call closes, this one takes over
-            hosted.opened(call, &live.id, &p.viewer.person, sound.clone())?;
+            hosted.opened(call, &live.id, &p.viewer.person.name, sound.clone())?;
             let mut opened = json!({"format": "call", "title": "Call", "call": crate::calls::shape()});
             let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
             if let Some(d) = terminals.pane_opened(sound.clone()).await {
@@ -1799,7 +1812,7 @@ mod tests {
         let bad = Command {
             id: 2,
             kind: OPEN_KIND.into(),
-            params: json!({"pane": {"value": "pane_43"}, "open": ["counter"]}),
+            params: json!({"pane": {"id": "pane_43"}, "open": ["counter"]}),
             machine: None,
             created_at: None,
             created_by: None,
@@ -1820,7 +1833,7 @@ mod tests {
     }
 
     fn edit_of(edit: Value) -> wire::PaneEditRequest {
-        serde_json::from_value(json!({"pane": {"value": "pane_1"}, "edits": [edit]})).unwrap()
+        serde_json::from_value(json!({"pane": {"id": "pane_1"}, "edits": [edit]})).unwrap()
     }
 
     /// The edit that sets the stat block `n`'s one value.
@@ -2006,7 +2019,7 @@ mod tests {
 
     impl crate::calls::Core for AnyCore {
         fn call<'a>(&'a self, _: &'static str, _: Value) -> crate::extensions::BoxFuture<'a, Result<(u16, Value), String>> {
-            Box::pin(async { Ok((200, json!({"member": {"id": {"value": "mem_2"}}}))) })
+            Box::pin(async { Ok((200, json!({"member": {"id": "mem_2"}}))) })
         }
     }
 
@@ -2028,8 +2041,8 @@ mod tests {
         };
         let engine = Host::new(dir.join("engine"), super::super::engine::manifest(), &dir.join("state"), launch, Arc::new(NoMethods), None);
         let hosted = crate::calls::Hosted::new(Arc::new(AnyEngine), Arc::new(AnyCore));
-        let start = json!({"call": {"value": "call_7"}, "thread": {"value": "thr_4159"}, "agents": [],
-                           "startedBy": "james", "workspace": {"value": "ws_1"}});
+        let start = json!({"call": {"id": "call_7"}, "thread": {"id": "thr_4159"}, "agents": [],
+                           "startedBy": {"name": "james"}, "workspace": {"id": "ws_1"}});
         let cmd = Command { id: 1, kind: "call.start".into(), params: start, machine: None, created_at: None, created_by: None };
         assert_eq!(hosted.perform(&cmd).await.status, "done");
         let stream = Stream::new(crate::proto::Offer::default());
@@ -2048,7 +2061,7 @@ mod tests {
         };
         let cmd = open("pane_40", "call_7");
         let p: PaneOpenParams = jobparams::params(&cmd.params).unwrap();
-        assert!(p.extension.value.is_empty() && p.call.as_option().is_some(), "{:?}", cmd.params);
+        assert!(p.extension.id.is_empty() && p.call.as_option().is_some(), "{:?}", cmd.params);
         let (live, _notes) = panes.register(Some(engine.clone()), &cmd, &p).unwrap();
         assert_eq!(
             (live.ext.as_str(), live.open.as_str(), live.format, live.thread, live.hosted_call.as_deref()),
