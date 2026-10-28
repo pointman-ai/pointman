@@ -407,9 +407,10 @@ fn reference(pool: &DescriptorPool, d: &Door, f: &Field, half: &str, given: &[St
         }
     };
     let mut at = &mut *req;
-    for n in &names {
-        at = at.as_object_mut().expect("an object").entry(n.clone()).or_insert(Value::Null);
+    for n in &names[..names.len() - 1] {
+        at = at.as_object_mut().expect("an object").entry(n.clone()).or_insert_with(|| json!({}));
     }
+    at = at.as_object_mut().expect("an object").entry(names.last().expect("a field").clone()).or_insert(Value::Null);
     if matches!(kind, FieldKind::List(_)) {
         if !at.is_array() {
             *at = json!([]);

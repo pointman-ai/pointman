@@ -2980,7 +2980,7 @@ env = "VAULT_FIXTURE_KEY"
                 (200, json!({"secret": 17, "sealed": "fixture-key-never-in-errors"}), None),
                 (200, json!({"sealed": sealed}), None),
             ] {
-                let delivery = x.deliver_client_key(spec, "scene");
+                let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene"));
                 let answer = async {
                     let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
                     let frame = Stream::today_for_test(&raw);
@@ -2989,6 +2989,7 @@ env = "VAULT_FIXTURE_KEY"
                     assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), status, &body));
                 };
                 let (got, ()) = tokio::join!(delivery, answer);
+                let got = got.expect("key delivery must finish after core's reply");
                 match expected {
                     Some(true) => {
                         assert_eq!(got.unwrap(), [("VAULT_FIXTURE_KEY".into(), "fixture-key-never-in-errors".into())])
@@ -3001,9 +3002,13 @@ env = "VAULT_FIXTURE_KEY"
                 }
             }
         }
-        // Transport failure is an error, never vendor-login fallback.
-        drop(rx);
-        let error = x.deliver_client_key(&toy, "scene").await.unwrap_err();
+        // An offline transport is an error, never vendor-login fallback. Dropping a fake
+        // receiver does not detach Stream as its real connection loop does.
+        let disconnected = demo_node(&dir, "/nowhere/python3");
+        let error = tokio::time::timeout(Duration::from_secs(2), disconnected.deliver_client_key(&toy, "scene"))
+            .await
+            .expect("an offline key read must finish within the stream's wait")
+            .unwrap_err();
         assert!(!error.contains("fixture-key-never-in-errors"));
         // No delivery path writes the raw env value to state or a launch file.
         assert!(!dir.join("state").exists());
