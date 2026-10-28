@@ -136,3 +136,46 @@ def test_a_nodes_command_names_its_members_with_no_reader(env):  # noqa: F811
     spawn = f.command.params.spawn
     assert [(r.id, r.name) for r in (spawn.agent, spawn.spawned_by)] == [(f"mem_{scene}", "scene"),
                                                                         (f"mem_{olive}", "olive")]
+
+
+def private(data) -> int:
+    """#secret: a channel only james is in. No call makes one yet; Linked's rule (convert.visible) reads any channel
+    that isn't public as seen by its members only, and this is that shape."""
+    from messageboard.server import db
+    conn = db.connect(data / "board.db")
+    try:
+        james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        n = conn.execute("""INSERT INTO channels (name, kind, workspace_id, created_at)
+                            VALUES ('secret', 'private', 1, 0) RETURNING id""").fetchone()[0]
+        conn.execute("INSERT INTO channel_members (channel_id, member_id, joined_at) VALUES (?, ?, 0)", (n, james))
+        return n
+    finally:
+        conn.close()
+
+
+def test_a_channel_the_reader_cant_see_is_no_channel_to_them(env):  # noqa: F811
+    """Channels are named by Linked's rule too (convert.visible): a public one, or one the reader is in. To anyone else
+    a private channel's name is "no channel X", as for one nobody has; a pair with its name is that 404, not a 422 that
+    gives its id away; and its id in an answer stays alone (shipwright [25190])."""
+    from types import SimpleNamespace
+
+    from messageboard.server import db
+    c, james, scene = env["client"], env["james"], env["scene"]
+    secret = f"ch_{private(env['data'])}"
+    general = f"ch_{channel_id(c, james, 'general')}"
+    for channel in ({"name": "secret"}, {"id": general, "name": "secret"}):
+        r = c.post(f"{NEXT}/threads", headers=scene, json={"channel": channel, "title": "x",
+                                                           "blocks": [{"text": {"markdown": "x"}}]})
+        assert r.status_code == 404 and "no channel secret" in r.text and secret not in r.text, (channel, r.text)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        x = {h: SimpleNamespace(c=conn, w=SimpleNamespace(id=1), p=SimpleNamespace(member_id=conn.execute(
+            "SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0])) for h in ("james", "scene")}
+        named = {h: refs.fill(cs.CreateThreadRequest(channel=refs_pb2.ChannelRef(id=secret)), x[h]).channel.name
+                 for h in x}
+        req = cs.CreateThreadRequest(channel=refs_pb2.ChannelRef(name="secret"), title="x")   # james is in it
+        refs.resolve(req, x["james"])
+    finally:
+        conn.close()
+    assert named == {"james": "secret", "scene": ""}
+    assert (req.channel.id, req.channel.name) == (secret, "secret")
