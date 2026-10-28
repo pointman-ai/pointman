@@ -185,7 +185,7 @@ def test_a_bad_signature_or_a_device_thats_not_in(vault):
     r = reveal(v, body)
     assert r.status_code == 400 and "verify" in r.json()["error"]["message"]
     k, public = device_key()                                            # registered, but neither pinned nor joined
-    ipad = {"name": "iPad", "key": public, "kind": "KIND_MOBILE"}
+    ipad = {"label": "iPad", "key": public, "kind": "KIND_MOBILE"}
     fp = c.post("/v1/me/devices", headers=v["james"], json={"device": ipad}).json()["device"]["fingerprint"]
     r = reveal(v, sign(k, fp, op="secret.reveal", ws="ws_1", name=NAME, to=TO))
     assert r.status_code == 403 and "isn't in" in r.json()["error"]["message"]
@@ -256,7 +256,7 @@ def test_a_reveal_is_cores_own_job(vault):
 def test_the_spec_names_what_the_apps_generate_from(core):
     spec = core["c"].get("/v1/openapi.json").json()
     ops = {op["operationId"]: (method, path) for path, item in spec["paths"].items() for method, op in item.items()}
-    assert ops["revealSecret"] == ("post", "/v1/workspaces/{workspace}/secrets/{secret}:reveal")
+    assert ops["revealSecret"] == ("post", "/v1/workspaces/{workspace.id}/secrets/{secret.id}:reveal")
     schemas = spec["components"]["schemas"]
     asked = schemas["RevealSecretRequest"]
     assert asked["properties"]["signed"]["allOf"][0]["$ref"].endswith("/Signed") and asked["required"] == ["signed"]

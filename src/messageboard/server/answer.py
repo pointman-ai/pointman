@@ -24,6 +24,7 @@ class Rows:
         self.members: dict[int, object] = {}      # by id: any the answer read (id, kind, handle, name, avatar_sha)
         self.here: set[tuple[int, int]] = set()   # (member, workspace): in it, as a read checked
         self.items: dict[int, object] = {}        # tasks, epics, projects, initiatives: their rows, any the answer read
+        self.numbers: dict[tuple[str, int | None], dict[str, int]] = {}   # (kind, workspace): {name: its number}
 
     def channel(self, n: int, workspace: int):
         """A channel of the workspace the reader may see."""
@@ -116,3 +117,15 @@ def forget(tables: set[str] | None = None) -> None:
     """A write to `tables` (None: it doesn't say which): what was read from them before it may have changed."""
     if (got := ROWS.get()) is not None and (tables is None or tables & TABLES):
         got.__init__()
+    elif got is not None and tables & NAMED:
+        got.numbers.clear()
+
+
+NAMED = {"members", "machines", "vault_items"}     # the tables names.py looks a name's number up in (TYPES-20)
+
+
+def numbers(kind: str, workspace: int | None) -> dict[str, int] | None:
+    """The numbers of the `kind` names the answer has looked up or read already ({name: number}, names.py's `_clean`
+    names), kept for its other lookups; None outside a typed answer."""
+    got = ROWS.get()
+    return None if got is None else got.numbers.setdefault((kind, workspace), {})

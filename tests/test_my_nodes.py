@@ -72,7 +72,8 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     assert mine(c, core["editor"]) == []
     # audited, with the app that asked
     audit = audited(c, james, "node.token.create")
-    assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["app"] == {"id": app}
+    assert len(audit) == 1 and audit[0]["target"] == {"machine": out["myMachine"]["machine"]} \
+        and audit[0]["app"] == {"id": app}
     assert audit[0]["by"] == "james" and audit[0]["detail"]["app"] == app
     # it does a node's work for its machine
     assert c.post("/v1/node/agent/resident", headers=node, json={"machine": "james-mbp", "sessions": []}).status_code == 200
@@ -145,11 +146,11 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     thread = core["thread"]
     general = next(ch["id"] for ch in c.get(f"{WS}/channels", headers=james).json()["channels"]
                    if ch.get("name") == "general")
-    dm = c.post(f"{WS}/dms:open", headers=james, json={"members": [{"handle": "editor"}]})
+    dm = c.post(f"{WS}/dms:open", headers=james, json={"members": [{"name": "editor"}]})
     assert dm.status_code == 200, dm.text
     dm_id = dm.json()["channel"]["id"]
     secret = c.post(f"{WS}/threads", headers=james,
-                    json={"channel": dm_id, "title": "Pay", "blocks": [{"text": {"markdown": "between us"}}]})
+                    json={"channel": {"id": dm_id}, "title": "Pay", "blocks": [{"text": {"markdown": "between us"}}]})
     assert secret.status_code == 201, secret.text
     secret_id = secret.json()["thread"]["id"]
     secret_n = int(secret_id.split("_")[1])
@@ -201,6 +202,7 @@ def test_removing_a_machine_revokes_its_token_and_what_it_made(core):
     assert code(c.delete(f"{ME}/machines/james-mbp", headers=admin)) == (403, "forbidden")
     assert c.get(ME, headers=node).status_code == 200
 
+    (its,) = [m["machine"] for m in c.get(f"{ME}/machines", headers=james).json()["myMachines"]]
     r = c.delete(f"{ME}/machines/james-mbp", headers=james)
     assert r.status_code == 200 and r.json() == {}, r.text
     # the token stops at once, and what it made the machine's goes with it
@@ -214,7 +216,7 @@ def test_removing_a_machine_revokes_its_token_and_what_it_made(core):
     assert mine(c, james) == []
     assert c.delete(f"{ME}/machines/james-mbp", headers=james).status_code == 404
     audit = audited(c, james, "node.token.revoke")
-    assert len(audit) == 1 and audit[0]["target"] == "james-mbp" and audit[0]["by"] == "james"
+    assert len(audit) == 1 and audit[0]["target"] == {"machine": its} and audit[0]["by"] == "james"
 
     # its name stays James's: nobody else takes it, and he can add it again (the same Mac, set up again)
     assert code(add(c, core["editor"], "james-mbp")) == (409, "machine_exists")
@@ -246,7 +248,7 @@ def test_adding_machines_is_rate_limited(core):
 
 def test_the_routes_are_in_the_spec(core):
     paths = core["c"].get("/v1/openapi.json").json()["paths"]
-    assert set(paths["/v1/me/machines"]) == {"post", "get"} and set(paths["/v1/me/machines/{machine}"]) == {"delete"}
+    assert set(paths["/v1/me/machines"]) == {"post", "get"} and set(paths["/v1/me/machines/{machine.id}"]) == {"delete"}
 
 
 def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
@@ -263,7 +265,8 @@ def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
     r = c.post(f"{WS}/machines/editor-pc:approve", headers=james, json={"fingerprint": fp})
     assert r.status_code == 200, r.text
     (approver,) = r.json()["linked"]["members"]
-    assert approver["handle"] == "james" and r.json()["machine"]["approvedBy"] == approver["id"]
+    assert approver["handle"] == "james" \
+        and r.json()["machine"]["approvedBy"] == {"id": approver["id"], "name": "james"}
     assert c.patch(f"{ME}/config", headers=core["editor"], json={"version": 0, "values": {on_exit: "retry"}}
                    ).status_code == 200
     assert c.get("/v1/node/config", headers=node).json()["values"][on_exit] == "retry"

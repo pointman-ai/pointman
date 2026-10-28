@@ -100,7 +100,8 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
     made = of(page, "projectUpdated")
     assert len(made) == 2 and all(e["projectUpdated"]["projects"] == listed(c, james) for e in made)
     assert [p["key"] for p in made[0]["projectUpdated"]["projects"]] == ["MB", "PFE"]
-    assert {mb["id"], pfe["id"]} <= linked_ids(page, "projects")
+    # the projects are in the event itself; an own id isn't a reference, so Linked leaves them out (TYPES-20)
+    assert {p["id"] for p in made[-1]["projectUpdated"]["projects"]} == {mb["id"], pfe["id"]}
 
     after = page["next"]
     ok(c.post(f"{NEXT}/projects/MB:archive", headers=james))
@@ -120,12 +121,12 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
     assert [p["key"] for p in restored["projectRestored"]["projects"]] == ["MB", "PFE"]
 
     # one connected (Linear serves it): in the list with its source
-    project(c, james, "ALA", "Alai Studios", source={"extension": "linear", "target": {"team": "ALA"}})
+    project(c, james, "ALA", "Alai Studios", source={"extension": {"id": "linear"}, "target": {"team": "ALA"}})
     linear = since(c, james, back["next"])
     [connected] = of(linear, "projectUpdated")
     assert connected["projectUpdated"]["projects"] == listed(c, james)
     ala = next(p for p in connected["projectUpdated"]["projects"] if p["key"] == "ALA")
-    assert ala["source"]["extension"] == "linear" and ala["work"]["title"] == "Alai Studios"
+    assert ala["source"]["extension"] == {"id": "linear"} and ala["work"]["title"] == "Alai Studios"
     # one deleted: the list without it
     ok(c.delete(f"{NEXT}/projects/PFE", headers=james))
     [deleted] = of(since(c, james, linear["next"]), "projectUpdated")

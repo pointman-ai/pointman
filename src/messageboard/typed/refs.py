@@ -71,7 +71,38 @@ def _ws(x) -> int | None:
 
 
 def _names(x, kind: str, numbers: set[int]) -> dict[int, str]:
-    """{number: name} for those there are; an item's (and a level's) by its key, ref or slug."""
+    """{number: name} for those there are; an item's (and a level's) by its key, ref or slug. Those the answer read
+    already (answer.py, TYPES-15) come from its rows, by Linked's rule of whom the reader may see; the rest are read."""
+    have = _had(x, kind, numbers)
+    rest = numbers - set(have)
+    return {**have, **(_read_names(x, kind, rest) if rest else {})}
+
+
+def _had(x, kind: str, numbers: set[int]) -> dict[int, str]:
+    from ..server import answer
+    rows, ws = answer.rows(), _ws(x)
+    if rows is None or ws is None or not numbers:
+        return {}
+    if kind == "workspace":
+        slug = getattr(x.w, "slug", None)
+        return {ws: slug} if slug and ws in numbers else {}
+    if kind == "channel":
+        return {n: r["name"] for n in numbers if (r := rows.channel(n, ws)) is not None and r["name"]}
+    if kind == "member" and getattr(x, "p", None) is not None:
+        wrote = rows.authors(ws)
+        return {n: r["handle"] for n in numbers if (r := rows.members.get(n)) is not None and "handle" in r.keys()
+                and ((n, ws) in rows.here or n in wrote)}
+    if kind in ("item", *LEVEL_PREFIX):
+        out = {}
+        for n in numbers:
+            if (r := rows.item(n, ws, "level", "ref", "slug")) is not None:
+                if name := (r["slug"] if r["level"] == "initiative" else r["ref"]):
+                    out[n] = name
+        return out
+    return {}
+
+
+def _read_names(x, kind: str, numbers: set[int]) -> dict[int, str]:
     from ..server import names
     if kind == "member":    # only those the reader may see named, as Linked has them; anyone else is their id alone
         if x.w is None or x.p is None:   # no reader: core's own frame for a node (stream.command_frame), all named
@@ -87,15 +118,19 @@ def _names(x, kind: str, numbers: set[int]) -> dict[int, str]:
         return names.secret_names(x.c, _ws(x), numbers) if _ws(x) is not None else {}
     if kind == "workspace":
         return {r["id"]: r["slug"] for r in _rows(x, "SELECT id, slug FROM workspaces WHERE id IN ({marks})", numbers)}
+    # an item, channel or workflow is named only in the call's workspace: one from another keeps its id alone, so its
+    # call refuses it by that id rather than by another workspace's name (refsc-work [25072])
+    here = "" if _ws(x) is None else f" AND workspace_id = {int(_ws(x))}"
     if kind in ("item", *LEVEL_PREFIX):
         return {r["id"]: r["slug"] if r["level"] == "initiative" else r["ref"]
-                for r in _rows(x, "SELECT id, level, ref, slug FROM items WHERE id IN ({marks})", numbers)
+                for r in _rows(x, "SELECT id, level, ref, slug FROM items WHERE id IN ({marks})" + here, numbers)
                 if (r["slug"] if r["level"] == "initiative" else r["ref"])}
     if kind == "channel":
-        return {r["id"]: r["name"] for r in _rows(x, "SELECT id, name FROM channels WHERE id IN ({marks})", numbers)
-                if r["name"]}
+        return {r["id"]: r["name"] for r in _rows(x, "SELECT id, name FROM channels WHERE id IN ({marks})" + here,
+                                                  numbers) if r["name"]}
     if kind == "workflow":
-        return {r["id"]: r["name"] for r in _rows(x, "SELECT id, name FROM workflows WHERE id IN ({marks})", numbers)}
+        return {r["id"]: r["name"] for r in _rows(x, "SELECT id, name FROM workflows WHERE id IN ({marks})" + here,
+                                                  numbers)}
     if kind == "device":
         from ..server import pane_agents
         out = {}

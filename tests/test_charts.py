@@ -91,7 +91,7 @@ def drawn(env, mid: int) -> tuple[str, dict]:
     with db.connect(env["data"] / "board.db") as conn:
         shown = blockrows.shown_of(conn, mid)
         at, spec = blockrows.chart_of(shown)
-        return shown[at].id.value, spec
+        return shown[at].id, spec
 
 
 def test_chart_posts_and_live_updates(env):
