@@ -1954,7 +1954,7 @@
 			repositoryURL = "https://github.com/Lakr233/libghostty-spm";
 			requirement = {
 				kind = exactVersion;
-				version = 2.2.2026101003;
+				version = 2.2.2026102101;
 			};
 		};
 		B8BFE3C6D0ABD58C44E06D08 /* XCRemoteSwiftPackageReference "iroh-ffi" */ = {
