@@ -100,7 +100,7 @@ def test_a_key_goes_from_one_session_to_another_unseen(board):
 
 def test_the_tools_wait_for_the_mac(board):
     """With the node answering while the tool waits, the tools say what happened (still no value)."""
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s = board["c"], board["s"]
     studio = board["node"]()
     studio.files["~/a/keys.env"] = ENV
     timer = threading.Timer(0.5, studio.poll)
@@ -119,7 +119,7 @@ def test_the_tools_wait_for_the_mac(board):
 
 
 def test_who_may_share_and_save(board):
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s = board["c"], board["s"]
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
     # a header alone doesn't put a call on the Mac: it could copy any file anywhere
@@ -157,7 +157,7 @@ def test_who_may_share_and_save(board):
 
 
 def test_secret_requests_are_for_their_machine_alone(board):
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s = board["c"], board["s"]
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
     call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], thread=board["thr"], wait="0")
@@ -174,7 +174,7 @@ def test_secret_requests_are_for_their_machine_alone(board):
 
 
 def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
-    c, s, tid, james = board["c"], board["s"], board["tid"], board["james"]
+    c, s, james = board["c"], board["s"], board["james"]
     linux_token = make_token(board["data"], "linux", "agent")
     linux = board["node"]("linux", approve=False, token=linux_token)
     fp = vault.fingerprint(linux.public)
@@ -216,7 +216,7 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
 
 
 def test_core_says_which_sealed_formats_each_machine_opens(board):
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s = board["c"], board["s"]
     studio = board["node"](opens=("v1", "age"))                       # today's nodes open age too
     # a node from before formats says nothing, so it gets v1
     old = board["node"]("old", token=make_token(board["data"], "old", "agent"), opens=())
@@ -402,7 +402,7 @@ def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
 def test_a_session_cant_point_a_share_at_another_machine(board):
     """Security review (4 October, H4): the machine a secret moves on is the vouching node's, never
     the X-MB-Machine header, which an agent could set to any machine."""
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s = board["c"], board["s"]
     board["node"]()                                      # studio's node, bound to studio
     lying = {**s["scene"], "X-MB-Machine": "laptop"}     # studio's node vouches; the header says laptop
     call(c, lying, "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
