@@ -54,12 +54,14 @@ fn view(response: &str, out: &Value, more: &dyn Fn(&str) -> String) -> Result<St
     Ok(lines.join("\n"))
 }
 
+/// One part of an answer with pictures: its words (none when there are none) and its pictures, as (media type, base64).
+pub type Part = (Option<String>, Vec<(String, String)>);
+
 /// The words and pictures of an MCP tool's answer: its text, with each picture (a `media` field, options.proto) left
 /// out of the words and sent right after the words of the message that holds it (TYPES-14, node_tools.rs). An answer
 /// shown as its one list's items (LookResponse's `shown`) goes item by item, each item's `field: value` lines and then
-/// its pictures; any other, its text and then its pictures. Each part: its words (none when there are none) and its
-/// pictures, as (media type, base64).
-pub fn with_pictures(response: &str, out: &Value) -> Result<Vec<(Option<String>, Vec<(String, String)>)>> {
+/// its pictures; any other, its text and then its pictures.
+pub fn with_pictures(response: &str, out: &Value) -> Result<Vec<Part>> {
     let pool = types::pool();
     let msg = pool.message_by_name(response).with_context(|| format!("no {response} in the API's descriptors"))?;
     let mcp = |next: &str| format!("more: after={next}");
