@@ -3,6 +3,7 @@ queues a job for a node that has the extension, get_job follows it."""
 
 from tests.test_board import call, channel_id, env, mcp  # noqa: F401  (env is a fixture)
 from tests.test_typed_mcp import line
+from tests.test_v1 import machine_ref as machine
 
 
 def test_create_a_job_and_follow_it(env):  # noqa: F811
@@ -15,7 +16,8 @@ def test_create_a_job_and_follow_it(env):  # noqa: F811
     text, err = call(c, scene, "create_job", kind="blender.render", params={"extension": {"file": "/loft/shot.blend"}})
     assert not err and line(text, "state") == "queued" and "machine:" not in text, text
 
-    # the RTX box's node says Blender is running there
+    # the RTX box's node says Blender is running there; the studio Mac is a machine core knows, without it (TYPES-19)
+    nixos, _ = machine(env, "nixos"), machine(env, "studio")
     hb = {"hostname": "nixos", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=mac).status_code == 200
 
@@ -24,7 +26,8 @@ def test_create_a_job_and_follow_it(env):  # noqa: F811
                   headers=james).json()
     text, err = call(c, scene, "create_job", kind="blender.render", machine="nixos", thread=root["id"],
                      params={"extension": {"file": "/loft/shot.blend", "frames": "1-250"}})
-    assert not err and line(text, "machine") == "nixos" and f'"thread_id":{root["id"]}' in line(text, "extension")
+    assert not err and line(text, "machine") == f"nixos ({nixos['id']})" \
+        and f'"thread_id":{root["id"]}' in line(text, "extension")
     rid = int(line(text, "id").removeprefix("job_"))
 
     # mistakes say what would work

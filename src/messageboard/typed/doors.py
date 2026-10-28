@@ -61,7 +61,8 @@ def comments(f) -> dict[tuple, str]:
 
 
 def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
-    """Each pointman service with its methods' doors: {"services": [{service, doc, file, methods: [...]}]}."""
+    """Each pointman service with its methods' doors, and the node's own tools: {"services": [{service, doc, file,
+    methods: [...]}], "node_tools": [{mcp, doc, fields, callers}]}."""
     OUTPUT_ONLY, IDENTIFIER, REQUIRED = 3, 8, 2   # google.api.FieldBehavior
     messages: dict[str, tuple] = {}   # full name -> (DescriptorProto, its comments, its path)
     enums: dict[str, list[str]] = {}  # full name -> its values as people type them (normal, not PRIORITY_NORMAL)
@@ -249,6 +250,77 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 out += removal(g, here)
         return out
 
+    def method_inputs(req_full: str, verb: str, in_path: set[str] = frozenset()) -> tuple[list[dict], str | None]:
+        """A request's fields as a method's inputs, and the resource kept as one input (its id the argument), if any:
+        a reference in the path (`in_path`) needs one of its two halves."""
+        req = messages[req_full][0]
+        fields = {fl.name: fl for fl in req.field}
+        docs = []
+        whole = None   # a resource kept as one input, its id the argument (a block: one of many kinds)
+        for fl in req.field:
+            if fl.name in IMPLIED or fl.type_name == ".google.protobuf.FieldMask":
+                continue   # the change list: the fields given
+            if node_only(fl):
+                continue   # the node's own (as_extension): no input for people or agents
+            held = messages.get(fl.type_name)
+            if verb in ("Create", "Update") and held and held[0].name in resources and fl.type == 11 and fl.label != 3:
+                if real_oneof(held[0]):
+                    whole = fl.name
+                    d = field_doc(req_full, fl)
+                    d["type"] = f"{held[0].name} (JSON file)"
+                    docs.append(d)
+                else:   # a list is changed by its _add and _remove when the request has them
+                    edits = {n[:-4] for n in fields if n.endswith("_add")}
+                    docs += [d for d in settable(fl.type_name, verb == "Update", at=(fl.name,))
+                             if field_of(d) not in edits]
+                continue
+            if fl.name.endswith(("_add", "_remove")):
+                ds = ref_docs(req_full, fl, [fl.name]) if ref_of(fl.type_name) else [field_doc(req_full, fl)]
+                base = fl.name.rsplit("_", 1)[0]
+                # (a reference's id input keeps its own words)
+                ds[0]["doc"] = (f"Add to its {base}, keeping what's there." if fl.name.endswith("_add")
+                                else f"Take these from its {base}.")
+                docs += ds
+                continue
+            if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
+                docs += [{"name": "after", "type": "text", "required": False, "optional": True,
+                          "doc": "The page after this one: the `next` of the last.", "limits": [],
+                          "at": [fl.name, "after"]},
+                         {"name": "limit", "type": "integer", "required": False, "optional": True,
+                          "doc": "How many at most.", "limits": [], "at": [fl.name, "limit"]}]
+                continue
+            if ref_of(fl.type_name):
+                docs += ref_docs(req_full, fl, [fl.name], fl.name in in_path)
+                continue
+            docs.append(field_doc(req_full, fl))
+            if verb == "Update":
+                docs += removal(fl, [fl.name])
+        return docs, whole
+
+    def callers_of(m) -> list[int]:
+        return list(m.options.Extensions[options_pb2.callers]) or [1, 2]
+
+    def said_as(callers: list[int]) -> list[str]:
+        return [{1: "people", 2: "agents", 3: "nodes", 4: "anyone"}[c] for c in callers]
+
+    # the node's own tools (TYPES-14): NodeToolService's methods agents may call, each an MCP tool the node serves
+    # itself, named and taking its inputs as core's tools do; no route and no command
+    node_tools = []
+    for f in fds.file:
+        if f.package != "pointman.node.v1":
+            continue
+        notes = comments(f)
+        for si, svc in enumerate(f.service):
+            if svc.name != "NodeToolService":
+                continue
+            for mi, m in enumerate(svc.method):
+                callers = callers_of(m)
+                if 2 not in callers:
+                    continue
+                verb = next((v for v in STANDARD if m.name.startswith(v)), re.match(r"[A-Z][a-z]*", m.name).group(0))
+                node_tools.append({"mcp": snake(m.name), "doc": notes.get((6, si, 2, mi), ""),
+                                   "fields": method_inputs(m.input_type, verb)[0], "callers": said_as(callers)})
+
     services = []
     for f in fds.file:
         if f.package != "pointman.v1":   # the web API's; other surfaces' calls (pointman.extension.v1, pointman.node.v1) aren't doors
@@ -312,53 +384,15 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                     twin = bare if ":" in bare.rsplit("/", 1)[-1] else f"{bare}:{verb.lower()}"
                 http = HTTP.get(verb, "POST")
                 in_path = set(re.findall(r"\{(\w+)", path or ""))
-                docs = []
-                whole = None   # a resource kept as one input, its id the argument (a block: one of many kinds)
-                for fl in req.field:
-                    if fl.name in IMPLIED or fl.type_name == ".google.protobuf.FieldMask":
-                        continue   # the change list: the fields given
-                    if node_only(fl):
-                        continue   # the node's own (as_extension): no input for people or agents
-                    held = messages.get(fl.type_name)
-                    if verb in ("Create", "Update") and held and held[0].name in resources and fl.type == 11 and fl.label != 3:
-                        if real_oneof(held[0]):
-                            whole = fl.name
-                            d = field_doc(req_full, fl)
-                            d["type"] = f"{held[0].name} (JSON file)"
-                            docs.append(d)
-                        else:   # a list is changed by its _add and _remove when the request has them
-                            edits = {n[:-4] for n in fields if n.endswith("_add")}
-                            docs += [d for d in settable(fl.type_name, verb == "Update", at=(fl.name,))
-                                     if field_of(d) not in edits]
-                        continue
-                    if fl.name.endswith(("_add", "_remove")):
-                        ds = ref_docs(req_full, fl, [fl.name]) if ref_of(fl.type_name) else [field_doc(req_full, fl)]
-                        base = fl.name.rsplit("_", 1)[0]
-                        # (a reference's id input keeps its own words)
-                        ds[0]["doc"] = (f"Add to its {base}, keeping what's there." if fl.name.endswith("_add")
-                                        else f"Take these from its {base}.")
-                        docs += ds
-                        continue
-                    if fl.type_name.endswith(".PageRequest"):   # every list pages the same way
-                        docs += [{"name": "after", "type": "text", "required": False, "optional": True,
-                                  "doc": "The page after this one: the `next` of the last.", "limits": [],
-                                  "at": [fl.name, "after"]},
-                                 {"name": "limit", "type": "integer", "required": False, "optional": True,
-                                  "doc": "How many at most.", "limits": [], "at": [fl.name, "limit"]}]
-                        continue
-                    if ref_of(fl.type_name):
-                        docs += ref_docs(req_full, fl, [fl.name], fl.name in in_path)
-                        continue
-                    docs.append(field_doc(req_full, fl))
-                    if verb == "Update":
-                        docs += removal(fl, [fl.name])
+                docs, whole = method_inputs(req_full, verb, in_path)
+
                 def pathed(d: dict) -> bool:   # a reference in the path, by either half: `task`, `task_id`
                     return d["name"] in in_path or ("ref" in d and len(d["at"]) == 2 and field_of(d) in in_path)
                 for d in docs:
                     if pathed(d) and "either" not in d:
                         d["required"] = True
                 rest = [d["name"] for d in docs if not pathed(d)]
-                callers = list(m.options.Extensions[options_pb2.callers]) or [1, 2]
+                callers = callers_of(m)
                 own = noun.lower()
                 inputs = {d["name"] for d in docs}   # (an implied field isn't one: `workspaces get` reads your own)
                 positional = [own] if own in inputs and verb not in ("Create", "List") and own != whole else []
@@ -398,10 +432,13 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                              # (a pair shown above isn't among them)
                              + (" [flags]" if any(not d["required"] and d.get("either") not in pairs for d in flags)
                                 else ""),
-                    "callers": [{1: "people", 2: "agents", 3: "nodes", 4: "anyone"}[c] for c in callers],
+                    "callers": said_as(callers),
+                    # on the caller's own machine, which core takes from its session (TYPES-14): an MCP tool only, no
+                    # command or slash command
+                    "from_machine": m.options.Extensions[options_pb2.from_machine],
                     "fields": docs,
                     "positional": positional,
                     "response": m.output_type.rsplit(".", 1)[-1],
                 })
             services.append({"service": svc.name, "doc": notes.get((6, si), ""), "file": f.name, "methods": methods})
-    return {"services": services}
+    return {"services": services, "node_tools": node_tools}

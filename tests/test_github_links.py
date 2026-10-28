@@ -151,7 +151,7 @@ def test_open_on_github_makes_one_issue_and_links_it(linked):
     assert fake.issues[2]["state"] == "closed"
     # a project isn't a task: its key is no task's ref, and its id as a task's is refused as /v1 refused it
     epic = c.post("/v1/workspaces/ws_1/tasks/MB/github-issues", json={}, headers=james)
-    assert epic.status_code == 422 and epic.json()["error"]["violations"][0]["field"] == "task.ref", epic.text
+    assert epic.status_code == 422 and epic.json()["error"]["violations"][0]["field"] == "task.name", epic.text
     epic = c.post(f"/v1/workspaces/ws_1/tasks/task_{item(m, 'MB')['id']}/github-issues", json={}, headers=james)
     assert epic.status_code == 400 and "only a task" in epic.text, epic.text
 

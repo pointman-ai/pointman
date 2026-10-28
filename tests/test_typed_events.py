@@ -299,7 +299,7 @@ def test_question_and_permission_cards(core):  # noqa: F811
     [p] = of(later, "permissionUpdated")
     assert p["thread"]["id"] == core["thread"] and p["permissionUpdated"]["post"]["author"]["id"].startswith("mem_")
     got = p["permissionUpdated"]["permission"]
-    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == machine_ref(env)
+    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == machine_ref(core)
     assert got["state"] == "STATE_DECLINED" and got["decidedBy"]["id"].startswith("mem_")
     assert "james" in {m["handle"] for m in later["linked"]["members"]}
     # a card in a channel: everyone there hears it

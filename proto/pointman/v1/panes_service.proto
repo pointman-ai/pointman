@@ -1,5 +1,5 @@
-// Panes' and layouts' calls (v1/panes.py, docs/dev/panes.md): a person's, through an app. Agents drive a person's
-// panes through their own tools (MB-344).
+// Panes' and layouts' calls (v1/panes.py, docs/dev/panes.md): a person's, through an app. An agent arranges the panes
+// of the person it works for through its own calls, AgentPaneService (MB-344, TYPES-14).
 //
 //   CreatePane    POST   /v1/workspaces/{workspace}/panes
 //   ListPanes     GET    /v1/workspaces/{workspace}/panes
@@ -8,6 +8,11 @@
 //   ControlPane   POST   /v1/workspaces/{workspace}/panes/{pane}:control
 //   GetPaneLayout     GET    /v1/workspaces/{workspace}/layout
 //   UpdatePaneLayout  PATCH  /v1/workspaces/{workspace}/layout
+//   OpenPane          POST   /v1/workspaces/{workspace}/panes:open
+//   MovePane          POST   /v1/workspaces/{workspace}/panes:move
+//   ClosePane         POST   /v1/workspaces/{workspace}/panes:close
+//   SetPane           POST   /v1/workspaces/{workspace}/panes:set
+//   ReadPaneLayout    POST   /v1/workspaces/{workspace}/layout:read
 syntax = "proto3";
 
 package pointman.v1;
@@ -20,6 +25,7 @@ import "pointman/v1/panes.proto";
 import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
+// Your panes: an extension's, a video's or a call's, open on a machine beside your threads.
 service PaneService {
   // Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the id this
   // answers; `snapshot` is what it last showed you, so the app draws it at once. With no node running the
@@ -49,6 +55,7 @@ service PaneService {
   }
 }
 
+// Where your panes sit on each of your devices: its layout, which it keeps or shares.
 service PaneLayoutService {
   // This device's layout in this workspace: which panes, where. Its own, unless it shares; a token with no device
   // reads the shared one.
@@ -59,6 +66,41 @@ service PaneLayoutService {
   // device sharing it, or an agent of yours, saved since. The other apps that use it hear `layout.updated`.
   rpc UpdatePaneLayout(UpdatePaneLayoutRequest) returns (UpdatePaneLayoutResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+// An agent's own calls on the panes of the person it works for (MB-344, TYPES-14; docs/dev/panes.md "Agents drive
+// panes"): whoever's post woke its run, else who mentioned it in the last 6 hours, its spawner, or the workspace's owner.
+// Never anyone else's, and never while they've turned it off for agents or for this one (app.panes.agents,
+// app.panes.blocked). An agent sees kinds, titles and places, never what's in a pane; what it opens says so, with an Undo.
+service AgentPaneService {
+  // Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's
+  // pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything
+  // on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell
+  // you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They
+  // see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+  rpc OpenPane(OpenPaneRequest) returns (OpenPaneResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Move a pane on your person's screen beside another on that device, or into a tab. read_pane_layout then has the
+  // new addresses.
+  rpc MovePane(MovePaneRequest) returns (MovePaneResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Close a pane on your person's screen. They can undo it.
+  rpc ClosePane(ClosePaneRequest) returns (ClosePaneResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is
+  // scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says
+  // where they are: go through tasks with them, one card at a time.
+  rpc SetPane(SetPaneRequest) returns (SetPaneResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // The panes of the person you're working for, device by device (each has its own, unless it shares them): each
+  // device and whether its app is open now, then each pane's address, tab and what it is, never what's in it.
+  rpc ReadPaneLayout(ReadPaneLayoutRequest) returns (ReadPaneLayoutResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
   }
 }
 
@@ -156,4 +198,185 @@ message UpdatePaneLayoutRequest {
 message UpdatePaneLayoutResponse {
   PaneLayout layout = 1;
   Linked linked = 2;
+}
+
+// A pane's place on a screen: its device, window, tab and pane (iphone:w1:t2:p3), or a whole tab (iphone:t2).
+// `t2:p3` is in the front window, `p3` in the front tab; the device can be left out when they have one.
+
+message OpenPaneRequest {
+  option (buf.validate.message).cel = {
+    id: "open_pane.shell_machine"
+    message: "a shell needs its machine"
+    expression: "!has(this.shell) || has(this.machine)"
+  };
+  option (buf.validate.message).oneof = {
+    fields: ["extension", "thread", "terminal_of", "project", "list", "page", "shell"]
+    required: true
+  };
+  WorkspaceRef workspace = 1;
+  // An extension's pane: the extension, like linear.
+  ExtensionRef extension = 2;
+  // Which of the extension's panes ([[panes]] in its manifest): view unless you say.
+  optional string open = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // What the extension's pane shows, as it takes it, like {"project": "ALA"} for linear's board. Free-form on purpose:
+  // the extension's own.
+  google.protobuf.Struct target = 4;
+  // Which machine: a shell's (required with one), or the node that opens an extension's pane when more than one runs
+  // it.
+  optional MachineRef machine = 5;
+  // A thread.
+  ThreadRef thread = 6;
+  // A terminal on an agent's session.
+  MemberRef terminal_of = 7;
+  // A project's board, by its key (MB, or a Linear team's).
+  ProjectRef project = 8;
+  // One of the app's lists.
+  PaneList list = 9;
+  // A web page, by its https:// link.
+  string page = 10 [(buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE, (buf.validate.field).string.uri = true];
+  // A shell you type in, on `machine` ({} for a prompt in ~).
+  ShellPane shell = 11;
+  // Which of their devices, when they have more than one (read_pane_layout lists them).
+  optional DeviceRef device = 12;
+  // Beside this pane, or in this tab; else beside the thread you're working in.
+  optional string at = 13 [(buf.validate.field).string.pattern = "^[A-Za-z0-9 '_.-]{0,64}:?(w[0-9]{1,2})?:?(t[0-9]{1,2})?:?(p[0-9]{1,3})?$"];
+  // Side by side (h) or one above the other (v): h unless you say.
+  optional PaneLayout.Split.Axis split = 14 [(buf.validate.field).enum.defined_only = true];
+  // In a new tab, with this title.
+  optional string new_tab = 15 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+}
+
+// The app's own lists an inbox pane shows.
+enum PaneList {
+  PANE_LIST_UNSPECIFIED = 0;
+  PANE_LIST_INBOX = 1;
+  PANE_LIST_NEEDS_YOU = 2;
+  PANE_LIST_MACHINES = 3;
+  PANE_LIST_USAGE = 4;
+  PANE_LIST_PINNED = 5;
+  PANE_LIST_WORKFLOWS = 6;
+}
+
+// A shell to open on their screen, on OpenPaneRequest's machine: their app starts it, and you may type in it.
+message ShellPane {
+  // The folder it starts in: ~ unless you say.
+  optional string folder = 1 [(buf.validate.field).string.max_len = 1024];
+  // A program to start there instead of a prompt, one line: nvim .
+  optional string command = 2 [(buf.validate.field).string.max_len = 1000];
+}
+
+message OpenPaneResponse {
+  // Its address: move_pane, close_pane, set_pane and the terminal calls take it.
+  string address = 1;
+  // Their layout's version now.
+  int32 version = 2;
+  // Whose screen it's on.
+  MemberRef person = 3;
+  // The device it's on, when they have devices.
+  optional DeviceRef device = 4;
+  // Whether their app is open there now, so they see it at once; else it's there the next time they open it.
+  bool open_now = 5;
+  Linked linked = 6;
+}
+
+message MovePaneRequest {
+  WorkspaceRef workspace = 1;
+  // The pane's address.
+  string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // Beside this pane, on the same device, or into this tab.
+  string to = 3 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // Side by side (h) or one above the other (v): h unless you say.
+  optional PaneLayout.Split.Axis split = 4 [(buf.validate.field).enum.defined_only = true];
+}
+
+message MovePaneResponse {
+  int32 version = 1;
+  MemberRef person = 2;
+  Linked linked = 3;
+}
+
+message ClosePaneRequest {
+  WorkspaceRef workspace = 1;
+  // The pane's address.
+  string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+}
+
+message ClosePaneResponse {
+  int32 version = 1;
+  MemberRef person = 2;
+  Linked linked = 3;
+}
+
+message SetPaneRequest {
+  WorkspaceRef workspace = 1;
+  // The pane's address.
+  string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card
+  // open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A thread:
+  // {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
+  google.protobuf.Struct state = 3 [(buf.validate.field).required = true];
+}
+
+message SetPaneResponse {
+  // Where it's at now.
+  google.protobuf.Struct state = 1;
+  int32 version = 2;
+  MemberRef person = 3;
+  optional DeviceRef device = 4;
+  bool open_now = 5;
+  Linked linked = 6;
+}
+
+message ReadPaneLayoutRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ReadPaneLayoutResponse {
+  // Whose panes.
+  MemberRef person = 1;
+  // Their devices, each with its panes; none when they have no device yet, with the shared panes in `panes`.
+  repeated Screen screens = 2;
+  // A person with no device yet: their shared layout's version and panes.
+  int32 version = 3;
+  repeated PlacedPane panes = 4;
+  // Whether an app of theirs is open now (with no device yet).
+  bool open_now = 5;
+  Linked linked = 6;
+
+  // One device's screen.
+  message Screen {
+    DeviceRef device = 1;
+    // Whether its app is open now.
+    bool open_now = 2;
+    // It uses the panes its devices that share have.
+    bool shares = 3;
+    // The device whose panes it shows, when it shares them with one listed before it.
+    optional DeviceRef same_as = 4;
+    int32 version = 5;
+    repeated PlacedPane panes = 6;
+  }
+}
+
+// A pane in a layout as an agent sees it: where it is and what it is, never what's in it.
+message PlacedPane {
+  string address = 1;
+  // Its tab's title, and whether that tab is in front.
+  string tab = 2;
+  bool front = 3;
+  // How it opens, as the layout keeps it (its kind and fields, or an extension's, open and target). Free-form on
+  // purpose, as PaneLayout.Node's pane is.
+  google.protobuf.Struct pane = 4;
+  // Where it's at, as their app keeps it.
+  google.protobuf.Struct state = 5;
+  // The agent that opened it.
+  optional MemberRef opened_by = 6;
+  // A shell's: whether it's open yet, and who may read or type in it now.
+  optional Shell shell = 7;
+
+  message Shell {
+    bool open = 1;
+    optional MemberRef driver = 2;
+    // type or read
+    optional string mode = 3;
+  }
 }

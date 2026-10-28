@@ -304,6 +304,6 @@ def test_an_extensions_section_is_the_pane_it_opens(core):  # noqa: F811
 def test_the_typed_today_doors(env):  # noqa: F811
     """Each call's path and method, as /v1/openapi.json gives them from the doors."""
     d = env["client"].get("/v1/openapi.json").json()["paths"]
-    assert set(d["/v1/me/todos"]) == {"get", "post"} and set(d["/v1/me/todos/{todo}"]) == {"patch", "delete"}
-    assert set(d["/v1/me/todoDays"]) == {"get"} and set(d["/v1/workspaces/{workspace}/today"]) == {"get"}
-    assert set(d["/v1/workspaces/{workspace}/today/sections/{today_section}:input"]) == {"post"}
+    assert set(d["/v1/me/todos"]) == {"get", "post"} and set(d["/v1/me/todos/{todo.id}"]) == {"patch", "delete"}
+    assert set(d["/v1/me/todoDays"]) == {"get"} and set(d["/v1/workspaces/{workspace.id}/today"]) == {"get"}
+    assert set(d["/v1/workspaces/{workspace.id}/today/sections/{today_section}:input"]) == {"post"}

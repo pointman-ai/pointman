@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import statistics
@@ -97,6 +98,12 @@ def mcp(http: httpx.Client, auth: dict, tool: str, **args) -> tuple[str, bool, f
     r.raise_for_status()
     res = r.json()["result"]
     return "\n".join(c.get("text", "") for c in res["content"]), bool(res.get("isError")), ms
+
+
+def field(text: str, name: str) -> str:
+    """A field's value in a typed tool's answer (`name: value` lines, typed/text.py), else ""."""
+    found = re.search(rf"^ *{name}: (.*)$", text, re.M)
+    return found.group(1) if found else ""
 
 
 def check(ok: bool, what: str, detail: str = "") -> None:
@@ -186,9 +193,9 @@ async def run(binary: Path, keep: bool) -> None:
 
         # 1. the agent opens a shell on his screen
         text, err, ms_open = await asyncio.to_thread(mcp, http, auth["panels"], "open_pane",
-                                                     shell={"machine": MACHINE, "folder": str(scratch / "work")})
-        check(not err and "shell" in text, f"open_pane(shell=) puts a shell on his screen ({ms_open:.0f} ms)", text)
-        address = text.split(" at ")[1].split(" ")[0]
+                                                     shell={"folder": str(scratch / "work")}, machine=MACHINE)
+        address = field(text, "address")
+        check(not err and address, f"open_pane(shell=) puts a shell on his screen ({ms_open:.0f} ms)", text)
         lay = http.get("/v1/workspaces/ws_1/layout", headers=auth["james"]).json()
         pane = lay["windows"][0]["tabs"][0]["root"]["pane"]
         check(pane["terminal"].get("driver") == "panels" and pane.get("ref"), "the pane names its driver and ref", json.dumps(pane))
@@ -218,27 +225,29 @@ async def run(binary: Path, keep: bool) -> None:
               f"the node says @panels may type (opened in {ms_opened:.0f} ms)", json.dumps(told))
 
         # 3. the agent drives it: prompt, a command, its output, a read
-        text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_wait", pane=address,
-                                                pattern=r"[$#>] *$", timeout=10)
-        check(not err, f"terminal_wait finds the prompt ({ms:.0f} ms)", text)
+        text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "wait_terminal", address=address,
+                                                pattern=r"[$#>] *$", timeout="10s")
+        check(not err and field(text, "seen") == "true", f"wait_terminal finds the prompt ({ms:.0f} ms)", text)
         sends = []
         for i in range(10):
-            text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_send", pane=address,
+            text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "send_terminal", address=address,
                                                     text=f"echo {SECRET}_{i}", keys=["Enter"])
-            check(not err and f"{SECRET}_{i}" in text, f"terminal_send {i} types and answers with the screen ({ms:.0f} ms)", text)
+            check(not err and f"{SECRET}_{i}" in text, f"send_terminal {i} types and answers with the screen ({ms:.0f} ms)", text)
             sends.append(ms)
-        text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_send", pane=address,
+        text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "send_terminal", address=address,
                                                 text="sleep 1; echo DONE_$((6*7))", keys=["Enter"])
-        text, err, ms_wait = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_wait", pane=address,
-                                                     pattern=r"^DONE_42$", timeout=10)
-        check(not err and "Not seen" not in text, f"terminal_wait sees a slow command finish ({ms_wait:.0f} ms)", text)
+        text, err, ms_wait = await asyncio.to_thread(mcp, http, auth["panels"], "wait_terminal", address=address,
+                                                     pattern=r"^DONE_42$", timeout="10s")
+        check(not err and field(text, "seen") == "true", f"wait_terminal sees a slow command finish ({ms_wait:.0f} ms)",
+              text)
         reads = []
         for _ in range(5):
-            text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_read", pane=address, lines=20)
+            text, err, ms = await asyncio.to_thread(mcp, http, auth["panels"], "read_terminal", address=address, lines=20)
             reads.append(ms)
-        check(not err and "DONE_42" in text, f"terminal_read reads it (median {statistics.median(reads):.0f} ms)", text)
-        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "read_layout")
-        check("@panels may type in it" in text, "read_layout says @panels may type there", text)
+        check(not err and "DONE_42" in text, f"read_terminal reads it (median {statistics.median(reads):.0f} ms)", text)
+        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "read_pane_layout")
+        check(field(text, "driver").startswith("@panels") and field(text, "mode") == "type",
+              "read_pane_layout says @panels may type there", text)
 
         # he watched it all: the frames down to his app carry what was typed
         seen = b""
@@ -251,15 +260,15 @@ async def run(binary: Path, keep: bool) -> None:
         # 4. he lets it only read, then takes it back (sealed controls the node obeys)
         await outbox.put(term.control(tid, {"op": "driver", "handle": "panels", "until": until, "mode": "read"}))
         check((await next_ctl(inbox, "driver")).get("mode") == "read", "Let @panels read: the node says read only")
-        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_send", pane=address, text="ls")
+        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "send_terminal", address=address, text="ls")
         check(err and "only read" in text, "typing is refused while it may only read", text)
-        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_read", pane=address)
+        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "read_terminal", address=address)
         check(not err, "reading still works", text)
         t0 = time.perf_counter()
         await outbox.put(term.control(tid, {"op": "driver", "handle": None}))
         check((await next_ctl(inbox, "driver")).get("handle") is None,
               f"Take back: the node says nobody may ({(time.perf_counter() - t0) * 1000:.0f} ms)")
-        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "terminal_read", pane=address)
+        text, err, _ = await asyncio.to_thread(mcp, http, auth["panels"], "read_terminal", address=address)
         check(err, "after Take back, even reading is refused", text)
 
         # 5. core kept none of it

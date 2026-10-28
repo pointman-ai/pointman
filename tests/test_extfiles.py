@@ -157,7 +157,7 @@ def test_a_version_someone_adds_in_the_apps_too_big_for_text_is_refused(env):  #
     james = app_token(env["data"], "james", "iPhone")
     file = c.get("/v1/workspaces/ws_1/files", params={"project": "ext-cve"}, headers=james).json()["files"][0]
     big = upload(c, james, b"x" * ((256 << 10) + 1), mime="text/markdown")
-    added = c.post(f"/v1/workspaces/ws_1/files/{file['id']['value']}/versions", headers=james, json={
+    added = c.post(f"/v1/workspaces/ws_1/files/{file['id']}/versions", headers=james, json={
         "renditions": [{"sha256": big["sha256"], "name": "notes.md", "role": "document"}]})
     assert added.status_code == 201, added.text
     r = c.get("/v1/node/extfiles/cve/notes.md", params=ASK, headers=mac)

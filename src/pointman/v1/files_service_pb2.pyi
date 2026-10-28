@@ -241,3 +241,47 @@ class DeleteNoteRequest(_message.Message):
 class DeleteNoteResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class ShareFileRequest(_message.Message):
+    __slots__ = ("workspace", "path", "thread", "channel", "title", "text", "as_is", "link", "to_agent", "to_machine", "into", "wait")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    AS_IS_FIELD_NUMBER: _ClassVar[int]
+    LINK_FIELD_NUMBER: _ClassVar[int]
+    TO_AGENT_FIELD_NUMBER: _ClassVar[int]
+    TO_MACHINE_FIELD_NUMBER: _ClassVar[int]
+    INTO_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    path: str
+    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
+    title: str
+    text: str
+    as_is: bool
+    link: str
+    to_agent: _refs_pb2.MemberRef
+    to_machine: _refs_pb2.MachineRef
+    into: str
+    wait: _duration_pb2.Duration
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., as_is: _Optional[bool] = ..., link: _Optional[str] = ..., to_agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., to_machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., into: _Optional[str] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class ShareFileResponse(_message.Message):
+    __slots__ = ("post", "job", "delivered_to", "via", "online", "linked")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_TO_FIELD_NUMBER: _ClassVar[int]
+    VIA_FIELD_NUMBER: _ClassVar[int]
+    ONLINE_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    post: _refs_pb2.PostRef
+    job: _refs_pb2.JobRef
+    delivered_to: str
+    via: str
+    online: bool
+    linked: _common_pb2.Linked
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., delivered_to: _Optional[str] = ..., via: _Optional[str] = ..., online: _Optional[bool] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...

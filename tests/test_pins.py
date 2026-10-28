@@ -70,7 +70,7 @@ def test_agents_pin_and_unpin_over_mcp(env):
     assert c.get(f"/api/threads/{tid}", headers=james).json()["thread"]["pins"] == []
     _, err = call(c, scene, "create_post", thread=tid, blocks=["/unpin nothing-here"])
     assert err
-    text, err = call(c, scene, "create_thread", channel=f"ch_{env['general']}", title="New", blocks=[f"/pin {DOCS}"])
+    text, err = call(c, scene, "create_thread", channel_id=f"ch_{env['general']}", title="New", blocks=[f"/pin {DOCS}"])
     assert err and "go in a thread" in text
 
 

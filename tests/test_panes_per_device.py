@@ -3,6 +3,7 @@ own layout, only the devices their person set to share use one between them (non
 only the apps that use the layout, the one layout from before goes to the first device that reads it, and an
 agent picks the device."""
 
+import re
 import secrets
 import time
 from contextlib import contextmanager
@@ -12,7 +13,8 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import board, db, pg
 from messageboard.server.app import create_app, hash_token
-from tests.test_board import call
+from tests.test_board import call, line
+from tests.test_pane_agents import placed
 from tests.test_server import make_token
 from tests.test_terminals import device_key, next_of, rows
 from tests.stream_wire import opened
@@ -36,6 +38,12 @@ def threads_in(layout: dict) -> list[str]:
     if "split" not in root:
         return [root["pane"]["thread"]]
     return [k["pane"]["thread"] for k in root["split"]["children"]]
+
+
+def screens(text: str) -> dict[str, str]:
+    """read_pane_layout's answer: each device's screen (its `- device:` item's lines), by the device's name."""
+    parts = re.split(r"^  - device: ", text, flags=re.M)[1:]
+    return {part.split(" ", 1)[0]: "  device: " + part for part in parts}
 
 
 def sent(e: dict) -> dict:
@@ -88,6 +96,9 @@ def core(tmp_path, monkeypatch):
                 "label": name, "key": keys[name], "kind": "KIND_MOBILE" if "iP" in name else "KIND_DESKTOP"}})
             assert r.status_code == 201, r.text
             ids[name] = r.json()["device"]["id"]
+        r = c.post("/v1/workspaces/ws_1/projects", headers=cli, json={"project": {"key": "MB", "work": {
+            "title": "Message Board"}}})                                         # the board an agent opens
+        assert r.status_code == 201, r.text
         conn = db.connect(tmp_path / "board.db")
         who = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
         general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
@@ -146,7 +157,7 @@ def test_sharing_on_moves_a_device_onto_the_shared_layout_and_off_gives_it_a_cop
     r = share(c, core["phone"], mac_id, True)
     assert r.status_code == 200, r.text
     d = r.json()["device"]
-    assert (d["id"], d["label"], d["shares"]) == (mac_id, "James's Mac mini", True)
+    assert (d["id"], d["label"], d["name"], d["shares"]) == (mac_id, "James's Mac mini", "mac-mini", True)
     mac = layout(c, core["mac"])
     assert threads_in(mac) == ["thr_1"] and mac["version"] == 1 and mac["device"]["shares"] is True
     assert threads_in(layout(c, core["cli"])) == ["thr_1"]                    # the shared one now
@@ -160,7 +171,7 @@ def test_sharing_on_moves_a_device_onto_the_shared_layout_and_off_gives_it_a_cop
     assert c.patch(L, headers=core["mac"], json={"version": 4, "windows": windows("thr_8")}).status_code == 409
     # the iPhone stops sharing: a copy of the shared one is its own, at the version it had
     d = share(c, core["phone"], phone_id, False).json()["device"]
-    assert (d["id"], d["label"], d["shares"]) == (phone_id, "James's iPhone", False)
+    assert (d["id"], d["label"], d["name"], d["shares"]) == (phone_id, "James's iPhone", "iphone", False)
     phone = layout(c, core["phone"])
     assert threads_in(phone) == ["thr_1", "thr_7"] and phone["version"] == saved["version"]
     save(c, core["phone"], phone["version"], "thr_9")
@@ -231,8 +242,10 @@ def test_the_layout_from_before_goes_to_the_first_device_that_reads_it(core):
     assert rows(core, "SELECT device_id, unclaimed, version FROM layouts") == [
         {"device_id": None, "unclaimed": True, "version": 2}]
     # an agent looking before any device has read it sees it on each of them, as they still show it
-    text, err = call(c, core["scene"], "read_layout")
-    assert not err and text.count(":w1:t1:p3") == 2, text
+    text, err = call(c, core["scene"], "read_pane_layout")
+    assert not err and [list(placed(s)) for s in screens(text).values()] == [
+        ["mac-mini:w1:t1:p1", "mac-mini:w1:t1:p2", "mac-mini:w1:t1:p3"],
+        ["iphone:w1:t1:p1", "iphone:w1:t1:p2", "iphone:w1:t1:p3"]], text
     with stream(c, core["mac"]) as mac:
         got = layout(c, core["mac"])                                            # the Mac reads first: it keeps it
         assert threads_in(got) == ["thr_1", "thr_2", "thr_3"] and got["version"] == 2
@@ -286,30 +299,35 @@ def test_an_agent_picks_the_device(core):
     assert err and "2 devices" in text and "mac-mini (James's Mac mini)" in text and "iphone (James's iPhone)" in text
     with stream(c, core["phone"]):
         text, err = call(c, scene, "open_pane", project="MB", device="iphone")
-        assert not err and "iphone:w1:t1:p1" in text and "iphone app is open" in text, text
-        text, err = call(c, scene, "read_layout")
+        assert not err and line(text, "address") == "iphone:w1:t1:p1", text
+        assert line(text, "device") == f"iphone ({core['phone_id']})" and line(text, "open_now") == "true", text
+        text, err = call(c, scene, "read_pane_layout")
         assert not err, text
-        assert "mac-mini (James's Mac mini): app not open, layout version 1" in text
-        assert "iphone (James's iPhone): app open now, layout version 1" in text
-        assert f"- mac-mini:w1:t1:p1 (Panes, in front): {core['thread']}" in text
-        assert "- iphone:w1:t1:p1 (Panes, in front): project MB · opened by @scene" in text
+        mac, phone = screens(text)["mac-mini"], screens(text)["iphone"]
+        assert line(mac, "device") == f"mac-mini ({core['mac_id']})" and "open_now" not in mac, text  # not open
+        assert line(mac, "version") == "1" and line(phone, "open_now") == "true" and line(phone, "version") == "1", text
+        pane = placed(mac)["mac-mini:w1:t1:p1"]
+        assert (pane["tab"], pane["front"], pane["pane"]) == ("Panes", "true", {"kind": "thread", "thread": core["thread"]})
+        pane = placed(phone)["iphone:w1:t1:p1"]
+        assert (pane["tab"], pane["front"], pane["pane"]) == ("Panes", "true", {"kind": "project", "project": "MB"})
+        assert pane["opened_by"].startswith("@scene ("), text
     assert threads_in(layout(c, core["mac"])) == [core["thread"]]              # the Mac's own: untouched
     # beside the thread it works in, on the Mac, named by an address; then moved and closed by theirs
     text, err = call(c, scene, "open_pane", extension="github", target={"item": "MB-1"}, at="mac-mini:w1:t1:p1")
-    assert not err and "mac-mini:w1:t1:p2" in text and "isn't open now" in text, text
-    text, err = call(c, scene, "open_pane", terminal_of="scene", device="Mac-Mini", at="w1:t1:p1", split="v")
-    assert not err and "mac-mini:w1:t1:p2" in text, text
-    text, err = call(c, scene, "move_pane", pane="mac-mini:w1:t1:p3", to="mac-mini:w1:t1:p1")
+    assert not err and line(text, "address") == "mac-mini:w1:t1:p2" and "open_now" not in text, text  # not open now
+    text, err = call(c, scene, "open_pane", terminal_of="scene", device="mac-mini", at="w1:t1:p1", split="v")
+    assert not err and line(text, "address") == "mac-mini:w1:t1:p2", text
+    text, err = call(c, scene, "move_pane", address="mac-mini:w1:t1:p3", to="mac-mini:w1:t1:p1")
     assert not err, text
-    text, err = call(c, scene, "move_pane", pane="mac-mini:w1:t1:p1", to="iphone:t1")
+    text, err = call(c, scene, "move_pane", address="mac-mini:w1:t1:p1", to="iphone:t1")
     assert err and "different devices" in text, text
-    text, err = call(c, scene, "close_pane", pane="w1:t1:p1")
+    text, err = call(c, scene, "close_pane", address="w1:t1:p1")
     assert err and "say which" in text, text
-    text, err = call(c, scene, "close_pane", pane="ipad:w1:t1:p1")
+    text, err = call(c, scene, "close_pane", address="ipad:w1:t1:p1")
     assert err and "isn't one of their devices" in text and "mac-mini" in text, text
-    text, err = call(c, scene, "close_pane", pane="iphone:w1:t1:p1")
+    text, err = call(c, scene, "close_pane", address="iphone:w1:t1:p1")
     assert err and "no panes at all" in text, text                            # its only one
-    text, err = call(c, scene, "close_pane", pane="mac-mini:w1:t1:p3")
+    text, err = call(c, scene, "close_pane", address="mac-mini:w1:t1:p3")
     assert not err, text
     audit = rows(core, "SELECT detail FROM audit WHERE action LIKE 'layout.%' ORDER BY id")
     assert ['"device": "iphone"' in r["detail"] or '"device":"iphone"' in r["detail"] for r in audit] == \
@@ -317,20 +335,25 @@ def test_an_agent_picks_the_device(core):
     # with one device, it's that one; with none, the shared layout, by addresses that name none
     assert c.delete(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"]).status_code == 200
     text, err = call(c, scene, "open_pane", project="MB")
-    assert not err and "mac-mini:w1:t1:" in text, text
+    assert not err and line(text, "address").startswith("mac-mini:w1:t1:"), text
+    assert line(text, "device") == f"mac-mini ({core['mac_id']})", text
     assert c.delete(f"/v1/me/devices/{core['mac_id']}", headers=core["mac"]).status_code == 200
     text, err = call(c, scene, "open_pane", project="MB")
-    assert not err and "Opened at w1:t1:p1" in text, text
+    assert not err and line(text, "address") == "w1:t1:p1" and "device" not in text, text
     text, err = call(c, scene, "open_pane", project="MB", device="iphone")
     assert err and "no devices" in text, text
 
 
 def test_an_agent_opens_an_extensions_pane_on_a_machine_it_names(core):
     """open_pane's machine: which node opens an extension's pane when more than one runs the extension (a
-    screen on nixos rather than mac-m4: #extensions "Cam" 11576 [12332]); read_layout says it."""
+    screen on nixos rather than mac-m4: #extensions "Cam" 11576 [12332]); read_pane_layout says it."""
     c, scene = core["c"], core["scene"]
     assert c.delete(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"]).status_code == 200
-    text, err = call(c, scene, "open_pane", extension="screen", pane="live", target={"app": "Blender"},
+    nixos = make_token(core["data"], "nixos-node", "agent")                # nixos's node says hello: core knows nixos
+    with opened(c, nixos) as ws:
+        ws.send_json({"t": "hello", "protocol": 2, "node": "nixos-rs", "machine": "nixos", "version": "0.1.0", "kinds": []})
+        assert ws.receive_json()["t"] == "welcome"
+    text, err = call(c, scene, "open_pane", extension="screen", open="live", target={"app": "Blender"},
                      machine="nixos")
     assert not err, text
 
@@ -343,14 +366,16 @@ def test_an_agent_opens_an_extensions_pane_on_a_machine_it_names(core):
         elif isinstance(node, list):
             for v in node:
                 yield from panes(v)
-    [opened] = [p for p in panes(layout(c, core["mac"])) if p.get("extension") == "screen"]
-    assert (opened["open"], opened["target"], opened["machine"]) == ("live", {"app": "Blender"}, "nixos")
-    text, err = call(c, scene, "read_layout")
-    assert not err and "nixos" in text, text
-    text, err = call(c, scene, "open_pane", extension="screen", pane="live", machine="not a name!")
-    assert err and "isn't a machine's name" in text, text
+    [shown] = [p for p in panes(layout(c, core["mac"])) if p.get("extension") == "screen"]
+    assert (shown["open"], shown["target"], shown["machine"]) == ("live", {"app": "Blender"}, "nixos")
+    text, err = call(c, scene, "read_pane_layout")
+    assert not err, text
+    [pane] = [p["pane"] for p in placed(text).values() if p["pane"].get("extension") == "screen"]
+    assert pane == {"extension": "screen", "open": "live", "target": {"app": "Blender"}, "machine": "nixos"}, text
+    text, err = call(c, scene, "open_pane", extension="screen", open="live", machine="not a name!")
+    assert err and "machine" in text, text
     text, err = call(c, scene, "open_pane", project="MB", machine="nixos")
-    assert err and "give extension too" in text, text
+    assert err and "give shell or extension too" in text, text
 
 
 def test_devices_have_short_names_for_addresses():

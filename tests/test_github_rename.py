@@ -87,4 +87,5 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     finally:
         conn.close()
     audit = c.get(f"{base}/auditEvents", headers=james).json()["auditEvents"]                       # ListAuditEvents
-    assert any(a["action"] == "github.repo_renamed" and a["target"] == NEW for a in audit)
+    assert any(a["action"] == "github.repo_renamed" and a["target"] == {"url": f"https://github.com/{NEW}"}
+               and a["detail"]["from"] == OLD for a in audit)

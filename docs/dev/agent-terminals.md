@@ -16,7 +16,7 @@ So an agent can:
 
 ## How it goes
 
-1. **An agent opens one.** `open_pane(shell={"machine": "studio", "folder": "~/x"})` puts a pane in the
+1. **An agent opens one.** `open_pane(shell={"folder": "~/x"}, machine="studio")` puts a pane in the
    person's layout:
    `{"kind": "terminal", "terminal": {"kind": "shell", "machine", "folder", "driver": "<agent>"}, "ref": "<random>", "opened_by": "<agent>"}`.
    With `"command": "nvim ."` (EXT-16) the pane's `terminal` has it too, and the shell starts that program
@@ -33,7 +33,7 @@ So an agent can:
      ([terminals-signing.md](terminals-signing.md), "A shell that starts a program").
 3. **Core** sends the node `terminal.open` with `driver`, `driver_until` and `driver_mode` in its params,
    and keeps them, with `pane_ref`, on the terminal's record.
-4. **The agent drives it** with `terminal_send`, `terminal_read` and `terminal_wait` on the pane's address.
+4. **The agent drives it** with `send_terminal`, `read_terminal` and `wait_terminal` on the pane's address.
    Each one is a `terminal.drive` job to the node that holds the terminal, and the tool answers with what
    the node says.
 5. **The person watches** every key in their pane. A banner says "@x is typing · Take back" (or "@x is
@@ -41,7 +41,7 @@ So an agent can:
 
 **A shell the person opened.** Every shell pane in the layout carries a `ref` (the app adds one), sent as
 `pane_ref`. **Let @x read** or **Let @x type** in the pane's menu sends a sealed control (below). The
-agent sees it in `read_layout` ("shell on studio in ~/x · @x may type in it") and drives it the same way.
+agent sees it in `read_pane_layout` ("shell on studio in ~/x · @x may type in it") and drives it the same way.
 
 ## Who decides: the node
 
@@ -90,10 +90,10 @@ The node reads with a screen model of its PTY (the `vt100` crate, 1000 lines of 
 | Tool | Does |
 |---|---|
 | `open_pane(shell={"machine", "folder", "command"?}, at?, split?, new_tab?)` | Puts a shell on the person's screen with the agent let type in it, running `command` (`nvim .`) when it's given. Answers its address |
-| `terminal_send(pane, text?, keys?)` | Types, then answers with the screen |
-| `terminal_read(pane, lines=40)` | The last lines |
-| `terminal_wait(pane, pattern, timeout=30)` | Waits for a regex, then answers with the screen (or "not seen") |
-| `read_layout()` | For each shell: where it is, what it runs, and who may read or type in it |
+| `send_terminal(address, text?, keys?)` | Types, then answers with the screen |
+| `read_terminal(address, lines=40)` | The last lines |
+| `wait_terminal(address, pattern, timeout="30s")` | Waits for a regex, then answers with the screen (or "not seen") |
+| `read_pane_layout()` | For each shell: where it is, what it runs, and who may read or type in it |
 
 A shell just put on the screen takes the app a moment to open, so the terminal tools wait up to 8 s for it.
 
@@ -102,7 +102,7 @@ claim in-process (`streams.kick_jobs`), and the node's report wakes the tool in-
 (`terminals.drive_waits`). That assumes one core process, as the terminal relay does already. With more
 than one worker, a drive whose node or report is on another worker isn't lost or stuck: it falls back to
 the change feed (Postgres NOTIFY reaches every process), about 20 ms slower each way. Loopback, release
-node: `terminal_read` 10 ms, `terminal_send` 65 ms (50 of them the node waiting for output to settle).
+node: `read_terminal` 10 ms, `send_terminal` 65 ms (50 of them the node waiting for output to settle).
 
 ## What this changes about terminals
 
@@ -119,7 +119,7 @@ person let that agent drive, and only until `until`.
 | `server/pane_agents.py` | `open_pane` gives an agent's shell pane its `driver` and `ref`; `pane_at` |
 | `server/terminals.py` | `driver*`, `pane_ref` and `command` on the open, `driven` (a pane's terminal), `drive` (the job, its checks, the audit), the relay's `driver` op |
 | `server/v1/terminals.py` | `POST …/terminals` takes `driver`, `driver_until`, `driver_mode`, `pane_ref` |
-| `server/mcp_tools.py` | `open_pane(shell=)`, `terminal_send`, `terminal_read`, `terminal_wait`, `read_layout`'s shells |
+| `typed/panes.py`, `typed/terminals.py` | `open_pane(shell=)`, `send_terminal`, `read_terminal`, `wait_terminal`, `read_pane_layout`'s shells (TYPES-14: AgentPaneService and TerminalService's agents' calls) |
 | `server/pg.py` | `terminals.driver`, `driver_until`, `driver_mode`, `pane_ref`, `command` |
 | `tests/test_agent_terminals.py` | Opening one, each op end to end, the node's word on who may drive, the refusals |
 

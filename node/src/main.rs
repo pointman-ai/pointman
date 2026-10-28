@@ -53,6 +53,7 @@ mod moveoffer;
 mod moves;
 mod needlink;
 mod needs;
+mod node_tools; // TYPES-14: the node's own MCP tools, from node_tools.proto
 mod osc7501;
 mod otlp;
 mod permissions;

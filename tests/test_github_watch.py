@@ -131,7 +131,7 @@ def test_already_finished_unwatch_watching_and_mistakes(made):
     w = watch(made, thr, PR_URL).json()["githubWatch"]
     listed = c.get(f"{NEXT}/threads/{thr}/github-watches", headers=made["james"]).json()["githubWatches"]
     assert [(x["repo"], x["number"]) for x in listed] == [("pointman-ai/message-board", 42)]
-    r = c.delete(f"{NEXT}/threads/{thr}/github-watches/{w['id']['value']}", headers=made["james"])
+    r = c.delete(f"{NEXT}/threads/{thr}/github-watches/{w['id']}", headers=made["james"])
     assert note(made, r, 200).startswith("Stopped watching CI on")
     assert board_rows(made, "SELECT result FROM github_watches")[0]["result"] == "unwatched"
 

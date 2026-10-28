@@ -398,6 +398,7 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
     # laptop's node not there: studio, though signed in there
     conn.execute(f"UPDATE agents SET last_seen = 0 WHERE {db.json_text('info', 'hostname')} = 'laptop'")
     assert on() == "studio"
+    names.machine_number(conn, "nixos")                      # a machine core knows, that notion isn't on
     assert on(["nixos"]) == (400, "nodes: notion is on studio, laptop, not nixos")
     # a server whose auth isn't oauth, and one on no machine
     r = c.post(f"{WS}/mcp-servers", headers=app, json={"name": "plain", "mcpServer": {

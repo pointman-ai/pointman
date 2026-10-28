@@ -238,6 +238,8 @@ def target_pb(action: str, target: str) -> refs_pb2.ObjectRef | None:
         return ref("member", id=f"mem_{target[7:]}")
     if (m := re.fullmatch(r"([a-z]+)_[1-9][0-9]*", target)) and (field := target_fields().get(m.group(1))):
         return ref(field, id=target)
+    if action.startswith("github.") and re.fullmatch(r"[\w.-]+/[\w.-]+", target):   # a repo: its link
+        return refs_pb2.ObjectRef(url=f"https://github.com/{target}")
     if (field := TARGET_NAMED.get(action.split(".", 1)[0])) is not None:
         named = "name" in refs_pb2.ObjectRef.DESCRIPTOR.fields_by_name[field].message_type.fields_by_name
         return ref(field, **({"name": target} if named else {"id": target}))   # (an extension's id is its name)

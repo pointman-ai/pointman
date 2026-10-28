@@ -10,8 +10,8 @@
 //!   tile of a 1280 px grey copy moved by a mean of over 4 grey levels (a failing test changes only text; voicelab
 //!   [22582]); a camera, whose noise moves every frame, if its 64-bit difference hash moved by over 4 bits. At most one
 //!   frame of a share to an agent every 2 s.
-//! - **`look`**, on the session's own `pointman` server (socket.rs), listed only while it's in a call: the newest
-//!   frame of each live share (or one), or a part of the full-size frame to read what's small, at most every 2 s.
+//! - **`look`**, a tool of the node's own (node_tools.rs, NodeToolService.Look), listed only while it's in a call: the
+//!   newest frame of each live share (or one), or a part of the full-size frame to read what's small, at most every 2 s.
 //! - **Agents on other machines** (callrelay.rs): their frames go with the say, and their looks, on the direct stream
 //!   between the two nodes, never through core. Without one, the words go with a line saying it can't reach them.
 //!
@@ -48,9 +48,6 @@ const TILE_MOVED: u64 = 4;
 const HASH_MOVED: u32 = 4;
 /// A frame claiming more pixels a side than this isn't decoded (the apps send at most 1920).
 const MOST_SIDE: usize = 8192;
-/// The tool's name on the session's own `pointman` server: answered by the node, never core's, and never kept in the
-/// session's cached list (relay.rs).
-pub const LOOK: &str = "look";
 /// How long an agent's node waits for the call's node to answer a look (callrelay.rs).
 pub const LOOK_WAIT: Duration = Duration::from_secs(10);
 
@@ -793,66 +790,7 @@ pub fn for_core(text: String, shown: Vec<cr::Shown>) -> String {
     }
 }
 
-// ------------------------------------------------------------------ the session's tool
-
-/// The `look` tool, as the session's `pointman` server lists it while it's in a call.
-pub fn look_tool() -> Value {
-    let fraction = |what: &str| json!({"type": "number", "minimum": 0, "maximum": 1, "description": what});
-    json!({
-        "name": LOOK,
-        "description": "See what's shared in your voice call right now: the newest picture of each screen, camera or \
-            video shared, or only one share. With region, a part of the full-size picture, to read text that's too \
-            small. At most once every 2 s. Your turns already bring each new picture as the person finished \
-            speaking: look when you need it newer, or closer.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "share": {"type": "string", "description": "One share, by the id in its caption (share_3). Unset: every share."},
-                "region": {
-                    "type": "object",
-                    "description": "A part of the picture, as fractions of it from its top left: x 0.5, y 0, w 0.5, h 0.5 is its top-right quarter.",
-                    "properties": {"x": fraction("left edge"), "y": fraction("top edge"), "w": fraction("width"), "h": fraction("height")},
-                    "required": ["x", "y", "w", "h"]
-                }
-            }
-        }
-    })
-}
-
-/// A `look` tool call's arguments: the share and the region asked for.
-pub fn look_args(args: &Value) -> Result<(Option<String>, Option<Region>), String> {
-    let share = match args.get("share") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        Some(_) => return Err("share: a share's id, as its caption names it (share_3)".into()),
-    };
-    let region = match args.get("region") {
-        None | Some(Value::Null) => None,
-        Some(r) => {
-            let f = |k: &str| r.get(k).and_then(Value::as_f64).ok_or_else(|| format!("region: {k} is missing"));
-            Some(Region::new(f("x")?, f("y")?, f("w")?, f("h")?)?)
-        }
-    };
-    Ok((share, region))
-}
-
-/// A `look` tool call's answer: each share's caption and picture, or why there's none.
-pub fn look_answer(got: Result<Vec<cr::Shown>, String>) -> Value {
-    match got {
-        Err(why) => json!({"content": [{"type": "text", "text": why}], "isError": why != NOTHING}),
-        Ok(shown) => {
-            let mut content = vec![];
-            for s in shown {
-                content.push(json!({"type": "text", "text": s.caption}));
-                if let Some(jpeg) = s.jpeg {
-                    let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
-                    content.push(json!({"type": "image", "data": data, "mimeType": "image/jpeg"}));
-                }
-            }
-            json!({"content": content})
-        }
-    }
-}
+// ------------------------------------------------------------------ into the session
 
 /// A user message's content with what's shown before the words (docs/dev/call-video.md): each caption, with its image
 /// after it, then the words.

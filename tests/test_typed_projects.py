@@ -291,8 +291,10 @@ def test_what_the_typed_project_routes_refuse(env):  # noqa: F811
 
 def test_the_openapi_has_projects_calls(env):  # noqa: F811
     d = env["client"].get("/v1/openapi.json").json()
-    assert {"/v1/workspaces/{workspace}/tasks/{task}:transition", "/v1/workspaces/{workspace}/moves/{move}:undo",
-            "/v1/workspaces/{workspace}/projects/{project}/file", "/v1/workspaces/{workspace}/workspaceFile"} <= \
+    assert {"/v1/workspaces/{workspace.id}/tasks/{task.id}:transition",
+            "/v1/workspaces/{workspace.id}/moves/{move.id}:undo",
+            "/v1/workspaces/{workspace.id}/projects/{project.id}/file",
+            "/v1/workspaces/{workspace.id}/workspaceFile"} <= \
         set(d["paths"])
     task = d["components"]["schemas"]["Task"]["properties"]
     assert task["parentTask"]["allOf"][0] == {"$ref": "#/components/schemas/TaskRef"}

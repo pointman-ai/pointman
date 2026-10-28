@@ -5,7 +5,7 @@ from messageboard.server import db, names
 from tests.fake_waker import world  # noqa: F401  (a fixture)
 from tests.test_board import call, channel_id, env, mcp  # noqa: F401  (env is a fixture)
 from tests.test_typed_mcp import line
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref
 
 WS = "/v1/workspaces/ws_1"
 
@@ -83,6 +83,7 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
+    machine_ref(world, "laptop")   # (core knows a machine before a scope names it: TYPES-19)
     r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"name": "laptop"}]}}}, headers=james)
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
