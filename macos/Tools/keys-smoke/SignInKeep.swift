@@ -115,19 +115,19 @@ final class SignInCore: @unchecked Sendable {
                 started += 1
                 if nextWaits { waiting.insert(id) }
                 let label = body?["label"] as? String ?? "work"
-                return (201, ["signIn": ["id": id, "state": "STATE_STARTING", "secret": "github.\(label)"]])
+                return (201, ["signIn": ["id": id, "state": "STATE_STARTING", "secret": ["name": "github.\(label)"]]])
             case ("GET", _) where path.hasPrefix("\(ws)/signIns/sgn_"):
                 let id = String(path.split(separator: "/").last ?? "")
                 func signIn(_ fields: [String: Any]) -> (Int, Any?) {
                     (200, ["signIn": fields.merging(["id": id]) { $1 }])
                 }
                 if waiting.contains(id) {
-                    if approved.contains(id) { return signIn(["state": "STATE_DONE", "secret": "github.work", "version": 1]) }
+                    if approved.contains(id) { return signIn(["state": "STATE_DONE", "secret": ["name": "github.work"], "version": 1]) }
                     return signIn(["state": "STATE_WAITING", "url": Self.link, "code": "WDJB-MJHT", "waits": true,
                                    "prompt": "Enter WDJB-MJHT at \(Self.link), signed in as the GitHub account to add."])
                 }
                 if sent[id] == nil { return signIn(["state": "STATE_CODE", "url": Self.link, "prompt": Self.prompt]) }
-                return signIn(["state": "STATE_DONE", "secret": "github.work", "version": 1])
+                return signIn(["state": "STATE_DONE", "secret": ["name": "github.work"], "version": 1])
             case ("POST", _) where path.hasPrefix("\(ws)/signIns/sgn_") && path.hasSuffix(":answer"):
                 let id = String((path.split(separator: "/").last ?? "").dropLast(":answer".count))
                 sent[id, default: []].append(body?["code"] as? String ?? "")
