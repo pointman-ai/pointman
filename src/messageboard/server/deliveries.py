@@ -116,7 +116,7 @@ def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (OFFER, db.dumps(jobparams.params(OFFER, {"path": path, "delivery": delivery})), handle,
-                        member_id, names.machine_number(conn, machine),
+                        member_id, names.known_machine(conn, machine),
                         workspace_id, t, t)).fetchone()[0]
     return {"id": rid, "from": machine, "to_machine": dest, "to_agent": agent}
 
@@ -201,12 +201,15 @@ def _queue(conn, job, kind: str, machine: str | None, params: dict, result: dict
     """The chain's next job, as the same member, and `next` in this one's result."""
     from .v1.common import encode      # (v1's routers import this module)
 
+    try:
+        number = names.known_machine(conn, machine)
+    except names.NotFound as e:             # renamed since the delivery began: it ends here, saying so
+        return _fail(conn, job, params.get("delivery") or {}, str(e))
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(jobparams.params(kind, params)), job["created_by"], job["member_id"],
-                        names.machine_number(conn, machine), job["workspace_id"],
-                        t, t)).fetchone()[0]
+                       (kind, db.dumps(jobparams.params(kind, params)), job["created_by"], job["member_id"], number,
+                        job["workspace_id"], t, t)).fetchone()[0]
     conn.execute("UPDATE requests SET result = ? WHERE id = ?", (db.dumps({**result, "next": encode("job", rid)}),
                                                                 job["id"]))
 

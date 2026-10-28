@@ -278,7 +278,19 @@ private struct NeedsMenuTransport: ClientTransport {
     check("the menu's Dismiss: off with Undo, then done {dismissed}",
           acts().last == #"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"id":"post_9102"},"reason":"REASON_DISMISSED"}"# && shown.isEmpty, said())
 
-    // 5. a core with no dismiss (before release 45): the record's back, the app says so, and its menu says it can't be
+    // 5. a workflow's card (core's failed run, MB-657): no button, so its menu's first item opens its workflow, and
+    // nothing after its acts repeats that or reads "workflows" as a machine (MB-677)
+    let failed = NeedRecord(id: "workflows/canary", state: "error", app: "workflows", title: "Workflow canary failed",
+                            msg: "step post: core is resting", version: 2, updatedAt: now - 5)
+    model.keepNeedsRecords([failed])
+    await settle(0.6)
+    var flowMenu: OpenedMenu?
+    if let t = table { flowMenu = await rightClick(t, row: 0, window: window) }
+    check("a workflow's card: Open Workflow, then Mark Complete and Dismiss, and nothing that repeats it",
+          shown == ["record:\(failed.id)"] && flowMenu?.items.map { $0.title } == ["Open Workflow", "—", "Mark Complete", "Dismiss"],
+          "\(said()), menu \(flowMenu?.items.map { $0.title } ?? [])")
+
+    // 6. a core with no dismiss (before release 45): the record's back, the app says so, and its menu says it can't be
     // dismissed yet
     NeedsMenuCore.dismissRoute.withLock { $0 = false }
     let stuck = NeedRecord(id: "mac-m4/sessions/scene/permission", state: "blocked", kind: "permission", app: "claude-code",

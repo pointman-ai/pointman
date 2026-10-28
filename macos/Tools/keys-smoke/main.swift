@@ -3681,6 +3681,10 @@ Task { @MainActor in
         await signInKeepChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracekeep" {     // just these: KEYS_SMOKE_ONLY=tracekeep
+        await traceKeepChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sideheader" {    // just these: KEYS_SMOKE_ONLY=sideheader
         await sideHeaderChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5203,6 +5207,7 @@ Task { @MainActor in
               ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
     }
     await settingsChecks()
+    await traceKeepChecks(model: model)                          // Traces kept for, an owner's and a member's (MB-680)
 
     /// selecting a post's text, Needs you by keys (12, 13)
     @MainActor func selectionChecks() async {

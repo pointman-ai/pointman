@@ -6,9 +6,22 @@ import SwiftUI
 // content stays, greyed, with how old it is. Shared with the Mac.
 
 struct PaneView: View {
+    @Environment(\.paneLeave) private var leave
     let pane: PaneSession
     /// this app's stream is up (else what shows may be behind)
     var connected = true
+    /// still opening after `slowAfter`: it says so, with Close
+    @State private var slow = false
+    static let slowAfter: Duration = .seconds(20)
+
+    /// Why it never opened, when it was refused before it showed anything (MB-686: a kept Screen pane asking for
+    /// `view`, which Screen had renamed `live`, said "Opening screen…" for days): nil while it's opening, or once it
+    /// has content, which a later close leaves showing, greyed, with why under it.
+    static func failure(_ pane: PaneSession) -> String? {
+        guard case .closed(let why) = pane.phase else { return nil }
+        let shows = pane.format != nil && (pane.format != .page || pane.pagePath != nil)
+        return shows ? nil : why
+    }
 
     private var live: Bool { pane.phase.takesInput && connected }
     private var dim: Bool {
@@ -40,6 +53,14 @@ struct PaneView: View {
     }
 
     @ViewBuilder private var content: some View {
+        if let why = Self.failure(pane) {
+            failed(why)
+        } else {
+            formatted
+        }
+    }
+
+    @ViewBuilder private var formatted: some View {
         switch pane.format {
         case .page?:
             if let path = pane.pagePath { PanePageView(pane: pane, path: path) }
@@ -76,9 +97,32 @@ struct PaneView: View {
             MarkLoader()
             Text(pane.title.map(AttributedString.init) ?? RefLinks.linked("Opening \(pane.ext)…", [(pane.ext, Ref.ext(pane.ext))]))
                 .font(.callout).foregroundStyle(.secondary)
+            if slow {                                   // its node hasn't answered: say so, and let it go (MB-686)
+                Text("\(pane.machine ?? "Its machine") hasn't opened it yet.").font(.caption).foregroundStyle(.secondary)
+                if let leave { Button("Close Panel", action: leave).buttonStyle(.bordered).accessibilityIdentifier("pane-close") }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity)
+        .task(id: pane.id) {
+            slow = false
+            try? await Task.sleep(for: Self.slowAfter)
+            if !Task.isCancelled, pane.phase == .opening { withAnimation(.smooth(duration: 0.25)) { slow = true } }
+        }
+    }
+
+    /// Refused before it showed anything: why, and Close, whether or not its panel has a bar (MB-686).
+    private func failed(_ why: String) -> some View {
+        ContentUnavailableView {
+            Label("Couldn't open \(pane.title ?? pane.ext)", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(why)
+        } actions: {
+            if let leave { Button("Close Panel", action: leave).buttonStyle(.bordered).accessibilityIdentifier("pane-close") }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity)
+        .accessibilityIdentifier("pane-failed")
     }
 
     /// what the footer says: how old the content is and why, a refusal, or nothing
@@ -90,7 +134,7 @@ struct PaneView: View {
             let when = at.map { $0.formatted(date: .omitted, time: .shortened) } ?? "a while ago"
             return "As of \(when) · \(pane.machine ?? "its machine") is away"
         case .closed(let why):
-            return why
+            return Self.failure(pane) == nil ? why : nil          // a pane that never opened says it in its middle
         default:
             if !connected, !pane.direct { return "Reconnecting…" }
             if pane.stale { return "Catching up…" }

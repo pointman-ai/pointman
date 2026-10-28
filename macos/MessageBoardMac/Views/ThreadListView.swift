@@ -830,7 +830,8 @@ struct NeedsYouListView: View {
     /// click and its menu's first item, and as a reference it read "Open Open the terminal".
     private static func refs(_ r: NeedRecord) -> [RefTarget] {
         var out: [RefTarget] = []
-        if let workflow = WorkflowRefs.workflow(of: r) {           // a workflow's card: its workflow (MB-657)
+        // a workflow's card: its workflow (MB-657), unless that's its own action, its menu's "Open Workflow" (MB-677)
+        if r.button != nil, let workflow = WorkflowRefs.workflow(of: r) {
             out.append(RefTarget("The workflow", WorkflowRefs.url(workflow), symbol: "point.3.connected.trianglepath.dotted"))
         }
         if let machine = r.machine { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
@@ -888,8 +889,11 @@ struct NeedsYouListView: View {
                                     Divider()
                                 }
                                 NeedsMenuItems(target: .record(record))
-                                Divider()
-                                RefMenuItems(Self.refs(record))     // its machine, agent, thread (MB-660)
+                                let refs = Self.refs(record)
+                                if !refs.isEmpty {                  // no divider after its acts when it names nothing
+                                    Divider()
+                                    RefMenuItems(refs)              // its machine, agent, thread (MB-660)
+                                }
                             }
                     }
                 }

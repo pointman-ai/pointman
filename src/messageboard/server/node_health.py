@@ -75,7 +75,7 @@ def report(conn, workspace_id: int, machine: str, parts: list[dict]) -> None:
     conn.execute("""INSERT INTO node_health (workspace_id, machine_id, parts, reported_at) VALUES (?, ?, ?, ?)
                     ON CONFLICT (workspace_id, machine_id) DO UPDATE SET parts = excluded.parts,
                     reported_at = excluded.reported_at""",
-                 (workspace_id, names.machine_number(conn, machine), json.dumps(clean(parts)), db.now()))
+                 (workspace_id, names.machine_number(conn, machine, make=True), json.dumps(clean(parts)), db.now()))
 
 
 def newer(latest: str, version: str) -> bool:
@@ -183,7 +183,7 @@ def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalo
                                                     created_at, updated_at)
                               VALUES ('health.fix', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (db.dumps(jobparams.params("health.fix", params)), me, principal.member_id,
-                            names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                            names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
         audit.by(conn, principal, "health.fix", f"job_{rid}", {"machine": machine, "part": pid, "action": action},
                  workspace_id)
         jobs.append({"job": rid, "machine": machine, "part": pid, "action": action})
@@ -199,7 +199,7 @@ def check_now(conn, workspace_id: int, principal, machines: list[str]) -> list[d
                                                     created_at, updated_at)
                               VALUES ('health.check', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (db.dumps(jobparams.params("health.check", {})), me, principal.member_id,
-                            names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                            names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
         jobs.append({"job": rid, "machine": machine, "part": None, "action": "check"})
     return jobs
 

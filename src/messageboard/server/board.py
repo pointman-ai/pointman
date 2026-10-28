@@ -651,7 +651,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
             title = derive_title(body, titles)
     else:
         title = None
-    machine_id = names.machine_number(conn, machine) if machine is not None else \
+    machine_id = names.known_machine(conn, machine) if machine is not None else \
         conn.execute("SELECT machine_id FROM members WHERE id = ?", (author_id,)).fetchone()["machine_id"]
     # the trace it's posted in, so the run it wakes joins it (otel.py, MB-71): None with OTel off
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
@@ -743,7 +743,7 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                             VALUES ('rename_agent', ?, ?, ?, ?, ?, ?)""",
                          (db.dumps(jobparams.params("rename_agent", {"old": old, "new": new})), new, member_id,
-                          names.machine_number(conn, woken_on), t, t))
+                          names.known_machine(conn, woken_on), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)

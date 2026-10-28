@@ -22,6 +22,8 @@ struct CallFaceDot: View {
     var hand = false
     /// asked in, not in yet (a starting call's agents)
     var waiting = false
+    /// finishing a run before it joins (VOICE-40): a small clock on its face
+    var busy = false
     /// a tap opens their profile (MB-660): not where the whole row is one button (the call bar and pill open the call)
     var opens = false
 
@@ -46,12 +48,14 @@ struct CallFaceDot: View {
                     badge("hand.raised.fill", Tone.warm)
                 } else if muted {
                     badge("mic.slash.fill", .secondary)
+                } else if busy {
+                    badge("clock.fill", .secondary)
                 }
             }
             .animation(.smooth(duration: 0.2), value: speaking)
             .padding(3)
             .accessibilityElement()
-            .accessibilityLabel("@\(handle)\(speaking ? ", speaking" : "")\(hand ? ", hand up" : "")\(muted ? ", muted" : "")\(waiting ? ", joining" : "")")
+            .accessibilityLabel("@\(handle)\(speaking ? ", speaking" : "")\(hand ? ", hand up" : "")\(muted ? ", muted" : "")\(busy ? ", busy" : waiting ? ", joining" : "")")
     }
 
     private func badge(_ symbol: String, _ tint: Color) -> some View {
@@ -65,6 +69,8 @@ struct CallFaceDot: View {
 struct CallFaceRow: View {
     let faces: [CallLook.Member]
     var waiting: [String] = []
+    /// of those, the ones finishing a run (VOICE-40): with a clock
+    var busy: Set<String> = []
     var speaking: Set<String> = []
     var size: CGFloat = 26
     var most = 6
@@ -78,7 +84,7 @@ struct CallFaceRow: View {
         HStack(spacing: -size * 0.22) {
             ForEach(all.prefix(most), id: \.0.handle) { pair in
                 CallFaceDot(handle: pair.0.handle, size: size, speaking: speaking.contains(pair.0.handle), muted: pair.0.muted,
-                            hand: pair.0.hand, waiting: pair.1, opens: opens)
+                            hand: pair.0.hand, waiting: pair.1, busy: pair.1 && busy.contains(pair.0.handle), opens: opens)
             }
             if all.count > most {
                 let more = Text("+\(all.count - most)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -128,6 +134,34 @@ enum CallWords {
     @MainActor static func waiting(_ call: CallLook, model: AppModel?) -> String {
         let who = call.startedBy.map { name($0, model: model) } ?? "The agent"
         return "\(who) is waiting for someone to join, up to 10 min"
+    }
+
+    /// a busy agent under its face and in the invite picker (VOICE-40): "Busy: finishing a run in #pm-voice"; once Force
+    /// Invite went, "Stopping its run to join"; its run just ended, "Joining"
+    static func busy(_ b: CallLook.Busy) -> String {
+        if b.ending { return "Joining" }
+        if b.stopping { return "Stopping its run to join" }
+        return "Busy: finishing a run" + (b.place.map { " in \($0)" } ?? "")
+    }
+
+    /// The same, the run's thread a link (MB-656): its place, else "a run".
+    static func busyLinked(_ b: CallLook.Busy) -> AttributedString {
+        let words = busy(b)
+        guard let thread = b.thread, !b.ending else { return AttributedString(words) }
+        return RefLinks.linked(words, [(b.place ?? "a run", Ref.thread(thread))])
+    }
+
+    /// the call bar's (VOICE-40): "Loupe finishing a run", "Loupe and Cairn finishing runs"; nil with nobody busy
+    @MainActor static func busy(_ call: CallLook, model: AppModel?) -> String? {
+        let finishing = call.busy.filter { !$0.ending }.map(\.handle)
+        guard !finishing.isEmpty else { return nil }
+        return "\(names(finishing, model: model)) finishing \(finishing.count == 1 ? "a run" : "runs")"
+    }
+
+    /// The bar's one line: who's talking; else who's busy; else how many are in.
+    @MainActor static func line(_ call: CallLook, _ speaking: Set<String>, model: AppModel?) -> String {
+        if call.members.contains(where: { speaking.contains($0.handle) }) { return Self.speaking(call, speaking, model: model) }
+        return busy(call, model: model) ?? Self.speaking(call, speaking, model: model)
     }
 
     /// A line of these words with each person in it a link to their profile (MB-660); you stay words.
@@ -225,7 +259,8 @@ struct CallCard: View {
                 }
             } else {
                 HStack(spacing: Space.s) {
-                    CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [], opens: true)
+                    CallFaceRow(faces: look.members, waiting: look.asked, busy: Set(look.busy.map(\.handle)),
+                                speaking: mine ? calls?.speaking ?? [] : [], opens: true)
                     if look.waiting {                                   // an agent's call, no person in it yet (VOICE-25)
                         Text(CallWords.linked(CallWords.waiting(look, model: model), [look.startedBy].compactMap { $0 }, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -314,7 +349,12 @@ struct CallBar: View {
                     }
                     Text(call.phase == .starting ? "Starting…" : CallWords.speaking(call, calls.speaking, model: model))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    CallFaceRow(faces: call.members, waiting: call.asked, speaking: calls.speaking, size: 24, most: 5)
+                    if let busy = CallWords.busy(call, model: model) {         // who's finishing a run first (VOICE-40)
+                        Label(busy, systemImage: "clock").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .accessibilityIdentifier("call-bar-busy")
+                    }
+                    CallFaceRow(faces: call.members, waiting: call.asked, busy: Set(call.busy.map(\.handle)), speaking: calls.speaking,
+                                size: 24, most: 5)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -344,7 +384,8 @@ struct CallBar: View {
                         if model.calls.myShares.isEmpty {
                             TimelineView(.periodic(from: .now, by: 1)) { context in
                                 // only the parts it has: a call not started yet has no length, so no "· " before who's in it
-                                Text([call.length(now: context.date), CallWords.speaking(call, calls.speaking, model: model)]
+                                // who's talking, else who's finishing a run (VOICE-40), else how many are in
+                                Text([call.length(now: context.date), CallWords.line(call, calls.speaking, model: model)]
                                     .filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                             }

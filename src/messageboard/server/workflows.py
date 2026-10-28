@@ -260,12 +260,24 @@ def owner(conn, workspace_id: int, member_id: int) -> bool:
 
 
 def run_as_now(conn, row) -> str | None:
-    """Who workflow `row` runs as now (FLOW-29): the robot the revision that runs names, or (off) the newest's, as
-    live_text reads it; None for whoever switches it on, or for one that isn't saved yet."""
+    """Who workflow `row` runs as now (FLOW-29): the robot the revision that runs names (live_text), or (off) the one
+    the newest revision an owner saved names, so no one else's draft changes who it would run as (boardsmith, FLOW-37
+    [24674]); None for whoever switches it on, or for one no owner has saved."""
     if row is None:
         return None
+    if row["enabled"]:
+        text = live_text(conn, row)
+    else:
+        kept = conn.execute("""SELECT r.text FROM workflow_revisions r
+                               JOIN workspace_members w ON w.member_id = r.saved_by AND w.workspace_id = ?
+                               JOIN members m ON m.id = r.saved_by
+                               WHERE r.workflow_id = ? AND w.role = 'owner' AND m.kind = 'human'
+                               ORDER BY r.revision DESC LIMIT 1""", (row["workspace_id"], row["id"])).fetchone()
+        if kept is None:
+            return None
+        text = kept[0]
     try:
-        return parse(live_text(conn, row)).run_as
+        return parse(text).run_as
     except Problems:
         return None
 
@@ -299,8 +311,10 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     nothing, and a workflow that's on keeps running the revision a person saved, so an agent (one a webhook's text
     talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
     patchbay's review, #security 18010 [18471]). Its `run_as` must name an extension's robot here (Problems), and only
-    the workspace's owners change it from who it runs as now, or save one that has it switched on (NotOwner; FLOW-29):
-    `run_as` in what's returned is (before, after) when it changed, for the audit."""
+    the workspace's owners save one that puts it live (a person's with `on = true`) changing it from who it runs as
+    now, or with it at all (NotOwner; FLOW-29). Anyone else's with a new `run_as` is a draft, or a person's saved
+    off: either way switch() needs an owner to put a robot's steps live (boardsmith, FLOW-37 [24674]). `run_as` in
+    what's returned is (before, after) when an owner's save changed it, for the audit."""
     w = parse(text, sent=True)
     text = w.text
     row = get(conn, workspace_id, name)
@@ -314,12 +328,13 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
                                       "the workspace (pointman members create --kind robot), or take run_as out.")])
     was = run_as_now(conn, row)
     mine = owner(conn, workspace_id, member_id)
-    if w.run_as != was and not mine:
-        raise NotOwner(_run_as_change(name, was, w.run_as))
-    if person and w.on and w.run_as and not mine:
-        # its steps would go live as the robot's: an owner's to save so, as they are to switch on (switch())
-        raise NotOwner(f"only the workspace's owners put steps live that run as @{w.run_as}: save it off, or ask an "
-                       f"owner to save this revision of {name}")
+    if person and w.on and not mine:            # it would go live as this revision says
+        if w.run_as != was:
+            raise NotOwner(_run_as_change(name, was, w.run_as))
+        if w.run_as:
+            # its steps would go live as the robot's: an owner's to save so, as they are to switch on (switch())
+            raise NotOwner(f"only the workspace's owners put steps live that run as @{w.run_as}: save it off, or ask "
+                           f"an owner to save this revision of {name}")
     now = db.now()
     rev = row["revision"] + 1 if row else 1
     if row is None:
@@ -341,7 +356,7 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
         conn.execute("""UPDATE workflows SET enabled = ?, enabled_by = ?, live_revision = ?, failures = 0
                         WHERE id = ?""", (on, member_id if on else None, rev if on else None, wid))
         return {"id": wid, "revision": rev, "on": on, "draft": False, "live": rev if on else None,
-                "warnings": w.warnings, "run_as": (was, w.run_as) if w.run_as != was else None}
+                "warnings": w.warnings, "run_as": (was, w.run_as) if mine and w.run_as != was else None}
     on = bool(row and row["enabled"])
     person_row = board_person(conn, row["enabled_by"]) if on else None
     if person_row:

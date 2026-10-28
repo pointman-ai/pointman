@@ -118,14 +118,69 @@ enum UnifiedDiff {
 
     /// How many lines a diff draws, to fold a long one until it's asked for.
     static let long = 300
+    /// In a post, which a thread scrolls past, a file over this many lines starts folded to its header, as GitHub's
+    /// review pages fold one (MB-685; James, 649 [23985]).
+    static let longInPost = 20
+
+    /// Whether a file of `count` lines starts folded: past `long` in a pane, past `longInPost` in a post.
+    static func folds(_ count: Int, inPost: Bool) -> Bool { count > (inPost ? longInPost : long) }
+}
+
+extension PaneBlock.Code {
+    /// Drawn in a file's box (CodeFileBox), numbered, rather than as a post's fenced code.
+    var isFile: Bool { path != nil || lines != nil || start != nil }
+}
+
+/// The posts whose folded files z opened (post.unfold, MB-685): each shows its files open until z again, and a
+/// tap on one header still folds or opens that one.
+@MainActor @Observable
+final class PostFolds {
+    static let shared = PostFolds()
+    private(set) var open: Set<Int> = []
+
+    func toggle(_ post: Int) {
+        if open.contains(post) { open.remove(post) } else { open.insert(post) }
+    }
+
+    func isOpen(_ post: Int?) -> Bool { post.map(open.contains) ?? false }
+
+    /// Whether any of a post's blocks starts folded: a diff's file or a code file over `UnifiedDiff.longInPost`.
+    static func folds(_ blocks: [PaneBlock]) -> Bool {
+        blocks.contains { block in
+            switch block.kind {
+            case .diff(let files, _): files.contains { UnifiedDiff.folds($0.lines.count, inPost: true) }
+            case .code(let code): code.isFile && UnifiedDiff.folds(CodeBoxes.fileLines(code.text).count, inPost: true)
+            case .stack(let children, _, _): folds(children)
+            default: false
+            }
+        }
+    }
+}
+
+/// The Mac's key on a selected post (keys.toml's post.unfold, z): its folded files open, or fold again. True: it
+/// was the key.
+enum FoldKeys {
+    @MainActor static func press(_ id: String, _ m: Message, model: AppModel) -> Bool {
+        press(id, post: m.id, blocks: m.components?.blocks ?? [], model: model)
+    }
+
+    @MainActor static func press(_ id: String, post: Int, blocks: [PaneBlock], model: AppModel) -> Bool {
+        guard id == "post.unfold" else { return false }
+        if PostFolds.folds(blocks) { PostFolds.shared.toggle(post) } else { model.notice = "That post has no folded files" }
+        return true
+    }
 }
 
 /// A file with its line numbers, the lines its block points at picked out; a long one shows the part
 /// around them, the rest a tap away.
 struct CodeFileBox: View {
+    @Environment(\.paneInPost) private var inPost
+    @Environment(\.panePost) private var post
     let file: CodeFile
     let lines: ClosedRange<Int>?
     @State private var whole = false
+    /// its header tapped: open when it started folded, folded when it started open
+    @State private var flipped = false
 
     var body: some View {
         let all = CodeBoxes.fileLines(file.text)
@@ -134,26 +189,53 @@ struct CodeFileBox: View {
         let language = CodeBoxes.language(path: file.path, hint: file.language)
         let digits = String(first + all.count).count
         let palette = ActiveLook.shared.syntax
+        let opened = PostFolds.shared.isOpen(post)
+        // in a post, a long file folds to its header (MB-685); a pane draws it as before
+        let folds = inPost && UnifiedDiff.folds(all.count, inPost: true)
+        let folded = (folds && !opened) != flipped
         CodeBox {
-            HStack(spacing: Space.s) {
-                Image(systemName: "doc.text").foregroundStyle(.secondary)
-                Text(verbatim: file.path).font(CodeBoxes.font.weight(.semibold)).lineLimit(1).truncationMode(.head)
-                Spacer(minLength: Space.s)
-                if let lines {
-                    Text(lines.count == 1 ? "line \(lines.lowerBound)" : "lines \(lines.lowerBound)–\(lines.upperBound)")
-                        .font(.caption.weight(.medium)).foregroundStyle(Tone.highlight)
-                }
+            if folds {
+                Button { withAnimation(.snappy(duration: 0.2)) { flipped.toggle() } } label: { header(lines, folded: folded, count: all.count) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(file.path), \(all.count) lines")
+                    .accessibilityHint(folded ? "Shows its lines" : "Hides its lines")
+            } else {
+                header(lines, folded: nil, count: all.count)
             }
         } rows: {
-            if shown.lowerBound > first { more("Show lines \(first)–\(shown.lowerBound - 1)") }
-            ForEach(Array(shown), id: \.self) { n in
-                let picked = lines?.contains(n) == true
-                CodeRow(numbers: [n], digits: digits, marker: nil, text: all.indices.contains(n - first) ? all[n - first] : "",
-                        language: language, palette: palette,
-                        tint: picked ? Tone.highlight.opacity(Fill.chip) : nil, gutter: picked ? Tone.highlight.opacity(Fill.edge) : nil)
+            if !folded {
+                if shown.lowerBound > first { more("Show lines \(first)–\(shown.lowerBound - 1)") }
+                ForEach(Array(shown), id: \.self) { n in
+                    let picked = lines?.contains(n) == true
+                    CodeRow(numbers: [n], digits: digits, marker: nil, text: all.indices.contains(n - first) ? all[n - first] : "",
+                            language: language, palette: palette,
+                            tint: picked ? Tone.highlight.opacity(Fill.chip) : nil, gutter: picked ? Tone.highlight.opacity(Fill.edge) : nil)
+                }
+                if shown.upperBound < first + all.count - 1 { more("Show lines \(shown.upperBound + 1)–\(first + all.count - 1)") }
             }
-            if shown.upperBound < first + all.count - 1 { more("Show lines \(shown.upperBound + 1)–\(first + all.count - 1)") }
         }
+        .onChange(of: opened) { flipped = false }               // z opens or folds every file of its post at once
+    }
+
+    /// Its path, and the lines it points at; with `folded` (a post's long file), a chevron and, folded, how long it is.
+    private func header(_ lines: ClosedRange<Int>?, folded: Bool?, count: Int) -> some View {
+        HStack(spacing: Space.s) {
+            if let folded {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(folded ? 0 : 90))
+            }
+            Image(systemName: "doc.text").foregroundStyle(.secondary)
+            Text(verbatim: file.path).font(CodeBoxes.font.weight(.semibold)).lineLimit(1).truncationMode(.head)
+            Spacer(minLength: Space.s)
+            if let lines {
+                Text(lines.count == 1 ? "line \(lines.lowerBound)" : "lines \(lines.lowerBound)–\(lines.upperBound)")
+                    .font(.caption.weight(.medium)).foregroundStyle(Tone.highlight)
+            }
+            if folded == true {
+                Text("\(count) lines").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func more(_ words: String) -> some View {
@@ -167,6 +249,7 @@ struct CodeFileBox: View {
 
 /// One changed file: a header that folds it (its status, path and +/− counts), then its diff.
 struct CodeDiffBox: View {
+    @Environment(\.paneInPost) private var inPost
     let file: CodeFileDiff
     let lines: [DiffLine]
     let folded: Bool
@@ -204,7 +287,7 @@ struct CodeDiffBox: View {
                         DiffRow(line: line, digits: digits, language: language, palette: palette)
                     }
                 }
-            } else if lines.count > UnifiedDiff.long {
+            } else if lines.count > UnifiedDiff.long, !inPost {     // a post's folded files all say it the same way: their header
                 Text("\(lines.count) lines: tap its name to show them")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, Space.s).padding(.vertical, Space.xs)
             }

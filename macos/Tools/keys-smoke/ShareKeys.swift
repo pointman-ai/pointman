@@ -200,7 +200,7 @@ actor SmokeShareCalls: CallsAPI {
     func join(_ id: String) async throws -> CallState { call }
     func leave(_ id: String) async throws -> CallState { call }
     func update(_ id: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState { call }
-    func invite(_ id: String, agents: [String]) async throws -> CallState { call }
+    func invite(_ id: String, agents: [String], force: Bool) async throws -> CallState { call }
     func show(_ id: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int { 1 }
     func end(_ id: String) async throws -> CallState { call }
     func get(_ id: String) async throws -> CallState { call }

@@ -180,7 +180,7 @@ def queue(c, row, kind: str, params, member_id: int | None, by: str | None) -> i
     today = jobparams.params(kind, jobparams.params_dict(jobs_pb2.JobParams(**{jobparams.member(kind): params})))
     return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                               updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                     (kind, json.dumps(today), by, member_id, names.machine_number(c, row["machine"]),
+                     (kind, json.dumps(today), by, member_id, names.known_machine(c, row["machine"]),
                       row["workspace_id"], t, t)).fetchone()[0]
 
 
@@ -540,7 +540,7 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
         cid = c.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, started_by, started_at,
                                               updated_at, agents, starter_waits)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) <> 0) RETURNING id""",
-                        (x.w.id, root["id"], root["channel_id"], names.machine_number(c, machine), x.p.member_id, t, t,
+                        (x.w.id, root["id"], root["channel_id"], names.known_machine(c, machine), x.p.member_id, t, t,
                          json.dumps([a["id"] for a in agents]), waits)).fetchone()[0]
         mid = board.post(c, root["channel_id"], x.p.member_id, f"📞 {name_of(c, x.p.member_id)} started a call",
                          thread_id=root["id"])

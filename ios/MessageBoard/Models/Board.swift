@@ -19,12 +19,16 @@ struct Member: Codable, Hashable, Identifiable {
     var extensionId: String? = nil
     /// an agent's: the machine its node runs it on (VOICE-23: a call takes agents from any machine)
     var machine: String? = nil
+    /// in the workspace's agent registry (ListAgents); nil when the app hasn't read it with this member
+    var registered: Bool? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
     /// extension's own account (@spacesheep). A mention wakes none, and they're listed apart from agents.
     var isRobot: Bool { kind == "robot" }
-    var isSession: Bool { session != nil }
+    /// a session of its own, not an agent: one that began as a session and was registered since (@boardsmith,
+    /// @shipwright: core still gives them their session) is an agent (MB-687)
+    var isSession: Bool { session != nil && registered != true }
     /// the Mac starts a Claude Code session for it when it's mentioned
     var wakes: Bool { wake ?? false }
     var initials: String {
@@ -598,11 +602,12 @@ struct NeedRecord: Codable, Hashable, Identifiable {
 
     var isDone: Bool { state == "done" }
 
-    /// the machine it's on: core's node, else the id's first segment, unless it's core's or an agent's
+    /// the machine it's on: core's node, else the id's first segment, unless it's core's, an agent's or a workflow's
+    /// (core's `workflows/<name>…`, which no node sends: MB-677)
     var machine: String? {
         if let node { return node }
         let first = id.prefix { $0 != "/" }
-        return first.isEmpty || first == "core" || first == "agents" ? nil : String(first)
+        return first.isEmpty || first == "core" || first == "agents" || WorkflowRefs.workflow(of: self) != nil ? nil : String(first)
     }
 
     /// the agent it's about: one that raised it (`agents/<handle>/…`), or whose session on a machine is blocked or

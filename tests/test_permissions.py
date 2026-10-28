@@ -300,8 +300,15 @@ def test_what_a_request_may_ask_for(core):
     assert ask(core, why=" ").status_code == 400
     # a person names the machine; an agent's is where it runs unless it names one
     assert ask(core, who=james).status_code == 400
-    r = ask(core, who=james, machine={"name": "nixos"})         # a machine whose node core hasn't heard from
-    nixos = machine(core["data"], "nixos")
+    # a machine whose node core hasn't heard from: refused, and none made (a rule is for a machine with a node,
+    # shipwright, thread 24392 [25253])
+    r = ask(core, who=james, machine={"name": "nixos"})
+    assert (r.status_code, r.json()["error"]["message"]) == (404, "machine: no machine nixos"), r.text
+    cx = db.connect(core["data"] / "board.db")
+    assert cx.execute("SELECT COUNT(*) FROM machines WHERE name = 'nixos'").fetchone()[0] == 0
+    cx.close()
+    nixos = machine(core["data"], "nixos")                      # once its node's report has made it
+    r = ask(core, who=james, machine={"name": "nixos"})
     assert r.status_code == 201 and r.json()["permission"]["machine"] == nixos, r.text
     assert handle(r.json(), r.json()["permission"]["askedBy"]) == "james"
     assert ok(ask(core, rule="Read(~/x)", machine={"name": "nixos"}), 201)["permission"]["machine"] == nixos

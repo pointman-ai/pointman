@@ -194,6 +194,27 @@ final class CallStartTests: XCTestCase {
         XCTAssertEqual(V1Models.member(typed).machine, "nixos")
     }
 
+    /// An agent that began as a session and was registered since (@boardsmith: core still gives it its session) is an
+    /// agent: in the picker, its wake read from the registry. A session that isn't registered stays out (MB-687; James,
+    /// 21258 [24048]: "boardsmith didn't appear in the list of agents").
+    func testARegisteredAgentWithASessionIsOffered() throws {
+        func typed(_ id: Int, _ handle: String) throws -> Components.Schemas.Member {
+            try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"""
+                {"id": "mem_\#(id)", "handle": "\#(handle)", "name": "\#(handle)", "kind": "KIND_AGENT",
+                 "machine": {"name": "mac-m4"}, "session": {"machine": {"name": "mac-m4"}, "folder": "/Users/jamesbriggs/Documents/message-board",
+                 "open": true, "parent": {"id": "mem_3"}, "agent": {"id": "mem_\#(id)"}}}
+                """#.utf8))
+        }
+        let registry = ["boardsmith": BoardV1.Agent(id: "mem_44", handle: "boardsmith", name: "Boardsmith", wakes: true)]
+        let boardsmith = V1Models.member(try typed(44, "boardsmith"), agents: registry)
+        let stray = V1Models.member(try typed(45, "claude-7f3a"), agents: registry)
+        XCTAssertFalse(boardsmith.isSession, "registered: an agent")
+        XCTAssertEqual(boardsmith.wake, true, "its wake from the registry")
+        XCTAssertTrue(stray.isSession, "not registered: a session of its own")
+        XCTAssertEqual(CallStartList.rows(posts: [], members: [boardsmith, stray]).map(\.member.handle), ["boardsmith"])
+        XCTAssertNil(V1Models.member(try typed(46, "nobody"), agents: nil).registered, "no registry, nothing known: not said")
+    }
+
     /// An agent's call: waiting for a person while none is in it, the agent's face among those asked; ended with nobody
     /// having come, "nobody joined" (VOICE-25).
     func testAnAgentsCallWaitsThenSaysNobodyJoined() {

@@ -837,6 +837,7 @@ struct ThreadView: View {
         PostKeys.took(id, in: threadId)
         if PinKeys.press(id, m, model: model) { return .handled }       // ⇧P, ⌥⇧P: pin it (MB-624)
         if ShowInCallKeys.press(id, m, model: model) { return .handled } // C: show it in your call (VOICE-16)
+        if FoldKeys.press(id, m, model: model) { return .handled }       // z: open its folded files (MB-685)
         if let archive, ThreadArchiveKeys.changes.contains(id) {                    // nothing changes in an archived thread (MB-638)
             model.notice = ThreadArchiveKeys.refused(archive, model)
             return .handled

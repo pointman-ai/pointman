@@ -270,15 +270,18 @@ enum V1Models {
     /// Someone in the workspace (ListMembers), and for an agent's session where it runs and whether it's open.
     static func member(_ m: Components.Schemas.Member, agents: [String: BoardV1.Agent]? = nil, linked: Linked = .none) -> Member {
         let handle = m.handle ?? "", kind = BoardV1.word(m.kind, "KIND_") ?? "person"
-        var wake = Directory.shared.member(handle)?.wake
-        if let agents, kind == "agent", m.session == nil { wake = agents[handle]?.wakes ?? false }
+        let known = Directory.shared.member(handle)
+        // in the registry, whether or not core gives it a session (MB-687); without the registry, as the app knew it
+        let registered = kind == "agent" ? agents.map { $0[handle] != nil } ?? known?.registered : nil
+        var wake = known?.wake
+        if let agents, kind == "agent", m.session == nil || registered == true { wake = agents[handle]?.wakes ?? false }
         let session = m.session.map {
             MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: MachineNames.shared.key($0.machine), seen: nil,
                           parent: linked.member($0.parent)?.handle)
         }
         return Member(id: BoardV1.number(m.id) ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine))
+                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).

@@ -81,7 +81,7 @@ latest: dict[str, dict] = {}
 def record(conn, machine: str, samples: list[dict]) -> int:
     """A machine's samples (agent/machine.py), keeping KEEP_DAYS of them, and its newest for OTel."""
     with db.transaction(conn):
-        number = names.machine_number(conn, machine)
+        number = names.machine_number(conn, machine, make=True)
         rows = [(number, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
         conn.executemany(f"INSERT INTO machine_metrics (machine_id, t, {', '.join(FIELDS)}) VALUES "
                          f"(?, ?, {', '.join('?' * len(FIELDS))})", rows)

@@ -106,8 +106,8 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
                         person_id = excluded.person_id, started_by = excluded.started_by,
                         created_at = excluded.created_at, expires_at = excluded.expires_at, request_id = NULL,
                         used_at = NULL""",
-                 (_hash(state), check_extension(extension), names.machine_number(conn, machine), person_id, started_by,
-                  t, t + STATE_SECONDS))
+                 (_hash(state), check_extension(extension), names.machine_number(conn, machine, make=True), person_id,
+                  started_by, t, t + STATE_SECONDS))
 
 
 def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
@@ -129,7 +129,7 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
                           VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("oauth_code", {"extension": row["extension"], "state": state,
                                                           "person": person["handle"]})),
-                        person["handle"], person["id"], names.machine_number(conn, row["machine"]), t, t)).fetchone()[0]
+                        person["handle"], person["id"], names.known_machine(conn, row["machine"]), t, t)).fetchone()[0]
     conn.execute("UPDATE oauth_states SET used_at = ?, request_id = ? WHERE state_hash = ?", (t, rid, row["state_hash"]))
     with _lock:
         for k, v in list(_codes.items()):
@@ -302,7 +302,7 @@ def _hand_to(conn, name: str, machine: str, had: str | None) -> None:
     conn.execute("""INSERT INTO oauth_refreshers (item_id, machine_id, since)
                     VALUES ((SELECT id FROM vault_items WHERE name = ?), ?, ?)
                     ON CONFLICT (item_id) DO UPDATE SET machine_id = excluded.machine_id, since = excluded.since""",
-                 (name, names.machine_number(conn, machine), db.now()))
+                 (name, names.known_machine(conn, machine), db.now()))
     log.info("oauth: %s refreshes %s now (was %s)", machine, name, had or "nobody")
 
 

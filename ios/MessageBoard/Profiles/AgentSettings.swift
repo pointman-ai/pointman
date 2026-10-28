@@ -38,6 +38,14 @@ struct AgentSettingsSection: View {
                         LabeledContent(label) {                         // its machine, with its state (MB-660)
                             RefChip(model.look(machine: machine), url: Ref.machine(machine))
                         }
+                    } else if label == "Runs in" {
+                        LabeledContent(label) {                         // its client is an extension: its page (MB-691)
+                            HStack(spacing: Space.xs) {
+                                let client = AgentSettings.clientExtension(agent.client)
+                                RefChip(model.look(extension: client), url: Ref.ext(client))
+                                if let m = agent.model, !m.isEmpty { Text("model \(m)").foregroundStyle(.secondary) }
+                            }
+                        }
                     } else {
                         LabeledContent(label, value: value)
                     }
@@ -436,6 +444,9 @@ enum AgentSettings {
          ("Session", a.resident == true ? "Stays open between posts" : "A new run each time it's woken"),
          ("Limits", limits(a.limits))]
     }
+
+    /// The extension an agent runs in: its client's id (James, 24195 [24198]: "the agent's client is always an extension").
+    static func clientExtension(_ c: String?) -> String { (c?.isEmpty == false ? c : nil) ?? "claude" }
 
     static func client(_ c: String?) -> String {
         switch c ?? "claude" {

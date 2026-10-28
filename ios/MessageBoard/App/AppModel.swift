@@ -1177,12 +1177,13 @@ final class AppModel {
             if member.id == me?.id { me = member }
         case "agent.updated":                               // whether it wakes when mentioned; an open profile's settings
             if let a = e.agent { agentUpdated = a }
-            guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && $0.session == nil }) else { return true }
+            guard let a = e.agent, let i = members.firstIndex(where: { $0.handle == a.handle && !$0.isSession }) else { return true }
             let m = members[i]
             guard m.wake != a.wakes else { return true }
             var all = members
             all[i] = Member(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
-                            lastSeen: m.lastSeen, wake: a.wakes, session: m.session, avatar: m.avatar)
+                            lastSeen: m.lastSeen, wake: a.wakes, session: m.session, avatar: m.avatar,
+                            extensionId: m.extensionId, machine: m.machine, registered: m.registered)
             learn(all)
         case "node.updated":
             guard let node = e.node else { return true }

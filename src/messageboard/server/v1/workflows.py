@@ -95,7 +95,8 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
     is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
     it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
     switches nothing: one that's on keeps running the revision a person saved, and that person is told. Its `run_as`
-    names an extension's robot its runs act as, and only the workspace's owners change it (403; FLOW-29), audited."""
+    names an extension's robot its runs act as, and only the workspace's owners put a change to it live (403;
+    FLOW-29), audited: anyone else's is a draft, or saved off, for an owner to switch on."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read workflows; members and agents write them")
     if not wf.NAME.fullmatch(name):
@@ -110,7 +111,7 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
                           revision=int(tag) if tag else None)
             if dry_run:
                 raise _DryRun(out)
-            if out["run_as"]:       # an owner changed who it runs as (FLOW-29)
+            if out["run_as"]:       # an owner's save changed who it runs as (FLOW-29)
                 from .. import audit
                 was, now = out["run_as"]
                 audit.by(c, p, "workflow.run_as", f"flow_{out['id']}", {

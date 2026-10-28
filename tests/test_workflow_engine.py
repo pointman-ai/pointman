@@ -9,7 +9,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board, db, needs, workflow_runs
+from messageboard.server import board, db, names, needs, workflow_runs
 from messageboard.server import workflow_graph as graph
 from messageboard.server import workflows as wf
 from messageboard.server.app import create_app
@@ -467,7 +467,9 @@ def cve(env):
 
 
 def beat(env, machine: str = "studio", ext: str = "cve", state: str = "running"):
-    """The node on `machine` says it's running the extension, or what state it's in (its heartbeat)."""
+    """The node on `machine` says it's running the extension, or what state it's in (its heartbeat); core knows the
+    machine, as its node's first report made it (TYPES-19: a heartbeat alone makes none)."""
+    names.machine_number(env["conn"], machine)
     info = {"hostname": machine, "extensions": [{"id": ext, "version": "0.1.0", "state": state}]}
     assert env["c"].post("/api/agent/heartbeat", json={"info": info}, headers=env["mac"]).status_code == 200
 
@@ -696,6 +698,7 @@ def test_a_call_with_no_answer_in_time_fails_and_its_job_is_cancelled(cve):
 
 
 def test_a_call_to_a_machine_thats_off_fails_at_once_queueing_nothing(cve):
+    names.machine_number(cve["conn"], "air")      # (a machine core knows, as its node's report made it: TYPES-19)
     save(cve, "scan", scan(machine="air"))
     rid = fire(cve, "scan", {})
     run = run_of(cve, rid)

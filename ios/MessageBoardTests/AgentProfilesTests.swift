@@ -670,4 +670,13 @@ final class PendingProfileTests: XCTestCase {
         XCTAssertEqual(PartRow.status(failing).words, "Failing")
         XCTAssertEqual(UpkeepModel.kindTitle("profile"), "Agent profiles", "a machine's profiles are a group of their own")
     }
+
+    /// An agent runs in its client, which is an extension with a page: the profile's "Runs in" is its pill (MB-691;
+    /// James, 24195 [24198]). With no client said, it's Claude Code's.
+    func testRunsInIsItsClientsExtension() {
+        XCTAssertEqual(AgentSettings.clientExtension(nil), "claude")
+        XCTAssertEqual(AgentSettings.clientExtension(""), "claude")
+        XCTAssertEqual(AgentSettings.clientExtension("codex"), "codex")
+        XCTAssertEqual(AgentSettings.client("codex"), "Codex", "its name as the words say it")
+    }
 }

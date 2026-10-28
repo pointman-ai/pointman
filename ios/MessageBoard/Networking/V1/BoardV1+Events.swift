@@ -115,7 +115,7 @@ extension BoardEvent {
     init?(_ e: TypedEvent, linked: Linked) {
         guard let cursor = e.id, let type = Self.kind(of: e) else { return nil }
         let held = (e.threadArchived?.thread ?? e.threadRestored?.thread).flatMap { V1Models.thread($0, linked: linked) }   // MB-638
-        let call = (e.callStarted?.call ?? e.callUpdated?.call ?? e.callEnded?.call).flatMap(CallState.init)   // VOICE-16
+        let call = (e.callStarted?.call ?? e.callUpdated?.call ?? e.callEnded?.call).flatMap { CallState($0, linked: linked) }   // VOICE-16, VOICE-40
         self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.channelId,
                   thread: e.thread?.number ?? held?.id ?? call?.thread)
         threadInfo = held

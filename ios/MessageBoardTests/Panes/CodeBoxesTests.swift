@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 #if os(macOS)
 @testable import Message_Board
@@ -71,4 +72,115 @@ final class CodeBoxesTests: XCTestCase {
         XCTAssertEqual(CodeBoxes.language(path: "notes.txt", hint: "Swift"), .swift)
         XCTAssertNil(CodeBoxes.language(path: ".env", hint: nil))
     }
+
+    /// In a post, a file over 20 lines starts folded to its header, as GitHub's review pages fold one (MB-685); a
+    /// pane keeps its 300.
+    func testAPostFoldsALongFileAndAPaneKeepsItsOwnRule() {
+        XCTAssertFalse(UnifiedDiff.folds(20, inPost: true), "short: folding it costs a tap")
+        XCTAssertTrue(UnifiedDiff.folds(21, inPost: true))
+        XCTAssertTrue(UnifiedDiff.folds(208, inPost: true), "[23973]'s 207-line file, with its hunk's header")
+        XCTAssertFalse(UnifiedDiff.folds(208, inPost: false), "a pane has the room")
+        XCTAssertTrue(UnifiedDiff.folds(301, inPost: false))
+    }
+
+    /// z on a selected post opens its folded files and folds them again; a post with none says so.
+    @MainActor func testZOpensAPostsFoldedFiles() {
+        func patch(_ n: Int) -> String { "@@ -0,0 +1,\(n) @@\n" + (1...n).map { "+line \($0)" }.joined(separator: "\n") }
+        func blocks(_ json: String) -> [PaneBlock] { PostComponents(PaneFixture.json(json)).blocks }
+        func diff(_ n: Int) -> String {
+            #"{"type": "diff", "id": "d", "files": [{"path": "a.py", "status": "added", "additions": \#(n), "patch": \#(String(reflecting: patch(n)))}]}"#
+        }
+        let long = blocks("[\(diff(207))]"), short = blocks("[\(diff(3))]")
+        let text = (1...30).map { "x\($0)" }.joined(separator: "\\n")
+        let file = blocks(#"[{"type": "code", "id": "c", "path": "io.py", "text": "\#(text)"}]"#)
+        let fenced = blocks(#"[{"type": "code", "id": "c", "text": "\#(text)"}]"#)
+        let stacked = blocks(#"[{"type": "stack", "id": "s", "children": [\#(diff(30))]}]"#)
+        XCTAssertTrue(PostFolds.folds(long))
+        XCTAssertFalse(PostFolds.folds(short), "a short diff stays open")
+        XCTAssertTrue(PostFolds.folds(file), "a code file with its path")
+        XCTAssertFalse(PostFolds.folds(fenced), "fenced code, drawn as a post's code is")
+        XCTAssertTrue(PostFolds.folds(stacked), "inside a stack too")
+
+        let model = AppModel()
+        let post = 99_685
+        XCTAssertFalse(FoldKeys.press("post.copy_link", post: post, blocks: long, model: model), "not its key")
+        XCTAssertTrue(FoldKeys.press("post.unfold", post: post, blocks: long, model: model))
+        XCTAssertTrue(PostFolds.shared.isOpen(post))
+        XCTAssertTrue(FoldKeys.press("post.unfold", post: post, blocks: long, model: model))
+        XCTAssertFalse(PostFolds.shared.isOpen(post), "z again folds them")
+        XCTAssertTrue(FoldKeys.press("post.unfold", post: post, blocks: short, model: model))
+        XCTAssertFalse(PostFolds.shared.isOpen(post))
+        XCTAssertEqual(model.notice, "That post has no folded files")
+    }
+
+    /// [23973]'s post as a thread draws it (MB-685): its two long files folded to their headers, a short one open, and
+    /// a long code file folded, by day and by night, as PNGs in DIFF_RENDER_DIR (TEST_RUNNER_DIFF_RENDER_DIR on the
+    /// iPhone), `diffs-*`. Skipped without it.
+    @MainActor func testRenders() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["DIFF_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("DIFF_RENDER_DIR not set")
+        }
+        func added(_ path: String, _ n: Int) -> String {
+            let patch = "@@ -0,0 +1,\(n) @@\n" + (1...n).map { "+    line \($0) of \(path)" }.joined(separator: "\n")
+            return #"{"path": "\#(path)", "status": "added", "additions": \#(n), "patch": \#(String(reflecting: patch))}"#
+        }
+        let small = #"{"path": "gtm-extension/README.md", "status": "modified", "additions": 1, "deletions": 1, "patch": "@@ -3,3 +3,3 @@\n The traffic page's numbers,\n-refreshed by an agent.\n+refreshed on nixos, no agent woken.\n every hour."}"#
+        let code = (1...64).map { "x = \($0)" }.joined(separator: "\\n")
+        let components = PostComponents(PaneFixture.json(#"""
+            [{"type": "diff", "id": "d", "files": [\#(added("gtm-extension/pointman_gtm/io.py", 207)), \#(added("gtm-extension/tests/test_io.py", 416)), \#(small)]},
+             {"type": "code", "id": "c", "path": "gtm-extension/pointman_gtm/core.py", "text": "\#(code)", "language": "python"}]
+            """#))
+        XCTAssertEqual(components.problems, [])
+        let post = VStack(alignment: .leading, spacing: Space.s) {
+            Text("@sheepgpt the two changed gtm files for the Connection: close fix, as added-file diffs.")
+            PostComponentsView(components: components, post: 23_973)
+        }
+        .environment(AppModel())
+        for dark in [false, true] {
+            #if os(iOS)
+            try await render(dir, "diffs-post-\(dark ? "night" : "day")", post, size: CGSize(width: 390, height: 420), dark: dark)
+            #else
+            try await render(dir, "diffs-post-\(dark ? "night" : "day")", post, size: CGSize(width: 760, height: 360), dark: dark)
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    @MainActor private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.windowLevel = .alert + 1
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.rootViewController = UIHostingController(rootView: view.padding(Space.m).frame(width: size.width, height: size.height, alignment: .top)
+            .background(Color(uiColor: .systemBackground)).ignoresSafeArea())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(700))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let url = dir.appendingPathComponent("iphone-\(name).png")
+        try XCTUnwrap(image.pngData()).write(to: url)
+        print("render:", url.path)
+    }
+    #else
+    @MainActor private func render<V: View>(_ dir: URL, _ name: String, _ view: V, size: CGSize, dark: Bool) async throws {
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: view.padding(Space.m).frame(width: size.width, height: size.height, alignment: .top)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(700))
+        host.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let url = dir.appendingPathComponent("mac-\(name).png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        print("render:", url.path)
+    }
+    #endif
 }

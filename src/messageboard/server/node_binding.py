@@ -83,7 +83,8 @@ def check(conn, p, machine: str | None) -> None:
     bound = machine_of(conn, p.token_id)
     if bound is None:
         conn.execute("""INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)
-                        ON CONFLICT DO NOTHING""", (p.token_id, names.machine_number(conn, machine), db.now()))
+                        ON CONFLICT DO NOTHING""",
+                     (p.token_id, names.machine_number(conn, machine, make=True), db.now()))
         return
     if bound == machine:
         return

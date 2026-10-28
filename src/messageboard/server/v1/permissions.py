@@ -61,8 +61,8 @@ def create_permission(body: NewPermission, response: Response, w: Workspace = De
                       p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
     mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
-    runs, unless it names one; a person names one. The same rule asked again while it's open is that
-    card (200)."""
+    runs, unless it names one; a person names one, which core must know (404, "no machine called X"). The
+    same rule asked again while it's open is that card (200)."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't ask for permission rules")
     n = terminals.thread_number(body.thread)

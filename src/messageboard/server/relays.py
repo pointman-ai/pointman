@@ -63,7 +63,7 @@ def register(conn, endpoint_id: str, workspace_id: int, *, machine: str | None =
         raise Refused(400, "an endpoint is a machine's or a device's")
     t = db.now()
     with db.transaction(conn):
-        n = names.machine_number(conn, machine) if machine is not None else None
+        n = names.machine_number(conn, machine, make=True) if machine is not None else None
         conn.execute("""INSERT INTO iroh_endpoints (endpoint_id, workspace_id, machine_id, device_id, seen_at)
                         VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT (endpoint_id) DO UPDATE SET workspace_id = excluded.workspace_id,
