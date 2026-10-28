@@ -746,7 +746,8 @@ enum PostRefs {
         }
         if let s = o.secret, let key = s.id ?? s.name {      // a name only, never a value; kept by its id (TYPES-20)
             let sec = first(l?.secrets, { $0.id }, key) ?? first(l?.secrets, { $0.name }, key)
-            return made(Ref.secret(key), .secret, s.name ?? sec?.name ?? key, States.secret(sec))
+            let name = s.name ?? sec?.name ?? key                  // its link is its name (MB-660 A): the vault finds it so
+            return made(Ref.secret(name), .secret, name, States.secret(sec))
         }
         return nil
     }

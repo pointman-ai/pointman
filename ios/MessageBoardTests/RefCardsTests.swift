@@ -171,6 +171,7 @@ final class RefCardsTests: XCTestCase {
 
     /// MB-659's kinds: each by its proto id, with its summary's state in the interface's words; a secret by its name.
     func testMB659KindsLinkWithTheirState() throws {
+        defer { MachineNames.shared.forget() }       // machine_7 is nixos only here
         func ref(_ written: String, _ object: [String: Any]) throws -> Components.Schemas.TextRef {
             try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
                 ["start": 0, "end": (written as NSString).length, "written": written, "object": object, "state": "STATE_OPEN"]))
@@ -198,7 +199,7 @@ final class RefCardsTests: XCTestCase {
         ], block: nil, linked: linked)
         XCTAssertEqual(refs.map(\.url.absoluteString), [
             "pointman://extension/youtube", "pointman://call/call_5", "pointman://job/job_9", "pointman://approval/apr_4",
-            "pointman://needs/workflows/canary/draft", "pointman://secret/github-token", "pointman://machine/nixos",
+            "pointman://needs/workflows/canary/draft", "pointman://secret/github-token", "pointman://machine/machine_7",
             "pointman://run/run_5611", "pointman://project/OLD"])
         XCTAssertEqual(refs.map(\.look.label), ["YouTube", "Call · 2 in", "youtube.upload", "Run deploy.sh", "Canary's draft",
                                                 "github-token", "nixos", "run_5611", "OLD"])

@@ -77,6 +77,9 @@ final class MachineNames: @unchecked Sendable {
     /// Core has named it: an id with a name, or a hostname that's some machine's name now.
     func known(_ key: String) -> Bool { lock.withLock { Self.isId(key) ? names[key] != nil : ids[key] != nil } }
 
+    /// Everything learned forgotten, as on a fresh board: a test that teaches it a machine puts it back so.
+    func forget() { lock.withLock { names = [:]; ids = [:] } }
+
     static func isId(_ s: String) -> Bool { s.hasPrefix("machine_") && Int(s.dropFirst(8)) != nil }
 }
 
