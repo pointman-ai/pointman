@@ -22,18 +22,11 @@ struct TelemetryView: View {
     @State private var picked: DrillPick?
     #if os(macOS)
     @Environment(Navigator.self) private var nav: Navigator?
-    private let tapHint = "Click a bar for its events"
-    #else
-    private let tapHint = "Tap a bar for its events"
     #endif
 
     init(board: TelemetryBoard? = nil) {
         _request = State(initialValue: TelemetryRequestState(board: board))
     }
-
-    /// A grid of 4 columns, or 2 when narrow (a phone, the Mac's middle column): a small panel
-    /// takes one, medium half the row, full all of it.
-    private var columns: Int { width < 560 ? 2 : 4 }
 
     private var period: some View {
         Picker("Period", selection: $days) {
@@ -107,31 +100,9 @@ struct TelemetryView: View {
                         Button("Try Again") { Task { await load() } }
                     }
                 }
-                Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        GridRow(alignment: .top) {
-                            ForEach(row, id: \.panel) { p in
-                                ChartCard(spec: p.spec, height: height(p))
-                                    .environment(\.chartPick, p.drill.map { drill in { day in picked = DrillPick(events: drill.events, day: day) } })
-                                    .environment(\.chartCellLink) { field, words in       // a machine's name opens it (MB-660)
-                                        field == "machine" && !words.isEmpty && words != "–" ? Ref.machine(words) : nil
-                                    }
-                                    .overlay(alignment: .bottomTrailing) {
-                                        if p.drill != nil {
-                                            Text(tapHint).font(.caption2).foregroundStyle(.secondary).padding(8)
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                                    .contextMenu {
-                                        Button("Remove from Board", systemImage: "minus.circle") { Task { await remove(p.panel) } }
-                                    }
-                                    .gridCellColumns(span(p))
-                            }
-                            let left = columns - row.reduce(0) { $0 + span($1) }
-                            if left > 0 { Color.clear.frame(height: 0).gridCellColumns(left) }
-                        }
-                    }
-                }
+                TelemetryPanels(panels: panels, width: width,
+                                onPick: { events, day in picked = DrillPick(events: events, day: day) },
+                                onRemove: { panel in Task { await remove(panel) } })
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)   // the period picker stays put while the panels load
@@ -176,6 +147,79 @@ struct TelemetryView: View {
         }
     }
 
+    /// Puts a panel on the board (an extension's among them), at its own size, at the end.
+    private func add(_ o: TelemetryBoard.Option) async {
+        guard let api = model.api, let board else { return }
+        await save(api, board.current + [TelemetryBoard.Slot(panel: o.panel, size: o.size ?? "medium")])
+    }
+
+    /// Takes a panel off the board.
+    private func remove(_ panel: String) async {
+        guard let api = model.api, let board else { return }
+        await save(api, board.current.filter { $0.panel != panel })
+    }
+
+    private func save(_ api: API, _ layout: [TelemetryBoard.Slot]) async {
+        do {
+            try await api.setTelemetryLayout(layout)
+            await load()
+        } catch {
+            request.error = LoadFailure.line("Couldn't change the board", error)
+        }
+    }
+
+    private func load() async {
+        guard canRefresh, let api = model.api else { return }
+        let days = days, breakdown = breakdown
+        await request.load { try await api.telemetry(days: days, groupBy: breakdown) }
+    }
+}
+
+/// The real telemetry grid, without scrolling, lifecycle tasks or native window probes.
+/// Render tests use this same view with an explicit width so its first layout is complete.
+struct TelemetryPanels: View {
+    let panels: [TelemetryPanel]
+    let width: CGFloat
+    var onPick: (String, Date) -> Void = { _, _ in }
+    var onRemove: (String) -> Void = { _ in }
+    #if os(macOS)
+    private let tapHint = "Click a bar for its events"
+    #else
+    private let tapHint = "Tap a bar for its events"
+    #endif
+
+    /// A grid of 4 columns, or 2 when narrow (a phone, the Mac's middle column): a small panel
+    /// takes one, medium half the row, full all of it.
+    private var columns: Int { width < 560 ? 2 : 4 }
+
+    var body: some View {
+        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                GridRow(alignment: .top) {
+                    ForEach(row, id: \.panel) { p in
+                        ChartCard(spec: p.spec, height: height(p))
+                            .environment(\.chartPick, p.drill.map { drill in { day in onPick(drill.events, day) } })
+                            .environment(\.chartCellLink) { field, words in       // a machine's name opens it (MB-660)
+                                field == "machine" && !words.isEmpty && words != "–" ? Ref.machine(words) : nil
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if p.drill != nil {
+                                    Text(tapHint).font(.caption2).foregroundStyle(.secondary).padding(8)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .contextMenu {
+                                Button("Remove from Board", systemImage: "minus.circle") { onRemove(p.panel) }
+                            }
+                            .gridCellColumns(span(p))
+                    }
+                    let left = columns - row.reduce(0) { $0 + span($1) }
+                    if left > 0 { Color.clear.frame(height: 0).gridCellColumns(left) }
+                }
+            }
+        }
+    }
+
     private func span(_ p: TelemetryPanel) -> Int {
         switch p.size {
         case "small": 1
@@ -201,27 +245,6 @@ struct TelemetryView: View {
         return out
     }
 
-    /// Puts a panel on the board (an extension's among them), at its own size, at the end.
-    private func add(_ o: TelemetryBoard.Option) async {
-        guard let api = model.api, let board else { return }
-        await save(api, board.current + [TelemetryBoard.Slot(panel: o.panel, size: o.size ?? "medium")])
-    }
-
-    /// Takes a panel off the board.
-    private func remove(_ panel: String) async {
-        guard let api = model.api, let board else { return }
-        await save(api, board.current.filter { $0.panel != panel })
-    }
-
-    private func save(_ api: API, _ layout: [TelemetryBoard.Slot]) async {
-        do {
-            try await api.setTelemetryLayout(layout)
-            await load()
-        } catch {
-            request.error = LoadFailure.line("Couldn't change the board", error)
-        }
-    }
-
     /// A ranking (one bar per agent or model) or a table gets room for each row.
     private func height(_ p: TelemetryPanel) -> CGFloat {
         let spec = p.spec
@@ -229,12 +252,6 @@ struct TelemetryView: View {
         if spec.type == "table" { return CGFloat(max(2, spec.data.rows.count)) * 28 + 40 }
         guard spec.type == "bar", spec.encoding.y?.type == "nominal" else { return 200 }
         return CGFloat(max(3, spec.data.rows.count)) * 26 + 36
-    }
-
-    private func load() async {
-        guard canRefresh, let api = model.api else { return }
-        let days = days, breakdown = breakdown
-        await request.load { try await api.telemetry(days: days, groupBy: breakdown) }
     }
 }
 
