@@ -694,6 +694,9 @@ impl ClientSpec for ManifestClient {
         let Some(key) = &self.m.key else {
             return Ok(Vec::new());
         };
+        if !matches(r"^[a-z0-9][a-z0-9_-]{0,63}$", handle) {
+            return Err("client key delivery requires a valid agent handle".into());
+        }
         if value.is_some_and(|v| v.trim().is_empty() || v.contains('\0')) {
             return Err("client key must be nonempty text without NUL".into());
         }
