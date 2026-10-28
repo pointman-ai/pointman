@@ -144,6 +144,7 @@ struct PostBody: View {
             }
         }
         .modifier(ResultCard(on: PostShape.isResult(text)))
+        .environment(\.postedAt, message?.date)          // its UTC times in yours (LocalTimes, MB-690)
     }
 }
 

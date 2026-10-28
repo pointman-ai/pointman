@@ -823,6 +823,7 @@ struct SideThreadView: View {
         }
         if PinKeys.press(id, m, sideRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
         if ShowInCallKeys.press(id, m, model: model) { return .handled }                       // C (VOICE-16)
+        if FoldKeys.press(id, m, model: model) { return .handled }                             // z (MB-685)
         if let archive = model.archives.state(of: thread), ThreadArchiveKeys.changes.contains(id) {   // MB-638
             model.notice = ThreadArchiveKeys.refused(archive, model)
             return .handled

@@ -112,11 +112,15 @@ def _back(conn, job, params: dict) -> None:
     if conn.execute("SELECT 1 FROM requests WHERE kind = ? AND params::jsonb ->> 'back_from' = ?",
                     (KIND, str(job["id"]))).fetchone():
         return
+    try:
+        number = names.known_machine(conn, source)
+    except names.NotFound:                  # S renamed since the move began: job 2's failure stands, nothing resumes
+        return
     t = db.now()
     conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (KIND, db.dumps(jobparams.params(KIND, back)), job["created_by"], job["member_id"],
-                  names.machine_number(conn, source), job["workspace_id"], t, t))
+                 (KIND, db.dumps(jobparams.params(KIND, back)), job["created_by"], job["member_id"], number,
+                  job["workspace_id"], t, t))
 
 
 def _offered(result: dict) -> tuple[dict | None, str | None]:
@@ -140,7 +144,12 @@ def _next(conn, job, params: dict) -> None:
     if result.get("next"):
         return
     conversation, why = _offered(result)
-    if why and not params.get("dry_run"):
+    why = None if params.get("dry_run") else why
+    try:
+        to = names.known_machine(conn, params.get("to"))
+    except names.NotFound as e:             # D's name when the move began is no machine's now (renamed since)
+        to, why = None, str(e)
+    if why:
         conn.execute("UPDATE requests SET status = 'failed', message = ?, updated_at = ? WHERE id = ?",
                      (f"@{params.get('handle')} not moved to {params.get('to')}: {why}", db.now(), job["id"]))
         return
@@ -153,8 +162,7 @@ def _next(conn, job, params: dict) -> None:
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                           RETURNING id""",
-                       (KIND, db.dumps(jobparams.params(KIND, nxt)), job["created_by"], job["member_id"],
-                        names.machine_number(conn, params.get("to")),
+                       (KIND, db.dumps(jobparams.params(KIND, nxt)), job["created_by"], job["member_id"], to,
                         job["workspace_id"], t, t)).fetchone()[0]
     from .v1.common import encode      # (v1's routers import this module)
     conn.execute("UPDATE requests SET result = ? WHERE id = ?",

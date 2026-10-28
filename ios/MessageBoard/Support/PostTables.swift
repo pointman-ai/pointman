@@ -229,6 +229,8 @@ enum PostSegments {
 /// a row each, or with `scrolls` (a post's components) the table scrolled sideways.
 struct PostTable: View {
     @Environment(AppModel.self) private var model: AppModel?
+    /// the post it's in: its cells' UTC times read in yours (LocalTimes, MB-690)
+    @Environment(\.postedAt) private var postedAt
     @Environment(\.dynamicTypeSize) private var typeSize
     let table: MarkdownTable
     var rows: Int? = nil
@@ -273,14 +275,14 @@ struct PostTable: View {
         return TableLayout(columns: table.header.count, floors: sized.floors,
                            cap: min(TableCell.wrapAt * sized.em, TableCell.widest), cells: tap == nil ? cells : nil) {
             ForEach(Array(table.header.enumerated()), id: \.offset) { c, cell in
-                TableCell(text: TableMemo.cell(cell, me: me), column: nil, align: align(c),
+                TableCell(text: TableMemo.cell(LocalTimes.plain(cell, posted: postedAt), me: me), column: nil, align: align(c),
                           header: true, last: shown.isEmpty, corners: (c == 0, c == edge),
                           picked: cells.isPicked(.init(row: 0, column: c)))
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
                 ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
                     tappable(r) {
-                        TableCell(text: TableMemo.cell(cell, me: me), column: table.header[c], align: align(c),
+                        TableCell(text: TableMemo.cell(LocalTimes.plain(cell, posted: postedAt), me: me), column: table.header[c], align: align(c),
                                   header: false, last: r == shown.count - 1, corners: (c == 0, c == edge),
                                   picked: cells.isPicked(.init(row: r + 1, column: c)))
                     }
@@ -303,12 +305,12 @@ struct PostTable: View {
                 tappable(r) {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         if let first = row.first, !first.isEmpty {
-                            Text(TableMemo.cell(first, me: me)).font(TableCell.font.weight(.semibold))
+                            Text(TableMemo.cell(LocalTimes.plain(first, posted: postedAt), me: me)).font(TableCell.font.weight(.semibold))
                         }
                         ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { c, cell in
                             if !cell.isEmpty {
                                 (Text(table.header[c].isEmpty ? "" : table.header[c] + ": ").foregroundStyle(.secondary)
-                                 + Text(TableMemo.cell(cell, me: me)))
+                                 + Text(TableMemo.cell(LocalTimes.plain(cell, posted: postedAt), me: me)))
                                     .font(TableCell.font)
                             }
                         }

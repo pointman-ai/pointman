@@ -41,7 +41,6 @@ from jsonschema import Draft202012Validator
 
 from . import audit, board, db, decisions, names, needs, pane_agents
 from . import workflows as wf
-from .names import machine_number
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +55,15 @@ EVENT_SHOWN = 3000          # a wake's event, as JSON, at most
 class StepError(Exception):
     """An action that can't be done as it stands (a channel that isn't there): out of its failed exit, or the run
     fails, at once, no retries."""
+
+
+def _machine(conn, machine: str | None) -> int | None:
+    """The machine a step names, by number: a name no machine has (a typo, or its name before a rename) fails the step,
+    "no machine called X", rather than make an empty machine whose job no node takes (TYPES-19, [25179])."""
+    try:
+        return names.known_machine(conn, machine)
+    except names.NotFound as e:
+        raise StepError(str(e)) from None
 
 
 def runnable(conn) -> list[int]:
@@ -322,6 +330,7 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     from .v1.jobs import HIDDEN
 
     kind, machine = a.get("kind"), a.get("machine")
+    number = _machine(conn, machine)
     if not isinstance(kind, str) or kind.startswith(HIDDEN + terminals.CORE_KINDS):
         # an extension whose id is one of their prefixes (secret, pane: the manifest reserves only a few) never
         # reaches a node as one of core's own commands, as the person
@@ -351,8 +360,7 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(params), who["handle"], who["id"], names.machine_number(conn, machine), ws, t,
-                        t)).fetchone()[0]
+                       (kind, db.dumps(params), who["handle"], who["id"], number, ws, t, t)).fetchone()[0]
     did = f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"
     if not coming:
         return {"wait": {"job": rid, "until": t + a["minutes"] * 60}, "did": did}
@@ -399,7 +407,8 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
     ws, machine = row["workspace_id"], a.get("machine")
     who = board.member(conn, robot)
     if who is None or who["kind"] != "robot":
-        raise StepError("a run step runs only as an extension's robot")
+        raise StepError("a run step runs only as a robot")
+    number = _machine(conn, machine) if isinstance(machine, str) else None
     if not isinstance(machine, str) or machine not in needs.online_machines(conn):
         raise StepError(f"{machine} isn't on now: its node isn't connected, so the script can't run there")
     names = list(a.get("secrets") or [])
@@ -417,8 +426,7 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (RUN_KIND, db.dumps(params), who["handle"], robot, machine_number(conn, machine), ws, t,
-                        t)).fetchone()[0]
+                       (RUN_KIND, db.dumps(params), who["handle"], robot, number, ws, t, t)).fetchone()[0]
     sha = hashlib.sha256(script.encode()).hexdigest()
     # who ran which script where, for which workflow, with which secrets (FLOW-37: the robot, the workflow, the script)
     audit.record(conn, robot, "workflow.script", f"flow_{row['id']}", {
@@ -435,6 +443,13 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
 
 
 ASK_OPTIONS = ["Switch it on", "Leave it off"]
+
+
+def robot_is(conn, handle: str) -> str:
+    """What ask_on's cards call robot @`handle`: its extension's (EXT-83), or just a robot, as one of the workspace's
+    own (FLOW-37: @gtm-refresh) has no extension."""
+    m = board.member_by_handle(conn, handle)
+    return f"the {m['extension']} extension's robot" if m is not None and m["extension"] else "a robot"
 
 
 STEP_SHOWN = 200            # each step's line on ask_on's card, at most: every step shows
@@ -459,7 +474,7 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
     cut = lambda t: t if len(t) <= STEP_SHOWN else t[:STEP_SHOWN - 1] + "… (cut short)"   # noqa: E731
     lines = "\n".join(f"{n}. {cut(s['would'])}" for n, s in enumerate(steps, 1))
     title = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", " ".join(flow.name.split()))      # one line, no Markdown
-    runs = f"It runs as @{flow.run_as}, an extension's robot." if flow.run_as else "It runs as you."
+    runs = f"It runs as @{flow.run_as}, {robot_is(conn, flow.run_as)}." if flow.run_as else "It runs as you."
     rest = (f"{by['handle']} drafted workflow **{row['name']}** ({title}, revision {row['revision']}, a {kind} "
             f"trigger) and asks you to switch it on. {runs}\n\nWhat each step would do, with a sample "
             f"event:\n{lines}").replace("@", "@\u2060")
@@ -497,13 +512,16 @@ def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) 
                    thread_id=thread, reply_to=message_id)
         return
     try:
-        wf.switch(conn, row, on=True, member_id=member_id, revision=row["revision"])
+        did = wf.switch(conn, row, on=True, member_id=member_id, revision=row["revision"])
+        if did is not None:     # as SwitchWorkflow's: an owner's tap is how an agent's robot draft goes live
+            audit.record(conn, member_id, "workflow.switch_on", f"flow_{row['id']}", did,
+                         workspace_id=row["workspace_id"])
     except (wf.Refused, wf.Problems, ValueError) as e:
         board.post(conn, m["channel_id"], me, f"Not switched on: {str(e)[:300]}", thread_id=thread,
                    reply_to=message_id)
         return
     robot = wf.parse(row["text"]).run_as        # (its @ mentions no one: a robot never reads)
-    runs = f"@\u2060{robot}, an extension's robot" if robot else f"@{who['handle']}"
+    runs = f"@\u2060{robot}, {robot_is(conn, robot)}" if robot else f"@{who['handle']}"
     board.post(conn, m["channel_id"], me, f"Switched on: {row['name']} revision {row['revision']} runs as "
                                           f"{runs}.", thread_id=thread, reply_to=message_id)
 

@@ -120,6 +120,8 @@ extension EnvironmentValues {
     @Entry var paneSource: PaneSource? = nil
     /// blocks in a post (PostComponents), not a pane: a table too wide for it scrolls sideways
     @Entry var paneInPost = false
+    /// the post they're in: z on it opens its folded files (PostFolds, MB-685)
+    @Entry var panePost: Int? = nil
 }
 
 struct PaneSource: Hashable {
@@ -639,7 +641,7 @@ private struct PaneCode: View {
     let code: PaneBlock.Code
 
     var body: some View {
-        if code.path != nil || code.lines != nil || code.start != nil {
+        if code.isFile {
             CodeFileBox(file: CodeFile(path: code.path ?? "", text: code.text, language: code.language, start: code.start),
                         lines: code.lines)
         } else {
@@ -648,26 +650,32 @@ private struct PaneCode: View {
     }
 }
 
-/// Changed files, one after another, each in its box (CodeBoxes.swift): a long one starts folded, and a
-/// tap on any header folds or opens it (kept while the files are the same).
+/// Changed files, one after another, each in its box (CodeBoxes.swift): a long one starts folded (in a post, one
+/// over 20 lines: MB-685), and a tap on any header folds or opens it (kept while the files are the same). z on its
+/// post opens every folded one, or folds them again.
 private struct PaneDiff: View {
+    @Environment(\.paneInPost) private var inPost
+    @Environment(\.panePost) private var post
     let files: [PaneBlock.DiffFile]
     @State private var flipped: (paths: [String], set: Set<String>)?
 
     var body: some View {
         let paths = files.map(\.path)
         let flips = flipped?.paths == paths ? flipped?.set ?? [] : []
+        let opened = PostFolds.shared.isOpen(post)
         LazyVStack(alignment: .leading, spacing: Space.m) {
             ForEach(files) { f in
                 CodeDiffBox(file: CodeFileDiff(path: f.path, previousPath: f.previousPath, status: f.status,
                                                additions: f.additions, deletions: f.deletions, patch: f.patch),
-                            lines: f.lines, folded: (f.lines.count > UnifiedDiff.long) != flips.contains(f.path)) {
+                            lines: f.lines,
+                            folded: (UnifiedDiff.folds(f.lines.count, inPost: inPost) && !opened) != flips.contains(f.path)) {
                     var now = flips
                     if now.contains(f.path) { now.remove(f.path) } else { now.insert(f.path) }
                     withAnimation(.snappy(duration: 0.2)) { flipped = (paths, now) }
                 }
             }
         }
+        .onChange(of: opened) { flipped = nil }
     }
 }
 

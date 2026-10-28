@@ -1089,6 +1089,7 @@ def test_a_reseal_never_replaces_a_seal_already_there(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "machine_keys", lambda conn, ms: {m: "k" for m in ms})
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)     # a bare secret: only add_seals is under test
     studio = names.machine_number(conn, "studio")
+    names.machine_number(conn, "laptop")          # (with a key, patched above: as its node's report made it)
     sid = conn.execute("INSERT INTO secrets (shared_by, machine_id, recipients, status, created_at) "
                        "VALUES (?, ?, '[]', 'ready', 0) RETURNING id", (scene, studio)).fetchone()[0]
     conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, 'the real one')", (sid, studio))

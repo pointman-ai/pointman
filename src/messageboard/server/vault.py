@@ -83,7 +83,7 @@ ITEM_ID = "(SELECT id FROM vault_items WHERE name = ?)"      # an item's number,
 
 def machine_number(conn, machine: str | None) -> int | None:
     """Where a secret was read or a seal is for, as stored: an app's (APP) is no machine's."""
-    return None if machine in (None, APP) else names.machine_number(conn, machine)
+    return None if machine in (None, APP) else names.machine_number(conn, machine, make=True)
 
 
 def machines(conn, secret) -> list[str]:
@@ -134,7 +134,7 @@ def set_machine_key(conn, machine: str, public_key: str, token_name: str,
     that doesn't say opens only v1). Returns its state, and whether it's newly waiting for a
     person's approval (a new machine, or a new key for one)."""
     fingerprint(public_key)                          # a real key, or this raises
-    n = names.machine_number(conn, machine)
+    n = names.machine_number(conn, machine, make=True)
     row = conn.execute("SELECT * FROM machine_keys WHERE machine_id = ?", (n,)).fetchone()
     newly = row is None or row["public_key"] != public_key or row["token_name"] != token_name
     formats = ",".join(f for f in FORMATS if f in (opens or []))
@@ -210,7 +210,7 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
     for machine, sealed in kept.items():
         conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, ?) "
                      "ON CONFLICT (secret_id, machine_id) DO UPDATE SET sealed = excluded.sealed",
-                     (secret_id, names.machine_number(conn, machine), sealed))
+                     (secret_id, names.known_machine(conn, machine), sealed))
     info = {k: info[k] for k in ("kind", "bytes", "keys", "name") if k in info}
     conn.execute("UPDATE secrets SET status = 'ready', name = ?, info = ? WHERE id = ?",
                  (name, db.dumps(info), secret_id))
@@ -409,7 +409,7 @@ def add_seals(conn, secret_id: int, seals: dict[str, str]) -> list[str]:
         # never over a seal that's there: anyone with a machine's public key can seal to it, so a
         # reseal adds seals for machines without one and replaces none (security review, 4 October)
         conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                     (secret_id, names.machine_number(conn, machine), seals[machine]))
+                     (secret_id, names.known_machine(conn, machine), seals[machine]))
     return sorted(allowed & set(seals))
 
 
@@ -422,7 +422,7 @@ def ticket(conn, secret_id: int, member_id: int, machine: str) -> str:
     now = db.now()
     conn.execute("""INSERT INTO vault_tickets (ticket_hash, secret_id, member_id, machine_id, created_at, expires_at)
                     VALUES (?, ?, ?, ?, ?, ?)""",
-                 (_hash(t), secret_id, member_id, names.machine_number(conn, machine), now, now + TICKET_SECONDS))
+                 (_hash(t), secret_id, member_id, names.known_machine(conn, machine), now, now + TICKET_SECONDS))
     return t
 
 

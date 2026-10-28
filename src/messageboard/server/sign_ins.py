@@ -51,7 +51,7 @@ def _queue(conn, kind: str, params: dict, machine: str, member_id: int, handle: 
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, db.dumps(jobparams.params(kind, params)), handle, member_id,
-                         names.machine_number(conn, machine), ws, t, t)).fetchone()[0]
+                         names.known_machine(conn, machine), ws, t, t)).fetchone()[0]
 
 
 def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machine: str) -> int:
@@ -68,7 +68,7 @@ def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machin
     who = board.member(conn, member_id)
     sid = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine_id, ext, form, label, created_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (ws, member_id, names.machine_number(conn, machine), ext, form, label, db.now())).fetchone()[0]
+                       (ws, member_id, names.known_machine(conn, machine), ext, form, label, db.now())).fetchone()[0]
     rid = _queue(conn, START, {"ext": ext, "form": form, "label": label, "person": who["handle"],
                                               "sign_in": f"sgn_{sid}"}, machine, member_id, who["handle"], ws)
     conn.execute("UPDATE sign_ins SET start_request = ? WHERE id = ?", (rid, sid))

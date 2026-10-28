@@ -217,7 +217,7 @@ def after(conn, p, context: Context, name: str, req, out) -> None:
     if name in MADE and mid and not board.member(conn, p.member_id)["machine"]:
         if machine := sessions.clean_machine((context.headers or {}).get("x-mb-machine")):
             conn.execute("UPDATE messages SET machine_id = ? WHERE id = ? AND machine_id IS NULL",
-                         (names.machine_number(conn, machine), mid))
+                         (names.machine_number(conn, machine, make=True), mid))
 
 
 def touched(req, out) -> int | None:
@@ -350,6 +350,8 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None
+            except names.NotFound as e:            # a name a store was given that nothing has: "no machine called X"
+                raise ToolError(str(e)) from None
             except HTTPException as e:
                 raise ToolError(str(e.detail)) from None
             except ValidationError as e:

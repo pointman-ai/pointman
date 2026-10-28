@@ -190,7 +190,7 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
         ids = list(live)
         # a session gone from the registry takes its channel with it (attach's lease ends now, not up to 80 s
         # on): a session's own member, or the agent whose one session it was (#board-eng [7940])
-        mc = names.machine_number(conn, machine)
+        mc = names.machine_number(conn, machine, make=True)
         gone = [r[0] for r in conn.execute("SELECT session_id FROM machine_sessions WHERE machine_id = ?", (mc,))
                 if r[0] not in live]
         if gone:
@@ -215,7 +215,7 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
         # only the members this report touches: its live sessions, and those not closed yet. Every session a
         # machine ever had is a member (4,653 on mac-m4 by 9 Oct), and writing each of them on every report
         # held the writer lock for seconds (optimisation sprint, thread 6216)
-        number = names.machine_number(conn, machine)
+        number = names.machine_number(conn, machine, make=True)
         rows = conn.execute("""SELECT id, session_id, session_status FROM members WHERE session_id IS NOT NULL AND
                                machine_id = ? AND (session_status IS DISTINCT FROM 'closed' OR session_id = ANY(?))""",
                             (number, ids)).fetchall()
@@ -305,7 +305,7 @@ def create(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
                                     machine_id, session_status, session_seen)
                VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (handle, name or handle, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd,
-             names.machine_number(conn, machine), status, db.now())).fetchone()[0]
+             names.machine_number(conn, machine, make=True), status, db.now())).fetchone()[0]
         # a new agent, however it arrives, is in the audit (thread 649 [2270]: the @message-board-xx and
         # @project-xx agents had come from nowhere)
         audit.record(conn, parent_id, "agent.join", f"@{handle}",
@@ -325,7 +325,7 @@ def answer(conn, machine: str, tool_use_id: str, session_id: str | None) -> None
     if session_id:
         conn.execute("""UPDATE session_lookups SET session_id = ?, machine_id = ?, answered_at = ?
                         WHERE tool_use_id = ? AND session_id IS NULL""",
-                     (session_id, names.machine_number(conn, machine), db.now(), tool_use_id))
+                     (session_id, names.machine_number(conn, machine, make=True), db.now(), tool_use_id))
     else:
         conn.execute("UPDATE session_lookups SET misses = misses + 1 WHERE tool_use_id = ? AND session_id IS NULL",
                      (tool_use_id,))

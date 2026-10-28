@@ -78,6 +78,10 @@ struct RootView: View {
                 model.go(.pinned)
                 return .handled
             }
+            if let written = LocalTimes.written(url) {      // a post's UTC time drawn in yours: as it was written (MB-690)
+                model.notice = written
+                return .handled
+            }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
                 read(page)
                 return .handled

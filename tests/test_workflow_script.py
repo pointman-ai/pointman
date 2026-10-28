@@ -201,6 +201,7 @@ def test_a_secret_the_robot_isnt_granted_fails_the_step_before_anything_runs(cve
     # a machine that holds no seal of it, or isn't on, fails it the same way
     with db.transaction(conn):
         vault.give(conn, SECRET, bot, mid(cve, "james"))
+    names.machine_number(conn, "nixos")           # (a machine core knows, as its node's report made it: TYPES-19)
     gtm(cve, refresh(machine="nixos"))
     rid = fire(cve, "refresh", {})
     assert run_of(cve, rid)["gave"]["refresh"] == {"why": "nixos isn't on now: its node isn't connected, so the "
@@ -380,6 +381,10 @@ def test_a_workspace_robot_no_extension_owns_runs_a_step_with_its_granted_secret
     node_up(cve)
     flow = gtm(cve, run_as="gtm-refresh")
     assert flow is not None and wf.parse(flow["text"]).run_as == "gtm-refresh"
+    r = c.post(f"{URL}/refresh:propose", headers=cve["james"], json={"person": {"name": "james"}})
+    assert r.status_code == 200, r.text                                      # its card: a robot, of no extension
+    card = conn.execute("SELECT body FROM messages WHERE id = ?", (int(r.json()["post"]["id"].split("_")[1]),))
+    assert "It runs as @\u2060gtm-refresh, a robot." in card.fetchone()[0]
     rid = fire(cve, "refresh", {})
     job = job_of(cve, rid)
     assert (job["kind"], job["member_id"], job["created_by"]) == ("workflow.run", bot["id"], "gtm-refresh")

@@ -395,7 +395,7 @@ def tell(conn, workspace_id: int, by_machine: dict[str, list[str]]) -> list[int]
     return [conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at,
                                                   updated_at) VALUES (?, ?, 'core', ?, ?, ?, ?) RETURNING id""",
                          (JOB, db.dumps(jobparams.params(JOB, {"agents": sorted(handles)})),
-                          names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                          names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
             for machine, handles in sorted(by_machine.items()) if handles]
 
 
@@ -438,7 +438,7 @@ def reseal(conn, workspace_id: int, name: str, machines: list[str]) -> int | Non
     t, params = db.now(), db.dumps(jobparams.params("secret_reseal", {"secret_id": cur["id"], "machines": need}))
     return conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at,
                                                  updated_at) VALUES ('secret_reseal', ?, 'core', ?, ?, ?, ?)
-                           RETURNING id""", (params, names.machine_number(conn, source), workspace_id, t,
+                           RETURNING id""", (params, names.known_machine(conn, source), workspace_id, t,
                                              t)).fetchone()[0]
 
 
