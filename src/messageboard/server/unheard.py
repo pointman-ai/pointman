@@ -131,6 +131,8 @@ def sweep(conn) -> list[int]:
             got = reason(m, registered, woken, now, held, machines)
             if got is None:
                 continue
+            if not board.may_post_in(conn, board.channel(conn, f["channel_id"]), me):
+                continue    # a DM @board isn't in: its post there was refused, and that stopped every wake (MB-699)
             if (post := _say(conn, me, f["channel_id"], f["root"], m["handle"], *got, now)) is not None:
                 made.append(post)
     return made
