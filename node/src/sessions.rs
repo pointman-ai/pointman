@@ -630,13 +630,17 @@ impl Sessions {
     /// `session.screen`: what a pane shows now, with its colours, and its state (PT-12: a person's `pm` draws it).
     pub fn screen_session(&self, pane: &str) -> Answer<SocketSessionScreenAnswer> {
         let live = self.by_pane(pane).ok_or_else(|| format!("no session in {pane}"))?;
-        let (rows, cols) = live.screen.lock().unwrap().screen().size();
+        let ((rows, cols), paste) = {
+            let p = live.screen.lock().unwrap();
+            (p.screen().size(), p.screen().bracketed_paste())
+        };
         Ok(SocketSessionScreenAnswer {
             ok: true,
             screen: live.ansi(),
             state: live.state(self.status()).as_str().into(),
             cols: cols.into(),
             rows: rows.into(),
+            paste,
             ..Default::default()
         })
     }

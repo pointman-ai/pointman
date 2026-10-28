@@ -243,6 +243,8 @@ message SocketSessionScreenAnswer {
   // Its size in cells.
   uint32 cols = 4;
   uint32 rows = 5;
+  // Its program has bracketed paste on (Claude Code does): a pasted text, newlines and all, goes in as one.
+  bool paste = 6;
 }
 
 // session.keys: bytes as a person's keyboard sends them (control keys and escapes included), typed into a

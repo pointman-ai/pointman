@@ -126,9 +126,11 @@ fn plain_pm_on_a_terminal_opens_the_view_and_q_quits_it() {
 }
 
 /// This machine's node, as Chat reads it (PT-12): its socket in `home`, answering session.list, session.screen
-/// and session.keys as the node does. What's typed into the session, as it came.
-fn standin_node(home: &std::path::Path) -> Arc<Mutex<String>> {
+/// and session.keys as the node does, its session `exited` once `ends` is set. What's typed into the session, as
+/// it came.
+fn standin_node(home: &std::path::Path, ends: Arc<std::sync::atomic::AtomicBool>) -> Arc<Mutex<String>> {
     use std::io::{BufRead, BufReader};
+    use std::sync::atomic::Ordering;
     let dir = home.join(".local/state/message-board");
     std::fs::create_dir_all(&dir).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(dir.join("node.sock")).unwrap();
@@ -137,7 +139,7 @@ fn standin_node(home: &std::path::Path) -> Arc<Mutex<String>> {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(conn) = conn else { return };
-            let into = into.clone();
+            let (into, ends) = (into.clone(), ends.clone());
             std::thread::spawn(move || {
                 let mut w = conn.try_clone().unwrap();
                 for line in BufReader::new(conn).lines() {
@@ -149,8 +151,9 @@ fn standin_node(home: &std::path::Path) -> Arc<Mutex<String>> {
                              "since": 1793170000.0}]}),
                         Some("session.screen") => {
                             assert_eq!(asked["pane"], "loupe-mvr8");
-                            serde_json::json!({"id": asked["id"], "ok": true, "state": "idle", "cols": 120, "rows": 40,
-                                               "screen": "\u{1b}[1mhello from loupe\u{1b}[0m\n> "})
+                            let state = if ends.load(Ordering::SeqCst) { "exited" } else { "idle" };
+                            serde_json::json!({"id": asked["id"], "ok": true, "state": state, "cols": 120, "rows": 40,
+                                               "paste": true, "screen": "\u{1b}[1mhello from loupe\u{1b}[0m\n> "})
                         }
                         Some("session.keys") => {
                             into.lock().unwrap().push_str(asked["keys"].as_str().unwrap());
@@ -176,7 +179,7 @@ fn chat_opens_a_session_from_the_node_alone_and_ctrl_bracket_dot_comes_back() {
     let home = PathBuf::from("/tmp").join(format!("pmc{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
-    let typed = standin_node(&home);
+    let typed = standin_node(&home, Arc::default());
     let mut c = Command::new(env!("CARGO_BIN_EXE_pointman"));
     c.env("HOME", &home)
         .env("POINTMAN_AGENT_CONFIG", home.join("agent.toml"))
@@ -197,6 +200,15 @@ fn chat_opens_a_session_from_the_node_alone_and_ctrl_bracket_dot_comes_back() {
         assert!(Instant::now() < until, "typed into the session: {:?}", typed.lock().unwrap());
         std::thread::sleep(Duration::from_millis(50));
     }
+    // a paste of two lines, which this terminal brackets now (the session's program takes it as one)
+    wait_for(&seen, "\x1b[?2004h");
+    typed.lock().unwrap().clear();
+    master.write_all(b"\x1b[200~one\ntwo\x1b[201~").unwrap();
+    while typed.lock().unwrap().as_str() != "\x1b[200~one\ntwo\x1b[201~" {
+        assert!(Instant::now() < until, "the paste: {:?}", typed.lock().unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    typed.lock().unwrap().clear();
     // Ctrl-] twice types one; Ctrl-] then . comes back, and nothing more is typed
     master.write_all(b"\x1d\x1d").unwrap();
     while !typed.lock().unwrap().ends_with('\x1d') {
@@ -216,9 +228,47 @@ fn chat_opens_a_session_from_the_node_alone_and_ctrl_bracket_dot_comes_back() {
         assert!(Instant::now() < until, "not back in the view: {since:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(typed.lock().unwrap().as_str(), "hi /model ü\x1b[A\r\x1d");
+    assert_eq!(typed.lock().unwrap().as_str(), "\x1d");
+    // the terminal as it was: its title back, and bracketed paste off again
+    let after = String::from_utf8_lossy(&seen.lock().unwrap()[before..]).into_owned();
+    assert!(after.contains("\x1b[?2004l") && after.contains("\x1b[23;0t"), "{after:?}");
     master.write_all(b"q").unwrap();
     assert_eq!(exit_of(&mut child), Some(0));
     wait_for(&seen, "\x1b[?1049l");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A session that ends while it's open: back in the view, which says so (pm-cli's review, thread 4555 [25757]).
+#[test]
+fn chat_comes_back_when_the_open_session_ends() {
+    let home = PathBuf::from("/tmp").join(format!("pme{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let ends: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+    let _typed = standin_node(&home, ends.clone());
+    let mut c = Command::new(env!("CARGO_BIN_EXE_pointman"));
+    c.env("HOME", &home)
+        .env("POINTMAN_AGENT_CONFIG", home.join("agent.toml"))
+        .env_remove("MB_AGENT_CONFIG")
+        .env_remove("POINTMAN_VIEW");
+    let (mut master, seen, mut child) = on_a_terminal(c);
+    wait_for(&seen, "no agent config");
+    master.write_all(b"\t\t").unwrap();
+    wait_for(&seen, "@loupe");
+    master.write_all(b"\r").unwrap();
+    wait_for(&seen, "hello from loupe");
+    let before = seen.lock().unwrap().len();
+    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let since = String::from_utf8_lossy(&seen.lock().unwrap()[before..]).into_owned();
+        if ["\x1b[?7h", "Overview", "session", "ended"].iter().all(|w| since.contains(w)) {
+            break;
+        }
+        assert!(Instant::now() < until, "not back in the view: {since:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    master.write_all(b"q").unwrap();
+    assert_eq!(exit_of(&mut child), Some(0));
     let _ = std::fs::remove_dir_all(&home);
 }

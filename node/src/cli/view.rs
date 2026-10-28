@@ -274,8 +274,15 @@ impl View {
     pub fn took_local(&mut self, got: Result<Value, String>) {
         match got {
             Ok(answer) => {
+                // the pick stays on its session as the list is sorted again, so Enter opens the one it showed
+                // (pm-cli's review, [25757])
+                let picked = (self.screen == Screen::Chat).then(|| self.local.get(self.picked)).flatten();
+                let picked = picked.map(|l| l.pane.clone());
                 self.local = list(&answer["sessions"]).iter().map(Local::from).collect();
                 self.local.sort_by_key(|l| (l.state != "working", l.handle.is_empty(), l.who()));
+                if let Some(at) = picked.and_then(|p| self.local.iter().position(|l| l.pane == p)) {
+                    self.picked = at;
+                }
                 self.local_news = None;
             }
             Err(e) => self.local_news = Some(e),
@@ -708,7 +715,8 @@ fn now() -> i64 {
 }
 
 /// One connection to this machine's node, kept open: a line asked and its answer read, many times a second while a
-/// session is open. A node that restarts meanwhile is asked again on a new connection, once.
+/// session is open. A connection the node closed (it restarted meanwhile) is asked again on a new one, once; a slow
+/// answer never is, since keys sent twice are typed twice (pm-cli's review, thread 4555 [25757]).
 struct NodeLine {
     path: std::path::PathBuf,
     conn: Option<(UnixStream, BufReader<UnixStream>)>,
@@ -740,14 +748,40 @@ impl NodeLine {
                         None => Ok(v),
                     };
                 }
-                _ if again => {
-                    again = false;
+                Ok(_) if again => (again, self.conn) = (false, None),
+                Err(e) if again && closed(&e) => (again, self.conn) = (false, None),
+                Ok(_) => {
                     self.conn = None;
+                    return Err("the node closed its socket".into());
                 }
-                Ok(_) => return Err("the node closed its socket".into()),
-                Err(e) => return Err(format!("the node's socket: {e}")),
+                // too slow, or worse: not asked again, and a late answer isn't read as the next line's
+                Err(e) => {
+                    self.conn = None;
+                    return Err(match e.kind() {
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                            "this machine's node didn't answer within 10 s".to_string()
+                        }
+                        _ => format!("the node's socket: {e}"),
+                    });
+                }
             }
         }
+    }
+}
+
+/// The socket was closed under it (the node went away), rather than slow to answer.
+fn closed(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(e.kind(), BrokenPipe | ConnectionReset | ConnectionAborted | NotConnected | UnexpectedEof)
+}
+
+/// Keys for a session: a paste's brackets taken out when its program doesn't take them, so they don't go in as
+/// text (the view turns bracketed paste on in this terminal while a session is open).
+fn for_session(keys: String, paste: bool) -> String {
+    if paste {
+        keys
+    } else {
+        keys.replace("\x1b[200~", "").replace("\x1b[201~", "")
     }
 }
 
@@ -777,13 +811,15 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
     use crate::terminals::{repaint, rows_of, take_utf8};
     let mut line = NodeLine::new(node);
     let mut out = std::io::stdout();
-    let hint = format!(" {who} · Ctrl-] then . goes back to pm · Ctrl-] twice types one ");
-    // its rows cut at the edge rather than wrapped onto the next; the window says whose it is
-    let _ = write!(out, "\x1b[?7l\x1b]0;pm · {who}\x07");
+    // its rows cut at the edge rather than wrapped onto the next, a paste bracketed so its newlines don't send it,
+    // and the window saying whose it is (its own title kept, to put back after)
+    let _ = write!(out, "\x1b[?7l\x1b[?2004h\x1b[22;0t\x1b]0;pm · {who}\x07");
     let mut escapes = Escapes::default();
     let mut carry: Vec<u8> = vec![];
     let mut shown: Option<Vec<String>> = None;
     let mut size = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
+    // the session's own size, and whether its program takes a bracketed paste, as the node last said
+    let (mut theirs, mut paste) = ((0u64, 0u64), true);
     let mut painted: Option<Instant> = None;
     // how to get back, on its last row for a moment, and again after Ctrl-] and a key it doesn't know
     let mut hint_until = Some(Instant::now() + Duration::from_secs(3));
@@ -800,7 +836,7 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
                     Typed::Keys(bytes) => {
                         // a character split across two reads waits for its other half
                         carry.extend(bytes);
-                        let keys = take_utf8(&mut carry);
+                        let keys = for_session(take_utf8(&mut carry), paste);
                         if keys.is_empty() {
                             continue;
                         }
@@ -826,9 +862,15 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
         if matches!(got["state"].as_str(), Some("exited" | "missing")) {
             break Ok(format!("{who}'s session ended"));
         }
+        paste = got["paste"].as_bool().unwrap_or(false);
+        let now_theirs = (got["cols"].as_u64().unwrap_or(0), got["rows"].as_u64().unwrap_or(0));
         let now_size = ratatui::crossterm::terminal::size().unwrap_or(size);
-        if now_size != size {
-            (size, shown) = (now_size, None);
+        if now_size != size || now_theirs != theirs {
+            (size, theirs, shown) = (now_size, now_theirs, None);
+            // cut to fit: said for a moment, as how to get back is
+            if theirs.0 > u64::from(size.0) || theirs.1 > u64::from(size.1) {
+                hint_until = Some(Instant::now() + Duration::from_secs(3));
+            }
         }
         let rows = window(rows_of(&text(&got["screen"])), size.1);
         if let Some(paint) = repaint(shown.as_deref(), &rows) {
@@ -837,6 +879,7 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
         shown = Some(rows);
         match hint_until {
             Some(t) if Instant::now() < t => {
+                let hint = hint_for(who, theirs, size);
                 let _ = write!(out, "\x1b[{};1H\x1b[0m\x1b[2K\x1b[7m{hint}\x1b[0m", size.1);
                 // that row is the hint's for now: drawn again once it goes
                 if let Some(row) = shown.as_mut().and_then(|s| s.get_mut((size.1 as usize).saturating_sub(1))) {
@@ -853,9 +896,19 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
         }
         let _ = out.flush();
     };
-    let _ = write!(out, "\x1b[?7h\x1b[0m\x1b[2J\x1b[?25h");
+    let _ = write!(out, "\x1b[?7h\x1b[?2004l\x1b[23;0t\x1b[0m\x1b[2J\x1b[?25h");
     let _ = out.flush();
     why
+}
+
+/// The line an open session's last row shows for a moment: how to get back, and that it's cut to fit when this
+/// terminal is smaller than the session's (`theirs`: its columns and rows; `size`: this one's).
+fn hint_for(who: &str, theirs: (u64, u64), size: (u16, u16)) -> String {
+    let mut hint = format!(" {who} · Ctrl-] then . goes back to pm · Ctrl-] twice types one ");
+    if theirs.0 > u64::from(size.0) || theirs.1 > u64::from(size.1) {
+        hint.push_str(&format!("· session {}×{}, terminal {}×{}: cut to fit ", theirs.0, theirs.1, size.0, size.1));
+    }
+    hint
 }
 
 /// The view, till its person quits: the terminal as it was afterwards, whatever happened.
@@ -1089,6 +1142,74 @@ mod tests {
         v.key(key(KeyCode::Tab));
         v.key(key(KeyCode::Tab));
         assert!(has(&drawn(&v), "No agent has a session on this machine."));
+    }
+
+    #[test]
+    fn the_pick_stays_on_its_session_as_the_list_is_sorted_again() {
+        let mut v = View::new("mac-m4");
+        v.took_local(Ok(local()));
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Char('j')));
+        // @cairn starts working: it goes first, and the pick goes with it
+        let mut now = local();
+        now["sessions"][0]["state"] = json!("working");
+        now["sessions"][2]["state"] = json!("idle");
+        v.took_local(Ok(now));
+        v.key(key(KeyCode::Enter));
+        assert_eq!(v.take_open(), Some(("cairn-k2".to_string(), "@cairn".to_string())));
+    }
+
+    /// A node slower than the read timeout to answer `session.keys` gets them once, never again (pm-cli's review,
+    /// thread 4555 [25757]: on fa96129b it got Enter twice).
+    #[test]
+    fn a_slow_node_gets_keys_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::path::PathBuf::from("/tmp").join(format!("pmk{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("n.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let seen = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = seen.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(conn) = conn else { return };
+                let count = count.clone();
+                std::thread::spawn(move || {
+                    let mut w = conn.try_clone().unwrap();
+                    for line in BufReader::new(conn).lines() {
+                        if line.is_err() {
+                            return;
+                        }
+                        count.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_secs(11));
+                        let _ = writeln!(w, "{}", json!({"id": 1, "ok": true, "state": "working"}));
+                    }
+                });
+            }
+        });
+        let mut node = NodeLine::new(&path);
+        let got = node.ask(json!({"op": "session.keys", "pane": "p", "keys": "\r"}));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "Enter typed once; ask gave {got:?}");
+        assert_eq!(got.unwrap_err(), "this machine's node didn't answer within 10 s");
+    }
+
+    #[test]
+    fn a_paste_keeps_its_brackets_only_for_a_program_that_takes_them() {
+        let pasted = "\x1b[200~one\ntwo\x1b[201~".to_string();
+        assert_eq!(for_session(pasted.clone(), true), pasted);
+        assert_eq!(for_session(pasted, false), "one\ntwo");
+        assert_eq!(for_session("plain\r".into(), false), "plain\r");
+    }
+
+    #[test]
+    fn the_hint_says_when_the_session_is_cut_to_fit() {
+        let fits = hint_for("@loupe", (120, 40), (130, 45));
+        assert!(fits.contains("Ctrl-] then . goes back") && !fits.contains("cut to fit"), "{fits}");
+        let cut = hint_for("@loupe", (120, 40), (80, 24));
+        assert!(cut.contains("session 120×40, terminal 80×24: cut to fit"), "{cut}");
     }
 
     #[test]

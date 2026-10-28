@@ -77,9 +77,9 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.status` | `handle`, `thread` | `{ok, pane, state}`: `working`, `idle`, `blocked`, `exited` or `missing` |
 | `session.prompt` | `handle`, `thread`, `text` | `{ok, state}`: `text` typed in and submitted (queued by Claude Code if it's working) |
 | `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
-| `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
+| `session.list` | | `{ok, sessions: [{agent: {id, name}, pane, state, since}]}`; `agent` is left out for a session whose agent the node doesn't know |
 | `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
-| `session.screen` | `pane` | `{ok, screen, state, cols, rows}`: its terminal now, row by row with its colours (ANSI), rows joined by `\n` |
+| `session.screen` | `pane` | `{ok, screen, state, cols, rows, paste}`: its terminal now, row by row with its colours (ANSI), rows joined by `\n`; `paste` when its program has bracketed paste on |
 | `session.keys` | `pane`, `keys` | `{ok, state}`: `keys` typed in as a keyboard sends them; refused once the session has exited |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
 
@@ -105,7 +105,12 @@ node every 2 s. Enter opens the picked one live:
   the session shows its bottom rows, where the prompt is.
 - **Keys** go in as the keyboard sends them (`session.keys`): slash commands, Esc, arrows, Ctrl-C, and answers to a
   permission question, which `session.prompt` never types. Ctrl-] then `.` goes back to the view, and Ctrl-] twice
-  types one, as `pointman attach` does.
+  types one, as `pointman attach` does. A slow answer is never asked again (keys sent twice are typed twice): after
+  10 s the view comes back and says so.
+- **Pastes:** the view turns bracketed paste on in your terminal while a session is open, so a paste of several
+  lines goes in as one, as Claude Code takes it. For a program without it (`paste` false), the brackets are taken out.
+- **Your terminal** keeps its title and its settings: they're put back when you come back to the view. One smaller
+  than the session says so on its last row ("session 120×40, terminal 80×24: cut to fit").
 - **Who:** anyone with `pm` open on the machine, with no card and no check beyond the socket being this user's (James,
   [25674]: "TUI is a last resort and should be permissive"). The view still never opens in an agent's own session
   (`POINTMAN_VIEW=off`).

@@ -258,18 +258,20 @@ class SocketSessionScreenRequest(_message.Message):
     def __init__(self, pane: _Optional[str] = ...) -> None: ...
 
 class SocketSessionScreenAnswer(_message.Message):
-    __slots__ = ("ok", "screen", "state", "cols", "rows")
+    __slots__ = ("ok", "screen", "state", "cols", "rows", "paste")
     OK_FIELD_NUMBER: _ClassVar[int]
     SCREEN_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     COLS_FIELD_NUMBER: _ClassVar[int]
     ROWS_FIELD_NUMBER: _ClassVar[int]
+    PASTE_FIELD_NUMBER: _ClassVar[int]
     ok: bool
     screen: str
     state: str
     cols: int
     rows: int
-    def __init__(self, ok: _Optional[bool] = ..., screen: _Optional[str] = ..., state: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ...) -> None: ...
+    paste: bool
+    def __init__(self, ok: _Optional[bool] = ..., screen: _Optional[str] = ..., state: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ..., paste: _Optional[bool] = ...) -> None: ...
 
 class SocketSessionKeysRequest(_message.Message):
     __slots__ = ("pane", "keys")
