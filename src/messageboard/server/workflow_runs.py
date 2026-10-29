@@ -40,6 +40,7 @@ from types import SimpleNamespace
 from jsonschema import Draft202012Validator
 
 from . import audit, board, db, decisions, names, needs, pane_agents
+from . import workflow_graph as graph
 from . import workflows as wf
 
 log = logging.getLogger(__name__)
@@ -633,6 +634,52 @@ def board_events(conn, ctx) -> int:
             if row is not None and wf.saw(conn, row, e.model_dump(mode="json", exclude_none=True)) is not None:
                 started += 1
         conn.execute("UPDATE workflow_cursor SET last_event = GREATEST(last_event, ?) WHERE one = 1", (through,))
+    return started
+
+
+def github_record(event: str, payload: dict) -> dict | None:
+    """A GitHub delivery as a workflow's event: what its `where` and steps read, never the whole payload (pushes carry
+    every commit). None for an event no workflow takes."""
+    repo = (payload.get("repository") or {}).get("full_name")
+    if f"github.{event}" not in graph.GITHUB_EVENTS or not repo:
+        return None
+    out = {"type": f"github.{event}", "repo": repo, "sender": (payload.get("sender") or {}).get("login")}
+    if event == "push":
+        ref = payload.get("ref") or ""
+        out |= {"ref": ref, "branch": ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None,
+                "sha": payload.get("after"), "before": payload.get("before"),
+                "deleted": bool(payload.get("deleted")), "forced": bool(payload.get("forced"))}
+    elif event == "pull_request":
+        pr = payload.get("pull_request") or {}
+        out |= {"action": payload.get("action"), "number": pr.get("number"), "title": pr.get("title"),
+                "url": pr.get("html_url"), "head_sha": (pr.get("head") or {}).get("sha"),
+                "head_ref": (pr.get("head") or {}).get("ref"), "base_ref": (pr.get("base") or {}).get("ref"),
+                "merged": bool(pr.get("merged"))}
+    elif event == "workflow_run":
+        run = payload.get("workflow_run") or {}
+        out |= {"action": payload.get("action"), "name": run.get("name"), "status": run.get("status"),
+                "conclusion": run.get("conclusion"), "head_sha": run.get("head_sha"),
+                "head_branch": run.get("head_branch"), "url": run.get("html_url")}
+    else:
+        rel = payload.get("release") or {}
+        out |= {"action": payload.get("action"), "tag": rel.get("tag_name"), "name": rel.get("name"),
+                "url": rel.get("html_url")}
+    return out
+
+
+def github_events(conn, event: str, payload: dict) -> int:
+    """Inside the caller's transaction, once per delivery: a GitHub delivery through the App, given to each switched-on
+    workflow of a workspace that has its installation, whose trigger is `github.<event>` (FLOW-55). A repo webhook's
+    delivery (no installation) starts none: a workflow wanting one has trigger.webhook. How many runs started."""
+    record, installation = github_record(event, payload), (payload.get("installation") or {}).get("id")
+    if record is None or not installation:
+        return 0
+    spaces = {r[0] for r in conn.execute("""SELECT workspace_id FROM github_installations
+                                            WHERE id = ? AND suspended_at IS NULL""", (installation,)).fetchall()}
+    started = 0
+    for row, flow in _enabled(conn, "event"):
+        if row["workspace_id"] in spaces and flow.trigger.get("event") == record["type"]:
+            started += wf.saw(conn, row, record) is not None
     return started
 
 

@@ -68,8 +68,11 @@ def whole_ref(text: str) -> str | None:
 PLACEHOLDER = re.compile(r"(?<!\{)\{(\w+)\}(?!\})")         # a template node's {name}
 TESTS = ("is", "is_not", "has", "exists", "above", "below")
 VERIFY = ("secret-url", "hmac-sha256", "github", "stripe")
+# GitHub's deliveries through the workspace's App (Pointman App), as events too: no webhook or secret of the workflow's
+# own (FLOW-55; James, thread 1018 [26903])
+GITHUB_EVENTS = ("github.push", "github.pull_request", "github.workflow_run", "github.release")
 BOARD_EVENTS = ("post.created", "thread.created", "item.created", "item.updated", "item.moved", "run.updated",
-                "job.updated", "node.updated", "needs_you.changed")
+                "job.updated", "node.updated", "needs_you.changed", *GITHUB_EVENTS)
 LATER = {"trigger.extension": "an extension's events start workflows in version 2"}
 # a manual trigger's inputs (FLOW-22): what StartWorkflow is given, each a text, number or bool output of the trigger
 INPUT = re.compile(r"[a-z][a-z0-9_]{0,31}")

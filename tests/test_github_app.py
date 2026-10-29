@@ -428,3 +428,42 @@ show = ["number", "lines", "state"]
               if e["id"] == "github")
     assert gh["links"] == [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}",
                             "show": ["PART_NUMBER", "PART_LINES", "PART_STATE"]}]
+
+
+def test_a_push_through_the_app_starts_a_workflow(made):
+    """FLOW-55 (James, thread 1018 [26903]): a workflow starts on GitHub's events through the workspace's App, with no
+    webhook or secret of its own: only its installation's, as its `where` says, and never a repo webhook's."""
+    c, env = made["client"], made["env"]
+    connect(made)
+    checks = '''name = "Checks"
+on = true
+[trigger]
+kind = "event"
+event = "github.push"
+where = [{ field = "event.branch", is = "main" }]
+[[step]]
+post = { channel = "#general", text = "Pushed {{ event.sha }}" }
+'''
+    r = c.post("/v1/workspaces/ws_1/workflows/checks:save", headers=env["james"], json={"text": checks})
+    assert r.status_code == 200 and r.json()["workflow"]["on"], r.text
+    push = {"ref": "refs/heads/main", "after": "a" * 40, "before": "b" * 40, "installation": {"id": 77},
+            "commits": [{"id": "a" * 40, "message": "never in the event"}]}
+    assert signed(c, "push", push).status_code == 202
+    signed(c, "push", {**push, "ref": "refs/heads/feature"})                  # its where: main only
+    signed(c, "push", {**push, "installation": {"id": 5}})                     # another workspace's installation
+    signed(c, "push", {k: v for k, v in push.items() if k != "installation"})  # a repo webhook's
+    signed(c, "pull_request", {"action": "opened", "pull_request": PR, "installation": {"id": 77}})  # not its event
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        runs = [json.loads(r[0]) for r in conn.execute("SELECT event FROM workflow_runs ORDER BY id").fetchall()]
+        seen = conn.execute("SELECT matched FROM workflow_events ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    assert runs == [{"type": "github.push", "repo": "pointman-ai/message-board", "sender": "jamescalam",
+                     "ref": "refs/heads/main", "branch": "main", "sha": "a" * 40, "before": "b" * 40,
+                     "deleted": False, "forced": False}]
+    assert [bool(m[0]) for m in seen] == [True, False]                          # main, then the feature branch
+    # an event the board doesn't know is refused when it's saved
+    r = c.post("/v1/workspaces/ws_1/workflows/odd:save", headers=env["james"],
+               json={"text": checks.replace("github.push", "github.fork")})
+    assert r.status_code == 422 and "github.push" in r.text, r.text
