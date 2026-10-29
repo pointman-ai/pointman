@@ -90,6 +90,8 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
         raise ApiError(400, "invalid_request", f"unknown kind {req.job.kind!r}. Extensions' commands: "
                                                f"{', '.join(sorted(found)) or 'none'}")
     m, c = found[req.job.kind]
+    if req.HasField("thread") and (why := no_thread(req.job.kind, c.params)) is not None:
+        raise ApiError(422, "invalid_request", why)
     problem = next(Draft202012Validator(c.params).iter_errors(params), None)
     if problem is not None:
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind}: {problem.message}")
@@ -98,6 +100,15 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
         raise ApiError(422, "invalid_request", f"job.machine: {req.job.machine.name} isn't running "
                                                f"{m.extension.name} right now. Machines that are: "
                                                f"{', '.join(where) or 'none'}")
+
+
+def no_thread(kind: str, schema: dict) -> str | None:
+    """Why a job given a thread is refused, when its command never posts to one: its params are closed and have no
+    thread_id. Only a command that posts its result itself takes one (resolve's, blender's); core posts nothing for a
+    job. Its schema alone would only say that thread_id wasn't expected (EXT-110)."""
+    if "thread_id" in (schema.get("properties") or {}) or schema.get("additionalProperties", True) is not False:
+        return None
+    return f"thread: {kind} doesn't post to a thread (its params have no thread_id): leave out thread"
 
 
 def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
