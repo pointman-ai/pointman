@@ -132,9 +132,11 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "- Only thanks or an acknowledgement: don't reply. At most create_reaction(post=<id>, emoji=\"✅\").",
         "",
         "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
-        "Stopped at a permission check? Ask for the exact rule with create_permission(rule, why, thread) "
-        "(an MCP server: ask_mcp_server); the owners decide in the thread. Never ask anyone to edit your settings "
-        "or run the command for you.",
+        "Stopped at a permission check? Ask once, for every agent on your machine: create_permission(rule, why, "
+        "thread) with the kind of work in words, so the next such action is covered too (not one PR, file or date), "
+        "or a Claude Code rule like Bash(gh pr merge:*). The owners decide in the thread, and your session starts "
+        "again with it (an MCP server: ask_mcp_server). Never ask anyone to edit your settings or run the command "
+        "for you.",
     ]
     return "\n".join(lines)
 

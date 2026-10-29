@@ -42,7 +42,7 @@ def studio(core):
 
 def ask(core, who=None, **over):
     """scene (an agent on studio) asks for a rule in the thread: CreatePermission's answer. `over` gives fields in
-    standard JSON (list=None leaves the list out: the agent's own session's rule)."""
+    standard JSON (list=None leaves the list out: the one the rule's form says, MB-722)."""
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking (cc @editor)",
             "thread": {"id": core["thread"]}, **over}
@@ -326,13 +326,16 @@ def test_an_agent_asks_through_mcp_with_a_list(core, studio):
     [card] = [p for p in posts(core) if p["permission"]]
     assert card["author"] == "scene" and card["permission"]["rule"] == RULE
     assert card["permission"]["machine"] == studio and card["permission"]["list"] == "permissions.allow"
-    # without a list it's the per-agent grant, as before: a decision, nothing in permission_requests
-    text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="merge the release PR",
-                     thread=core["n"])
-    assert not err, text
-    last = posts(core)[-1]
-    assert last["choice"]["options"] == ["Allow for @scene", "Not now"] and last["permission"] is None
-    assert rows(core, "SELECT COUNT(*) AS n FROM permission_requests") == [{"n": 1}]
+    # without a list it's a card for its machine too (MB-722): the list the rule's form says
+    words = "Merging a pull request another agent approved on the board"
+    for rule in ("Bash(gh pr merge:*)", words):
+        text, err = call(c, scene, "create_permission", rule=rule, why="merge the release PR", thread=core["n"])
+        assert not err, text
+    cards = [p["permission"] for p in posts(core) if p["permission"]]
+    assert [(p["rule"], p["list"], p["machine"]) for p in cards] == [
+        (RULE, "permissions.allow", studio), ("Bash(gh pr merge:*)", "permissions.allow", studio),
+        (words, "autoMode.allow", studio)]
+    assert not [p for p in posts(core) if p["choice"]]                       # no "Allow for @scene" any more
     text, err = call(c, scene, "create_permission", rule=RULE, why="x", thread=core["n"], list="nope")
     assert err and "list" in text, text
     # an agent the board can't place: it says so

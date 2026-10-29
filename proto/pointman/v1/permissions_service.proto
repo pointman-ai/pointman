@@ -17,13 +17,14 @@ import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
 service PermissionService {
-  // Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*):
-  // Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a
-  // whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the
-  // rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your
-  // permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every
-  // session there: a card an owner approves, signed in their app. The same rule asked again while it's open is
-  // that card. Not guests.
+  // Ask for the rule a permission check stopped you on, once for that kind of work: it goes in your machine's
+  // ~/.claude/settings.json, so every agent there has it. A Claude Code rule like Bash(gh pr merge:*) (Bash(cmd:*)
+  // for a command with arguments; Bash(cmd) is only `cmd` alone) goes in permissions.allow; what auto mode refused,
+  // in words, in autoMode.allow. Word it for the kind of work, so the next one is covered too ("merge a PR another
+  // agent approved on the board"), never one PR, file or date, nor a whole tool. A card for the workspace's
+  // owners in the thread, approved in their app: once it's added your session starts again with it and their
+  // reply wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by
+  // hand. The same rule asked again while it's open is that card. Not guests.
   rpc CreatePermission(CreatePermissionRequest) returns (CreatePermissionResponse);
   // A permission request as it is now.
   rpc GetPermission(GetPermissionRequest) returns (GetPermissionResponse);
@@ -45,18 +46,19 @@ message CreatePermissionRequest {
   WorkspaceRef workspace = 1;
   // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
   string rule = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
-  // Which list in the machine's settings file; unset: your own session's rule (agents only).
+  // Which list in the machine's settings file; unset: permissions.allow for a Claude Code rule, autoMode.allow
+  // for one in words.
   optional PermissionList list = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // What it's for, in a line.
   string why = 4 [(buf.validate.field).string = {min_len: 1, max_len: 2000}];
   // The thread the card goes in.
   ThreadRef thread = 5 [(buf.validate.field).required = true];
-  // With `list`, whose settings: an agent's own machine unless it names one; a person names one.
+  // Whose settings: an agent's own machine unless it names one; a person names one.
   optional MachineRef machine = 6;
 }
 
 message CreatePermissionResponse {
-  // The rule asked for. Your session's has no id or list: it's decided on its card.
+  // The rule asked for.
   Permission permission = 1;
   Linked linked = 2;  // who asked
   // Its card, in the thread.
