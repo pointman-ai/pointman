@@ -18,17 +18,23 @@ import SwiftUI
         "asked \(asked().map { "\($0.title): \($0.targets.map(\.title))" } ?? "none"), keys in \(String(describing: nav.keysIn)), "
             + "path \(nav.detailPath), thread \(String(describing: nav.thread)), sidebar \(String(describing: nav.sidebar)), "
             + "notice \(model.notice ?? "none"), posts focus asked \(nav.postsFocus), "
-            + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")"
+            + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), "
+            + "sheet \(window.attachedSheet.map { "up, its keys in \($0.firstResponder.map { String(describing: type(of: $0)) } ?? "none")" } ?? "none")"
     }
     /// keys into the sheet when one's up (the picker's field), else the window
     @MainActor func send(_ keys: String..., gap: Double = 0.3) async {
         for k in keys { await press(k, window: window.attachedSheet ?? window, gap: gap) }
     }
-    /// ⌥⌘L: whether its picker came up, and for what
+    /// ⌥⌘L: whether its picker came up, and for what. Up means its field has the keys, as a person sees its cursor: the
+    /// field takes them a beat after the sheet shows (KeyPicker's onAppear and task), and a Return sent before that can go
+    /// nowhere: likely why the header step failed now and then (MB-702: main and ddc83b8f failed it, 0969296b passed)
     @MainActor func openPicker() async -> RefSelection.Entry? {
         await press("opt+cmd+l", window: window, gap: 0.9)
-        for _ in 0..<8 where window.attachedSheet == nil { await settle(0.25) }
-        return window.attachedSheet == nil ? nil : asked()
+        func typing() -> Bool { window.attachedSheet?.firstResponder is NSTextView }
+        var waits = 0
+        for _ in 0..<12 where !typing() { await settle(0.25); waits += 1 }
+        print("refs: ⌥⌘L's picker \(typing() ? "typing after \(waits) waits of 0.25 s" : "never took the keys: \(said())")")
+        return typing() ? asked() : nil
     }
     @MainActor func backOut() async {
         if window.attachedSheet != nil { await send("escape", gap: 0.6) }
