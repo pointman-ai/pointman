@@ -22,9 +22,11 @@ permissions:
 env:
   SHA: ${{ inputs.sha || github.sha }}
 
-# one run a commit, however it was started: a second waits for the first, and a release finds the first by its title
+# a push to a branch replaces the branch's run of an older head (WIP pushes would queue a release head behind them);
+# a run started by hand for a commit is one a commit, and a release finds either by its title
 concurrency:
-  group: core-image-${{ inputs.sha || github.sha }}
+  group: core-image-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   image:
@@ -95,7 +97,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   result:
-    if: always() && github.event.deleted != true
+    if: always() && github.event.deleted != true && needs.image.result != 'cancelled'   # an old head's cancelled run sets nothing
     needs: [image, pending]
     runs-on: ubuntu-latest
     permissions:
