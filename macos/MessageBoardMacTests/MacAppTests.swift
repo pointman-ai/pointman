@@ -127,6 +127,20 @@ final class LinkCursorTests: XCTestCase {
     func testTextWithoutLinksHasNone() {
         XCTAssertTrue(MessageText.attributed("no links here").runs[\.link].allSatisfy { $0.0 == nil })
     }
+
+    /// A UTC time a post writes is drawn in the reader's zone on the Mac too, a link that says how it was written
+    /// (MB-711: the Mac's own text path never had MB-690's step); with no post time, as written.
+    func testAPostsUTCTimeIsALinkInYourZone() throws {
+        let body = "uploaded to TestFlight at 14:59 UTC."
+        let posted = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-29T15:12:26Z"))
+        let drawn = MessageText.attributed(body, posted: posted)
+        let link = try XCTUnwrap(drawn.runs[\.link].compactMap { $0.0 }.first { $0.host == "time" }, "the time is a link")
+        XCTAssertEqual(LocalTimes.written(link), "Written as 14:59 UTC")
+        let shown = String(drawn.characters)
+        XCTAssertTrue(shown.contains(LocalTimes.shown(try XCTUnwrap(LocalTimes.find(body, posted: posted).first).at, posted: posted)),
+                      shown)
+        XCTAssertEqual(String(MessageText.attributed(body).characters), body, "no post time: as written")
+    }
 }
 
 /// Links pinned to a thread (/pin): decoded from the thread, drawn as chips under its title.
