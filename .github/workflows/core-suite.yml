@@ -1,10 +1,12 @@
-# Core's whole suite for one commit, in four shards (MB-637): deploy/push.sh starts it beside the core image and
-# deploys only once both are green, so a release goes live without anyone running the suite on a Mac. A commit
-# tested once isn't tested again. The node's suite stays on nixos, where its Rust build is warm.
+# Core's whole suite for one commit, in eight shards (MB-637, FLOW-54): it runs on every push, so a pushed head is checked before
+# anyone releases it, and sets pointman/core-suite on the commit; a release only looks that up (deploy/push.sh and
+# release.suite still start it by hand for a commit it lacks). A commit tested once isn't tested again. The node's suite stays on nixos, where its Rust build is warm.
 name: core suite
-run-name: core suite ${{ inputs.sha }}
+run-name: core suite ${{ inputs.sha || github.sha }}
 
 on:
+  push:
+    branches: ['**']
   workflow_dispatch:
     inputs:
       sha:
@@ -14,29 +16,61 @@ on:
 permissions:
   contents: read
 
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+
+# one run a commit, however it was started: a second waits for the first, and a release finds the first by its title
 concurrency:
-  group: core-suite-${{ inputs.sha }}
+  group: core-suite-${{ inputs.sha || github.sha }}
 
 jobs:
   suite:
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ env.SHA }}
       # what a few tests use when it's there (a video's renditions, a PDF's pages); without it they skip
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg poppler-utils
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - run: uv sync --frozen
-      # every fourth test file, so each shard takes about a quarter (Postgres comes from pgserver, in the venv)
-      - name: shard ${{ matrix.shard }} of 4
+      # every eighth test file, so each shard takes about an eighth (Postgres comes from pgserver, in the venv)
+      - name: shard ${{ matrix.shard }} of 8
         run: |
-          files=$(find tests -name 'test_*.py' | sort | awk -v s=${{ matrix.shard }} 'NR % 4 == s')
+          files=$(find tests -name 'test_*.py' | sort | awk -v s=${{ matrix.shard }} 'NR % 8 == s')
           uv run pytest -q -p no:warnings $files
+
+  # the commit's check, for whoever releases it: pointman/core-suite as a commit status, pending while this runs
+  pending:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }} -f state=pending -f context=pointman/core-suite
+          -f description="running" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  result:
+    if: always() && github.event.deleted != true
+    needs: [suite, pending]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
+          -f state=${{ needs.suite.result == 'success' && 'success' || 'failure' }} -f context=pointman/core-suite
+          -f description="core suite ${{ needs.suite.result }}" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
