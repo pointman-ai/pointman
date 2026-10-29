@@ -491,6 +491,23 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var extensionsRefresh: Task<Void, Never>?
+    @ObservationIgnored private var extensionsStale = false
+
+    /// extension.updated: the list is read again once for any number of events that arrive before and while it's
+    /// read (a node moving ten extensions sent ten events, and the app ten reads of the same list at 4 s each,
+    /// 68 in 70 minutes; MB-713).
+    private func refreshExtensionsOnEvent() {
+        if extensionsRefresh != nil { extensionsStale = true; return }
+        extensionsRefresh = Task {
+            repeat {
+                extensionsStale = false
+                await refreshExtensions()
+            } while extensionsStale
+            extensionsRefresh = nil
+        }
+    }
+
     /// The workspace's extensions as core has them now, MCP servers among them.
     func refreshExtensions() async {
         guard let api else { return }
@@ -1061,7 +1078,7 @@ final class AppModel {
                 continue
             }
             if e.type == "extension.updated" {             // one added, changed, granted or removed, here or by `pointman add`
-                if extensions != nil || extensionsFailure != nil { Task { await refreshExtensions() } }
+                if extensions != nil || extensionsFailure != nil { refreshExtensionsOnEvent() }
                 continue
             }
             if e.type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes

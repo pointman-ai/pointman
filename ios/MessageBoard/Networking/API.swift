@@ -1243,6 +1243,7 @@ final class Wire: @unchecked Sendable {
     func retire(_ failed: URLSession) -> URLSession {
         lock.withLock {
             if current === failed {
+                Requests.retired()
                 current = makeSession()
                 failed.finishTasksAndInvalidate()
                 // a long poll on it would wait out its 55 s on the dead connection, and events with it, since
@@ -1305,20 +1306,21 @@ final class Wire: @unchecked Sendable {
         var status = 0
         var core: CoreTiming?                     // what core says it spent (its Server-Timing, MB-198)
         let longPoll = wait != nil || reads == nil
+        let seen = TaskCatcher()                  // every request: how its connection went (Transfer); a long poll's: stoppable too
         defer {
             Requests.shared.record(request, ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000, status: status,
-                                   core: core, longPoll: longPoll)
+                                   core: core, transfer: seen.transfer, longPoll: longPoll)
         }
         var req = request
         if let wait { req.timeoutInterval = wait }
         else if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
         else if req.timeoutInterval == 60 { req.timeoutInterval = timeout }    // URLRequest's own default: this Wire's
         let first = session
-        let caught = wait == nil ? nil : TaskCatcher()             // a long poll: stoppable when its session is retired
+        let caught = wait == nil ? nil : seen      // a long poll: stoppable when its session is retired
         if let caught { lock.withLock { polls.append((first, caught)) } }
         defer { if let caught { lock.withLock { polls.removeAll { $0.task === caught } } } }
         do {
-            let answer = try await first.data(for: req, delegate: caught)
+            let answer = try await first.data(for: req, delegate: seen)
             status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
             core = CoreTiming(answer.1)
             return answer
@@ -1330,7 +1332,7 @@ final class Wire: @unchecked Sendable {
             let told = Wire.tryingAgain
             let round = await told?.began()
             do {
-                let answer = try await fresh.data(for: again)
+                let answer = try await fresh.data(for: again, delegate: seen)
                 await told?.ended(round)
                 status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
                 core = CoreTiming(answer.1)
@@ -1384,6 +1386,17 @@ final class TaskCatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var stopped = false
+    private var metrics: Transfer?
+    /// when the request was asked for (the Wire's), for how long it queued before URLSession worked on it
+    var askedAt = Date()
+
+    /// how the last try's connection and transfer went (nil: a stand-in network gave no metrics)
+    var transfer: Transfer? { lock.withLock { metrics } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting collected: URLSessionTaskMetrics) {
+        let t = Transfer(collected, askedAt: lock.withLock { askedAt })
+        lock.withLock { metrics = t }
+    }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         lock.withLock {
@@ -1454,6 +1467,45 @@ struct CoreTiming: Equatable, CustomStringConvertible {
     }
 }
 
+/// How a request travelled, from URLSession's metrics (MB-713): the protocol, whether it found a connection open, what a
+/// new one cost to open, and where the rest of the wait went. Core's answer to a small read came in 245 ms against its own
+/// 12, and a new connection costs 0.3-1.3 s more, so which requests pay for one is the first thing to know.
+struct Transfer: Equatable, CustomStringConvertible {
+    var proto: String
+    var reused: Bool
+    /// opening the connection and its TLS (ms; 0 when reused)
+    var connect: Double
+    /// the request sent to the first byte back (the network there and back and core's time), and the first byte to the last
+    var firstByte: Double
+    var body: Double
+    var bytes: Int64
+    /// asked for to the connection being worked on: waiting for a free stream or connection, or the delegate queue
+    var queued: Double
+
+    init(_ m: URLSessionTaskMetrics, askedAt: Date) {
+        let t = m.transactionMetrics.last
+        let ms = { (a: Date?, b: Date?) -> Double in
+            guard let a, let b else { return 0 }
+            return max(0, b.timeIntervalSince(a) * 1000)
+        }
+        proto = t?.networkProtocolName ?? "?"
+        reused = t?.isReusedConnection ?? false
+        connect = ms(t?.domainLookupStartDate ?? t?.connectStartDate, t?.secureConnectionEndDate ?? t?.connectEndDate)
+        firstByte = ms(t?.requestStartDate, t?.responseStartDate)
+        body = ms(t?.responseStartDate, t?.responseEndDate)
+        bytes = t?.countOfResponseBodyBytesReceived ?? 0
+        queued = ms(askedAt, t?.fetchStartDate)
+    }
+
+    /// `h3 new, connect 640 ms, first byte 480 ms, body 120 ms (310 KB)`
+    var description: String {
+        "queued \(Int(queued)) ms, \(proto) \(reused ? "reused" : "new, connect \(Int(connect)) ms"), first byte \(Int(firstByte)) ms, body \(Int(body)) ms (\(bytes / 1000) KB)"
+    }
+
+    /// the tally's key: `h3 new`, `h2 reused`
+    var kind: String { "\(proto) \(reused ? "reused" : "new")" }
+}
+
 /// Every request to core, tallied by route (ids folded: /v1/workspaces/{id}/threads/{id}) and logged
 /// beside the PERF lines (MB-307, MB-311): once a minute "REQS <n>/min" with the busiest routes, each
 /// one over a second as "SLOWREQ", and for a few seconds after a click, each one as "CLICKREQ <click>"
@@ -1471,6 +1523,9 @@ final class Requests: @unchecked Sendable {
     private var timedWaits: [String: Double] = [:]
     private var cores: [String: Double] = [:]
     private var polls = 0
+    /// per protocol and whether a connection was reused: `h3 reused`, `h3 new`
+    private var connections: [String: Int] = [:]
+    private var retiredSessions = 0
     /// a click's name, and until when its requests are listed
     private var click: (name: String, until: Date)?
 
@@ -1482,11 +1537,13 @@ final class Requests: @unchecked Sendable {
     /// `core`: what core says it spent on it, from its Server-Timing header (nil from an older core, or a
     /// request cancelled or failed): beside the whole wait it tells a slow core from a busy Mac or the
     /// network (shipwright, thread 2800 [5053]).
-    func record(_ req: URLRequest, ms: Double, status: Int, core: CoreTiming? = nil, longPoll: Bool = false) {
+    func record(_ req: URLRequest, ms: Double, status: Int, core: CoreTiming? = nil, transfer: Transfer? = nil,
+                longPoll: Bool = false) {
         let route = "\(req.httpMethod ?? "GET") \(Self.route(req.url))"
-        var flush: (Int, Int, [String], TimeInterval)?
+        var flush: (Int, Int, [String], TimeInterval, String)?
         var during: String?
         lock.withLock {
+            if let transfer { connections[transfer.kind, default: 0] += 1 }
             if longPoll { polls += 1 } else {
                 counts[route, default: 0] += 1
                 waits[route, default: 0] += ms
@@ -1504,11 +1561,13 @@ final class Requests: @unchecked Sendable {
                     "\(r.value)× \(r.key) (" + Self.averages(count: r.value, wait: waits[r.key] ?? 0, timed: timed[r.key] ?? 0,
                                                             timedWait: timedWaits[r.key] ?? 0, core: cores[r.key] ?? 0) + ")"
                 }
-                flush = (total, polls, Array(top), elapsed)
+                let conns = connections.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+                flush = (total, polls, Array(top), elapsed, conns + (retiredSessions > 0 ? "; \(retiredSessions) sessions retired" : ""))
                 counts = [:]; waits = [:]; timed = [:]; timedWaits = [:]; cores = [:]; polls = 0; since = Date()
+                connections = [:]; retiredSessions = 0
             }
         }
-        let coreSays = core.map { ", \($0)" } ?? ""
+        let coreSays = (core.map { ", \($0)" } ?? "") + (transfer.map { " [\($0)]" } ?? "")
         if let during {
             Self.log.notice("CLICKREQ \(during, privacy: .public): \(route, privacy: .public) \(Int(ms)) ms\(coreSays, privacy: .public) \(status)")
         }
@@ -1518,11 +1577,17 @@ final class Requests: @unchecked Sendable {
         if status >= 400 {                        // core refused it: an app asking wrongly shows here (sprint, 6216)
             Self.log.notice("FAILREQ \(route, privacy: .public) \(status) \(Int(ms)) ms")
         }
-        if let (total, polls, top, elapsed) = flush {
+        if let (total, polls, top, elapsed, conns) = flush {
             let perMinute = Int((Double(total) * 60 / elapsed).rounded())
             let list = top.joined(separator: "; ")
-            Self.log.notice("REQS \(perMinute)/min (\(total) in \(Int(elapsed)) s, \(polls) long polls): \(list, privacy: .public)")
+            Self.log.notice("REQS \(perMinute)/min (\(total) in \(Int(elapsed)) s, \(polls) long polls; connections: \(conns, privacy: .public)): \(list, privacy: .public)")
         }
+    }
+
+    /// A session that held a dead connection was let go (Wire.retire): the next requests open a new one.
+    static func retired() {
+        shared.lock.withLock { shared.retiredSessions += 1 }
+        log.notice("RETIRE a session with a dead connection")
     }
 
     /// A route's average wait, and core's beside it over the same replies: `328 ms, core 109 ms`, or when
