@@ -74,7 +74,21 @@ use crate::types::pointman::v1::{
     RescanResult,
 };
 use host::{Host, Launch, NodeMethods};
-use manifest::Manifest;
+use manifest::{Manifest, ToolDecl};
+
+/// One `[[tools]]` entry of a running extension, as a session's tool list has it (agent_tools.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentTool {
+    pub name: String,
+    pub description: String,
+    /// The command kind a call makes a job of.
+    pub kind: String,
+    /// `returns = "result"`: a call waits for the job.
+    pub waits: bool,
+    /// The command's `params`, as the tool's inputSchema.
+    pub schema: serde_json::Value,
+    pub extension: String,
+}
 use wire::{
     agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
     CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
@@ -323,6 +337,9 @@ pub struct Extensions {
     looking: Arc<Mutex<BTreeSet<String>>>,
     /// each one's settings as it was last started: an edit since starts it again (MB-383)
     seen: Mutex<HashMap<String, Seen>>,
+    /// The `[[tools]]` left out of the sessions' lists as the last list had them, by name: the extension and why
+    /// ([`Extensions::agent_tools`]); node health says each.
+    tool_clashes: Mutex<BTreeMap<String, (String, String)>>,
     /// agent.toml's tables that couldn't move to their files yet, by name, and why (settings.rs)
     stuck: Mutex<BTreeMap<String, String>>,
     /// the move is done: nothing to try again
@@ -569,6 +586,7 @@ impl Extensions {
             changed: Arc::default(),
             looking: Arc::default(),
             seen: Mutex::default(),
+            tool_clashes: Mutex::default(),
             stuck: Mutex::default(),
             moved_done: AtomicBool::new(false),
             move_said: Mutex::default(),
@@ -1477,6 +1495,50 @@ impl Extensions {
         hosts.values().find(|h| h.manifest.command(new).is_some()).map(|h| (h.clone(), new.to_string()))
     }
 
+    /// The `[[tools]]` of the extensions running here, as every session's tool list gains them (agent_tools.rs): each
+    /// valid one whose name is free. A name that is in `taken` (core's tools, the node's own) or in two extensions is
+    /// left out of both, said once in the log and in node health.
+    pub fn agent_tools(&self, taken: &[String]) -> Vec<AgentTool> {
+        let hosts: Vec<Arc<Host>> =
+            self.hosts.lock().unwrap().values().filter(|h| h.state() == "running").cloned().collect();
+        let all: Vec<(&Arc<Host>, ToolDecl)> =
+            hosts.iter().flat_map(|h| h.manifest.agent_tools().0.into_iter().map(move |t| (h, t))).collect();
+        let (mut out, mut clashes) = (vec![], BTreeMap::new());
+        for (h, t) in &all {
+            let twice = all.iter().filter(|(_, o)| o.name == t.name).count() > 1;
+            if twice || taken.contains(&t.name) {
+                let why = if twice {
+                    format!("tool {}: another extension has a tool of that name", t.name)
+                } else {
+                    format!("tool {}: a tool of the board's or the node's has that name", t.name)
+                };
+                clashes.insert(t.name.clone(), (h.id.clone(), why));
+                continue;
+            }
+            let mut schema = h.manifest.command(&t.command).and_then(manifest::Command::params_schema).unwrap_or_default();
+            if !schema.is_object() {
+                schema = serde_json::json!({});
+            }
+            schema["type"] = serde_json::json!("object");
+            out.push(AgentTool {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                kind: t.command.clone(),
+                waits: t.returns == "result",
+                schema,
+                extension: h.id.clone(),
+            });
+        }
+        let mut seen = self.tool_clashes.lock().unwrap();
+        for (name, (id, why)) in &clashes {
+            if seen.get(name).is_none_or(|(i, _)| i != id) {
+                warn!("{id}: {why}: left out of the agents' tools");
+            }
+        }
+        *seen = clashes;
+        out
+    }
+
     /// Whether a job of this kind is one of its extensions', or adds or removes one (install.rs).
     pub fn takes(&self, kind: &str) -> bool {
         SIGN_IN_KINDS.contains(&kind)
@@ -1673,6 +1735,19 @@ impl Extensions {
                         out.push(q);
                     }
                 }
+            }
+            for (name, (_, why)) in self.tool_clashes.lock().unwrap().iter().filter(|(_, (o, _))| *o == id) {
+                let mut q = part(
+                    &format!("{pid}/tool-{name}"),
+                    "tool",
+                    &format!("{name} tool"),
+                    None,
+                    "failing",
+                    &[],
+                    Some(format!("{why}; agents don't have it")),
+                );
+                q["parent"] = json!(pid);
+                out.push(q);
             }
             let counts = have.get(&id);
             for c in &host.manifest.credentials {

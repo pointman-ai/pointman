@@ -54,6 +54,7 @@ mod moveoffer;
 mod moves;
 mod needlink;
 mod needs;
+mod agent_tools; // EXT-108: the [[tools]] of the extensions running here, as every agent's MCP tools
 mod node_tools; // TYPES-14: the node's own MCP tools, from node_tools.proto
 mod osc7501;
 mod otlp;

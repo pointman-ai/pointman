@@ -3163,6 +3163,10 @@ mod tests {
         // and only once when they're configured too
         assert!(a.contains(&format!("--allowedTools=mcp__pointman,mcp__message-board,{}", cli_tools().join(","))));
         assert!(!a.contains(&"--strict-mcp-config".to_string()) && !a.contains(&"--settings".to_string()));
+        // the tools of the extensions running on the node (EXT-108) are served as the `pointman` server's, so this one
+        // entry covers them all, whatever the agent's tools setting: no prompt for any
+        let allowed = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();
+        assert!(allowed.split(',').any(|t| t == "mcp__pointman"), "{allowed}");
         w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb post:*)".into()];
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false, false);
         let tools = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();

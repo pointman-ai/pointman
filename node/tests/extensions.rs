@@ -816,6 +816,157 @@ description = "A tick: {rev}"
     assert!(!history.iter().any(|f| f.to_string().contains("demo.changed")), "{history:?}");
 }
 
+/// One session line on the node's socket, as the relay sends it: a JSON-RPC call to the board's MCP server, the
+/// node's answer (status and body).
+async fn session_rpc(path: &Path, id: u64, method: &str, params: Value) -> Value {
+    let line = json!({"id": id, "headers": {"authorization": "Bearer agent-token", "x-mb-session": "sess-1"},
+                      "body": {"jsonrpc": "2.0", "id": id, "method": method, "params": params}});
+    socket_op(path, line).await
+}
+
+fn tool_names(answer: &Value) -> Vec<&str> {
+    answer["body"]["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect()
+}
+
+/// EXT-108: the `[[tools]]` of an extension running here are every agent's tools of the board's server: listed after
+/// core's, left out when the extension stops or the name is core's, and a call is core's create_job for this machine as
+/// the agent, answered with the job's result, its failure, or (accepted) its id.
+#[tokio::test]
+async fn a_running_extensions_tools_are_every_agents_tools() {
+    let dir = Scratch::new("tools");
+    setup(&dir);
+    let extra = r#"
+[[commands]]
+kind = "demo.fail"
+title = "Fail with a code"
+params = { type = "object" }
+
+[[tools]]
+name = "demo_echo"
+command = "demo.echo"
+description = "Echo what it is given"
+returns = "result"
+
+[[tools]]
+name = "demo_fail"
+command = "demo.fail"
+description = "Fail with a reason"
+returns = "result"
+
+[[tools]]
+name = "demo_publish"
+command = "demo.publish"
+description = "Publish, and say when it's queued"
+
+[[tools]]
+name = "demo_taken"
+command = "demo.echo"
+description = "Takes the name of one of core's tools"
+"#;
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), format!("{MANIFEST}{extra}")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let sock = node.socket.clone();
+
+    // listed after core's, whatever the session (this one has no x-mb-session of the node's own kind either)
+    let listed = session_rpc(&sock, 1, "tools/list", json!({})).await;
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken", "demo_echo", "demo_fail", "demo_publish"], "{listed}");
+    let tools = listed["body"]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools[1]["description"], "A core tool a demo_ name could clash with", "core's demo_taken stays");
+    assert_eq!(tools[2]["description"], "Echo what it is given");
+    assert_eq!(tools[2]["inputSchema"], json!({"type": "object"}));
+    let bare = socket_op(
+        &sock,
+        json!({"id": 2, "headers": {"authorization": "Bearer agent-token"},
+               "body": {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}}),
+    )
+    .await;
+    assert_eq!(tool_names(&bare), ["echo", "demo_taken", "demo_echo", "demo_fail", "demo_publish"], "{bare}");
+    // the clash is in node health, and in the log
+    let health = socket_op(&sock, json!({"id": 3, "op": "node.health"})).await;
+    let part = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension/demo/tool-demo_taken");
+    let part = part.unwrap_or_else(|| panic!("{health}"));
+    assert_eq!(part["state"], "failing", "{part}");
+    assert!(part["why"].as_str().unwrap().contains("a tool of the board's or the node's has that name"), "{part}");
+    assert!(node.log_text().contains("tool demo_taken: a tool of the board's or the node's has that name"));
+
+    // a call with `result` is core's create_job for this machine, as the agent, then waits for the job
+    let waiting = tokio::spawn({
+        let sock = sock.clone();
+        async move {
+            session_rpc(&sock, 4, "tools/call", json!({"name": "demo_echo", "arguments": {"x": 1, "job": 701}})).await
+        }
+    });
+    let made = core
+        .call(10.0, |f| f["path"] == "/mcp" && f["body"]["params"]["name"] == "create_job")
+        .await
+        .unwrap_or_else(|| panic!("no create_job:\n{}", node.log_text()));
+    let ask = &made["body"]["params"]["arguments"];
+    assert_eq!(ask["kind"], "demo.echo");
+    assert_eq!(ask["params"], json!({"extension": {"x": 1, "job": 701}}));
+    assert!(ask["machine"].as_str().is_some_and(|m| !m.is_empty()), "{ask}");
+    assert_eq!(made["headers"]["authorization"], "Bearer agent-token", "the agent's own token");
+    assert_eq!(made["headers"]["x-mb-session"], "sess-1");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waiting.is_finished(), "it waits for the job");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 701, "kind": "demo.echo", "params": {"x": 1, "job": 701}})))
+        .unwrap();
+    let got = waiting.await.unwrap();
+    assert_eq!(got["status"], 200, "{got}");
+    assert_eq!(got["body"]["id"], 4);
+    assert_eq!(got["body"]["result"], json!({"content": [{"type": "text", "text": "echo"}], "isError": false}), "{got}");
+
+    // a job that fails answers with why, as an error
+    let waiting = tokio::spawn({
+        let sock = sock.clone();
+        async move { session_rpc(&sock, 5, "tools/call", json!({"name": "demo_fail", "arguments": {"job": 702}})).await }
+    });
+    core.call(10.0, |f| f["body"]["params"]["arguments"]["params"]["extension"]["job"] == 702).await.unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 702, "kind": "demo.fail", "params": {"job": 702}}))).unwrap();
+    let got = waiting.await.unwrap();
+    let result = &got["body"]["result"];
+    assert_eq!(result["isError"], true, "{got}");
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("job_702") && text.contains("the diff changed at rev 9"), "{text}");
+
+    // a job that ended before the call looked for it is found all the same
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 703, "kind": "demo.echo", "params": {"job": 703}}))).unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/requests/703" && f["body"]["status"] == "done").await.unwrap();
+    let got = session_rpc(&sock, 6, "tools/call", json!({"name": "demo_echo", "arguments": {"job": 703}})).await;
+    assert_eq!(got["body"]["result"]["content"][0]["text"], "echo", "{got}");
+
+    // `accepted`: the job's id at once, with nothing waited for
+    let got = session_rpc(&sock, 7, "tools/call", json!({"name": "demo_publish", "arguments": {"job": 720}})).await;
+    let result = &got["body"]["result"];
+    assert_eq!(result["isError"], false, "{got}");
+    assert!(result["content"][0]["text"].as_str().unwrap().contains("job_720"), "{got}");
+
+    // what core refuses, said as it says it
+    let got = session_rpc(&sock, 8, "tools/call", json!({"name": "demo_echo", "arguments": {"refuse": true}})).await;
+    let result = &got["body"]["result"];
+    assert_eq!(result["isError"], true, "{got}");
+    assert!(result["content"][0]["text"].as_str().unwrap().contains("isn't running Demo right now"), "{got}");
+
+    // a name that isn't one of the extension's is core's
+    let got = session_rpc(&sock, 9, "tools/call", json!({"name": "demo_taken", "arguments": {"text": "hi"}})).await;
+    assert_eq!(got["body"]["result"]["content"][0]["text"], "hi", "core's demo_taken answered, not a job: {got}");
+
+    // stopped (no longer one it runs): no tools of its own in the list
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = []\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    let fix =
+        socket_op(&sock, json!({"id": 10, "op": "node.fix", "part": "extension/demo", "action": "restart"})).await;
+    assert_eq!(fix["ok"], true, "{fix}");
+    let listed = session_rpc(&sock, 11, "tools/list", json!({})).await;
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken"], "{listed}");
+}
+
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer
 /// keeps the new list rather than going back to `--kinds` (ttydirect, thread 6653 [7869]).
 #[tokio::test]

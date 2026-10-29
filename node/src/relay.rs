@@ -186,7 +186,9 @@ impl Waiting {
 fn keep_tools(tools: &[Value], cached: Option<&Value>) -> (Value, bool) {
     let names = |t: &[Value]| t.iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
     let cached = cached.and_then(Value::as_array).map(|c| names(c));
-    let ours = |t: &Value| t["name"].as_str().is_some_and(crate::node_tools::is_node_tool);
+    let ours = |t: &Value| {
+        t["name"].as_str().is_some_and(crate::node_tools::is_node_tool) || crate::agent_tools::is_served(t)
+    };
     let kept: Vec<Value> = tools.iter().filter(|t| !ours(t)).cloned().collect();
     (Value::Array(kept), cached != Some(names(tools)))
 }

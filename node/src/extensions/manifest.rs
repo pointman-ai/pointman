@@ -24,6 +24,10 @@ pub struct Manifest {
     pub permissions: Permissions,
     #[serde(default)]
     pub commands: Vec<Command>,
+    /// Its agent tools (`[[tools]]`), as written: [`Manifest::agent_tools`] checks them, so one that doesn't check is
+    /// left out and never keeps the extension from running.
+    #[serde(default)]
+    pub tools: Vec<ToolDecl>,
     /// The events it sends (`[[events]]`): what `ext.wait` on the node's socket waits on (docs/dev/review.md, EXT-23).
     #[serde(default)]
     pub events: Vec<EventDecl>,
@@ -116,6 +120,26 @@ impl Command {
     pub fn params_schema(&self) -> Option<Value> {
         self.params.as_ref().and_then(|p| serde_json::to_value(p).ok()).filter(Value::is_object)
     }
+}
+
+/// One of its `[[tools]]` (manifest.py's Tool): a command agents call as an MCP tool of their own, served by the node
+/// the extension runs on (docs/dev/extensions.md).
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct ToolDecl {
+    #[serde(default)]
+    pub name: String,
+    /// One of its own `[[commands]]`' kinds: the job a call makes.
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub description: String,
+    /// `accepted` (the job's id at once, the default) or `result` (wait for the job and give what it gave back).
+    #[serde(default = "accepted")]
+    pub returns: String,
+}
+
+fn accepted() -> String {
+    "accepted".into()
 }
 
 /// One of its `[[events]]`. With a `key`, a field of the event's data, the node keeps its latest per name and that
@@ -259,6 +283,39 @@ impl Manifest {
         self.panes.iter().find(|p| p.id == id)
     }
 
+    /// Its `[[tools]]` that check, and why each other one was left out. manifest.py's rules: a `name` of
+    /// `^[a-z][a-z0-9_]{1,63}$` that starts with `<extension id>_`, once each; a `command` that is one of its own commands' kinds; a `description` of 1–1000
+    /// characters; `returns` either `accepted` or `result`.
+    pub fn agent_tools(&self) -> (Vec<ToolDecl>, Vec<String>) {
+        let (mut ok, mut problems): (Vec<ToolDecl>, Vec<String>) = (vec![], vec![]);
+        for t in &self.tools {
+            let mut chars = t.name.chars();
+            let named = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+                && (2..=64).contains(&t.name.len())
+                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            let why = if !named {
+                Some("name: lowercase letters, digits and _, starting with a letter, 2 to 64 long".to_string())
+            } else if !t.name.starts_with(&format!("{}_", self.extension.id)) {
+                Some(format!("name: starts with {}_", self.extension.id))
+            } else if ok.iter().any(|o| o.name == t.name) {
+                Some("there's one already".to_string())
+            } else if self.command(&t.command).is_none() {
+                Some(format!("command {:?} isn't one of its commands", t.command))
+            } else if !(1..=1000).contains(&t.description.chars().count()) {
+                Some("description: 1–1000 characters".to_string())
+            } else if !matches!(t.returns.as_str(), "accepted" | "result") {
+                Some(format!("returns {:?}: accepted or result", t.returns))
+            } else {
+                None
+            };
+            match why {
+                None => ok.push(t.clone()),
+                Some(why) => problems.push(format!("tool {}: {why}", t.name)),
+            }
+        }
+        (ok, problems)
+    }
+
     /// Its `[[today]]` sections that check (docs/dev/today.md, "Extensions' sections"), as the node reports
     /// them to core, and why each other one was left out. Core's manifest.py has the same rules: an `id`
     /// as a pane's, once each; a `title` of 1–60 characters; `pane` one of its own `[[panes]]`, of format
@@ -390,6 +447,35 @@ mod tests {
         assert_eq!(m.event("rota.changed").and_then(|e| e.key.as_deref()), Some("account"));
         assert!(m.event("rota.nope").is_none());
         assert!(manifest("").events.is_empty());
+    }
+
+    #[test]
+    fn tools_that_check_are_kept_and_the_rest_left_out() {
+        let m = manifest(
+            "[[commands]]\nkind = \"resolve.plan\"\n[[commands]]\nkind = \"resolve.apply\"\n\
+             [[tools]]\nname = \"rota_plan\"\ncommand = \"resolve.plan\"\ndescription = \"Plan an edit\"\n\
+             returns = \"result\"\n\
+             [[tools]]\nname = \"rota_apply\"\ncommand = \"resolve.apply\"\ndescription = \"Apply it\"\n\
+             something_new = true\n\
+             [[tools]]\nname = \"rota_plan\"\ncommand = \"resolve.plan\"\ndescription = \"Twice\"\n\
+             [[tools]]\nname = \"Resolve\"\ncommand = \"resolve.plan\"\ndescription = \"Caps\"\n\
+             [[tools]]\nname = \"rota_gone\"\ncommand = \"resolve.nope\"\ndescription = \"x\"\n\
+             [[tools]]\nname = \"rota_silent\"\ncommand = \"resolve.plan\"\ndescription = \"\"\n\
+             [[tools]]\nname = \"other_plan\"\ncommand = \"resolve.plan\"\ndescription = \"x\"\n\
+             [[tools]]\nname = \"rota_odd\"\ncommand = \"resolve.plan\"\ndescription = \"x\"\nreturns = \"later\"\n",
+        );
+        let (ok, problems) = m.agent_tools();
+        let got: Vec<(&str, &str)> = ok.iter().map(|t| (t.name.as_str(), t.returns.as_str())).collect();
+        assert_eq!(got, [("rota_plan", "result"), ("rota_apply", "accepted")]);
+        let says = |bit: &str| problems.iter().any(|p| p.contains(bit));
+        assert!(says("tool rota_plan: there's one already"), "{problems:?}");
+        assert!(says("tool Resolve: name:"), "{problems:?}");
+        assert!(says("tool rota_gone: command \"resolve.nope\" isn't one of its commands"), "{problems:?}");
+        assert!(says("tool rota_silent: description"), "{problems:?}");
+        assert!(says("tool rota_odd: returns"), "{problems:?}");
+        assert!(says("tool other_plan: name: starts with rota_"), "{problems:?}");
+        assert_eq!(problems.len(), 6, "{problems:?}");
+        assert!(manifest("").agent_tools() == (vec![], vec![]));
     }
 
     #[test]
