@@ -284,17 +284,19 @@ impl Manifest {
     }
 
     /// Its `[[tools]]` that check, and why each other one was left out. manifest.py's rules: a `name` of
-    /// `^[a-z][a-z0-9_]{0,63}$`, once each; a `command` that is one of its own commands' kinds; a `description` of 1–1000
+    /// `^[a-z][a-z0-9_]{1,63}$` that starts with `<extension id>_`, once each; a `command` that is one of its own commands' kinds; a `description` of 1–1000
     /// characters; `returns` either `accepted` or `result`.
     pub fn agent_tools(&self) -> (Vec<ToolDecl>, Vec<String>) {
         let (mut ok, mut problems): (Vec<ToolDecl>, Vec<String>) = (vec![], vec![]);
         for t in &self.tools {
             let mut chars = t.name.chars();
             let named = chars.next().is_some_and(|c| c.is_ascii_lowercase())
-                && t.name.len() <= 64
+                && (2..=64).contains(&t.name.len())
                 && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
             let why = if !named {
-                Some("name: lowercase letters, digits and _, starting with a letter, at most 64".to_string())
+                Some("name: lowercase letters, digits and _, starting with a letter, 2 to 64 long".to_string())
+            } else if !t.name.starts_with(&format!("{}_", self.extension.id)) {
+                Some(format!("name: starts with {}_", self.extension.id))
             } else if ok.iter().any(|o| o.name == t.name) {
                 Some("there's one already".to_string())
             } else if self.command(&t.command).is_none() {
@@ -451,26 +453,28 @@ mod tests {
     fn tools_that_check_are_kept_and_the_rest_left_out() {
         let m = manifest(
             "[[commands]]\nkind = \"resolve.plan\"\n[[commands]]\nkind = \"resolve.apply\"\n\
-             [[tools]]\nname = \"resolve_plan\"\ncommand = \"resolve.plan\"\ndescription = \"Plan an edit\"\n\
+             [[tools]]\nname = \"rota_plan\"\ncommand = \"resolve.plan\"\ndescription = \"Plan an edit\"\n\
              returns = \"result\"\n\
-             [[tools]]\nname = \"resolve_apply\"\ncommand = \"resolve.apply\"\ndescription = \"Apply it\"\n\
+             [[tools]]\nname = \"rota_apply\"\ncommand = \"resolve.apply\"\ndescription = \"Apply it\"\n\
              something_new = true\n\
-             [[tools]]\nname = \"resolve_plan\"\ncommand = \"resolve.plan\"\ndescription = \"Twice\"\n\
+             [[tools]]\nname = \"rota_plan\"\ncommand = \"resolve.plan\"\ndescription = \"Twice\"\n\
              [[tools]]\nname = \"Resolve\"\ncommand = \"resolve.plan\"\ndescription = \"Caps\"\n\
-             [[tools]]\nname = \"gone\"\ncommand = \"resolve.nope\"\ndescription = \"x\"\n\
-             [[tools]]\nname = \"silent\"\ncommand = \"resolve.plan\"\ndescription = \"\"\n\
-             [[tools]]\nname = \"odd\"\ncommand = \"resolve.plan\"\ndescription = \"x\"\nreturns = \"later\"\n",
+             [[tools]]\nname = \"rota_gone\"\ncommand = \"resolve.nope\"\ndescription = \"x\"\n\
+             [[tools]]\nname = \"rota_silent\"\ncommand = \"resolve.plan\"\ndescription = \"\"\n\
+             [[tools]]\nname = \"other_plan\"\ncommand = \"resolve.plan\"\ndescription = \"x\"\n\
+             [[tools]]\nname = \"rota_odd\"\ncommand = \"resolve.plan\"\ndescription = \"x\"\nreturns = \"later\"\n",
         );
         let (ok, problems) = m.agent_tools();
         let got: Vec<(&str, &str)> = ok.iter().map(|t| (t.name.as_str(), t.returns.as_str())).collect();
-        assert_eq!(got, [("resolve_plan", "result"), ("resolve_apply", "accepted")]);
+        assert_eq!(got, [("rota_plan", "result"), ("rota_apply", "accepted")]);
         let says = |bit: &str| problems.iter().any(|p| p.contains(bit));
-        assert!(says("tool resolve_plan: there's one already"), "{problems:?}");
+        assert!(says("tool rota_plan: there's one already"), "{problems:?}");
         assert!(says("tool Resolve: name:"), "{problems:?}");
-        assert!(says("tool gone: command \"resolve.nope\" isn't one of its commands"), "{problems:?}");
-        assert!(says("tool silent: description"), "{problems:?}");
-        assert!(says("tool odd: returns"), "{problems:?}");
-        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert!(says("tool rota_gone: command \"resolve.nope\" isn't one of its commands"), "{problems:?}");
+        assert!(says("tool rota_silent: description"), "{problems:?}");
+        assert!(says("tool rota_odd: returns"), "{problems:?}");
+        assert!(says("tool other_plan: name: starts with rota_"), "{problems:?}");
+        assert_eq!(problems.len(), 6, "{problems:?}");
         assert!(manifest("").agent_tools() == (vec![], vec![]));
     }
 

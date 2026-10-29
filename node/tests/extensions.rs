@@ -859,7 +859,7 @@ command = "demo.publish"
 description = "Publish, and say when it's queued"
 
 [[tools]]
-name = "echo"
+name = "demo_taken"
 command = "demo.echo"
 description = "Takes the name of one of core's tools"
 "#;
@@ -873,25 +873,25 @@ description = "Takes the name of one of core's tools"
 
     // listed after core's, whatever the session (this one has no x-mb-session of the node's own kind either)
     let listed = session_rpc(&sock, 1, "tools/list", json!({})).await;
-    assert_eq!(tool_names(&listed), ["echo", "demo_echo", "demo_fail", "demo_publish"], "{listed}");
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken", "demo_echo", "demo_fail", "demo_publish"], "{listed}");
     let tools = listed["body"]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools[0]["description"], "Echo a test message", "core's echo stays, the extension's is left out");
-    assert_eq!(tools[1]["description"], "Echo what it is given");
-    assert_eq!(tools[1]["inputSchema"], json!({"type": "object"}));
+    assert_eq!(tools[1]["description"], "A core tool a demo_ name could clash with", "core's demo_taken stays");
+    assert_eq!(tools[2]["description"], "Echo what it is given");
+    assert_eq!(tools[2]["inputSchema"], json!({"type": "object"}));
     let bare = socket_op(
         &sock,
         json!({"id": 2, "headers": {"authorization": "Bearer agent-token"},
                "body": {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}}),
     )
     .await;
-    assert_eq!(tool_names(&bare), ["echo", "demo_echo", "demo_fail", "demo_publish"], "{bare}");
+    assert_eq!(tool_names(&bare), ["echo", "demo_taken", "demo_echo", "demo_fail", "demo_publish"], "{bare}");
     // the clash is in node health, and in the log
     let health = socket_op(&sock, json!({"id": 3, "op": "node.health"})).await;
-    let part = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension/demo/tool-echo");
+    let part = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension/demo/tool-demo_taken");
     let part = part.unwrap_or_else(|| panic!("{health}"));
     assert_eq!(part["state"], "failing", "{part}");
     assert!(part["why"].as_str().unwrap().contains("a tool of the board's or the node's has that name"), "{part}");
-    assert!(node.log_text().contains("tool echo: a tool of the board's or the node's has that name"));
+    assert!(node.log_text().contains("tool demo_taken: a tool of the board's or the node's has that name"));
 
     // a call with `result` is core's create_job for this machine, as the agent, then waits for the job
     let waiting = tokio::spawn({
@@ -951,8 +951,8 @@ description = "Takes the name of one of core's tools"
     assert!(result["content"][0]["text"].as_str().unwrap().contains("isn't running Demo right now"), "{got}");
 
     // a name that isn't one of the extension's is core's
-    let got = session_rpc(&sock, 9, "tools/call", json!({"name": "echo", "arguments": {"text": "hi"}})).await;
-    assert_eq!(got["body"]["result"]["content"][0]["text"], "hi", "core's echo answered, not a job: {got}");
+    let got = session_rpc(&sock, 9, "tools/call", json!({"name": "demo_taken", "arguments": {"text": "hi"}})).await;
+    assert_eq!(got["body"]["result"]["content"][0]["text"], "hi", "core's demo_taken answered, not a job: {got}");
 
     // stopped (no longer one it runs): no tools of its own in the list
     std::fs::write(
@@ -964,7 +964,7 @@ description = "Takes the name of one of core's tools"
         socket_op(&sock, json!({"id": 10, "op": "node.fix", "part": "extension/demo", "action": "restart"})).await;
     assert_eq!(fix["ok"], true, "{fix}");
     let listed = session_rpc(&sock, 11, "tools/list", json!({})).await;
-    assert_eq!(tool_names(&listed), ["echo"], "{listed}");
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken"], "{listed}");
 }
 
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer

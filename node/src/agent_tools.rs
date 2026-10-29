@@ -132,7 +132,13 @@ async fn call_within(
     arguments: &Value,
     limit: Duration,
 ) -> Option<Value> {
-    let core = CORE.lock().unwrap().clone().unwrap_or_default();
+    let known = CORE.lock().unwrap().clone();
+    let core = match known {
+        Some(c) => c,
+        // no list has passed through since this node started: core's names first, so a tool named like one of
+        // core's is core's. If core can't say, core answers the call.
+        None => core_names(ctx, headers).await?,
+    };
     let tool = open(ctx, &node_names(&core)).into_iter().find(|t| t.name == name)?;
     let args = match arguments {
         Value::Null => json!({}),
@@ -176,6 +182,29 @@ async fn call_within(
         Some(e) if e.status == "done" => said(&result_text(&e), false),
         Some(e) => said(&format!("{name}: job_{id} {}: {}", e.status, e.message), true),
     })
+}
+
+/// Core's tool names, from one `tools/list` over `/mcp` with the session's headers (and kept as the last list's are).
+async fn core_names(
+    ctx: &Ctx,
+    headers: &std::collections::BTreeMap<String, String>,
+) -> Option<HashSet<String>> {
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let ask = serde_json::value::to_raw_value(&ask).ok()?;
+    let reply = ctx.stream.call("POST", "/mcp", &serde_json::Map::new(), headers, Some(&ask)).await.ok()?;
+    let v: Value = serde_json::from_str(reply.body.as_deref()?.get()).ok()?;
+    let core: HashSet<String> = v
+        .pointer("/result/tools")?
+        .as_array()?
+        .iter()
+        .filter(|t| t[MARK].is_null())
+        .filter_map(|t| t["name"].as_str().map(str::to_string))
+        .collect();
+    if core.is_empty() {
+        return None;
+    }
+    *CORE.lock().unwrap() = Some(core.clone());
+    Some(core)
 }
 
 /// The job's number in create_job's words (`id: job_812`).

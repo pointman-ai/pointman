@@ -874,7 +874,9 @@ fn answer(
                                    "instructions": "Mock instructions."})
             }
             "tools/list" => json!({"tools": [{"name": "echo", "description": "Echo a test message",
-                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}], "headers": headers}),
+                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+                {"name": "demo_taken", "description": "A core tool a demo_ name could clash with",
+                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}], "headers": headers}),
             "tools/call" if body["params"]["name"] == "store_secret" => {
                 let a = &body["params"]["arguments"];
                 let keys: Vec<String> =
