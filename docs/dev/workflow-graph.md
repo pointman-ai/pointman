@@ -126,7 +126,10 @@ made for it (`CreateMember` with kind robot: no extension, no token), granted va
   checks it all again: the node's token is bound to the job's machine, the job is running and that node took it, a
   run still open waits on it, and the robot may use each item there now. A grant revoked since the step was queued
   fails it there. Each seal opens only with that machine's own key, and each open is in the item's log as the robot's.
-- **Run.** The node runs it with `bash`, or `python3 -I` (no `PYTHON*` variables, no user site-packages), from a fresh
+- **Run.** The node runs it with `bash` from its PATH, or `python3 -I` (no `PYTHON*` variables, no user site-packages)
+  on its own Python: uv's 3.12, the standard library only, the same on every machine whatever it has installed (nixos
+  has no python3; FLOW-53). The first python3 step on a machine waits for uv to install it, before its timeout starts.
+  It runs from a fresh
   empty folder, in its own process group, with only `PATH` (the node's own, so the tools its user has are found),
   `HOME` and `POINTMAN_STATE_DIR` (a folder kept between runs, one per workflow on each machine:
   `~/.local/share/message-board/workflows/flow_N`), `LANG`, `TZ=UTC`, `POINTMAN_WORKFLOW` (`flow_N`), `POINTMAN_RUN`

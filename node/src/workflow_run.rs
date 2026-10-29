@@ -29,6 +29,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -344,10 +345,15 @@ struct Scratch {
     work: PathBuf,
 }
 
+/// Each Scratch's number in this process: macOS's clock moves in microseconds, so two steps started in the same one
+/// (tests' job 1s, run side by side) had the same folder, and one failed with "File exists".
+static MADE: AtomicU64 = AtomicU64::new(0);
+
 impl Scratch {
     fn new(job: i64, script: &str, ext: &str) -> Result<Scratch, String> {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
-        let dir = std::env::temp_dir().join(format!("pointman-run-{job}-{}-{nanos}", std::process::id()));
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("pointman-run-{job}-{}-{nanos}-{n}", std::process::id()));
         let fail = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
         // never one that's there already
         DirBuilder::new().mode(0o700).create(&dir).map_err(|e| fail(&dir, e))?;
@@ -1004,14 +1010,20 @@ print(json.dumps(v), file=sys.stderr)
             return;
         }
         let f = fixture("ownpython", None);
+        // a virtualenv above the folder uv looks from comes first unless it's skipped (shipwright, 24228 [26450])
+        let uv = crate::config::find_uv().unwrap();
+        let mut venv = std::process::Command::new(&uv);
+        venv.args(["venv", "--quiet", "--python", PYTHON]).arg(f.dir.join(".venv")).current_dir(&f.dir);
+        assert!(venv.status().unwrap().success());
         let script = "import json, sys\nprint(json.dumps({'exe': sys.executable, 'v': list(sys.version_info[:2])}))\n";
         let out = f.steps.perform(&job(1, "python3", script, &[], json!({}))).await;
         assert_eq!(out.status, "done", "{}", out.message);
         let a = &out.result.unwrap()["answer"];
         assert_eq!(a["v"], json!([3, 12]), "{a}");
-        let uv = crate::config::find_uv().unwrap();
         let own = crate::extensions::pyenv::find(&uv, PYTHON, &f.dir).unwrap();
         assert_eq!(a["exe"].as_str().map(PathBuf::from), Some(own), "uv's Python, not PATH's python3");
+        let venv = f.dir.join(".venv").canonicalize().unwrap(); // /private/var/… on macOS, as uv answers
+        assert!(!PathBuf::from(a["exe"].as_str().unwrap()).starts_with(&venv), "not the .venv above it: {a}");
     }
 
     /// Over 256 KB of stdout fails it, with its first 256 KB as text; the rest is read and dropped, so it never blocks.
