@@ -100,6 +100,8 @@ fn keep_with_startup_timeout(
             Err(e) => {
                 startup_timed_out = e.kind() == std::io::ErrorKind::TimedOut;
                 read_error = Some(e.to_string());
+                // Keep the inherited keeper group: runs::end_group uses it for stop/despawn.
+                // This local failure kills/reaps only the direct child, not its server descendants.
                 let _ = child.kill();
                 Vec::new()
             }

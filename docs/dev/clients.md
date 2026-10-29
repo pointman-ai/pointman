@@ -29,4 +29,6 @@ OpenCode v2.2.1's transcript repair can omit the last step event. Its keeper acc
 
 If OpenCode produces no stdout within 120 seconds, the keeper terminates and reaps the process and reports "OpenCode didn't start" with the timeout. Closing stdout without exiting does not bypass this deadline. The first stdout byte ends the startup timeout; it does not limit a running turn or change other clients' waits.
 
+Startup timeout cleanup terminates only the direct CLI child; a private-server descendant may survive. OpenCode inherits the keeper's process group so normal stop/despawn can still end the whole group. Cleaning up descendants on a startup timeout requires coordinating with that cancellation path; moving OpenCode to a separate group here would let it escape normal cancellation.
+
 Release acceptance still requires installing on macOS and NixOS, testing board MCP and two wakes on a real account, and running the full node harness. ZCode's Linux SEA uses glibc; its platform name does not imply musl or NixOS compatibility. Its extension includes an unevaluated Nix wrapper candidate, which is not an on-demand node installer yet.
