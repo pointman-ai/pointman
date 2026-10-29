@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.3"     # OpenCode v2 stream, machine sign-in and isolated agent configuration
+version = "0.4.4"     # [sessions] path: an extension's own folders first on a run's PATH (MB-708; github 0.10.1 asks for >=0.4.4)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

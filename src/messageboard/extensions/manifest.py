@@ -789,6 +789,10 @@ class Sessions(_Strict):
                                                                  description="the clients whose runs it hears about")
     env: list[str] = Field(min_length=1, description="the environment variables it may set on a run "
                                                      "(CLAUDE_CODE_OAUTH_TOKEN); the node drops any other")
+    path: list[str] = Field(default_factory=list, max_length=4,
+                            description="folders of its own state folder the node puts first on a run's PATH "
+                                        "(app/bin), each one there, in extension-id order: PATH itself is never "
+                                        "an extension's to set (MB-708)")
 
     @field_validator("env")
     @classmethod
@@ -796,6 +800,18 @@ class Sessions(_Strict):
         for name in v:
             if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name) or name.startswith("MB_") or name in ("PATH", "HOME"):
                 raise ValueError(f"sessions.env: {name!r} can't be set on a run")
+        return v
+
+    @field_validator("path")
+    @classmethod
+    def _inside(cls, v: list[str]) -> list[str]:
+        for folder in v:
+            parts = folder.split("/")
+            if (not re.fullmatch(r"[A-Za-z0-9._/-]{1,128}", folder) or folder.startswith("/")
+                    or any(p in ("", ".", "..") for p in parts)):
+                raise ValueError(f"sessions.path: {folder!r} isn't a folder inside the extension's state folder "
+                                 "(relative, no . or .. parts)")
+        _unique(v, "folder")
         return v
 
 

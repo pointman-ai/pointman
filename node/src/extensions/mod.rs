@@ -2215,13 +2215,22 @@ impl Extensions {
             };
             let allowed = host.manifest.sessions.as_ref().map(|s| s.env.clone()).unwrap_or_default();
             for (k, v) in got.env {
-                if allowed.contains(&k) {
+                // PATH and HOME are never an extension's to set, whatever its manifest says (core refuses them too)
+                if allowed.contains(&k) && k != "PATH" && k != "HOME" {
                     out_env.insert(k, v);
                 }
             }
             if let Some(a) = got.account {
                 account = Some(a.chars().take(64).collect());
             }
+        }
+        // their own folders first on the run's PATH ([sessions] path, MB-708), in extension-id order
+        let firsts: Vec<(String, PathBuf, Vec<String>)> = hosts
+            .iter()
+            .filter_map(|h| h.manifest.sessions.as_ref().map(|s| (h.id.clone(), h.state_dir.clone(), s.path.clone())))
+            .collect();
+        if let Some(path) = path_with(&firsts, &crate::wakes::session_path()) {
+            out_env.insert("PATH".into(), path);
         }
         // Even an absent vault key must not leave a hook-supplied credential in its place.
         if let Some(key) = crate::clientspec::named(&client).and_then(|s| s.client_key()) {
@@ -2564,6 +2573,43 @@ fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Re
         return Err(denied());
     }
     Ok(())
+}
+
+/// A run's PATH with each extension's `[sessions] path` folders first, by extension id (MB-708), then `rest`: None
+/// when none of them has a folder there. A folder counts only when it's a real folder inside that extension's
+/// state folder (no `..`, nothing absolute, no symlink out of it); one that isn't is left out and logged.
+pub(crate) fn path_with(firsts: &[(String, PathBuf, Vec<String>)], rest: &str) -> Option<String> {
+    let mut by_id: Vec<&(String, PathBuf, Vec<String>)> = firsts.iter().collect();
+    by_id.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut folders: Vec<String> = Vec::new();
+    for (id, state, rels) in by_id {
+        for rel in rels {
+            match own_folder(state, rel) {
+                Some(dir) => {
+                    let dir = dir.display().to_string();
+                    if !folders.contains(&dir) {
+                        folders.push(dir);
+                    }
+                }
+                None => warn!("{id}'s [sessions] path {rel:?} isn't a folder inside its state folder: left off PATH"),
+            }
+        }
+    }
+    (!folders.is_empty()).then(|| folders.into_iter().chain([rest.to_string()]).collect::<Vec<_>>().join(":"))
+}
+
+/// `rel` inside `state`, as the real folder it is, if it is one there.
+fn own_folder(state: &Path, rel: &str) -> Option<PathBuf> {
+    let rel_path = Path::new(rel);
+    if rel.is_empty()
+        || rel.contains(':')
+        || !rel_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let root = state.canonicalize().ok()?;
+    let dir = state.join(rel_path).canonicalize().ok()?;
+    (dir.starts_with(&root) && dir.is_dir()).then_some(dir)
 }
 
 /// Matches core's existing `<extension>.<label>` vault namespace. Other names use robot grants.
@@ -2942,6 +2988,36 @@ fn py_str(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MB-708 (James, thread 8446 [27013]): each extension's `[sessions] path` folders go first on a run's PATH, by
+    /// extension id, and only real folders inside its own state folder; with none, PATH is left as it is.
+    #[test]
+    fn an_extensions_own_folders_go_first_on_a_runs_path() {
+        let root = std::env::temp_dir().join(format!("mbn-session-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (gh, zz, other) = (root.join("github"), root.join("zz"), root.join("other"));
+        for d in [gh.join("app/bin"), zz.join("bin"), other.join("bin")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(other.join("bin"), gh.join("out")).unwrap();
+        let canon = |p: PathBuf| p.canonicalize().unwrap().display().to_string();
+        let firsts = vec![
+            ("zz".to_string(), zz.clone(), vec!["bin".to_string()]),
+            (
+                "github".to_string(),
+                gh.clone(),
+                vec!["app/bin".into(), "missing".into(), "../other/bin".into(), "/usr/bin".into(), "out".into()],
+            ),
+        ];
+        assert_eq!(
+            path_with(&firsts, "/usr/bin:/bin").unwrap(),
+            format!("{}:{}:/usr/bin:/bin", canon(gh.join("app/bin")), canon(zz.join("bin"))),
+            "by id, github's before zz's; missing, .., absolute and a symlink out are left off"
+        );
+        assert_eq!(path_with(&[("github".into(), gh.clone(), vec!["missing".into()])], "/usr/bin"), None);
+        assert_eq!(path_with(&[], "/usr/bin"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
     use crate::clientspec::ClientSpec;
 
     fn key_client(dir: &Path, id: &str) -> crate::clientmanifest::ManifestClient {

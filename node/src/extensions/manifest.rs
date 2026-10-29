@@ -158,6 +158,10 @@ pub struct Sessions {
     pub clients: Vec<String>,
     #[serde(default)]
     pub env: Vec<String>,
+    /// folders of its own state folder that go first on a run's PATH (`app/bin`, MB-708): PATH itself is never an
+    /// extension's to set, so two can't silently replace each other's
+    #[serde(default)]
+    pub path: Vec<String>,
 }
 
 /// One of the panes it opens (docs/dev/panes.md, "On the node: the extension's side").
