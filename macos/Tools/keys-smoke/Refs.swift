@@ -14,12 +14,14 @@ import SwiftUI
     guard let api = model.api else { check("refs: an API", false); return }
     let act = MacActions(model: model, nav: nav)
     func asked() -> RefSelection.Entry? { RefSelection.shared.asked }
+    var fieldWaits = 0                                          // the last picker's, for each check's line
     func said() -> String {
         "asked \(asked().map { "\($0.title): \($0.targets.map(\.title))" } ?? "none"), keys in \(String(describing: nav.keysIn)), "
             + "path \(nav.detailPath), thread \(String(describing: nav.thread)), sidebar \(String(describing: nav.sidebar)), "
             + "notice \(model.notice ?? "none"), posts focus asked \(nav.postsFocus), "
             + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), "
-            + "sheet \(window.attachedSheet.map { "up, its keys in \($0.firstResponder.map { String(describing: type(of: $0)) } ?? "none")" } ?? "none")"
+            + "sheet \(window.attachedSheet.map { "up, its keys in \($0.firstResponder.map { String(describing: type(of: $0)) } ?? "none")" } ?? "none"), "
+            + "picker's field took the keys after \(fieldWaits) waits of 0.25 s"
     }
     /// keys into the sheet when one's up (the picker's field), else the window
     @MainActor func send(_ keys: String..., gap: Double = 0.3) async {
@@ -31,9 +33,8 @@ import SwiftUI
     @MainActor func openPicker() async -> RefSelection.Entry? {
         await press("opt+cmd+l", window: window, gap: 0.9)
         func typing() -> Bool { window.attachedSheet?.firstResponder is NSTextView }
-        var waits = 0
-        for _ in 0..<12 where !typing() { await settle(0.25); waits += 1 }
-        print("refs: ⌥⌘L's picker \(typing() ? "typing after \(waits) waits of 0.25 s" : "never took the keys: \(said())")")
+        fieldWaits = 0
+        for _ in 0..<12 where !typing() { await settle(0.25); fieldWaits += 1 }
         return typing() ? asked() : nil
     }
     @MainActor func backOut() async {
