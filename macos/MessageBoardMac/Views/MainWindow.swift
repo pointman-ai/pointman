@@ -1,6 +1,31 @@
 import SwiftUI
 
+/// The window. Its link action is set here, in a view that reads nothing observed, so it's made once and never again
+/// (MB-713): set in the body below, it was a new closure at each of that body's evaluations, and SwiftUI can't tell
+/// closures apart, so the thread and every post drew again each time (about ten times as a thread opened).
 struct MainWindow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @State private var opener = LinkOpener()
+
+    var body: some View {
+        opener.model = model
+        opener.nav = nav
+        return MainWindowContent().environment(\.openURL, opener.action)
+    }
+}
+
+@MainActor private final class LinkOpener {
+    var model: AppModel?
+    var nav: Navigator?
+    // links inside posts (messageboard://asset/…) open here rather than in another app
+    private(set) lazy var action = OpenURLAction { [unowned self] url in
+        guard let nav, let model else { return .systemAction }
+        return nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
+    }
+}
+
+private struct MainWindowContent: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @State private var pairing: PairingRequest?
@@ -64,10 +89,6 @@ struct MainWindow: View {
             }
         }
         .animation(.default, value: model.notice)
-        // links inside posts (messageboard://asset/…) open here rather than in another app
-        .environment(\.openURL, OpenURLAction { url in
-            nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
-        })
     }
 }
 

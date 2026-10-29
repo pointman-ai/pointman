@@ -8,6 +8,12 @@ import SwiftUI
 // asks it for a moment every 5 ms) from the click to settled (no hold over 25 ms for 700 ms).
 // Never `try!`, never a trap: a crash puts a dialog on the Mac's screen.
 
+final class BenchWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 func stop(_ why: String) -> Never { print("FAIL \(why)"); exit(1) }
 
 final class Meter: @unchecked Sendable {
@@ -87,7 +93,7 @@ Task { @MainActor in
 
     let size = CGSize(width: 1400, height: 860)
     let rect = NSRect(x: -9000, y: 200, width: size.width, height: size.height)
-    let window = NSWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    let window = BenchWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let host = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {
         MainWindow().environment(model).environment(nav).lookScheme()
@@ -96,6 +102,7 @@ Task { @MainActor in
     window.contentView = host
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
+    if ProcessInfo.processInfo.environment["RENDER_BENCH_KEY"] != nil { window.makeKey() }     // as the window you use: key, not just ordered in
     let meter = Meter()
     meter.start()
     func settle(_ s: Double) async { let end = Date().addingTimeInterval(s); while Date() < end { try? await Task.sleep(for: .milliseconds(10)) } }
@@ -127,6 +134,7 @@ Task { @MainActor in
         smalls.append(await open(100).total)
     }
     for r in rows { print(r) }
+    print("RESULT window key: \(window.isKeyWindow), visible: \(window.isVisible)")
     totals.sort()
     print(String(format: "RESULT thread %d, %d posts: median held %.0f ms (min %.0f, max %.0f)", big, newest.count,
                  totals[totals.count / 2], totals.first ?? 0, totals.last ?? 0))
