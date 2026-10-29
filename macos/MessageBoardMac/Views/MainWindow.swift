@@ -995,6 +995,7 @@ struct SidebarChannelRow: View {
             }
             Text(channel.isDM ? channel.title : (channel.name ?? channel.title))
                 .fontWeight(channel.unread > 0 ? .semibold : .regular)
+                .foregroundStyle(channel.unread > 0 ? .primary : .secondary)   // quiet while nothing's new (MB-715)
                 .lineLimit(1)
             Spacer(minLength: 4)
             ChannelBadge(channel: channel)    // its @N opens the mentions (MB-610)
