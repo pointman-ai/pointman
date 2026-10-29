@@ -3,12 +3,14 @@
 use std::io::{BufRead, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::clientspec::{Event, Outcome, Protocol};
 
 pub mod grok;
+pub mod opencode;
 pub mod zcode;
 
 pub fn events(protocol: Protocol, line: &str) -> Vec<Event> {
@@ -24,13 +26,25 @@ fn vendor_events(protocol: Protocol, line: &str) -> Vec<Event> {
     match protocol {
         Protocol::GrokStream => grok::events(line),
         Protocol::ZcodeStream => zcode::events(line),
+        Protocol::OpencodeStream => opencode::events(line),
         _ => Vec::new(),
     }
 }
 
 /// These clients take the prompt in argv and finish a turn before taking more posts.
-/// A missing terminal result is a failure, so an unrecognized stream never looks like a successful run.
+/// OpenCode 2.2.1 can repair completed text from its transcript without a final step.
+/// Only a clean exit with completed text from the requested session accepts that path.
 pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
+    keep_with_startup_timeout(logs, run, argv, protocol, Duration::from_secs(120))
+}
+
+fn keep_with_startup_timeout(
+    logs: &Path,
+    run: i64,
+    argv: &[String],
+    protocol: Protocol,
+    startup_timeout: Duration,
+) -> i32 {
     let path = |ext: &str| logs.join(format!("run-{run}.{ext}"));
     let fail = |why: String| {
         if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path("json")) {
@@ -40,6 +54,16 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
         1
     };
     let Some(program) = argv.first() else { return fail("no command to run".into()) };
+    let expected_session = argv
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .collect::<Vec<_>>()
+        .windows(2)
+        .find(|pair| matches!(pair[0].as_str(), "--session" | "-s"))
+        .map(|pair| pair[1].to_string());
+    if protocol == Protocol::OpencodeStream && expected_session.is_none() {
+        return fail("OpenCode needs an explicit session for this agent".into());
+    }
     let err = match std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path("log")) {
         Ok(f) => f,
         Err(e) => return fail(format!("its log: {e}")),
@@ -62,16 +86,63 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
     let mut earlier_error = None;
     let mut session = None;
     let mut said = String::new();
+    let mut completed_text = false;
     let mut read_error = None;
-    if let Some(stdout) = child.stdout.take() {
+    let mut startup_timed_out = false;
+    if let Some(mut stdout) = child.stdout.take() {
+        let startup = if protocol == Protocol::OpencodeStream {
+            first_stdout_byte(&mut child, &mut stdout, startup_timeout)
+        } else {
+            Ok(Vec::new())
+        };
+        let prefix = match startup {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                startup_timed_out = e.kind() == std::io::ErrorKind::TimedOut;
+                read_error = Some(e.to_string());
+                // Keep the inherited keeper group: runs::end_group uses it for stop/despawn.
+                // This local failure kills/reaps only the direct child, not its server descendants.
+                let _ = child.kill();
+                Vec::new()
+            }
+        };
+        // Keep even a partial first line intact; any stdout byte ends the startup deadline.
+        let stdout = std::io::Read::chain(std::io::Cursor::new(prefix), stdout);
         let mut reader = std::io::BufReader::new(stdout);
         let mut bytes = Vec::new();
-        loop {
+        while read_error.is_none() {
             match reader.read_until(b'\n', &mut bytes) {
                 Ok(0) => break,
                 Ok(_) => {
                     let line = String::from_utf8_lossy(&bytes);
+                    let mut wrong_session = false;
+                    if protocol == Protocol::OpencodeStream {
+                        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                            if let Some(id) = v["sessionID"].as_str().filter(|s| !s.is_empty()) {
+                                wrong_session = Some(id) != expected_session.as_deref();
+                                if wrong_session && earlier_error.is_none() {
+                                    earlier_error = Some(Outcome {
+                                        error: true,
+                                        text: "OpenCode returned another session's events".into(),
+                                        cost: None,
+                                        session: expected_session.clone(),
+                                    });
+                                }
+                                if !wrong_session
+                                    && v["type"] == "text"
+                                    && v["part"]["type"] == "text"
+                                    && v["part"]["text"].as_str().is_some_and(|t| !t.trim().is_empty())
+                                {
+                                    completed_text = true;
+                                    session = expected_session.clone();
+                                }
+                            }
+                        }
+                    }
                     for event in vendor_events(protocol, &line) {
+                        if wrong_session {
+                            continue;
+                        }
                         match event {
                             Event::Started { session: Some(id) } => session = Some(id),
                             Event::Message { text } => said.push_str(&text),
@@ -103,6 +174,48 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
         }
     }
     let mut code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    // OpenCode's CLI-level startup failures are JSON on stderr, while turn events use stdout.
+    // Decode them after exit too, retaining account state and a useful sign-in error.
+    if protocol == Protocol::OpencodeStream {
+        if let Ok(log) = std::fs::read_to_string(path("log")) {
+            for line in log.lines() {
+                let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+                if v["type"] != "error" {
+                    continue;
+                }
+                let mut reported = false;
+                for event in vendor_events(protocol, line) {
+                    if let Event::Result(result) = event {
+                        if result.error && earlier_error.is_none() {
+                            earlier_error = Some(result);
+                        }
+                        reported = true;
+                    }
+                }
+                if !reported && earlier_error.is_none() {
+                    earlier_error = Some(Outcome {
+                        error: true,
+                        text: "OpenCode reported an unrecognized error".into(),
+                        cost: None,
+                        session: expected_session.clone(),
+                    });
+                }
+                if writeln!(out, "{line}").is_err() {
+                    read_error = Some("keeping its startup error".into());
+                }
+            }
+        }
+    }
+    if protocol == Protocol::OpencodeStream
+        && terminal.is_none()
+        && completed_text
+        && code == 0
+        && earlier_error.is_none()
+        && read_error.is_none()
+    {
+        terminal = Some(Outcome { error: false, text: said.clone(), cost: None, session: expected_session });
+    }
+    let reported_error = earlier_error.is_some();
     let mut result = earlier_error.or_else(|| terminal.clone()).unwrap_or(Outcome {
         error: true,
         text: String::new(),
@@ -112,6 +225,7 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
     if result.session.is_none() {
         result.session = session;
     }
+    result.session = result.session.map(|id| protocol.core_session(&id));
     if !result.error && result.text.is_empty() {
         result.text = said;
     }
@@ -130,7 +244,13 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
             }
         });
         result.error = true;
-        result.text = why;
+        // A CLI commonly exits nonzero after reporting its structured auth/limit error.
+        // Keep that actionable diagnosis instead of replacing it with "exited 1".
+        if !reported_error || result.text.is_empty() {
+            result.text = why;
+        } else if startup_timed_out {
+            result.text.push_str(&format!("; {why}"));
+        }
     }
     // Vendor terminal events remain in the raw log but are not exposed as Result until the process exits.
     let final_line = json!({"type": "pointman.result", "is_error": result.error, "result": result.text,
@@ -140,6 +260,58 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
     }
     let _ = std::fs::write(path("exit"), code.to_string());
     code
+}
+
+/// Wait for actual stdout, rather than a newline or a vendor event. Polling the pipe avoids
+/// leaving a blocked reader thread behind when a silent child (or its descendants) holds it open.
+fn first_stdout_byte(
+    child: &mut std::process::Child,
+    stdout: &mut std::process::ChildStdout,
+    timeout: Duration,
+) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+
+    let deadline = Instant::now() + timeout;
+    let mut eof = false;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("OpenCode didn't start: no stdout within {} seconds", timeout.as_secs_f64()),
+            ));
+        }
+        if eof {
+            // Closing stdout alone must not turn the following child.wait() into an unbounded wait.
+            if child.try_wait()?.is_some() {
+                return Ok(Vec::new());
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            continue;
+        }
+        let mut fd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let millis = remaining.as_millis().max(1).min(i32::MAX as u128) as i32;
+        // SAFETY: fd points to one initialized pollfd and stdout remains open throughout this call.
+        let ready = unsafe { libc::poll(&mut fd, 1, millis) };
+        if ready < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if ready == 0 {
+            continue;
+        }
+        let mut byte = [0];
+        match stdout.read(&mut byte) {
+            Ok(0) => eof = true,
+            Ok(_) => return Ok(byte.to_vec()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
@@ -155,9 +327,94 @@ mod tests {
     use super::*;
 
     #[test]
+    fn opencode_silent_startup_is_bounded_and_the_process_is_reaped() {
+        for (case, before_sleep) in [
+            ("silent", ""),
+            ("closed", "exec 1>&-;"),
+            ("stderr", "printf '%s\\n' '{\"type\":\"error\",\"error\":{\"type\":\"provider.auth\",\"message\":\"Sign in\"}}' >&2;"),
+        ] {
+            let dir = std::env::temp_dir().join(format!("mb-opencode-timeout-{case}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let argv = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!("echo $$ > \"$1/pid\"; {before_sleep} exec sleep 5"),
+                "fixture".into(),
+                dir.to_string_lossy().into_owned(),
+                "--session".into(),
+                "s1".into(),
+            ];
+            let started = Instant::now();
+            assert_ne!(
+                keep_with_startup_timeout(&dir, 1, &argv, Protocol::OpencodeStream, Duration::from_millis(100)),
+                0
+            );
+            assert!(started.elapsed() < Duration::from_secs(3));
+            let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+            let terminal: Vec<_> = output.lines().flat_map(|line| events(Protocol::OpencodeStream, line)).collect();
+            assert!(matches!(terminal.as_slice(), [Event::Result(r)]
+                if r.error && r.text.contains("OpenCode didn't start: no stdout within 0.1 seconds")));
+            if case == "stderr" {
+                assert!(matches!(terminal.as_slice(), [Event::Result(r)] if r.text.contains("opencode auth login")));
+            }
+            assert_ne!(std::fs::read_to_string(dir.join("run-1.exit")).unwrap(), "0");
+            let pid: i32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+            // A zombie still responds to kill(0), so ESRCH checks both termination and reaping.
+            // SAFETY: signal 0 only checks whether this fixture's process exists.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn first_stdout_byte_disarms_only_the_opencode_startup_timeout() {
+        for protocol in [Protocol::OpencodeStream, Protocol::GrokStream, Protocol::ZcodeStream] {
+            let dir = std::env::temp_dir().join(format!("mb-startup-output-{protocol:?}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let line = match protocol {
+                Protocol::OpencodeStream => {
+                    json!({"type":"text","sessionID":"s1","part":{"type":"text","text":"Done."}})
+                }
+                Protocol::GrokStream => json!({"type":"end","sessionId":"g1","stopReason":"end_turn"}),
+                _ => json!({"type":"result","sessionId":"z1","response":"Done."}),
+            };
+            // OpenCode emits one byte immediately and completes a line after the deadline.
+            // The other protocols stay entirely silent past that same deadline.
+            let script = if protocol == Protocol::OpencodeStream {
+                "printf '{'; sleep 0.15; cat \"$1/input\""
+            } else {
+                "sleep 0.15; cat \"$1/input\""
+            };
+            let serialized = line.to_string();
+            std::fs::write(
+                dir.join("input"),
+                if protocol == Protocol::OpencodeStream { &serialized[1..] } else { &serialized },
+            )
+            .unwrap();
+            let argv = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                script.into(),
+                "fixture".into(),
+                dir.to_string_lossy().into_owned(),
+                "--session".into(),
+                "s1".into(),
+            ];
+            assert_eq!(keep_with_startup_timeout(&dir, 1, &argv, protocol, Duration::from_millis(50)), 0);
+            let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+            assert_eq!(output.lines().next().unwrap(), serialized);
+            assert!(
+                matches!(events(protocol, output.lines().last().unwrap()).as_slice(), [Event::Result(r)] if !r.error)
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
     fn a_keeper_failure_is_a_terminal_error_for_either_client() {
         let line = r#"{"type":"pointman.result","is_error":true,"result":"client exited 1"}"#;
-        for protocol in [Protocol::GrokStream, Protocol::ZcodeStream] {
+        for protocol in [Protocol::GrokStream, Protocol::ZcodeStream, Protocol::OpencodeStream] {
             assert_eq!(
                 events(protocol, line),
                 vec![Event::Result(Outcome { error: true, text: "client exited 1".into(), cost: None, session: None })]
@@ -184,13 +441,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("input.jsonl");
         std::fs::write(&input, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();
-        let argv = vec![
+        let mut argv = vec![
             "/bin/sh".into(),
             "-c".into(),
             format!("cat \"$1\"; exit {exit}"),
             "fixture".into(),
             input.to_string_lossy().into_owned(),
         ];
+        if protocol == Protocol::OpencodeStream {
+            argv.extend(["--session".into(), "s1".into()]);
+        }
         let code = keep(&dir, 1, &argv, protocol);
         let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
         let result = match events(protocol, output.lines().last().unwrap()).pop().unwrap() {
@@ -240,5 +500,173 @@ mod tests {
         let result = run_fixture("exit", Protocol::GrokStream, &[line], 3);
         assert!(result.error);
         assert!(result.text.contains("exited 3"));
+    }
+
+    #[test]
+    fn opencode_text_parts_are_joined_and_tool_steps_are_not_terminal() {
+        let result = run_fixture(
+            "opencode-parts",
+            Protocol::OpencodeStream,
+            &[
+                json!({"type":"step_start","sessionID":"s1","part":{"type":"step-start"}}),
+                json!({"type":"text","sessionID":"s1","part":{"type":"text","text":"Checking.\n"}}),
+                json!({"type":"tool_use","sessionID":"s1","part":{"type":"tool","tool":"bash","state":{"status":"completed"}}}),
+                json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"tool-calls"}}),
+                json!({"type":"text","sessionID":"s1","part":{"type":"text","text":"Done.\n"}}),
+                json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"stop","cost":0.2}}),
+            ],
+            0,
+        );
+        assert!(!result.error);
+        assert_eq!(result.text, "Checking.\nDone.\n");
+        assert_eq!(result.session.as_deref(), Some("s1"));
+        assert_eq!(result.cost, None);
+        let result = run_fixture(
+            "opencode-tool-only",
+            Protocol::OpencodeStream,
+            &[json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"tool-calls"}})],
+            0,
+        );
+        assert!(result.error);
+    }
+
+    #[test]
+    fn opencode_auth_limit_and_truncation_failures_survive_later_success_and_nonzero_exit() {
+        for (name, error) in [
+            ("auth", json!({"type":"provider.auth","message":"Sign in to provider"})),
+            ("limit", json!({"type":"provider.quota","message":"Account exhausted"})),
+        ] {
+            let result = run_fixture(
+                &format!("opencode-{name}"),
+                Protocol::OpencodeStream,
+                &[
+                    json!({"type":"error","sessionID":"s1","error":error}),
+                    json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"stop"}}),
+                ],
+                1,
+            );
+            assert!(result.error);
+            assert!(result.text.contains(error["message"].as_str().unwrap()));
+            assert_eq!(result.session.as_deref(), Some("s1"));
+        }
+        let result = run_fixture(
+            "opencode-truncated",
+            Protocol::OpencodeStream,
+            &[
+                json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"length"}}),
+                json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"stop"}}),
+            ],
+            0,
+        );
+        assert!(result.error && result.text.contains("length"));
+        let result = run_fixture(
+            "opencode-bad-exit",
+            Protocol::OpencodeStream,
+            &[json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"stop"}})],
+            4,
+        );
+        assert!(result.error && result.text.contains("exited 4"));
+    }
+
+    #[test]
+    fn opencode_startup_errors_on_stderr_keep_limits_and_sign_in_actions() {
+        for kind in ["provider.auth", "provider.quota", "unknown"] {
+            let dir = std::env::temp_dir().join(format!("mb-opencode-stderr-{kind}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let line = json!({"type":"error","sessionID":"","error":{"type":kind,"message":"Not ready","status":429}});
+            std::fs::write(dir.join("error"), format!("{line}\n")).unwrap();
+            let argv = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "cat \"$1/error\" >&2; exit 1".into(),
+                "fixture".into(),
+                dir.to_string_lossy().into_owned(),
+                "--session".into(),
+                "s1".into(),
+            ];
+            assert_eq!(keep(&dir, 1, &argv, Protocol::OpencodeStream), 1);
+            let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+            let events: Vec<_> = output.lines().flat_map(|line| events(Protocol::OpencodeStream, line)).collect();
+            assert!(matches!(events.last(),Some(Event::Result(r)) if r.error && r.text.contains("Not ready")));
+            if kind == "provider.auth" {
+                assert!(matches!(events.last(),Some(Event::Result(r)) if r.text.contains("opencode auth login")));
+            }
+            if kind == "provider.quota" {
+                assert!(events.iter().any(|e| matches!(e, Event::Limit { .. })));
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn opencode_transcript_repair_requires_matching_completed_text_and_a_clean_exit() {
+        let text = json!({"type":"text","sessionID":"s1","part":{"type":"text","text":"Done."}});
+        let result = run_fixture("opencode-repair", Protocol::OpencodeStream, &[text.clone()], 0);
+        assert!(!result.error && result.text == "Done." && result.session.as_deref() == Some("s1"));
+        let result = run_fixture("opencode-repair-exit", Protocol::OpencodeStream, &[text.clone()], 4);
+        assert!(result.error);
+        let result = run_fixture(
+            "opencode-repair-error",
+            Protocol::OpencodeStream,
+            &[text, json!({"type":"error","sessionID":"s1","error":{"type":"provider.auth","message":"Sign in"}})],
+            0,
+        );
+        assert!(result.error && result.text.contains("Sign in"));
+        for (case, line) in [
+            ("other-session", json!({"type":"text","sessionID":"s2","part":{"type":"text","text":"Other."}})),
+            ("empty", json!({"type":"text","sessionID":"s1","part":{"type":"text","text":" "}})),
+            ("unknown", json!({"type":"future","sessionID":"s1","part":{"text":"Unknown."}})),
+            ("tool-only", json!({"type":"tool_use","sessionID":"s1","part":{"type":"tool","tool":"bash"}})),
+        ] {
+            assert!(run_fixture(&format!("opencode-repair-{case}"), Protocol::OpencodeStream, &[line], 0).error);
+        }
+    }
+
+    #[test]
+    fn opencode_terminal_result_is_held_until_the_fake_process_exits() {
+        let dir = std::env::temp_dir().join(format!("mb-stream-opencode-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = json!({"type":"step_finish","sessionID":"s1","part":{"type":"step-finish","reason":"stop"}});
+        std::fs::write(dir.join("input"), format!("{line}\n")).unwrap();
+        let argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cat \"$1/input\"; while [ ! -f \"$1/release\" ]; do sleep 0.01; done".into(),
+            "fixture".into(),
+            dir.to_string_lossy().into_owned(),
+            "--session".into(),
+            "s1".into(),
+        ];
+        let kept = dir.clone();
+        let task = std::thread::spawn(move || keep(&kept, 1, &argv, Protocol::OpencodeStream));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let observed = loop {
+            let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap_or_default();
+            if !output.is_empty() || std::time::Instant::now() >= until {
+                break output;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        // Always release and join the fake process, even when an assertion would fail.
+        let exited_early = dir.join("run-1.exit").exists();
+        std::fs::write(dir.join("release"), "").unwrap();
+        let code = task.join().unwrap();
+        assert!(!observed.is_empty());
+        assert!(!exited_early);
+        assert!(!observed
+            .lines()
+            .flat_map(|l| events(Protocol::OpencodeStream, l))
+            .any(|e| matches!(e, Event::Result(_))));
+        assert_eq!(code, 0);
+        let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+        assert_eq!(
+            output
+                .lines()
+                .flat_map(|l| events(Protocol::OpencodeStream, l))
+                .filter(|e| matches!(e, Event::Result(_)))
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

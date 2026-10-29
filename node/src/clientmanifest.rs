@@ -29,6 +29,8 @@ use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, 
 /// How long what's installed is taken as known before it's looked at again.
 const AGAIN: Duration = Duration::from_secs(2);
 
+mod opencode;
+
 /// The platforms a download names its builds by (clients.rs's `node_platform`).
 const PLATFORMS: [&str; 4] = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 
@@ -283,6 +285,9 @@ impl Manifest {
         if let Some(h) = self.home_env.as_deref().filter(|h| !env_name(h)) {
             return Err(format!("client.home_env: {h:?} isn't an environment variable's name"));
         }
+        if self.protocol == Protocol::OpencodeStream && self.home_env.as_deref() != Some("HOME") {
+            return Err("client.home_env: opencode-stream requires an isolated HOME".into());
+        }
         if self.live && self.protocol != Protocol::ClaudeStream {
             return Err("client.live: a live session takes words mid-turn, as protocol = \"claude-stream\" does".into());
         }
@@ -384,12 +389,13 @@ impl Manifest {
                 (Protocol::ClaudeStream, _) if prompt => {
                     return Err("client.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
                 }
-                (Protocol::GrokStream | Protocol::ZcodeStream, PromptVia::Stdin) => {
+                (Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream, PromptVia::Stdin) => {
                     return Err("client.run.prompt: this stream client takes its prompt in argv".into());
                 }
-                (Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream, PromptVia::Arg) if !prompt => {
-                    return Err("client.run.args: {prompt}, where the prompt goes".into())
-                }
+                (
+                    Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream,
+                    PromptVia::Arg,
+                ) if !prompt => return Err("client.run.args: {prompt}, where the prompt goes".into()),
                 (_, PromptVia::Stdin) if prompt => return Err("client.run.args: no {prompt}: it goes on stdin".into()),
                 _ => {}
             }
@@ -568,7 +574,18 @@ impl ManifestClient {
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
             keys: leak_all(
-                &m.api_keys.iter().cloned().chain(m.key.iter().filter_map(|k| k.env.clone())).collect::<Vec<_>>(),
+                &m.api_keys
+                    .iter()
+                    .cloned()
+                    .chain(m.key.iter().filter_map(|k| k.env.clone()))
+                    .chain(
+                        (m.protocol == Protocol::OpencodeStream)
+                            .then_some(opencode::NOT_INHERITED)
+                            .into_iter()
+                            .flatten()
+                            .map(|k| (*k).to_string()),
+                    )
+                    .collect::<Vec<_>>(),
             ),
             secrets: leak_all(&secrets),
             dir: dir.to_path_buf(),
@@ -585,6 +602,80 @@ impl ManifestClient {
         Ok(home)
     }
 
+    fn command_in(&self, s: &Session<'_>, _machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
+        let label = self.client.label;
+        let run = self.m.run.as_ref().ok_or_else(|| format!("{label}'s manifest doesn't say how it runs"))?;
+        if !self.runs() {
+            return Err(format!("{label} agents don't run on nodes yet"));
+        }
+        let wake = s.wake;
+        if self.m.protocol == Protocol::OpencodeStream && wake.permission_mode == "acceptEdits" {
+            return Err("OpenCode cannot enforce acceptEdits mode; choose plan or auto".into());
+        }
+        let home = match &self.m.home_env {
+            Some(_) => Some(self.home(s.state_dir, &wake.handle)?),
+            None => None,
+        };
+        let ins = self.m.instructions.as_ref();
+        let apart = ins.is_some_and(|i| i.via != InstructionsVia::Prompt);
+        let prompt = if apart { s.asked.to_string() } else { wake.prompt.clone() };
+        if let (Some(i), Some(home)) = (ins.filter(|i| i.via == InstructionsVia::File), &home) {
+            write_in(home, i.file.as_deref().unwrap_or_default(), s.guidance)?;
+        }
+        if let (Some(m), Some(home)) = (self.m.mcp.as_ref().filter(|m| m.via == McpWay::ConfigFile), &home) {
+            self.write_mcp(home, m, s.servers)?;
+        }
+        let home_said = home.as_ref().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut argv = vec![s.bin.to_string_lossy().into_owned()];
+        for a in &run.args {
+            match a.as_str() {
+                // a prompt is never read as a flag
+                "{prompt}" => argv.push(if prompt.starts_with('-') { format!(" {prompt}") } else { prompt.clone() }),
+                "{permissions}" => argv.extend(run.permissions.get(&wake.permission_mode).cloned().unwrap_or_default()),
+                "{model}" => {
+                    if let (Some(g), Some(m)) = (given(&run.model), &wake.model) {
+                        argv.extend(with_value(g, m));
+                    }
+                }
+                "{add_dirs}" => {
+                    for d in given(&run.add_dir)
+                        .into_iter()
+                        .flat_map(|g| wake.add_dirs.iter().map(move |d| with_value(g, &d.to_string_lossy())))
+                    {
+                        argv.extend(d);
+                    }
+                }
+                "{session}" => {
+                    let g = if wake.resume { &run.resume } else { &run.new_session };
+                    let id = self.m.protocol.native_session(&wake.session_id);
+                    argv.extend(given(g).into_iter().flat_map(|g| with_value(g, &id)));
+                }
+                "{mcp}" => {
+                    if let (Some(m), Some(file)) = (self.m.mcp.as_ref().filter(|m| m.via == McpWay::Flag), s.mcp_file) {
+                        argv.extend(m.args.iter().flat_map(|g| with_value(g, &file.to_string_lossy())));
+                    }
+                }
+                "{instructions}" => {
+                    if let Some(i) = ins.filter(|i| i.via == InstructionsVia::Flag && !s.guidance.is_empty()) {
+                        argv.extend(i.args.iter().flat_map(|g| with_value(g, s.guidance)));
+                    }
+                }
+                other => argv.push(other.replace("{home}", &home_said)),
+            }
+        }
+        let mut env: BTreeMap<String, String> =
+            run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
+        // The declared home always wins over an accidental contradictory run.env entry.
+        if let Some(key) = &self.m.home_env {
+            env.insert(key.clone(), home_said);
+        }
+        if self.m.protocol == Protocol::OpencodeStream {
+            env.extend(opencode::environment(home.as_deref().ok_or("OpenCode requires an isolated HOME")?, data));
+        }
+        let env = env.into_iter().collect();
+        Ok(CommandLine { argv, env, prompt: apart.then_some(prompt) })
+    }
+
     /// Its servers in its own words, in its config file in its home, written owner-only: the node's entries, each
     /// with its keys renamed and dropped as its manifest says.
     fn write_mcp(&self, home: &Path, mcp: &Mcp, servers: &Value) -> Result<(), String> {
@@ -597,6 +688,9 @@ impl ManifestClient {
                 }
             }
             out.insert(name.clone(), Value::Object(server));
+        }
+        if self.m.protocol == Protocol::OpencodeStream {
+            out = opencode::servers(servers)?;
         }
         let (file, key) = (mcp.file.as_deref().unwrap_or_default(), mcp.key.as_deref().unwrap_or_default());
         let mut doc = match std::fs::read_to_string(home.join(file)) {
@@ -740,7 +834,11 @@ impl ClientSpec for ManifestClient {
     fn runs(&self) -> bool {
         matches!(
             self.m.protocol,
-            Protocol::Text | Protocol::ClaudeStream | Protocol::GrokStream | Protocol::ZcodeStream
+            Protocol::Text
+                | Protocol::ClaudeStream
+                | Protocol::GrokStream
+                | Protocol::ZcodeStream
+                | Protocol::OpencodeStream
         ) && self.m.run.is_some()
     }
 
@@ -775,77 +873,18 @@ impl ClientSpec for ManifestClient {
     /// Its `run.args`, each placeholder its group's words: the prompt, the node's permission mode, the model, each
     /// folder it may read, its session (new or resumed), the node's MCP file and its instructions.
     fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
-        let label = self.client.label;
-        let run = self.m.run.as_ref().ok_or_else(|| format!("{label}'s manifest doesn't say how it runs"))?;
-        if !self.runs() {
-            return Err(format!("{label} agents don't run on nodes yet"));
-        }
-        let wake = s.wake;
-        let home = match &self.m.home_env {
-            Some(_) => Some(self.home(s.state_dir, &wake.handle)?),
-            None => None,
-        };
-        let ins = self.m.instructions.as_ref();
-        let apart = ins.is_some_and(|i| i.via != InstructionsVia::Prompt);
-        let prompt = if apart { s.asked.to_string() } else { wake.prompt.clone() };
-        if let (Some(i), Some(home)) = (ins.filter(|i| i.via == InstructionsVia::File), &home) {
-            write_in(home, i.file.as_deref().unwrap_or_default(), s.guidance)?;
-        }
-        if let (Some(m), Some(home)) = (self.m.mcp.as_ref().filter(|m| m.via == McpWay::ConfigFile), &home) {
-            self.write_mcp(home, m, s.servers)?;
-        }
-        let home_said = home.as_ref().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut argv = vec![s.bin.to_string_lossy().into_owned()];
-        for a in &run.args {
-            match a.as_str() {
-                // a prompt is never read as a flag
-                "{prompt}" => argv.push(if prompt.starts_with('-') { format!(" {prompt}") } else { prompt.clone() }),
-                "{permissions}" => argv.extend(run.permissions.get(&wake.permission_mode).cloned().unwrap_or_default()),
-                "{model}" => {
-                    if let (Some(g), Some(m)) = (given(&run.model), &wake.model) {
-                        argv.extend(with_value(g, m));
-                    }
-                }
-                "{add_dirs}" => {
-                    for d in given(&run.add_dir)
-                        .into_iter()
-                        .flat_map(|g| wake.add_dirs.iter().map(move |d| with_value(g, &d.to_string_lossy())))
-                    {
-                        argv.extend(d);
-                    }
-                }
-                "{session}" => {
-                    let g = if wake.resume { &run.resume } else { &run.new_session };
-                    argv.extend(given(g).into_iter().flat_map(|g| with_value(g, &wake.session_id)));
-                }
-                "{mcp}" => {
-                    if let (Some(m), Some(file)) = (self.m.mcp.as_ref().filter(|m| m.via == McpWay::Flag), s.mcp_file) {
-                        argv.extend(m.args.iter().flat_map(|g| with_value(g, &file.to_string_lossy())));
-                    }
-                }
-                "{instructions}" => {
-                    if let Some(i) = ins.filter(|i| i.via == InstructionsVia::Flag && !s.guidance.is_empty()) {
-                        argv.extend(i.args.iter().flat_map(|g| with_value(g, s.guidance)));
-                    }
-                }
-                other => argv.push(other.replace("{home}", &home_said)),
-            }
-        }
-        let mut env: BTreeMap<String, String> =
-            run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
-        // The declared home always wins over an accidental contradictory run.env entry.
-        if let Some(key) = &self.m.home_env {
-            env.insert(key.clone(), home_said);
-        }
-        let env = env.into_iter().collect();
-        Ok(CommandLine { argv, env, prompt: apart.then_some(prompt) })
+        let machine_home = crate::config::home();
+        let data = opencode::data_home(&machine_home, std::env::var_os("XDG_DATA_HOME").as_deref());
+        self.command_in(s, &machine_home, &data)
     }
 
     /// A text run takes no posts while it works: they go to its next wake.
     fn queue(&self, _: &Path, run: i64, _: &str) -> Option<Result<(), String>> {
-        matches!(self.m.protocol, Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream).then(|| {
-            Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label))
-        })
+        matches!(
+            self.m.protocol,
+            Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream
+        )
+        .then(|| Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label)))
     }
 
     fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
@@ -854,7 +893,9 @@ impl ClientSpec for ManifestClient {
             Protocol::Text => {
                 keep_text(logs, run, argv, self.m.run.as_ref().is_some_and(|r| r.prompt == PromptVia::Stdin))
             }
-            Protocol::GrokStream | Protocol::ZcodeStream => crate::clientstream::keep(logs, run, argv, self.m.protocol),
+            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream => {
+                crate::clientstream::keep(logs, run, argv, self.m.protocol)
+            }
             Protocol::CodexExec | Protocol::Acp => {
                 crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", self.client.label))
             }
@@ -866,7 +907,9 @@ impl ClientSpec for ManifestClient {
             Protocol::ClaudeStream => crate::claude::Claude.events(line),
             Protocol::Text => text_events(line),
             Protocol::CodexExec => crate::codex::Codex.events(line),
-            Protocol::GrokStream | Protocol::ZcodeStream => crate::clientstream::events(self.m.protocol, line),
+            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream => {
+                crate::clientstream::events(self.m.protocol, line)
+            }
             Protocol::Acp => Vec::new(),
         }
     }
@@ -1066,13 +1109,70 @@ mod tests {
 
     #[test]
     fn stream_clients_take_prompts_in_argv_and_have_no_live_session() {
-        for protocol in ["grok-stream", "zcode-stream"] {
+        for protocol in ["grok-stream", "zcode-stream", "opencode-stream"] {
             let text = TOY.replace("protocol = \"text\"", &format!("protocol = \"{protocol}\""));
+            let text = if protocol == "opencode-stream" { text.replace("TOY_HOME", "HOME") } else { text };
             let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
             assert!(client.runs() && !client.resident() && !client.live());
             let text = text.replace("[client.run]", "[client.run]\nprompt = \"stdin\"").replace("\"{prompt}\", ", "");
             assert!(Manifest::parse(&text).unwrap_err().contains("takes its prompt in argv"));
         }
+    }
+
+    #[test]
+    fn opencode_new_and_resumed_wakes_use_the_same_node_chosen_session() {
+        let text = TOY.replace("protocol = \"text\"", "protocol = \"opencode-stream\"")
+            .replace("TOY_HOME", "HOME")
+            .replace("args = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]",
+                "args = [\"run\", \"--standalone\", \"--format\", \"json\", \"{session}\", \"--auto\", \"{model}\", \"{prompt}\"]")
+            .replace("model = [\"--model\", \"{value}\"]", "model = [\"-m\", \"{value}\"]\nnew_session = [\"--session\", \"{value}\"]\nresume = [\"--session\", \"{value}\"]");
+        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let state = std::env::temp_dir().join(format!("pointman-opencode-command-{}", std::process::id()));
+        let data = state.join("machine-data");
+        let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
+        for how in ["new", "resume"] {
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"tester","thread":9,
+                "folder":"/w","client":"toy","model":"zai-coding-plan/glm-5.3",
+                "session":{"id":id,"how":how},"prompt":"Check this."}))
+            .unwrap();
+            let line = client
+                .command_in(
+                    &Session {
+                        wake: &wake,
+                        bin: Path::new("/bin/opencode"),
+                        state_dir: &state,
+                        servers: &json!({}),
+                        mcp_file: None,
+                        settings: None,
+                        asked: "Check this.",
+                        guidance: "",
+                    },
+                    &state.join("machine-home"),
+                    &data,
+                )
+                .unwrap();
+            assert_eq!(
+                line.argv,
+                [
+                    "/bin/opencode",
+                    "run",
+                    "--standalone",
+                    "--format",
+                    "json",
+                    "--session",
+                    &format!("ses_{id}"),
+                    "--auto",
+                    "-m",
+                    "zai-coding-plan/glm-5.3",
+                    "Check this."
+                ]
+            );
+            let env: BTreeMap<_, _> = line.env.into_iter().collect();
+            assert_eq!(env["XDG_DATA_HOME"], data.to_string_lossy());
+            assert_eq!(env["HOME"], state.join("homes/toy/tester").to_string_lossy());
+            assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
+        }
+        let _ = std::fs::remove_dir_all(state);
     }
 
     #[test]

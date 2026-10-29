@@ -50,7 +50,7 @@ VOICE = re.compile(r"^[a-z0-9_]{1,32}$")    # a voice's id in the engine (Kokoro
 VOICE_SPEEDS = (0.5, 2.0)
 # settings no node seeds (from_spawn): editing only these leaves the row's source as it was
 UNSEEDED = ("notes", "voice", "voice_speed")
-MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
+MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/#-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
 MAX_BEHAVIORS = 16

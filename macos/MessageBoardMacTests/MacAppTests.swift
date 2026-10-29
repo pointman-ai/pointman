@@ -2742,6 +2742,53 @@ final class AgentSettingsTests: XCTestCase {
         }
     }
 
+    func testOpenCodeLabelsAndModelComeFromTheCatalogue() throws {
+        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_CLIENT"},{"id":"other","name":"Other client","kind":"KIND_CLIENT"},{"id":"unrelated","name":"Not a client","kind":"KIND_MCP"}]}"#)
+        XCTAssertEqual(AgentSettings.clients(in: catalogue, current: "opencode").map(\.id), ["opencode", "other"])
+        XCTAssertEqual(AgentSettings.client("opencode", catalogue: catalogue), "OpenCode")
+        XCTAssertEqual(AgentSettings.client("other", catalogue: catalogue), "Other client")
+        XCTAssertEqual(AgentSettings.client("unrelated", catalogue: catalogue), "unrelated")
+        XCTAssertEqual(AgentSettings.client("opencode"), "opencode", "keep the id while loading")
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"opencode"},"model":"zai-coding-plan/glm-5.3"}"#.utf8))
+        let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
+        XCTAssertEqual(AgentSettings.rows(agent, catalogue: catalogue).first { $0.0 == "Runs in" }?.1,
+                       "OpenCode · model zai-coding-plan/glm-5.3")
+        let profile = AgentProfile(id: "helper", name: "Helper", version: "1", description: nil,
+                                   clients: ["opencode", "other"], client: "opencode", model: "zai-coding-plan/glm-5.3")
+        XCTAssertEqual(ExtensionList.runsIn(profile, catalogue: catalogue),
+                       "OpenCode (zai-coding-plan/glm-5.3), or Other client")
+    }
+
+    func testSpawnOffersOpenCodeProviderModelAndCompletesItsWholeValue() throws {
+        let choice = "opencode:zai-coding-plan/glm-5.3"
+        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["opencode", choice, "other"],
+                                   optional: true, rest: nil, prefixes: nil, choicesBy: nil)
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "opencode:"), [choice])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "", within: ["opencode"]), ["opencode", choice])
+        let cmd = BoardCommand(name: "spawn", usage: "/spawn <name> <type>", summary: "Start an agent",
+                               args: [.init(name: "name", hint: nil, choices: nil, optional: nil, rest: nil,
+                                            prefixes: nil, choicesBy: nil), arg])
+        XCTAssertEqual(CommandInput.takingFirst("/spawn helper opencode:zai", commands: [cmd], profiles: []),
+                       "/spawn helper \(choice)")
+        XCTAssertEqual(AgentSettings.clientExtension("opencode"), "opencode")
+        let member = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"opencode"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).client, "opencode")
+    }
+
+    func testSpawnVariantAndIconsUseTheClientCatalogue() throws {
+        let choice = "opencode:zai-coding-plan/glm-5.3#high"
+        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: [choice], optional: true, rest: nil,
+                                   prefixes: nil, choicesBy: nil)
+        let cmd = BoardCommand(name: "spawn", usage: "/spawn <type>", summary: "Start", args: [arg])
+        XCTAssertEqual(CommandInput.takingFirst("/spawn opencode:zai", commands: [cmd], profiles: []), "/spawn \(choice)")
+        let catalogue = try Typed.extensions(#"{"extensions":[{"id":"opencode","name":"OpenCode","kind":"KIND_CLIENT"},{"id":"unrelated","name":"Not a client","kind":"KIND_MCP"}]}"#)
+        XCTAssertEqual(CommandInput.clientExtension(choice, arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
+        XCTAssertEqual(CommandInput.clientExtension("opencode", arg: "type", in: cmd, catalogue: catalogue)?.id, "opencode")
+        XCTAssertNil(CommandInput.clientExtension("unrelated", arg: "type", in: cmd, catalogue: catalogue))
+        XCTAssertNil(CommandInput.clientExtension(choice, arg: "folder", in: cmd, catalogue: catalogue))
+        XCTAssertNil(CommandInput.clientExtension(choice, arg: "type", in: cmd, catalogue: []))
+    }
+
     func testClientChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
         let list = try Typed.extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_CLIENT"},{"id":"custom","name":"A custom client","kind":"KIND_CLIENT"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
         let choices = AgentSettings.clients(in: list, current: "grok")

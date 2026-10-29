@@ -679,7 +679,7 @@ class Client(_Strict):
     binaries: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]] = Field(
         min_length=1, max_length=4, description="its program, by name, looked for in this order; the first is the "
                                                 "name it's installed as")
-    protocol: Literal["claude-stream", "codex-exec", "text", "acp", "grok-stream", "zcode-stream"] = Field(
+    protocol: Literal["claude-stream", "codex-exec", "text", "acp", "grok-stream", "zcode-stream", "opencode-stream"] = Field(
         description="how its runs talk: Claude Code's stream-json, Codex's exec --json, plain text out, or ACP (runs "
                     "once the ACP host lands, AGC-35)")
     live: StrictBool = Field(default=False, description="whether its agents can join a voice call: a live session "
@@ -701,6 +701,8 @@ class Client(_Strict):
 
     @model_validator(mode="after")
     def _home(self) -> Client:
+        if self.protocol == "opencode-stream" and self.home_env != "HOME":
+            raise ValueError("client.home_env: opencode-stream requires an isolated HOME")
         if self.home_env is None:
             if self.key and self.key.file:
                 raise ValueError("client.key.file: requires home_env")
@@ -729,7 +731,7 @@ class Client(_Strict):
         if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
             raise ValueError('client.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
                              "input, so no {prompt}")
-        if self.protocol in ("grok-stream", "zcode-stream"):
+        if self.protocol in ("grok-stream", "zcode-stream", "opencode-stream"):
             if self.run.prompt != "arg":
                 raise ValueError("client.run.prompt: this stream client takes its prompt in argv")
             if "{prompt}" not in self.run.args:
