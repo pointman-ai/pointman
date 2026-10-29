@@ -143,7 +143,7 @@ enum VaultWrite {
             case .created(let made):
                 let got = try made.body.json
                 guard let id = got.secretVersion?.id else { throw BoardV1.Failure.answer("secret version") }
-                return Made(id: id, item: got.secretVersion?.secret?.id,
+                return Made(id: id, item: got.secretVersion?.secret?.name,     // its name: a pointer names it, never by id (MB-709)
                             version: got.secretVersion?.version.map(Int.init),
                             sealTo: (got.sealTo ?? []).compactMap { t in
                                 guard let machine = MachineNames.shared.key(t.machine), let key = t.key else { return nil }

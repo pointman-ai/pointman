@@ -237,7 +237,9 @@ final class SecretPointerTests: XCTestCase {
         SecretCore.answer = { req, body in
             switch (req.httpMethod, req.url?.path) {
             case ("POST", Typed.path("/secrets/OPENAI_KEY/versions")):
-                return (201, ["secretVersion": ["id": "sec_5", "secret": ["name": "OPENAI_KEY"], "version": 2, "status": "STATUS_READING"],
+                // the item as core gives it since TYPES-20, {id, name}: the pointer names it (MB-709: it posted secret_53)
+                return (201, ["secretVersion": ["id": "sec_5", "secret": ["id": "secret_53", "name": "OPENAI_KEY"], "version": 2,
+                                                "status": "STATUS_READING"],
                               "sealTo": [["machine": ["name": "mac-m4"], "key": machine.publicKey.rawRepresentation.base64EncodedString()]]]
                              as [String: Any])
             case ("POST", Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal")):
@@ -251,6 +253,7 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertFalse(d.needsForm, "a value with its name: stored without the form")
         XCTAssertTrue(SecretDraft(name: "OPENAI_KEY").needsForm)
         let made = try await SecretCompose.store(d, api: api, ws: ws, wire: wire())
+        XCTAssertEqual(made.item, "OPENAI_KEY")
         XCTAssertEqual(SecretPointers.command(made.item ?? d.name), "/secrets add OPENAI_KEY pointman://secret/OPENAI_KEY")
 
         let asked = SecretCore.asked
@@ -548,6 +551,8 @@ final class SignInWaitingTests: XCTestCase {
         XCTAssertEqual(pasteBack.state, "code")
         XCTAssertNil(pasteBack.code)
         XCTAssertNil(pasteBack.waits)
+        let done = try state(#"{"signIn": {"id": "sgn_4", "state": "STATE_DONE", "secret": {"id": "secret_12", "name": "github.default"}, "version": 3}}"#)
+        XCTAssertEqual(done.item, "github.default", "the notice names the secret, not its id (MB-709)")
     }
 
     func testCopyPutsTheCodeOnThePasteboard() {
