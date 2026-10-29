@@ -68,6 +68,8 @@ struct Avatar: View {
 struct MessageText: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model: AppModel?
+    /// the post's time: its UTC times are drawn in yours (LocalTimes, MB-690; MB-711: the Mac's text too)
+    @Environment(\.postedAt) private var postedAt
     let text: String
     var attachments: [Attachment] = []
     /// the channel of the post it's in: links to threads elsewhere name their channel (BoardLinks)
@@ -86,7 +88,7 @@ struct MessageText: View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                   uniquingKeysWith: { a, _ in a }),
                                          me: model?.me?.handle, thread: { model?.knownThread($0) }, here: channel,
-                                         links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys)
+                                         links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys, posted: postedAt)
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills
                 LivePillText(attributed: attributed, selectable: selectable)
@@ -105,7 +107,7 @@ struct MessageText: View {
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
-                           tasks: Set<String> = TaskRefs.keys) -> AttributedString {
+                           tasks: Set<String> = TaskRefs.keys, posted: Date? = nil) -> AttributedString {
         // core's references first (MB-660): the apps' own passes link what core didn't mark
         let core = PostRefs.linkify(text, PostRefs.refs(for: text))
         let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here),
@@ -113,8 +115,9 @@ struct MessageText: View {
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
+        let timed = LocalTimes.linkify(bolded, posted: posted)       // its UTC times in yours, last: a link of its own (MB-690)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var out = (try? AttributedString(markdown: PostBlocks.inline(bolded), options: opts)) ?? AttributedString(text)
+        var out = (try? AttributedString(markdown: PostBlocks.inline(timed), options: opts)) ?? AttributedString(text)
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
