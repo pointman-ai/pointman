@@ -156,6 +156,16 @@ def say(env, thr: str, text: str, who=None):
                               headers=who or env["iphone"])
 
 
+def didnt_run(env, thr: str, r) -> str:
+    """A refused command stays in the thread as written, with @board's "Didn't run: …" in its side thread (MB-718): the
+    refusal's words."""
+    assert r.status_code == 201, r.text
+    side = ok(env["client"].get(f"{WS}/posts", headers=env["iphone"],
+                                params={"thread": thr, "side_of": r.json()["post"]["id"]}))["posts"][1:]
+    assert len(side) == 1 and side[0]["author"]["name"].lower() == "board", side
+    return words(side[0]).removeprefix("Didn't run: ")
+
+
 def got(env, pid: str) -> dict:
     return ok(env["client"].get(f"{WS}/posts/{pid}", headers=env["iphone"]))     # GetPost
 
@@ -245,9 +255,9 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     assert ran(p)["machine"]["name"] == "studio" and ran(p)["command"] == "tally.bump"
     assert mentioned() == {}
     # wrong verbs and params are said at once; another word is an ordinary post
-    assert "usage, bump" in post("/tally frob").json()["error"]["message"]
-    assert "integer" in post("/tally bump lots").json()["error"]["message"]
-    assert post("/tally bump").status_code == 400                     # by is required
+    assert "usage, bump" in didnt_run(tally, thr, post("/tally frob"))
+    assert "integer" in didnt_run(tally, thr, post("/tally bump lots"))
+    didnt_run(tally, thr, post("/tally bump"))                         # by is required
     assert words(post("/nottally hi").json()["post"]) == "/nottally hi"
 
     job = claim_and_finish(tally, "tally.bump", status="done", result={
@@ -360,7 +370,7 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
 def test_nowhere_to_run_it(tally):
     thr = thread(tally)
     r = say(tally, thr, "/tally usage")
-    assert r.status_code == 400 and "isn't on any machine here" in r.json()["error"]["message"]
+    assert "isn't on any machine here" in didnt_run(tally, thr, r)
 
 
 def test_a_panel_on_the_telemetry_board(tally):
@@ -413,7 +423,7 @@ def test_an_agent_posts_one_too(tally):
     assert not err and "Tally is working on `/tally bump`" in text, text
     assert c_job(tally, "tally.bump")["params"] == {"by": 2}
     text, err = call(tally["client"], tally["scene"], "create_post", thread=thr, blocks=["/tally frob"])
-    assert err and "usage, bump" in text, text
+    assert not err and "/tally frob" in text, text          # posted as written; @board says why it didn't run
 
 
 def c_job(env, kind):
@@ -437,7 +447,7 @@ def test_a_command_any_machine_runs_on_the_first_and_one_still_asks(tally):
     assert ran(r.json()["post"])["machine"]["name"] == "air"                 # the first by name
     assert ran(post("/tally usage studio").json()["post"])["machine"]["name"] == "studio"
     r = post("/tally bump 3")
-    assert r.status_code == 400 and "which machine? It's on air, studio" in r.json()["error"]["message"]
+    assert "which machine? It's on air, studio" in didnt_run(tally, thr, r)
     r = post("/tally bump 3 studio")
     assert r.status_code == 201 and ran(r.json()["post"])["machine"]["name"] == "studio"
     jobs = rows_of(tally, "SELECT kind, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind LIKE 'tally.%' ORDER BY id")
