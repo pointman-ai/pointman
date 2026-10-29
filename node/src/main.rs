@@ -1394,6 +1394,11 @@ async fn run(a: RunArgs) -> Result<()> {
             claude: claude_bin.clone(),
             tools: a.health_tools.clone().map(|p| config::expand(&p)),
             claude_json: config::home().join(".claude.json"),
+            codex_config: std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config::home().join(".codex"))
+                .join("config.toml"),
+            gemini_settings: config::home().join(".gemini/settings.json"),
             server: server.clone(),
             token: token.clone(),
             exe: std::env::current_exe().unwrap_or_default(),
