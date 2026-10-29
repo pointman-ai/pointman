@@ -857,13 +857,15 @@ as below), `autoMode.allow` for one in words, which the run instructions ask age
 not one PR or file. Once its node has added it, the agent's session starts again with it.
 
 Before MB-722 an agent asked for a rule for its own session, a card with "Allow for @agent": an Allow on one
-asked then only answers it now, and the agent asks again. What's left of that path:
+asked then grants nothing now, and a reply tells the agent to ask again. An agent's ask for `permissions.allow`
+(with that list or without one) is checked as an agent's own rules are (`permissions.too_broad`), once, in core:
+the node writes a settings rule as it's signed. What's left of the old path:
 
 - **An agent's own rules:** an owner sets the agent's `permissions` (PATCH …/agents/{handle}), audited. Its node
   adds them to that agent's runs' `--allowedTools`, from its next run.
 - **Checked twice:** core (`agent_registry.rule_problem`) and each node (`wake.granted_rules`, the Rust node's
   `granted_rule_ok`) refuse anything too broad: a bare `Bash`, `Write` or `Edit`, only wildcards,
-  Pointman's own commands, sudo, the board's tools. An ask without a list is checked the same way.
+  Pointman's own commands, sudo, the board's tools.
 - **The machine's say:** `permission_grants = false` in node-allow.toml turns grants off on that machine.
 - **Reading them:** `list_permission_rules(machine)` reads a machine's five lists.
 

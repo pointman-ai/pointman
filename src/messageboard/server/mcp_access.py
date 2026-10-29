@@ -138,6 +138,14 @@ def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> boo
     meta = db.loads(board.message(conn, message_id)["meta"], {}) or {}
     if choice != 1:
         return False
+    if (asked := meta.get("permission")) and _may_decide(conn, member_id, asked["agent"]):
+        # an "Allow for @agent" card from before MB-722 grants nothing now: the agent, woken by the answer, hears why
+        m = board.message(conn, message_id)
+        board.post(conn, m["channel_id"], member_id,
+                   f"@{board.member(conn, asked['agent'])['handle']} this card doesn't change anything any more: ask "
+                   "again with create_permission, which asks for your machine's settings, for every agent there.",
+                   thread_id=m["thread_id"] or m["id"], reply_to=message_id, side_of=m["side_of"])
+        return False
     access = meta.get("access")
     if not access or not _may_decide(conn, member_id, access["agent"]):
         return False          # an agent, or someone without the say: the card records it, nothing changes

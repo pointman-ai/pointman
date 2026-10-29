@@ -163,6 +163,25 @@ def test_an_owner_gives_an_agent_rules_of_its_own_and_its_runs_have_them(world):
                    headers=james).status_code in (400, 422)
 
 
+def test_an_allow_on_a_card_from_before_mb_722_grants_nothing_and_says_so(world):
+    """Before MB-722 an agent asked for a rule for its own session: "Allow for @agent". One still open grants nothing
+    when allowed now, and a reply tells the agent, whom the answer wakes, to ask again (boardsmith, 649 [27192])."""
+    from messageboard.server import board, decisions
+
+    c, james, mac, scene, conn, root = setup(world)
+    me = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    with db.transaction(conn):        # the card as mcp_access.create_permission made it
+        card = board.post(conn, board.message(conn, root)["channel_id"], me, "@james I'd like permission to run "
+                          "`Bash(gh pr merge:*)` without asking: merge the release PR", thread_id=root)
+        conn.execute("UPDATE messages SET meta = ? WHERE id = ?",
+                     (db.dumps({"permission": {"agent": me, "rule": "Bash(gh pr merge:*)"}}), card))
+        decisions.attach(conn, card, ["Allow for @scene", "Not now"], None)
+    answer(c, james, card, 1)
+    assert "permissions" not in agent(c, james)
+    told = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert told["body"].startswith("@scene this card doesn't change anything any more"), told["body"]
+
+
 def added(world, text: str) -> None:
     """The card create_permission answered with (`text`) approved by James, signed by his phone, and added by
     studio's node, which takes permission.add jobs."""

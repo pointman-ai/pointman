@@ -35,6 +35,7 @@ MAX_WHY = 300
 RULE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:__[A-Za-z0-9_.-]+){0,2}(?:\(.+\))?")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 BARE = re.compile(r"Bash\(\s*([A-Za-z0-9_./-]+)\s*\)")      # one word, no arguments, no wildcard
+NEAR = re.compile(r"([A-Za-z][A-Za-z0-9_-]*(?:__[A-Za-z0-9_.-]+){0,2})\s+\(")   # a tool, a space, its bracket
 
 
 def clean_rule(rule: str, list_: str) -> str:
@@ -57,20 +58,28 @@ def clean_rule(rule: str, list_: str) -> str:
 
 
 def list_for(rule: str) -> str:
-    """The list for a rule asked for without one (MB-722): permissions.allow for a Claude Code rule, checked as an
-    agent's rule always was (agent_registry.rule_problem, and a bare command), autoMode.allow for one in words.
-    Raises BoardError with why."""
+    """The list for a rule asked for without one (MB-722): permissions.allow for a Claude Code rule, autoMode.allow for
+    one in words. A tool's name with a space before its bracket (`Bash (gh pr merge:*)`) is a Claude Code rule
+    written wrong, not words: refused (BoardError), with the way to write it."""
     rule = " ".join((rule or "").split())
-    if not RULE.fullmatch(rule):
-        return "autoMode.allow"
+    if RULE.fullmatch(rule):
+        return "permissions.allow"
+    if (near := NEAR.match(rule)) and (near[1] in agent_registry.TOOLS or near[1].startswith("mcp__")):
+        raise board.BoardError(f"rule: a Claude Code rule has no space before its bracket, like {near[1]}(…)")
+    return "autoMode.allow"
+
+
+def too_broad(rule: str) -> str | None:
+    """Why an agent can't have this Claude Code rule, or None: as an agent's own rules are checked
+    (agent_registry.rule_problem), and a bare command. In a machine's permissions.allow it's every agent's there, and
+    the node writes it unchecked (boardsmith, 649 [27192])."""
     if why := agent_registry.rule_problem(rule):
-        raise board.BoardError(f"rule: {why}")
+        return why
     if bare := BARE.fullmatch(rule):
         # Claude Code takes Bash(ffmpeg) as the command `ffmpeg` with nothing after it (camgrab's run 3308, thread
         # 1018 [11560]: allowed, and `ffmpeg -f avfoundation …` still needed approval)
-        raise board.BoardError(f"rule: {rule} allows only `{bare[1]}` with nothing after it: ask for "
-                               f"Bash({bare[1]}:*) to run it with arguments")
-    return "permissions.allow"
+        return f"{rule} allows only `{bare[1]}` with nothing after it: ask for Bash({bare[1]}:*) to run it with arguments"
+    return None
 
 
 def lists_of(result) -> dict[str, list[str]]:
@@ -116,6 +125,8 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
     """The card for a rule: (its request's id, whether it's new). The same rule asked again by the same
     member, for the same list and machine, while the first is still open or being added, is that one."""
     rule = clean_rule(rule, list_)
+    if list_ == "permissions.allow" and board.member(conn, asker_id)["kind"] == "agent" and (broad := too_broad(rule)):
+        raise board.BoardError(f"rule: {broad}")
     why = " ".join(str(why or "").split())[:MAX_WHY]
     if not why:
         raise board.BoardError("why: what it's for, in a line")

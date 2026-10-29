@@ -125,11 +125,16 @@ def test_without_a_list_a_rule_goes_in_the_list_its_form_says(core, studio):  # 
     r = ask(core, rule=words, list=None)
     assert r.status_code == 201 and r.json()["permission"]["list"] == "PERMISSION_LIST_AUTO_MODE_ALLOW", r.text
     assert ask(core, rule=f"  {words} ", list=None).json()["permission"]["id"] == r.json()["permission"]["id"]
-    # a Claude Code rule's checks: a bare command, a whole tool, Pointman's own commands
+    # a Claude Code rule's checks, with permissions.allow named or not (boardsmith, 649 [27192]): a bare command,
+    # a whole tool, Pointman's own commands, sudo; and a tool with a space before its bracket isn't words
     r = ask(core, rule="Bash(ffmpeg)", list=None)
     assert r.status_code == 400 and "Bash(ffmpeg:*)" in r.json()["error"]["message"]
-    for rule in ("Bash", "Bash(pointman token create x:*)"):
-        assert ask(core, rule=rule, list=None).status_code == 400, rule
+    for rule in ("Bash", "Bash(pointman token create x:*)", "Bash(sudo:*)", "Write"):
+        for named in (None, "PERMISSION_LIST_ALLOW"):
+            assert ask(core, rule=rule, list=named).status_code == 400, (rule, named)
+    r = ask(core, rule="Bash (gh pr merge:*)", list=None)
+    assert r.status_code == 400 and "no space before its bracket" in r.json()["error"]["message"], r.text
+    assert ask(core, who=james, rule="Bash(sudo:*)", list="PERMISSION_LIST_DENY", machine={"name": "studio"}).status_code == 201
     # a machine named, and a person's ask: the same lists
     assert ask(core, rule="Bash(ls:*)", list=None, machine={"name": "studio"}).status_code == 201
     r = ask(core, who=james, rule="Bash(ls -la:*)", list=None, machine={"name": "studio"})
