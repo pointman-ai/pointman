@@ -848,20 +848,24 @@ was left handing him `claude mcp add` steps and an OAuth client to make. Two cau
 ## 13. Permissions an agent asks for
 
 James, thread 649 [4359]: spark-voice's `gh pr merge` was stopped at a permission check, and James was
-asked to run it by hand. Now an agent calls `create_permission(rule, why, thread)`:
+asked to run it by hand. Now an agent calls `create_permission(rule, why, thread)`.
 
-- **The card:** for the workspace's owners, with "Allow for @agent" or "Not now".
-- **Allow:** the rule goes on the agent's registry entry (`permissions`, audited). Its node adds it to that
-  agent's runs' `--allowedTools`, from its next run.
-- **Taking it back:** an owner edits the agent's `permissions` (PATCH …/agents/{handle}).
+**One ask for the whole machine (MB-722).** James, 649 [27159]: "ask once and that permission is given to agents
+on that node". So an agent's ask always goes in its machine's `~/.claude/settings.json`, for every session there
+([permissions.md](permissions.md), MB-335): without a `list`, `permissions.allow` for a Claude Code rule (checked
+as below), `autoMode.allow` for one in words, which the run instructions ask agents to word for the kind of work,
+not one PR or file. Once its node has added it, the agent's session starts again with it.
+
+Before MB-722 an agent asked for a rule for its own session, a card with "Allow for @agent": an Allow on one
+asked then only answers it now, and the agent asks again. What's left of that path:
+
+- **An agent's own rules:** an owner sets the agent's `permissions` (PATCH …/agents/{handle}), audited. Its node
+  adds them to that agent's runs' `--allowedTools`, from its next run.
 - **Checked twice:** core (`agent_registry.rule_problem`) and each node (`wake.granted_rules`, the Rust node's
   `granted_rule_ok`) refuse anything too broad: a bare `Bash`, `Write` or `Edit`, only wildcards,
-  Pointman's own commands, sudo, the board's tools.
+  Pointman's own commands, sudo, the board's tools. An ask without a list is checked the same way.
 - **The machine's say:** `permission_grants = false` in node-allow.toml turns grants off on that machine.
-- **The machine's settings instead:** `create_permission(rule, why, thread, list)` with a `list`
-  (`allow`, `ask`, `deny`, `auto_mode_allow`, `auto_mode_environment`) asks for the rule in
-  the machine's `~/.claude/settings.json`, for every session there, approved signed by an owner's device;
-  `list_permission_rules(machine)` reads those lists ([permissions.md](permissions.md), MB-335).
+- **Reading them:** `list_permission_rules(machine)` reads a machine's five lists.
 
 ## 14. The workspace's MCP servers (thread 10562)
 

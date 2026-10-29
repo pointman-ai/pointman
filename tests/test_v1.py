@@ -2481,6 +2481,8 @@ def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
 
     ok(c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "linear", "mcpServer": {
         "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}, headers=james), 201)
+    # scene on studio: its rule is a card for studio's settings file (MB-722)
+    db.connect(env["data"] / "board.db").execute("WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     for tool, args in [("ask_mcp_server", {"server": "linear", "why": "filing the bugs"}),
                        ("create_permission", {"rule": "Bash(gh pr merge:*)", "why": "merging the PR"}),
                        ("create_post", {"blocks": ["@james which way?",

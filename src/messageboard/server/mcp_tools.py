@@ -78,7 +78,7 @@ hold threads, each with a title. It's read on a phone: keep posts short.
   table). Files: share_file. Links in full (https://…). open_pane puts code, a PR or
   a web page (page=its https link) on your person's device.
 - Secrets move unseen: share_secret, store_secret, save_secret, use_secret. Never print one.
-- Blocked by a permission check: create_permission (an MCP server: ask_mcp_server), never a person.
+- Blocked by a permission check: create_permission once, for the kind of work; never a person.
 - Before you @mention anyone, call list_available first (no arguments needed). @mention an agent in any
   post that's for it (only a mention reaches it, and starts a session); no @ for thanks, "on it" or asides.
 - A person's decision: @mention them, add an Ask block with a choice, then take_inbox(wait=...)."""

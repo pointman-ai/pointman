@@ -13,9 +13,9 @@ it's resident, and its limits.
 - **MCP servers** are the workspace's (mcp_servers.py), each saying which agents it's for. `mcp_servers` here
   holds the claude.ai connectors a person granted it (mcp_access.py), which aren't servers core can describe;
   names granted before the workspace's servers wait there until a server of that name is made, which takes them.
-- **Permissions** (`permissions`, mcp_access.create_permission) are Claude Code permission rules
-  ("Bash(gh pr merge:*)") a person granted it: its node adds them to its runs' allowed tools, unless its
-  node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
+- **Permissions** (`permissions`) are Claude Code permission rules ("Bash(gh pr merge:*)") a person set for it
+  (an agent asks for its machine's settings file instead: permissions.py, MB-722): its node adds them to its runs'
+  allowed tools, unless its node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
 - **Profile** (`profile`) is the id of the agent profile it's from (an extension with `[agent]`;
   docs/dev/extensions.md, "Agent profiles"): a spawn from one seeds it, and owners and admins can set it
   to another in the workspace's catalogue, or clear it. Core sends it with each wake, and the node adds

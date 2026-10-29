@@ -1,12 +1,10 @@
 """Permission rules' calls from permissions_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's
 /v1 routes. A request is a card in its thread; an owner approves it signed by their device, or declines it, through
-an app; a machine's rules are read by its node. Without a list, an agent asks for a rule for its own session
-(TYPES-7)."""
+an app; a machine's rules are read by its node. Without a list, the rule's form says which list (MB-722)."""
 
 from tests.test_permissions import FILE, NODE, RULE, a_device, in_background, payload, sql
 from tests.test_permissions import studio  # noqa: F401  (a fixture)
 from tests.test_terminals import core, next_of, sign, stream  # noqa: F401  (core: a fixture)
-from tests.test_v1 import text_of
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -28,7 +26,7 @@ def ask(core, who=None, **over):
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking",
             "thread": {"id": core["thread"]}, **over}
-    body = {k: v for k, v in body.items() if v is not None}   # (list=None: the agent's own session's rule)
+    body = {k: v for k, v in body.items() if v is not None}   # (list=None: the list the rule's form says)
     return core["c"].post(f"{NEXT}/permissions", headers=who or core["scene"], json=body)
 
 
@@ -109,24 +107,31 @@ def test_what_a_typed_permission_request_may_ask_for(core):  # noqa: F811
     assert core["c"].get(f"{NEXT}/permissions/perm_99999", headers=core["james"]).status_code == 404
 
 
-def test_an_agent_asks_for_its_own_sessions_rule(core, studio):  # noqa: F811
+def test_without_a_list_a_rule_goes_in_the_list_its_form_says(core, studio):  # noqa: F811
+    """James, 649 [27159]: "ask once and that permission is given to agents on that node" (MB-722). An agent's ask
+    is always for its machine's settings file: a Claude Code rule in permissions.allow, checked as an agent's rule
+    always was, and one in words in autoMode.allow."""
     c, james, scene = core["c"], core["james"], core["scene"]
     r = ask(core, rule="Bash(gh pr view:*)", list=None, why="to read the PR's checks")
     assert r.status_code == 201, r.text
+    perm = r.json()["permission"]
     asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
-    assert r.json()["permission"] == {"rule": "Bash(gh pr view:*)", "machine": studio,
-                                      "why": "to read the PR's checks", "askedBy": {"id": asker["id"], "name": "scene"},
-                                      "state": "STATE_OPEN"}
+    assert {k: v for k, v in perm.items() if k != "id"} == {
+        "rule": "Bash(gh pr view:*)", "list": "PERMISSION_LIST_ALLOW", "machine": studio, "file": FILE,
+        "why": "to read the PR's checks", "askedBy": {"id": asker["id"], "name": "scene"}, "state": "STATE_OPEN"}
     card = newest(c, james, core["thread"])
-    assert r.json()["post"] == {"id": card["id"]} and card["author"] == {"id": asker["id"], "name": "scene"}
-    assert ask_of(card)["choice"]["options"] == ["Allow for @scene", "Not now"] and "`Bash(gh pr view:*)`" in text_of(card)
-    # a rule's checks: a bare command, the board's own tools; a machine is only for a settings file
+    assert r.json()["post"] == {"id": card["id"]} and ask_of(card)["permission"]["id"] == perm["id"]
+    words = "Reading a pull request's checks on any of James's repos"
+    r = ask(core, rule=words, list=None)
+    assert r.status_code == 201 and r.json()["permission"]["list"] == "PERMISSION_LIST_AUTO_MODE_ALLOW", r.text
+    assert ask(core, rule=f"  {words} ", list=None).json()["permission"]["id"] == r.json()["permission"]["id"]
+    # a Claude Code rule's checks: a bare command, a whole tool, Pointman's own commands
     r = ask(core, rule="Bash(ffmpeg)", list=None)
     assert r.status_code == 400 and "Bash(ffmpeg:*)" in r.json()["error"]["message"]
-    assert ask(core, rule="Bash", list=None).status_code == 400
-    r = ask(core, rule="Bash(ls:*)", list=None, machine={"name": "studio"})
-    assert r.status_code == 422 and r.json()["error"]["message"].startswith("machine:")
-    # a person asks for a settings file's rule, with a list
-    r = ask(core, who=james, rule="Bash(ls:*)", list=None)
-    assert r.status_code == 403 and "list" in r.json()["error"]["message"]
-    assert ask(core, who=scene, rule="Bash(ls:*)", list=None, thread={"id": "thr_99999"}).status_code == 400
+    for rule in ("Bash", "Bash(pointman token create x:*)"):
+        assert ask(core, rule=rule, list=None).status_code == 400, rule
+    # a machine named, and a person's ask: the same lists
+    assert ask(core, rule="Bash(ls:*)", list=None, machine={"name": "studio"}).status_code == 201
+    r = ask(core, who=james, rule="Bash(ls -la:*)", list=None, machine={"name": "studio"})
+    assert r.status_code == 201 and r.json()["permission"]["list"] == "PERMISSION_LIST_ALLOW", r.text
+    assert ask(core, who=scene, rule="Bash(ls:*)", list=None, thread={"id": "thr_99999"}).status_code == 404
