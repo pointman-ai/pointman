@@ -14,7 +14,6 @@ Only machines approved for secrets get a seal; a reseal already under way isn't 
 
 from __future__ import annotations
 
-import json
 import re
 
 from . import vault
@@ -40,15 +39,11 @@ def follow(conn, workspace_id: int, machine: str, extension: str) -> list[int]:
 
 def machines_for_item(conn, name: str) -> set[str]:
     """Where an extension's item goes because the extension runs there: the machines of its workspace whose node last
-    reported it installed (node health's `extension/<id>`). Empty for any other item."""
+    reported it installed (node health, with catalogue-checked `client/<id>` for clients). Empty for any other item."""
     m = ITEM.match(name or "")
     it = vault.item(conn, name) if m else None
     if it is None:
         return set()
-    part = f"extension/{m.group(1)}"
-    out = set()
-    for r in conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
-                             WHERE h.workspace_id = ?""", (it["workspace_id"],)):
-        if part in r["parts"] and any(isinstance(p, dict) and p.get("id") == part for p in json.loads(r["parts"])):
-            out.add(r["machine"])
-    return out
+    from . import ext_commands
+
+    return set(ext_commands.machines_with(conn, it["workspace_id"], m.group(1)))

@@ -6,7 +6,8 @@
 //! 1. opens its secrets first, from the job's own route (`GET /v1/node/jobs/{id}/secrets`), which checks again that the
 //!    robot is granted each one now and gives this machine's seals of them. One refused, or under 6 bytes (too short to
 //!    mask), and the script never starts;
-//! 2. runs it with `bash` or `python3 -I` from the node's PATH, from an empty folder made for it, with only PATH (the
+//! 2. runs it with `bash` from the node's PATH, or with `python3 -I` on the node's own Python (uv's 3.12, as a Python
+//!    extension's: nixos has no python3, FLOW-53), from an empty folder made for it, with only PATH (the
 //!    node's), HOME and POINTMAN_STATE_DIR (the workflow's folder, kept between runs), LANG, TZ=UTC, POINTMAN_WORKFLOW,
 //!    POINTMAN_RUN and each secret as a variable of its name (never one that changes how its shell starts); its input
 //!    as JSON on stdin;
@@ -28,6 +29,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -82,7 +84,12 @@ pub struct Options {
     pub state_root: PathBuf,
     /// Instead of each job's timeout_minutes: a test's.
     pub timeout: Option<Duration>,
+    /// Instead of the node's own uv, which gives a python3 step its Python: a test's.
+    pub uv: Option<PathBuf>,
 }
+
+/// The Python a python3 step runs on, as uv has it.
+const PYTHON: &str = "3.12";
 
 /// ~/.local/share/message-board/workflows: a folder per workflow (flow_5), kept between its runs.
 pub fn state_root() -> PathBuf {
@@ -144,8 +151,12 @@ impl RunSteps {
             Ok(p) => p,
             Err(why) => return failed(why),
         };
-        let step = match self.step(cmd, &p) {
+        let mut step = match self.step(cmd, &p) {
             Ok(step) => step,
+            Err(why) => return failed(why),
+        };
+        step.shell = match self.shell(step.ext).await {
+            Ok(shell) => shell,
             Err(why) => return failed(why),
         };
         // its secrets before anything runs: one refused (not granted now, no seal here) and the script never starts
@@ -177,9 +188,9 @@ impl RunSteps {
         if !numbered(workflow, "flow_") {
             return Err(format!("{workflow:?} isn't a workflow's id"));
         }
-        let (name, flags, ext): (_, &[&str], _) = match p.shell.as_known() {
-            Some(Shell::SHELL_BASH) => ("bash", &[], "sh"),
-            Some(Shell::SHELL_PYTHON3) => ("python3", &["-I"], "py"),
+        let (flags, ext): (&[&str], _) = match p.shell.as_known() {
+            Some(Shell::SHELL_BASH) => (&[], "sh"),
+            Some(Shell::SHELL_PYTHON3) => (&["-I"], "py"),
             _ => return Err("its shell is bash or python3".into()),
         };
         if p.script.is_empty() || p.script.len() > MAX_SCRIPT {
@@ -205,7 +216,6 @@ impl RunSteps {
             }
         }
         let path = std::env::var_os("PATH");
-        let shell = on_path(name, path.as_deref()).ok_or_else(|| format!("{m} has no {name} on its PATH"))?;
         let state = self.opts.state_root.join(workflow);
         let lang = std::env::var_os("LANG").filter(|l| !l.is_empty()).unwrap_or_else(|| "C.UTF-8".into());
         let mut env: Vec<(String, OsString)> = path.into_iter().map(|p| ("PATH".to_string(), p)).collect();
@@ -223,7 +233,26 @@ impl RunSteps {
             _ => "{}".to_string(),
         };
         let timeout = self.opts.timeout.unwrap_or(Duration::from_secs(u64::from(p.timeout_minutes) * 60));
-        Ok(Step { shell, flags, ext, state, env, input, timeout })
+        Ok(Step { shell: PathBuf::new(), flags, ext, state, env, input, timeout })
+    }
+
+    /// What runs a step's script (`sh` or `py`, its file's extension): bash from the node's PATH; python3 is the node's
+    /// own Python, uv's 3.12, installed by uv the first time, so a script never depends on what a machine happens to
+    /// have: nixos has no python3, and gtm-traffic-refresh never ran there (FLOW-53).
+    async fn shell(&self, ext: &str) -> Result<PathBuf, String> {
+        let m = &self.opts.machine;
+        if ext != "py" {
+            return on_path("bash", std::env::var_os("PATH").as_deref())
+                .ok_or_else(|| format!("{m} has no bash on its PATH"));
+        }
+        let uv = self.opts.uv.clone().or_else(crate::config::find_uv);
+        let uv = uv.ok_or_else(|| format!("{m}'s node has no uv yet, which gives a python3 step its Python"))?;
+        let scratch = self.opts.state_root.clone();
+        private_dir(&scratch)?;
+        tokio::task::spawn_blocking(move || crate::extensions::pyenv::find(&uv, PYTHON, &scratch))
+            .await
+            .map_err(|e| format!("{m}'s Python: {e}"))?
+            .map_err(|e| format!("{m}'s Python for python3 steps: {e}"))
     }
 
     /// Each secret the step names, opened here, in its order: core's route says which seal of each is this machine's,
@@ -316,10 +345,15 @@ struct Scratch {
     work: PathBuf,
 }
 
+/// Each Scratch's number in this process: macOS's clock moves in microseconds, so two steps started in the same one
+/// (tests' job 1s, run side by side) had the same folder, and one failed with "File exists".
+static MADE: AtomicU64 = AtomicU64::new(0);
+
 impl Scratch {
     fn new(job: i64, script: &str, ext: &str) -> Result<Scratch, String> {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
-        let dir = std::env::temp_dir().join(format!("pointman-run-{job}-{}-{nanos}", std::process::id()));
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("pointman-run-{job}-{}-{nanos}-{n}", std::process::id()));
         let fail = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
         // never one that's there already
         DirBuilder::new().mode(0o700).create(&dir).map_err(|e| fail(&dir, e))?;
@@ -684,6 +718,7 @@ mod tests {
             stream: stream.clone(),
             state_root: dir.join("workflows"),
             timeout,
+            uv: None,
         });
         Fixture { dir, steps, key, stream }
     }
@@ -823,6 +858,9 @@ printf '{"home": "%s", "state": "%s", "lang": "%s", "tz": "%s", "workflow": "%s"
     /// Masked as it is and as JSON writes it (serde's and Python's ASCII-only), in stdout and stderr.
     #[tokio::test]
     async fn secrets_are_masked_in_both_forms() {
+        if !has_uv() {
+            return;
+        }
         let f = fixture("mask", None);
         f.granted();
         let script = r#"
@@ -940,8 +978,20 @@ print(json.dumps(v), file=sys.stderr)
         assert_eq!(out.result.unwrap(), json!({"code": 0, "text": ""}));
     }
 
+    /// The node's own uv, which these need (and its Python 3.12, kept by uv): they say so and pass without, as pyenv's do.
+    fn has_uv() -> bool {
+        let uv = crate::config::find_uv();
+        if uv.is_none() {
+            eprintln!("no uv on this machine: skipped");
+        }
+        uv.is_some()
+    }
+
     #[tokio::test]
     async fn python3_runs_it_too() {
+        if !has_uv() {
+            return;
+        }
         let f = fixture("python", None);
         let script = "import json, sys\ni = json.load(sys.stdin)\n\
                       print(json.dumps({'days': i['days'] * 2, 'isolated': sys.flags.isolated, 'path0': sys.path[0]}))\n";
@@ -950,6 +1000,30 @@ print(json.dumps(v), file=sys.stderr)
         let a = &out.result.unwrap()["answer"];
         assert_eq!((&a["days"], &a["isolated"]), (&json!(60), &json!(1)), "run with -I");
         assert!(!a["path0"].as_str().unwrap().ends_with("work"), "not its folder on sys.path: {a}");
+    }
+
+    /// FLOW-53: python3 is the node's own Python, uv's 3.12, never whatever python3 a machine's PATH has (nixos has
+    /// none, so gtm-traffic-refresh failed every run with "nixos has no python3 on its PATH").
+    #[tokio::test]
+    async fn python3_is_the_nodes_own_python_not_paths() {
+        if !has_uv() {
+            return;
+        }
+        let f = fixture("ownpython", None);
+        // a virtualenv above the folder uv looks from comes first unless it's skipped (shipwright, 24228 [26450])
+        let uv = crate::config::find_uv().unwrap();
+        let mut venv = std::process::Command::new(&uv);
+        venv.args(["venv", "--quiet", "--python", PYTHON]).arg(f.dir.join(".venv")).current_dir(&f.dir);
+        assert!(venv.status().unwrap().success());
+        let script = "import json, sys\nprint(json.dumps({'exe': sys.executable, 'v': list(sys.version_info[:2])}))\n";
+        let out = f.steps.perform(&job(1, "python3", script, &[], json!({}))).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        let a = &out.result.unwrap()["answer"];
+        assert_eq!(a["v"], json!([3, 12]), "{a}");
+        let own = crate::extensions::pyenv::find(&uv, PYTHON, &f.dir).unwrap();
+        assert_eq!(a["exe"].as_str().map(PathBuf::from), Some(own), "uv's Python, not PATH's python3");
+        let venv = f.dir.join(".venv").canonicalize().unwrap(); // /private/var/… on macOS, as uv answers
+        assert!(!PathBuf::from(a["exe"].as_str().unwrap()).starts_with(&venv), "not the .venv above it: {a}");
     }
 
     /// Over 256 KB of stdout fails it, with its first 256 KB as text; the rest is read and dropped, so it never blocks.

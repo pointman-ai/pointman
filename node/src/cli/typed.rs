@@ -297,7 +297,8 @@ pub fn every(core: &Core, method: &str, mut req: Value, list: &str) -> Result<Ve
 /// True when this call is a method's route (api.rs checks each call the CLI makes against what it knows).
 pub fn routed(method: &str, path: &str) -> bool {
     services().iter().flat_map(|s| &s.methods).any(|d| {
-        let patterns = [&d.path, &d.twin].into_iter().flatten().map(|p| format!("{BASE}{}", p.replace("{workspace.id}", "{ws}")));
+        let patterns =
+            [&d.path, &d.twin].into_iter().flatten().map(|p| format!("{BASE}{}", p.replace("{workspace.id}", "{ws}")));
         d.http == method && patterns.into_iter().any(|p| api::matches(&p, path))
     })
 }
@@ -406,9 +407,10 @@ fn reference(pool: &DescriptorPool, d: &Door, f: &Field, half: &str, given: &[St
         }
     };
     let mut at = &mut *req;
-    for n in &names {
-        at = at.as_object_mut().expect("an object").entry(n.clone()).or_insert(Value::Null);
+    for n in &names[..names.len() - 1] {
+        at = at.as_object_mut().expect("an object").entry(n.clone()).or_insert_with(|| json!({}));
     }
+    at = at.as_object_mut().expect("an object").entry(names.last().expect("a field").clone()).or_insert(Value::Null);
     if matches!(kind, FieldKind::List(_)) {
         if !at.is_array() {
             *at = json!([]);
@@ -701,6 +703,29 @@ mod tests {
     }
 
     #[test]
+    fn agents_register_and_update_take_any_client_extension_id() {
+        for cli in ["pointman agents register", "pointman agents update"] {
+            let d = door(cli);
+            let field = d.fields.iter().find(|f| f.name == "client_extension").unwrap();
+            assert_eq!(field.half.as_deref(), Some("id"));
+            for id in ["codex", "grok", "zcode", "my-custom-client"] {
+                let req = request(d, Some("ws_1"), &args(d, &[("client_extension", &[id])])).unwrap();
+                let client =
+                    if cli.ends_with("update") { &req["changes"]["clientExtension"] } else { &req["clientExtension"] };
+                assert_eq!(*client, json!({"id": id}), "{cli}: {req}");
+            }
+        }
+        let d = door("pointman agents get");
+        let out = json!({"agent": {"id": "mem_7", "clientExtension": {"id": "grok"}},
+                         "linked": {"members": [{"id": "mem_7", "clientExtension": {"id": "grok"}}]}});
+        assert_eq!(answer(d, &out).unwrap(), out);
+        let old = json!({"agent": {"id": "mem_7", "clientExtension": "CLIENT_CODEX"}});
+        assert!(answer(d, &old).is_err());
+        let retired = json!({"agent": {"id": "mem_7", "client": "CLIENT_CODEX"}});
+        assert_eq!(answer(d, &retired).unwrap(), json!({"agent": {"id": "mem_7"}}));
+    }
+
+    #[test]
     fn an_answer_with_an_enum_value_this_build_lacks_still_reads() {
         // a later core's member kind (TYPES-22): the field reads as unset, its neighbours as they came
         let d = door("pointman members get");
@@ -747,7 +772,8 @@ mod tests {
             let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task_id", &[t])]);
             assert_eq!(request(d, Some("ws_1"), &a).unwrap()["task"], json!({"id": "task_412"}));
         }
-        let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &["MB-12"]), ("task_id", &["task_412"])]);
+        let a =
+            args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &["MB-12"]), ("task_id", &["task_412"])]);
         assert_eq!(request(d, Some("ws_1"), &a).unwrap()["task"], json!({"id": "task_412", "name": "MB-12"}));
         // a list's names and ids, one reference each; a leading @ off a name
         let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("needs", &["@scene"]), ("needs_ids", &["7"])]);
@@ -806,7 +832,13 @@ mod tests {
         // (or the body), or, with no twin, the name in the id's place
         for (cli, field, given, path, query) in [
             ("pointman project-files get", "project", "MB", "/v1/workspaces/ws_1/projects/MB/file", ""),
-            ("pointman project-files get", "project_id", "project_5", "/v1/workspaces/ws_1/projects/project_5/file", ""),
+            (
+                "pointman project-files get",
+                "project_id",
+                "project_5",
+                "/v1/workspaces/ws_1/projects/project_5/file",
+                "",
+            ),
             ("pointman workflows get", "workflow", "canary", "/v1/workspaces/ws_1/workflows:get", "?workflow=canary"),
             ("pointman tasks get", "task", "MB-12", "/v1/workspaces/ws_1/tasks:get", "?task=MB-12"),
             ("pointman tasks get", "task_id", "412", "/v1/workspaces/ws_1/tasks/task_412", ""),

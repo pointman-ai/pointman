@@ -687,6 +687,26 @@ final class TerminalTests: XCTestCase {
         XCTAssertNil(UserDefaults.standard.object(forKey: "trustedMachineKeys"), "in the Keychain, not where agents can write")
     }
 
+    /// TYPES-29: the key list names a machine by id since TYPES-20, and a shell opened from the machines list names it
+    /// by hostname; it's the same machine, so its approved key is found ("mac-m4's vault key isn't approved yet" was
+    /// all a shell on mac-m4 or nixos got). A key the person confirmed under its name before still counts.
+    func testAShellNamedByHostnameFindsTheKeyListedById() {
+        let saved = MachineTrust.all()
+        defer { MachineTrust.save(saved); MachineNames.shared.forget() }
+        MachineTrust.forgetAll()
+        MachineNames.shared.learn(id: "machine_1", name: "studio")     // as machineKeys learns it from {id, name}
+        let keys = [MachineKey(machine: "machine_2", status: "approved", fingerprint: "", approvedFingerprint: nil, sentAt: 0,
+                               approvedAt: nil, approvedBy: nil, key: "other"),
+                    MachineKey(machine: "machine_1", status: "approved", fingerprint: "7574-198E-FEE4-9ADE",
+                               approvedFingerprint: nil, sentAt: 0, approvedAt: nil, approvedBy: nil, key: Self.pub)]
+        XCTAssertEqual(MachineKey.listed("studio", in: keys)?.key, Self.pub, "by hostname")
+        XCTAssertEqual(MachineKey.listed("machine_1", in: keys)?.key, Self.pub, "by id")
+        XCTAssertNil(MachineKey.listed("nixos", in: keys), "a machine with no key listed")
+        MachineTrust.trust("7574-198E-FEE4-9ADE", for: "studio")       // approved under its name, before TYPES-20
+        XCTAssertTrue(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", forIdOrName: "machine_1"))
+        XCTAssertFalse(MachineTrust.isTrusted("0000-198E-FEE4-9ADE", forIdOrName: "machine_1"), "only that key")
+    }
+
     // MARK: - the question card's data
 
     func testAQuestionComesWithItsPost() throws {

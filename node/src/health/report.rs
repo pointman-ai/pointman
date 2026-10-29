@@ -86,6 +86,10 @@ pub struct Options {
     /// Where the clients, brew and npm are found, and nowhere else (tests: no real claude runs).
     pub tools: Option<PathBuf>,
     pub claude_json: PathBuf,
+    /// Codex's config.toml and Gemini's settings.json, whose MCP servers are parts too (tests: a scratch folder's, never
+    /// the machine's own, MB-710).
+    pub codex_config: PathBuf,
+    pub gemini_settings: PathBuf,
     /// Core's address and the node's token, to fetch core's build of the node for an update.
     pub server: String,
     pub token: String,
@@ -273,7 +277,6 @@ impl Health {
 
     fn env(&self) -> Env {
         let home = crate::config::home();
-        let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
         let (h, tools) = (home.clone(), self.o.tools.clone());
         let claude = match &self.o.tools {
             Some(t) => Some(t.join("claude")).filter(|p| p.exists()),
@@ -289,8 +292,8 @@ impl Health {
                 None => common::find_cli(n, &h),
             }),
             claude_json: self.o.claude_json.clone(),
-            codex_config: codex.join("config.toml"),
-            gemini_settings: home.join(".gemini/settings.json"),
+            codex_config: self.o.codex_config.clone(),
+            gemini_settings: self.o.gemini_settings.clone(),
             folders: vec![], // agent_folders(), off the runtime's threads
             runner: self.runner.clone(),
             registry: self.registry.clone(),
@@ -1070,6 +1073,8 @@ mod tests {
                 claude: None,
                 tools: Some(tools),
                 claude_json: d.join(".claude.json"),
+                codex_config: d.join(".codex/config.toml"),
+                gemini_settings: d.join(".gemini/settings.json"),
                 server: "http://127.0.0.1:9".into(),
                 token: "t".into(),
                 exe,

@@ -35,8 +35,8 @@
       },
       "type": "array"
      },
-     "client": {
-      "$ref": "#/components/schemas/Client",
+     "clientExtension": {
+      "$ref": "#/components/schemas/ExtensionRef",
       "description": "The client it runs on."
      },
      "description": {
@@ -3237,10 +3237,6 @@
    "ClearNeedsYouResponse": {
     "properties": {},
     "type": "object"
-   },
-   "Client": {
-    "description": "Known values: CLIENT_UNSPECIFIED, CLIENT_CLAUDE, CLIENT_CODEX",
-    "type": "string"
    },
    "CloseCallRequest": {
     "properties": {
@@ -12118,6 +12114,10 @@
       "description": "Their picture, a 512 px square WebP, signed; unset: their initials.",
       "type": "string"
      },
+     "clientExtension": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "An agent's coding client, from its settings; unset for people and robots."
+     },
      "description": {
       "description": "Their profile: what they work on, what they're good at.",
       "type": "string"
@@ -12198,6 +12198,10 @@
      "avatarUrl": {
       "description": "Their picture, signed; unset: their initials.",
       "type": "string"
+     },
+     "clientExtension": {
+      "$ref": "#/components/schemas/ExtensionRef",
+      "description": "An agent's coding client, for its badge beside posts and mentions."
      },
      "handle": {
       "type": "string"
@@ -16556,8 +16560,8 @@
       "$ref": "#/components/schemas/MemberRef",
       "description": "The agent: its id or handle."
      },
-     "client": {
-      "$ref": "#/components/schemas/Client",
+     "clientExtension": {
+      "$ref": "#/components/schemas/ExtensionRef",
       "description": "The client it runs on; unset: as it was, else Claude Code."
      },
      "folder": {

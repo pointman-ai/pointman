@@ -4,6 +4,8 @@ import SwiftUI
 // MARK: - avatar
 
 struct Avatar: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    @State private var catalogue = ClientBadgeCatalogue.shared
     let member: Member?
     var size: CGFloat = 36
 
@@ -25,17 +27,18 @@ struct Avatar: View {
                             .foregroundStyle(.white)
                     }
                 }
-            if member?.isAgent == true && member?.handle != "mac" {
-                Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
-                    .font(.system(size: size * 0.28, weight: .bold))
-                    .foregroundStyle(Tone.ink)
-                    .padding(size * 0.07)
-                    .background(Color.accentColor, in: Circle())
-                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+            if let client = ClientAvatarBadge.client(member),
+               let url = ClientAvatarBadge.url(catalogue.icon(for: client, in: model?.extensions)) {
+                ClientAvatarBadge(url: url, size: max(9, size * 0.46))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")" } ?? "unknown")
+        .task(id: ClientBadgeCatalogue.Key(client: ClientAvatarBadge.client(member), extensions: model?.extensions)) {
+            if ClientAvatarBadge.client(member) != nil, let model {
+                await catalogue.load(model)
+            }
+        }
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
     }
 }
 

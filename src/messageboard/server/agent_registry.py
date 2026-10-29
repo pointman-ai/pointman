@@ -37,12 +37,8 @@ from __future__ import annotations
 import re
 
 from ..typed import jobparams
-from . import board, db, names, sessions
+from . import board, db, names, sessions, extension_releases
 
-CLIENTS = ("claude", "codex")
-# Gemini CLI installs (`pm add gemini`), but no node runs its agents until the ACP host (AGC-21; wave 2, AGC-35): a
-# spawn, a profile or a registry edit naming it is refused at once, in these words, rather than failing on the node
-NO_GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
 MCP_MODES = ("board", "all")
 # each limit is 0 to its top (iobugs, thread 7376): a run of a week, a budget no run comes near, a run a second
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
@@ -117,10 +113,8 @@ def check(changes: dict) -> dict:
                         or "\n" in value or len(value) > 500 or "/../" in value + "/":
                     raise Invalid("folder: an absolute path (or ~, or ~/…), without ..")
         elif key == "client":
-            if value == "gemini":
-                raise Invalid(NO_GEMINI)
-            if value not in CLIENTS:
-                raise Invalid(f"client: one of {', '.join(CLIENTS)}")
+            if not isinstance(value, str) or not BEHAVIOR.fullmatch(value):
+                raise Invalid("client: a client extension's id (a-z, 0-9 and _)")
         elif key == "model":
             if value is not None and not MODEL.match(str(value)):
                 raise Invalid("model: a model's name")
@@ -235,9 +229,47 @@ def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, mod
                   row["profile"], row["resident"], db.now()))
 
 
+def clients(conn, workspace_id: int) -> dict[str, str]:
+    """Coding clients in this workspace's catalogue, by extension id."""
+    return {i: e.manifest.extension.name for i, e in
+            sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.client is not None}
+
+
+def member_client_columns(alias: str = "m") -> str:
+    """An agent or session's client, read with its member row (never for people or robots)."""
+    return (f"CASE WHEN {alias}.kind = 'agent' THEN COALESCE(cs.client, cps.client, "
+            f"CASE WHEN cs.member_id IS NOT NULL OR cps.member_id IS NOT NULL THEN 'claude' END) "
+            f"END AS client_extension")
+
+
+def member_client_joins(alias: str = "m") -> str:
+    return (f"LEFT JOIN agent_settings cs ON cs.member_id = {alias}.id "
+            f"LEFT JOIN agent_settings cps ON cps.member_id = {alias}.parent_id")
+
+
+def member_clients(conn, ids: list[int]) -> dict[int, str]:
+    """These agents' clients, inheriting the registered parent's for a session's own member."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return {r["id"]: r["client"] for r in conn.execute(
+        f"SELECT m.id, COALESCE(s.client, ps.client, CASE WHEN s.member_id IS NOT NULL "
+        f"OR ps.member_id IS NOT NULL THEN 'claude' END) AS client FROM members m "
+        f"LEFT JOIN agent_settings s ON s.member_id = m.id "
+        f"LEFT JOIN agent_settings ps ON ps.member_id = m.parent_id "
+        f"WHERE m.kind = 'agent' AND m.id IN ({marks})", ids) if r["client"]}
+
+
+def require_client(conn, workspace_id: int, client: str) -> None:
+    if client not in clients(conn, workspace_id):
+        raise Invalid(f"client: {client!r} isn't a client extension in the workspace's catalogue (pm add {client})")
+
+
 def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict) -> tuple[dict, dict]:
     """Change an agent's settings (checked first). Returns (before, after), for the audit."""
     changes = check(changes)
+    if "client" in changes:
+        require_client(conn, workspace_id, changes["client"])
     old = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
                        (member_id,)).fetchone()
     before = {k: old[k] for k in FIELDS} if old else {}

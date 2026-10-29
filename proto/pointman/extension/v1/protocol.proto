@@ -894,6 +894,8 @@ message BoardPostRequest {
   repeated string links = 5 [
     (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
   ];
+  // The main-stream post whose side thread it goes in, in the same thread.
+  optional pointman.v1.PostRef side_of = 6;
 }
 
 message BoardPostResponse {

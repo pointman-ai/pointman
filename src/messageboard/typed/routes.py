@@ -15,6 +15,7 @@ from __future__ import annotations
 import inspect
 import re
 import sqlite3
+from functools import cache
 from dataclasses import dataclass
 from datetime import date
 from typing import Callable
@@ -23,7 +24,7 @@ import anyio
 import protovalidate
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
-from google.protobuf import json_format, symbol_database
+from google.protobuf import descriptor_pb2, json_format, symbol_database
 
 from buf.validate import validate_pb2
 from pointman.v1 import options_pb2
@@ -34,6 +35,39 @@ from ..server.v1.common import ApiError, Workspace, caller, conn, workspace
 from . import refs
 from .doors import descriptors, doors
 from .jsonout import as_json
+
+
+@cache
+def _reserved_names(descriptor) -> frozenset[str]:
+    proto = descriptor_pb2.DescriptorProto()
+    descriptor.CopyToProto(proto)
+    return frozenset(proto.reserved_name)
+
+
+def without_reserved_fields(value, descriptor):
+    """Retired proto names are ignored, never interpreted as their replacement; other unknown keys stay errors."""
+    if not isinstance(value, dict):
+        return value
+    fields = {f.json_name: f for f in descriptor.fields}
+    fields.update(descriptor.fields_by_name)
+    out = {}
+    for name, given in value.items():
+        if name in _reserved_names(descriptor):
+            continue
+        field = fields.get(name)
+        if field is not None and field.message_type is not None:
+            sub = field.message_type
+            if sub.GetOptions().map_entry:
+                target = sub.fields_by_name["value"].message_type
+                if target is not None and isinstance(given, dict):
+                    given = {k: without_reserved_fields(v, target) for k, v in given.items()}
+            elif field.is_repeated and isinstance(given, list):
+                given = [without_reserved_fields(v, sub) for v in given]
+            else:
+                given = without_reserved_fields(given, sub)
+        out[name] = given
+    return out
+
 
 @dataclass
 class Call:
@@ -237,7 +271,7 @@ def endpoint(desc, door: dict, fn: Callable):
             else:
                 given[f.json_name] = from_text(f, value)
         try:
-            req = json_format.ParseDict(given, req_cls())
+            req = json_format.ParseDict(without_reserved_fields(given, req_cls.DESCRIPTOR), req_cls())
         except json_format.ParseError as e:
             raise ApiError(400, "invalid_request", str(e)) from None
         try:

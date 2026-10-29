@@ -56,16 +56,22 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRe
     if not wanted:
         return {}, []
     have = answer.rows()     # those the answer read already (answer.py)
-    known = have.by_handle(wanted) if have else {}
+    known = {h: r for h, r in (have.by_handle(wanted) if have else {}).items()
+             if r["kind"] != "agent" or "client_extension" in r.keys()}
+    from ..server import agent_registry
     rest = [h for h in wanted if h not in known]
-    rows = [*known.values(), *(c.execute(f"SELECT id, handle, name, kind FROM members WHERE handle IN "
-                                          f"({','.join('?' * len(rest))})", rest).fetchall() if rest else [])]
+    rows = [*known.values(), *(c.execute(
+        f"SELECT m.id, m.handle, m.name, m.kind, {agent_registry.member_client_columns()} FROM members m "
+        f"{agent_registry.member_client_joins()} WHERE m.handle IN ({','.join('?' * len(rest))})",
+        rest).fetchall() if rest else [])]
     ids, out = {}, []
     for r in rows:
         mid = refs_pb2.MemberRef(id=f"mem_{r['id']}")
         ids[r["handle"]] = mid
         out.append(people_pb2.MemberSummary(id=mid.id, handle=r["handle"], name=r["name"] or r["handle"],
                                             kind=member_kind(r["kind"])))
+        if r["kind"] == "agent" and (client := r["client_extension"]):
+            out[-1].client_extension.id = client
     return ids, out
 
 

@@ -12,7 +12,9 @@ organisation in one tap, and core reads and writes GitHub with short-lived token
 - **Deliveries** from an installation post only in channels of workspaces that linked it
   (github.deliver); a repo webhook's (no installation) post as before.
 - **Tokens:** an installation's token comes from the App's JWT (RS256, 9 minutes) and stays in
-  memory until 5 minutes before it expires. Nothing GitHub gives is logged.
+  memory until 5 minutes before it expires. Nothing GitHub gives is logged. A workspace's node gets one too, for an
+  owner the workspace installed the App on, so its agents work on GitHub as the App's bot and not as a person
+  (/v1/node/github/token; MB-707).
 - **Shared** (MB_GITHUB_SHARED; MB-517, thread 17571): a hosted workspace's core uses Pointman's one App, whose
   key and secrets only api.pointman.ai (cloud/github.py) holds. Its install and connect links go to the cloud
   with a state this core signs (`cloud_state`, under its cloud token), the cloud checks the person and sends them
@@ -63,6 +65,7 @@ log = logging.getLogger("messageboard.github")
 _tokens: dict[int, tuple[str, float]] = {}       # installation -> (token, expires), in memory only
 _refreshing: set = set()       # links being asked again in the background
 _links: dict[tuple[int, str], tuple[float, dict]] = {}
+_bots: dict[str, int] = {}     # an App's slug -> its bot's GitHub user id
 
 
 class GitHubError(Exception):
@@ -176,10 +179,16 @@ def need() -> App:
 
 
 def installation_token(installation_id: int) -> str:
+    return installation_grant(installation_id)[0]
+
+
+def installation_grant(installation_id: int, left: float = 300) -> tuple[str, float]:
+    """An installation's token and when it expires (seconds since the epoch): the one kept while it has more than
+    `left` seconds to go, else a new one."""
     with _lock:
         got = _tokens.get(installation_id)
-        if got and got[1] - 300 > time.time():
-            return got[0]
+        if got and got[1] - left > time.time():
+            return got
     a = need()
     if a.shared:
         d = _cloud("POST", f"/v1/github/installations/{installation_id}/token")
@@ -194,7 +203,22 @@ def installation_token(installation_id: int) -> str:
     expires = _iso_time(d.get("expires_at")) or time.time() + 3600
     with _lock:
         _tokens[installation_id] = (d["token"], expires)
-    return d["token"]
+    return d["token"], expires
+
+
+def bot(a: App) -> dict:
+    """The App's bot user, as a commit names it: `<slug>[bot]`, with GitHub's noreply address for the bot's user id
+    (GET /users/<slug>[bot], public; kept, as it never changes)."""
+    with _lock:
+        uid = _bots.get(a.slug)
+    if uid is None:
+        r = call("GET", f"/users/{a.slug}%5Bbot%5D")
+        uid = r.json().get("id") if r.status_code == 200 else None
+        if not isinstance(uid, int):
+            raise GitHubError(f"GitHub didn't say who {a.slug}[bot] is ({r.status_code})", 502)
+        with _lock:
+            _bots[a.slug] = uid
+    return {"name": f"{a.slug}[bot]", "email": f"{uid}+{a.slug}[bot]@users.noreply.github.com"}
 
 
 def _iso_time(s: str | None) -> float | None:

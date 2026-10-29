@@ -281,7 +281,7 @@ enum V1Models {
         }
         return Member(id: BoardV1.number(m.id) ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered)
+                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, client: m.clientExtension?.id)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
@@ -306,9 +306,11 @@ enum V1Models {
     /// Someone a typed answer names, as the app knows them (with their picture), else from their summary.
     static func member(_ s: Components.Schemas.MemberSummary) -> Member {
         let handle = s.handle ?? ""
-        return Directory.shared.member(handle)
+        var member = Directory.shared.member(handle)
             ?? Member(id: BoardV1.number(s.id) ?? 0, handle: handle, name: s.name ?? handle, kind: BoardV1.word(s.kind, "KIND_") ?? "person",
                       description: nil, lastSeen: nil, wake: nil, avatar: avatar(s.avatarUrl))
+        if let client = s.clientExtension?.id { member.client = client }
+        return member
     }
 
     static func reaction(_ r: Components.Schemas.Reaction, linked: Linked) -> Reaction {

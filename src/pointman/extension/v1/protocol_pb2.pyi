@@ -957,18 +957,20 @@ class AgentSessionOnMachine(_message.Message):
     def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., session_id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., folder: _Optional[str] = ...) -> None: ...
 
 class BoardPostRequest(_message.Message):
-    __slots__ = ("thread", "text", "blocks", "tasks", "links")
+    __slots__ = ("thread", "text", "blocks", "tasks", "links", "side_of")
     THREAD_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
     TASKS_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
+    SIDE_OF_FIELD_NUMBER: _ClassVar[int]
     thread: _refs_pb2.ThreadRef
     text: str
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
     tasks: _containers.RepeatedCompositeFieldContainer[_refs_pb2.TaskRef]
     links: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
+    side_of: _refs_pb2.PostRef
+    def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class BoardPostResponse(_message.Message):
     __slots__ = ("post",)

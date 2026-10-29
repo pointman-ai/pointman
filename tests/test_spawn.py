@@ -50,6 +50,43 @@ def test_parse():
         spawning.parse("/despawn a b")
 
 
+@pytest.mark.parametrize("client", ["vim", "gemini-cli", "newvendor:model"])
+@pytest.mark.parametrize("clients", [[], ["claude", "codex", "gemini"]])
+def test_unknown_client_words_reach_catalogue_validation(client, clients):
+    assert spawning.parse(f"/spawn helper {client} studio ~/work", machines=["studio"],
+                          clients=clients) == (
+        "spawn", "helper", client, "studio", "~/work", None)
+
+
+def test_a_known_machine_still_follows_a_respawn_without_a_client():
+    for machine in ["studio", "M4 Max MacBook"]:
+        assert spawning.parse(f"/spawn helper {machine} ~/work", machines=[machine]) == (
+            "spawn", "helper", None, machine, "~/work", None)
+    assert spawning.parse("/spawn helper ~/work", machines=["studio"]) == (
+        "spawn", "helper", None, None, "~/work", None)
+
+
+def test_catalogue_clients_and_known_models_fill_the_spawn_menu(monkeypatch):
+    import sqlite3
+    from messageboard.server import agent_registry
+
+    c = sqlite3.connect(":memory:")
+    c.executescript("""
+        CREATE TABLE usage (tool TEXT, model TEXT, hour REAL);
+        INSERT INTO usage VALUES ('claude', 'claude-native', 99), ('codex', 'codex-native', 98),
+                                 ('gemini', 'gemini-native', 97), ('missingclient', 'hidden', 96);
+    """)
+    monkeypatch.setattr(agent_registry, 'clients', lambda conn, workspace_id: {
+        'claude': 'Claude Code', 'codex': 'Codex CLI', 'gemini': 'Gemini CLI'})
+    monkeypatch.setattr(spawning.db, 'now', lambda: 100)
+    try:
+        assert spawning.type_choices(c) == [
+            'claude', 'codex', 'gemini', 'claude:fable', 'claude:opus', 'claude:sonnet', 'claude:haiku',
+            'claude:claude-native', 'codex:codex-native', 'gemini:gemini-native']
+    finally:
+        c.close()
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """Core waking agents, and studio's node on the stream (a fake that answers as the Rust node does)."""
@@ -76,7 +113,8 @@ def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
     member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "thumbs")
     assert member["kind"] == "agent"
     # mistakes are errors, not posts
-    for bad, why in (("/spawn thumbs codex", "already exists"), ("/spawn other vim", "one of claude"),
+    for bad, why in (("/spawn thumbs codex", "already exists"),
+                     ("/spawn other vim", "client 'vim' isn't a client extension in the workspace's catalogue"),
                      ("/spawn other codex laptop", "no machine called 'laptop'"), ("/spawn Bad!Name codex", "handle")):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": bad}, headers=james)
         assert r.status_code == 400 and why in r.json()["detail"], bad
@@ -130,13 +168,11 @@ def test_spawn_over_mcp(world):
     assert (p["handle"], p["client"]) == ("cx", "codex")
 
 
-GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
+GEMINI = "studio doesn't have gemini: `pm add gemini --nodes studio` installs it, then spawn again"
 
 
-def test_gemini_is_refused_at_once_until_the_acp_host(world):
-    """AGC-21: Gemini CLI installs (`pm add gemini`), but no node runs its agents yet (the ACP host brings them,
-    AGC-35), so a /spawn post, `pointman spawn` and MCP's create_post refuse it at once, in core's one sentence,
-    rather than its node failing it later; "/" doesn't offer it, and gemini-cli is no alias of it any more."""
+def test_a_catalogue_client_still_needs_its_node(world):
+    """Any catalogue client is a valid selection; a node without it still gives an install hint."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     for text in ("/spawn gem gemini", "/spawn gem gemini studio ~/work", "/spawn gem Gemini:pro\nLook around."):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": text}, headers=james)
@@ -146,12 +182,13 @@ def test_gemini_is_refused_at_once_until_the_acp_host(world):
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn gem gemini"])
     assert err and GEMINI in text, text
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
-    assert r.status_code == 400 and "a new agent's type one of claude, codex, or" in r.json()["detail"]
+    assert r.status_code == 400 and r.json()["detail"] == (
+        "client 'gemini-cli' isn't a client extension in the workspace's catalogue (pm add gemini-cli)")
     assert not any(m["handle"] == "gem" for m in c.get("/api/members", headers=james).json()), "no member"
     node.quiet(0.3)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert "gemini" not in cmds["spawn"]["usage"]
-    assert not any(t.startswith("gemini") for t in cmds["spawn"]["args"][1]["choices"])
+    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
+    assert "gemini" in cmds["spawn"]["args"][1]["choices"]
 
 
 def post_id(text: str) -> int:
@@ -261,10 +298,10 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, tid = world["c"], world["james"], world["tid"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
-    # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
-    assert args["type"]["choices"] == ["claude", "codex", "claude:fable", "claude:opus", "claude:sonnet",
+    # every catalogue client, then the clients' model suggestions (full names join once a machine runs them)
+    assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
                                        "claude:haiku"]
     assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
     # last, the agent profile as a flag (thread 7431 [13557]): the workspace's profiles, none here
@@ -542,7 +579,7 @@ def test_spawn_suggests_the_models_its_client_knows(world):
     args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
                                    ["commands"]}["spawn"]["args"]}
     assert args["type"]["choices"] == [
-        "claude", "codex", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
+        "claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
         "claude:claude-sonnet-5-5", "claude:claude-haiku-4-5-20251001", "codex:gpt-5-codex"]
     # and each spawns as it's offered
     assert spawning.parse("/spawn scout claude:claude-sonnet-5-5 studio")[2] == "claude:claude-sonnet-5-5"

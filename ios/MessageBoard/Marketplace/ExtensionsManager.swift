@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 
 // The extensions manager, as VS Code's (James, thread 9921 [12540]): what the workspace has installed, each with its
 // icon, version, machines and any update; typing searches the marketplace, whose results take the list's place, each
@@ -806,6 +807,128 @@ struct ExtensionIcon: View {
             .foregroundStyle(Tone.working)
             .frame(width: size, height: size)
             .background(Tone.working.opacity(Fill.chip))
+    }
+}
+
+// The client mark belongs to its extension, never inferred from a model or an agent's name.
+// Shared by Mac, iPad and iPhone avatars, including the compact side-thread faces (MB-706).
+struct ClientAvatarBadge: View {
+    let url: URL
+    let size: CGFloat
+    @State private var loaded: (url: URL, image: Image)?
+
+    static func client(_ member: Member?) -> String? {
+        guard let member, member.isAgent, let client = member.client, !client.isEmpty else { return nil }
+        return client
+    }
+
+    static func url(_ icon: String?) -> URL? {
+        guard let icon, let url = URL(string: icon),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        return url
+    }
+
+    static func mark(_ image: Image, size: CGFloat) -> some View {
+        image.resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+            .padding(size * 0.10)
+            .frame(width: size, height: size)
+            // A white backing preserves transparent black official marks in both appearances.
+            .background(.white, in: Circle())
+            .clipShape(Circle())
+            .overlay(Circle().stroke(.gray.opacity(0.35), lineWidth: 1))
+    }
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.url == url {
+                Self.mark(loaded.image, size: size)
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: url) {
+            guard loaded?.url != url, let data = await ClientBadgeImages.shared.data(url), !Task.isCancelled else { return }
+            #if os(macOS)
+            if let image = NSImage(data: data) { loaded = (url, Image(nsImage: image)) }
+            #else
+            if let image = UIImage(data: data) { loaded = (url, Image(uiImage: image)) }
+            #endif
+        }
+    }
+}
+
+/// One catalogue request for all the avatars that arrive together. The model owns the answer and
+/// updates the views if a catalogue refresh changes an icon's content-versioned URL.
+@MainActor @Observable final class ClientBadgeCatalogue {
+    static let shared = ClientBadgeCatalogue()
+    struct Key: Hashable {
+        let client: String?
+        let extensions: [BoardV1.Extension]?
+    }
+
+    private let cards: MarketplaceStore
+    @ObservationIgnored private var sourceKey: Set<String> = []
+
+    init(cards: MarketplaceStore? = nil) { self.cards = cards ?? MarketplaceStore() }
+    @ObservationIgnored private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    func icon(for client: String, in extensions: [BoardV1.Extension]?) -> String? {
+        guard let ext = extensions?.first(where: { $0.id == client && $0.kind == "client" }) else { return nil }
+        return cards.card(for: ext)?.icon
+    }
+
+    func load(_ model: AppModel) async {
+        let key = ObjectIdentifier(model)
+        if let task = loading[key] { await task.value; return }
+        let task = Task {
+            if model.extensions == nil { await model.refreshExtensions() }
+            let sources = Set((model.extensions ?? []).filter { $0.kind == "client" }.map {
+                "\($0.id)|\($0.version)|\($0.source?.repo ?? "")|\($0.source?.tag ?? "")"
+            })
+            if sources != sourceKey { cards.refresh(); sourceKey = sources }
+            await cards.loadOwned(model.extensions)
+        }
+        loading[key] = task
+        await task.value
+        loading[key] = nil
+    }
+}
+
+/// Public catalogue images: no workspace credentials. Cache by the entire URL, including `?v=sha`,
+/// and coalesce simultaneous faces. URLCache keeps bytes on disk across app launches.
+actor ClientBadgeImages {
+    static let shared = ClientBadgeImages()
+    private let memory = NSCache<NSURL, NSData>()
+    private var loading: [URL: Task<Data?, Never>] = [:]
+    private let session: URLSession
+
+    init(session: URLSession? = nil) {
+        if let session { self.session = session }
+        else {
+            let config = URLSessionConfiguration.default
+            config.urlCache = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 16 * 1024 * 1024,
+                                       diskPath: "client-badges")
+            self.session = URLSession(configuration: config)
+        }
+        memory.totalCostLimit = 4 * 1024 * 1024
+    }
+
+    func data(_ url: URL) async -> Data? {
+        if let data = memory.object(forKey: url as NSURL) { return data as Data }
+        if let task = loading[url] { return await task.value }
+        let session = session
+        let task = Task<Data?, Never> {
+            do {
+                let (data, response) = try await session.data(from: url)
+                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+                      !data.isEmpty, data.count <= 2 * 1024 * 1024 else { return nil }
+                return data
+            } catch { return nil }
+        }
+        loading[url] = task
+        let data = await task.value
+        loading[url] = nil
+        if let data { memory.setObject(data as NSData, forKey: url as NSURL, cost: data.count) }
+        return data
     }
 }
 

@@ -51,8 +51,6 @@ log = logging.getLogger("messageboard.spawning")
 
 TYPES = {"claude": "Claude Code", "codex": "Codex CLI"}
 ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex"}
-# Gemini CLI, read as a type so a spawn on it is refused at once (agent_registry.NO_GEMINI), not taken for a machine
-LATER = "gemini"
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # a client's own names for the latest of each model (`claude --help`: "an alias for the latest model");
 # the full names /spawn suggests come from what the machines have run (models)
@@ -136,25 +134,27 @@ def machines(conn) -> list[str]:
     return list(out.values())
 
 
-def models(conn, days: int = 30, limit: int = 8) -> dict[str, list[str]]:
+def models(conn, days: int = 30, limit: int = 8, workspace_id: int = 1) -> dict[str, list[str]]:
     """What /spawn suggests after a type and a colon (`claude:` …), by type: its client's names for the
     latest of each model, then the full names that client has run on the machines in the last 30 days
     (their usage), most recently run first (James, thread 1018 [5839]). Suggestions, not a check: a
     model no one has run yet still spawns, and an agent that can't start on it is dropped
     (never_started)."""
-    ran: dict[str, list[str]] = {kind: [] for kind in TYPES}
+    clients = agent_registry.clients(conn, workspace_id)
+    ran: dict[str, list[str]] = {kind: [] for kind in clients}
     for tool, model in conn.execute("SELECT tool, model FROM usage WHERE hour > ? GROUP BY tool, model "
                                     "ORDER BY MAX(hour) DESC", (db.now() - days * 86400,)):
         names = ran.get(ALIASES.get(tool, tool))
         if names is not None and RUN_MODEL.match(model or ""):
             names.append(model)
     return {kind: LATEST.get(kind, []) + [m for m in ran[kind] if m not in LATEST.get(kind, [])][:limit]
-            for kind in TYPES}
+            for kind in clients}
 
 
-def type_choices(conn) -> list[str]:
+def type_choices(conn, workspace_id: int = 1) -> list[str]:
     """/spawn's type as the apps suggest it: each type, then each type with a model (`claude:opus`)."""
-    return [*TYPES, *(f"{kind}:{m}" for kind, names in models(conn).items() for m in names)]
+    return [*agent_registry.clients(conn, workspace_id),
+            *(f"{kind}:{m}" for kind, names in models(conn, workspace_id=workspace_id).items() for m in names)]
 
 
 HOME = re.compile(r"^/(?:Users|home)/[^/]+(?=/|$)")
@@ -190,10 +190,10 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     return ranked(everywhere), {m: ranked(used[m]) for m in machines(conn) if m in used}
 
 
-USAGE = "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]"
+USAGE = "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
 
 
-def parse(text: str, profiles=(), machines=()) -> tuple[str, ...] | None:
+def parse(text: str, profiles=(), machines=(), clients=None) -> tuple[str, ...] | None:
     """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None, None); a last part that
     starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x', None));
     '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither. Only the first line is
@@ -222,11 +222,17 @@ def parse(text: str, profiles=(), machines=()) -> tuple[str, ...] | None:
     if profile is None and word.lower() in profiles and word.lower() not in {m.lower() for m in machines}:
         meant = ["/spawn", parts[1], *filter(None, [client]), *parts[3:], "--profile", word.lower()]
         raise SpawnError(f"{word.lower()} is an agent profile: {' '.join(meant)}")
+    # The first look has no catalogue yet; the final parse supplies it (even an empty one).
     kind = None
-    if word.lower() in {*TYPES, *ALIASES, LATER}:
+    rest = parts[2:]
+    at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
+    machine = " ".join(rest[:at]).lower()
+    # A known machine can follow a name alone when respawning (including multi-word names).
+    # Every other client word, even an unknown one, reaches spawn's catalogue check.
+    if word.lower() in {*TYPES, *ALIASES, *(clients or ())} or (
+            clients is not None and word and not parts[2].startswith(("~", "/"))
+            and machine not in {m.lower() for m in machines}):
         kind, rest = parts[2], parts[3:]
-    else:
-        rest = parts[2:]
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
     return "spawn", parts[1], kind, " ".join(rest[:at]) or None, " ".join(rest[at:]) or None, profile
 
@@ -277,7 +283,7 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
         audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
         return out["message_id"]
     found = profiles(conn, ctx, workspace_of(conn, actor_id, thread_id, channel_id))
-    parsed = parse(text, found, machines(conn))
+    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, thread_id, channel_id)))
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
                 channel_id=channel_id, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
@@ -303,7 +309,7 @@ def from_terminal(conn, actor_id: int, text: str, ctx=None) -> tuple[str, dict |
         audit.record(conn, actor_id, "agent.despawn", f"@{out['handle']}")
         return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay.", None
     found = profiles(conn, ctx, workspace_of(conn, actor_id, None, None))
-    parsed = parse(text, found, machines(conn))
+    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, None, None)))
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text),
                 profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
@@ -374,14 +380,13 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         model = made.agent.model
     if model and not agent_registry.MODEL.match(model):
         raise SpawnError(f"model {model!r}: a model's name, like haiku or claude-sonnet-5-5")
+    clients = agent_registry.clients(conn, workspace_of(conn, spawner_id, thread_id, channel_id))
     if not kind:
-        raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(TYPES)}, or --profile and an "
+        raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(clients)}, or --profile and an "
                          f"agent profile")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
-    if kind == LATER:
-        raise SpawnError(agent_registry.NO_GEMINI)
-    if kind not in TYPES:
-        raise SpawnError(f"type {kind!r}: one of {', '.join(TYPES)}")
+    if kind not in clients:
+        raise SpawnError(f"client {kind!r} isn't a client extension in the workspace's catalogue (pm add {kind})")
     if made is not None and kind not in made.agent.clients:
         raise SpawnError(f"the {profile} profile is written for {', '.join(made.agent.clients)}, not {kind}")
     known = machines(conn)
@@ -426,7 +431,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
             raise SpawnError("that's someone else's DM")
     else:
         channel_id = channel_id or board.resolve_channel(conn, "#general", spawner_id)["id"]
-    label = TYPES[kind] + (f" ({model})" if model else "")
+    label = clients[kind] + (f" ({model})" if model else "")
     version = made.extension.version if made is not None else None
     source = f" from the {profile} profile ({version})" if made is not None else ""
     spawner = board.member(conn, spawner_id)

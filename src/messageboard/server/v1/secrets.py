@@ -17,14 +17,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import json
 import re
 import sqlite3
 import time
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (audit, board, devices, ext_vault, names, node_binding, secret_access, secret_requests, sessions,
+from .. import (audit, board, devices, ext_commands, ext_vault, names, node_binding, secret_access, secret_requests, sessions,
                 sign_ins, terminals, vault)
 from .. import db as core_db
 from ..names import JOBS
@@ -311,7 +310,7 @@ EXTENSION_ITEM = re.compile(r"^([a-z][a-z0-9_]{1,31})\.[A-Za-z0-9_.-]{1,63}$")  
 
 def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[str, int]:
     """The machine, checked against the node's token, and its workspace, once the node has reported
-    the extension installed (node health)."""
+    the extension installed (node health), with catalogue kind checked for the client namespace."""
     machine = sessions.clean_machine(machine)
     if not machine:
         raise ApiError(400, "invalid_request", "machine")
@@ -320,10 +319,7 @@ def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[st
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
     ws = audit.workspace_of(c, p.member_id)
-    row = c.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine_id = ?",
-                    (ws, names.machine_number(c, machine, make=False))).fetchone()
-    parts = {x.get("id") for x in json.loads(row["parts"])} if row else set()
-    if f"extension/{ext}" not in parts:
+    if machine not in ext_commands.machines_with(c, ws, ext):
         raise ApiError(403, "forbidden", f"{ext} isn't installed on {machine} (as its node last reported)")
     return machine, ws
 

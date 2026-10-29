@@ -26,6 +26,67 @@ final class ExtensionsPageTests: XCTestCase {
         ExtensionsProbe.seen = nil
     }
 
+    // MARK: client avatar badges (MB-706)
+
+    func testClientBadgesUseExtensionIdsOnlyForAgents() {
+        for client in ["claude", "codex", "gemini", "grok", "zcode", "custom-client"] {
+            func member(_ kind: String) -> Member {
+                Member(id: 12, handle: "helper", name: "Helper", kind: kind, description: nil,
+                       lastSeen: nil, wake: nil, client: client)
+            }
+            XCTAssertEqual(ClientAvatarBadge.client(member("agent")), client)
+            XCTAssertNil(ClientAvatarBadge.client(member("person")))
+            XCTAssertNil(ClientAvatarBadge.client(member("robot")))
+        }
+        XCTAssertNil(ClientAvatarBadge.client(nil))
+        let missing = Member(id: 12, handle: "helper", name: "Helper", kind: "agent", description: nil,
+                             lastSeen: nil, wake: nil)
+        XCTAssertNil(ClientAvatarBadge.client(missing))
+    }
+
+    func testClientBadgeURLsKeepTheCatalogueContentVersion() {
+        let icon = "https://example.com/icon.png?v=blob-sha"
+        XCTAssertEqual(ClientAvatarBadge.url(icon)?.absoluteString, icon)
+        for invalid in ["", "/icon.png", "file:///icon.png", "data:image/png;base64,eA==", "https:"] {
+            XCTAssertNil(ClientAvatarBadge.url(invalid))
+        }
+    }
+
+    func testClientBadgeUsesTheInstalledClientsMarketplaceIcon() async throws {
+        let model = try await workspaceModel()
+        let store = MarketplaceStore(client: ExtensionsPageIndex.client)
+        let catalogue = ClientBadgeCatalogue(cards: store)
+        await catalogue.load(model)
+        XCTAssertEqual(catalogue.icon(for: "codex", in: model.extensions),
+                       ExtensionsPageIndex.base.absoluteString + "/v1/marketplace/icons/pointman-ai/codex.png")
+        XCTAssertNil(catalogue.icon(for: "missing", in: model.extensions))
+        // An MCP server with the same id must never acquire a client's mark.
+        let server = BoardV1.Extension(id: "codex", name: "Server", version: "", kind: "mcp")
+        XCTAssertNil(catalogue.icon(for: "codex", in: [server]))
+    }
+
+    func testClientBadgeCacheCoalescesFacesAndSeparatesVersions() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ExtensionsPageIndex.self]
+        let cache = ClientBadgeImages(session: URLSession(configuration: config))
+        let first = ExtensionsPageIndex.base.appendingPathComponent("badge.png").appending(queryItems: [.init(name: "v", value: "one")])
+        let next = ExtensionsPageIndex.base.appendingPathComponent("badge.png").appending(queryItems: [.init(name: "v", value: "two")])
+        async let a = cache.data(first)
+        async let b = cache.data(first)
+        let (one, two) = await (a, b)
+        XCTAssertFalse(try XCTUnwrap(one).isEmpty)
+        XCTAssertEqual(one, two)
+        let again = await cache.data(first)
+        XCTAssertEqual(again, one)
+        let changed = await cache.data(next)
+        XCTAssertNotNil(changed)
+        XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=one" }.count }, 1)
+        XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=two" }.count }, 1)
+        let missing = ExtensionsPageIndex.base.appendingPathComponent("absent")
+        let failed = await cache.data(missing)
+        XCTAssertNil(failed)
+    }
+
     // MARK: the store
 
     /// Nothing searched: no list, and nothing asked of the index. Words, a filter or Browse each ask; clearing forgets

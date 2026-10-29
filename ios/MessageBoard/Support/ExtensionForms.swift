@@ -190,7 +190,7 @@ extension ExtensionSignIn.State {
     /// `done`…), its item the secret's name.
     init?(_ s: Components.Schemas.SignIn?) {
         guard let s else { return nil }
-        self.init(id: s.id ?? "", state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret.flatMap { $0.id ?? $0.name },
+        self.init(id: s.id ?? "", state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret.flatMap { $0.name ?? $0.id },
                   version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits)
     }
 }

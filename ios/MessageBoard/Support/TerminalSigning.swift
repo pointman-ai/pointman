@@ -116,6 +116,12 @@ enum MachineTrust {
         trusted(machine).contains(plain(fingerprint))
     }
 
+    /// Confirmed under the machine's id or its name: approvals from before TYPES-20 kept the name, Settings keeps the
+    /// id since, and either is the person's word for that key (TYPES-29).
+    static func isTrusted(_ fingerprint: String, forIdOrName machine: String) -> Bool {
+        isTrusted(fingerprint, for: machine) || isTrusted(fingerprint, for: MachineNames.shared.name(machine))
+    }
+
     /// two fingerprints alike, written however (as core compares them)
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
 
@@ -167,17 +173,28 @@ struct MachineKeyCheck: Identifiable {
     var id: String { machine + fingerprint }
 }
 
+extension MachineKey {
+    /// The key listed for `machine`. The list names machines by id since TYPES-20, where a shell may name one by
+    /// hostname (the agents' status, a kept layout): both are read as MachineNames keeps them, once the list has
+    /// taught it each id's name. Matching the text as it came found no key for mac-m4 (TYPES-29).
+    static func listed(_ machine: String, in keys: [MachineKey]) -> MachineKey? {
+        let want = MachineNames.shared.key(stored: machine)
+        return keys.first { MachineNames.shared.key(stored: $0.machine) == want }
+    }
+}
+
 extension AppModel {
     /// The machine's vault key to seal a terminal's or a video pane's key to, as one the person confirmed on
     /// this device (S4: core can't swap it): asked for the first time it's seen. nil when they said no.
     func sealingKey(_ machine: String, v1: BoardV1, ws: String) async throws -> String? {
-        let keys = try await v1.machineKeys(in: ws)
-        guard let key = keys.first(where: { $0.machine == machine })?.key, let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
+        let keys = try await v1.machineKeys(in: ws)            // learns each machine's name
+        guard let listed = MachineKey.listed(machine, in: keys), let key = listed.key,
+              let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
             throw TerminalProblem("\(MachineNames.shared.name(machine))'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
         }
-        if !MachineTrust.isTrusted(fingerprint, for: machine) {
-            guard await confirmMachineKey(machine, fingerprint: fingerprint) else { return nil }
-            MachineTrust.trust(fingerprint, for: machine)
+        if !MachineTrust.isTrusted(fingerprint, forIdOrName: listed.machine) {
+            guard await confirmMachineKey(listed.machine, fingerprint: fingerprint) else { return nil }
+            MachineTrust.trust(fingerprint, for: listed.machine)
         }
         return key
     }

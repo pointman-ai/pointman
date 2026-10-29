@@ -20,6 +20,7 @@ mod claude_logs;
 mod cli;
 mod clients;
 mod clientmanifest;
+mod clientstream;
 mod clientspec;
 mod config;
 mod codex;
@@ -230,7 +231,7 @@ enum Cmd {
         name: String,
         /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it works,
         /// starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex] [node] [~/folder]")]
+        #[arg(value_name = "[client] [node] [~/folder]")]
         rest: Vec<String>,
         /// The agent profile it's made from: its client and model, unless the type names others
         #[arg(long, value_name = "PROFILE")]
@@ -1282,6 +1283,7 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
         x.set_clients(client_search.clone()); // and install clients from their makers (pm add codex)
+        x.set_client_home_root(socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
         x.set_core_url(&server);
         // and agents.sessions the agents the waker woke (thread 6914)
         let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());
@@ -1392,6 +1394,11 @@ async fn run(a: RunArgs) -> Result<()> {
             claude: claude_bin.clone(),
             tools: a.health_tools.clone().map(|p| config::expand(&p)),
             claude_json: config::home().join(".claude.json"),
+            codex_config: std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config::home().join(".codex"))
+                .join("config.toml"),
+            gemini_settings: config::home().join(".gemini/settings.json"),
             server: server.clone(),
             token: token.clone(),
             exe: std::env::current_exe().unwrap_or_default(),
@@ -1530,6 +1537,7 @@ async fn run(a: RunArgs) -> Result<()> {
         stream: stream.clone(),
         state_root: workflow_run::state_root(),
         timeout: None,
+        uv: None,
     });
     let steps_stop = run_steps.clone();
     let ctx = jobs::Ctx {

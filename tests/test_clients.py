@@ -116,7 +116,7 @@ def test_a_client_is_data_and_stands_alone():
     # strict: a key it doesn't know, in any of its tables
     (('protocol = "text"', 'protocol = "text"\nbinary = "aider"'), "client.binary: Extra inputs"),
     (("[client.sign_in]", '[client.sign_in]\nwhen = "first"'), "client.sign_in.when: Extra inputs"),
-    (("[client.run]", '[client.run]\nenv = ["X"]'), "client.run.env: Extra inputs"),
+    (("[client.run]", '[client.run]\nenv = ["X"]'), "client.run.env: Input should be a valid dictionary"),
     (("permissions = { auto", "permissions = { bypass = [], auto"), "client.run.permissions.bypass: Extra inputs"),
     (('from = "binary"', 'from_ = "binary"'), "client.install.from: Field required"),
     # live: true or false, and only for a client whose session takes words mid-turn (AGC-69)
@@ -161,7 +161,7 @@ def test_a_client_is_data_and_stands_alone():
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "mcp.yaml"\nkey = "servers"'),
      "client.mcp.file: a .json or .toml in its home"),
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "../mcp.json"\nkey = "servers"'),
-     "must be a path inside the package"),
+     "a relative path inside its home"),
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "mcp.json"'),
      'via = "config-file" needs key'),
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "none"'), "rename and drop are for servers that reach it"),

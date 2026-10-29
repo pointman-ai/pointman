@@ -417,12 +417,17 @@ def linked(x, *messages) -> common_pb2.Linked:
     sign = getattr(getattr(x, "ctx", None), "media_url", None)     # core's signer, for their pictures
     wrote = have.authors(w.id)
     may, may_args = member_seen(x)
+    from ..server import agent_registry
     for r in read(people, lambda n: have.member(n, w.id, wrote),
-                  f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
-                      WHERE m.id IN ({{}}) AND {may}""", may_args):
+                  f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha,
+                             {agent_registry.member_client_columns()} FROM members m
+                      {agent_registry.member_client_joins()} WHERE m.id IN ({{}}) AND {may}""", may_args):
         s = out.members.add(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
+        if r["kind"] == "agent" and (client := r["client_extension"]):
+            s.client_extension.id = client
+            found["extension"].add(client)
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own
     # uploads, or a project's own that nobody posted
     files = sorted({number(f) for f in found["file"]} - {None})
