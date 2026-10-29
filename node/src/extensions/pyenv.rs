@@ -56,11 +56,13 @@ pub fn python_for(
     Ok((python, true))
 }
 
-/// uv's Python of `version`, installed by uv first if it has none. A workflow's python3 step runs on it too (FLOW-53).
+/// uv's own Python of `version`, installed by uv first if it has none. A workflow's python3 step runs on it too
+/// (FLOW-53). Never a virtualenv: without --system, a `.venv` in `scratch` or any folder above it comes first, even
+/// with --managed-python (shipwright, thread 24228 [26450]); never another Python on the machine either.
 pub fn find(uv: &Path, version: &str, scratch: &Path) -> Result<PathBuf, String> {
     let look = || {
         uv_in(uv, scratch)
-            .args(["python", "find", "--no-project", version])
+            .args(["python", "find", "--no-project", "--system", "--managed-python", version])
             .output()
             .ok()
             .filter(|o| o.status.success())
