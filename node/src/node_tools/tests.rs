@@ -72,7 +72,8 @@ fn the_node_s_tools_are_node_tool_service_s_agent_methods() {
 }
 
 /// No tool's input schema is written by hand in node/src: the node's are derived here. The one exception is the
-/// extension bridge's `<id>_sign_in`, which is on an extension's server, not ours (mcp_bridge.rs).
+/// extension bridge's `<id>_sign_in`, which is on an extension's server, not ours (mcp_bridge.rs), and the
+/// `[[tools]]` of running extensions, whose schema is their command's `params` as its manifest wrote it (agent_tools.rs).
 #[test]
 fn node_src_writes_no_input_schema_by_hand() {
     fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut BTreeMap<String, usize>) {
@@ -92,7 +93,7 @@ fn node_src_writes_no_input_schema_by_hand() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = BTreeMap::new();
     walk(&src, &src, &mut found);
-    let want: BTreeMap<String, usize> = [("mcp_bridge.rs".to_string(), 1), ("node_tools.rs".to_string(), 1)].into();
+    let want: BTreeMap<String, usize> = [("agent_tools.rs".to_string(), 1), ("mcp_bridge.rs".to_string(), 1), ("node_tools.rs".to_string(), 1)].into();
     assert_eq!(found, want, "an input schema written by hand in node/src");
 }
 

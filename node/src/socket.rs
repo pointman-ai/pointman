@@ -214,13 +214,25 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     };
     let _ = vault;
     // the node's own tools (TYPES-14, node_tools.rs; a call's `look`, VOICE-33): a session's call to one open to it is
-    // answered here, never sent to core, and its tool list gains them after core's
+    // answered here, never sent to core, and its tool list gains them after core's. So are the tools of the extensions
+    // running here ([[tools]], EXT-108, agent_tools.rs), for every session
     let session = headers.get("x-mb-session").filter(|s| crate::node_tools::any_open(ctx, s));
-    let rpc = session.and(body.as_deref()).and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
-    if let (Some(session), Some(rpc)) = (session, &rpc) {
+    let rpc = body
+        .as_deref()
+        .filter(|b| b.get().contains("\"tools/"))
+        .and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
+    if let Some(rpc) = &rpc {
         if rpc.method.as_deref() == Some("tools/call") {
             let name = rpc.params["name"].as_str().unwrap_or_default();
-            if let Some(result) = crate::node_tools::call(ctx, session, name, &rpc.params["arguments"]).await {
+            let arguments = &rpc.params["arguments"];
+            let mut result = match session {
+                Some(session) => crate::node_tools::call(ctx, session, name, arguments).await,
+                None => None,
+            };
+            if result.is_none() {
+                result = crate::agent_tools::call(ctx, &headers, name, arguments).await;
+            }
+            if let Some(result) = result {
                 let answer = serde_json::json!({"jsonrpc": "2.0", "id": rpc.id, "result": result});
                 let answer = serde_json::value::to_raw_value(&answer).expect("always encodes");
                 return encode(&req.id, 200, Some(&answer), None);
@@ -233,9 +245,15 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 Some(name) => crate::secret_posts::told(reply.body, name),
                 None => reply.body,
             };
-            let said = match (&rpc, session) {
-                (Some(rpc), Some(session)) if rpc.method.as_deref() == Some("tools/list") => {
-                    crate::node_tools::with_node_tools(said, crate::node_tools::listed(ctx, session))
+            let said = match &rpc {
+                Some(rpc) if rpc.method.as_deref() == Some("tools/list") => {
+                    let said = match session {
+                        Some(session) => {
+                            crate::node_tools::with_node_tools(said, crate::node_tools::listed(ctx, session))
+                        }
+                        None => said,
+                    };
+                    crate::agent_tools::with_agent_tools(ctx, said)
                 }
                 _ => said,
             };

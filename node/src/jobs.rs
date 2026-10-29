@@ -274,6 +274,7 @@ pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
                             message: format!("cancelled; stopped on {name}"),
                             result: None,
                         };
+                        crate::agent_tools::ended(id, out.status, &out.message, None);
                         let stream = stream.clone();
                         tokio::spawn(async move { report(&stream, id, &out).await });
                     }
@@ -314,6 +315,8 @@ fn start(ctx: &Ctx, running: &Running, seen: &Arc<Mutex<Seen>>, cmd: Command) {
             return; // cancelled just as it finished: the cancel reports it
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;
+        // an agent's call to an extension's tool, waiting on this job (agent_tools.rs)
+        crate::agent_tools::ended(id, out.status, &out.message, out.result.as_ref());
         if out.status == FINISHED_IN_CORE {
             info!("command {id} ({kind}) done in {ms:.1} ms, closed by core: {}", out.message);
             return;

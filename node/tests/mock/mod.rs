@@ -893,6 +893,20 @@ fn answer(
                     }
                 }
             }
+            // create_job (EXT-108): the job's number from the call's `params.extension.job` (a test's own), else 700; one
+            // told to `refuse` is refused as core refuses a machine not running the extension
+            "tools/call" if body["params"]["name"] == "create_job" => {
+                let a = &body["params"]["arguments"];
+                let ext = &a["params"]["extension"];
+                if ext["refuse"] == true {
+                    json!({"content": [{"type": "text", "text": format!("job.machine: {} isn't running Demo right now. Machines that are: none", a["machine"].as_str().unwrap_or(""))}],
+                           "isError": true})
+                } else {
+                    let n = ext["job"].as_i64().unwrap_or(700);
+                    json!({"content": [{"type": "text", "text": format!("id: job_{n}\nkind: {}\nstate: queued", a["kind"].as_str().unwrap_or(""))}],
+                           "isError": false})
+                }
+            }
             "tools/call" => {
                 json!({"content": [{"type": "text", "text": echoed(&body["params"])}], "isError": false})
             }
