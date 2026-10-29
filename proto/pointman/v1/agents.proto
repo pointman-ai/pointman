@@ -34,7 +34,7 @@ message Agent {
   // The client it runs on.
   optional ExtensionRef client_extension = 23;
   // The model it runs on; unset: its client's own default.
-  optional string model = 8 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/-]{1,100}$"];
+  optional string model = 8 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/#-]{1,100}$"];
   // Which tools its runs get: the board's only (faster), or every connector.
   optional Tools tools = 9;
   // It lives in an open session in its node, instead of a run per wake.

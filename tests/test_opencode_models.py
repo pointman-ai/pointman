@@ -2,6 +2,9 @@
 import sqlite3
 
 import pytest
+import protovalidate
+
+from pointman.v1 import agents_pb2, agents_service_pb2
 
 from messageboard.server import agent_registry, spawning
 
@@ -9,6 +12,10 @@ from messageboard.server import agent_registry, spawning
 @pytest.mark.parametrize("model", ["zai-coding-plan/glm-5.3", "zai-coding-plan/glm-5.3#high"])
 def test_provider_model_names_reach_the_spawn_and_settings(model):
     assert agent_registry.check({"model": model}) == {"model": model}
+    protovalidate.validate(agents_pb2.Agent(model=model))
+    protovalidate.validate(agents_service_pb2.RegisterAgentRequest(
+        workspace={"id": "ws_1"}, agent={"name": "helper"}, machine={"name": "mac-m4"},
+        folder="~/work", model=model))
     assert spawning.parse(f"/spawn helper opencode:{model} mac-m4 ~/work", clients=["opencode"]) == (
         "spawn", "helper", f"opencode:{model}", "mac-m4", "~/work", None)
 
