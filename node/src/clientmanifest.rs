@@ -61,6 +61,8 @@ pub struct Manifest {
     pub api_keys: Vec<String>,
     pub install: Install,
     #[serde(default)]
+    pub key: Option<Key>,
+    #[serde(default)]
     pub sign_in: Option<SignInTable>,
     #[serde(default)]
     pub run: Option<Run>,
@@ -113,6 +115,23 @@ pub enum PromptVia {
     Stdin,
 }
 
+/// A client-owned vault key, injected at run start rather than saved in launch metadata.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    pub secret: String,
+    #[serde(default)]
+    pub env: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub env_file: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub settings: Map<String, Value>,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
@@ -129,6 +148,8 @@ pub struct Run {
     pub resume: Option<Vec<String>>,
     #[serde(default)]
     pub permissions: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +174,9 @@ pub struct Mcp {
     pub rename: BTreeMap<String, String>,
     #[serde(default)]
     pub drop: Vec<String>,
+    /// Required client settings beside its MCP table, merged into its private config.
+    #[serde(default)]
+    pub settings: Map<String, Value>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -227,7 +251,7 @@ fn possessive(re: &str) -> bool {
 
 /// A file in the client's home: a path inside it, as manifest.py's `_inside` has it, never `..` or from the root.
 fn inside(s: &str) -> bool {
-    matches(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$", s) && !s.split('/').any(|p| p == "..")
+    matches(r"^[A-Za-z0-9_./-]+$", s) && !s.split('/').any(|p| matches!(p, "" | "." | ".."))
 }
 
 impl Manifest {
@@ -285,8 +309,10 @@ impl Manifest {
         if let Some(r) = i.repo.as_deref().filter(|r| !matches(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", r)) {
             return Err(format!("client.install.repo: {r:?} isn't owner/name"));
         }
-        if let Some(a) = i.asset.as_deref().filter(|a| !a.contains("{triple}") || a.contains('/')) {
-            return Err(format!("client.install.asset: {a:?} names a file, with {{triple}} in it"));
+        if let Some(a) =
+            i.asset.as_deref().filter(|a| (!a.contains("{triple}") && !a.contains("{platform}")) || a.contains('/'))
+        {
+            return Err(format!("client.install.asset: {a:?} names a file, with {{triple}} or {{platform}} in it"));
         }
         // https from a catalogue; a file a development copy names, here
         if let Some(u) = i.url.as_deref().filter(|u| {
@@ -327,6 +353,19 @@ impl Manifest {
             if self.home_env.is_none() && r.args.iter().any(|a| a.contains("{home}")) {
                 return Err("client.run.args: {home} is its home: say which env var names it (home_env)".into());
             }
+            if r.env.len() > 32 {
+                return Err("client.run.env: 32 at most".into());
+            }
+            for (key, value) in &r.env {
+                if !env_name(key) || value.contains('\0') || placeholders(value).iter().any(|p| p != "home") {
+                    return Err(
+                        "client.run.env: environment variable names and values with only {home}, without NUL".into()
+                    );
+                }
+                if value.contains("{home}") && self.home_env.is_none() {
+                    return Err("client.run.env: {home} needs client.home_env".into());
+                }
+            }
             for (what, g) in
                 [("model", &r.model), ("add_dir", &r.add_dir), ("new_session", &r.new_session), ("resume", &r.resume)]
             {
@@ -345,11 +384,32 @@ impl Manifest {
                 (Protocol::ClaudeStream, _) if prompt => {
                     return Err("client.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
                 }
-                (Protocol::Text, PromptVia::Arg) if !prompt => {
+                (Protocol::GrokStream | Protocol::ZcodeStream, PromptVia::Stdin) => {
+                    return Err("client.run.prompt: this stream client takes its prompt in argv".into());
+                }
+                (Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream, PromptVia::Arg) if !prompt => {
                     return Err("client.run.args: {prompt}, where the prompt goes".into())
                 }
                 (_, PromptVia::Stdin) if prompt => return Err("client.run.args: no {prompt}: it goes on stdin".into()),
                 _ => {}
+            }
+        }
+        if let Some(k) = &self.key {
+            if !matches!(self.protocol, Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream) {
+                return Err("client.key: only per-turn text/Grok/ZCode protocols support vault delivery".into());
+            }
+            if !matches(r"^[a-z][a-z0-9_]{1,31}\.key$", &k.secret) {
+                return Err("client.key.secret: its own client.key".into());
+            }
+            match (&k.env, &k.file, &k.env_file, &k.path) {
+                (Some(env), None, None, None) if env_name(env) && k.settings.is_empty() => {}
+                (None, Some(file), Some(env), Some(path))
+                    if inside(file)
+                        && file.ends_with(".json")
+                        && env_name(env)
+                        && path.starts_with('/')
+                        && self.home_env.is_some() => {}
+                _ => return Err("client.key: env, or an isolated JSON file + env_file + JSON Pointer path".into()),
             }
         }
         let needs_home = |what: &str| match self.home_env {
@@ -373,9 +433,16 @@ impl Manifest {
                     Some(f) if inside(f) && (f.ends_with(".json") || f.ends_with(".toml")) => {}
                     _ => return Err("client.mcp.file: a .json or .toml in its home".into()),
                 }
-                if !m.key.as_deref().is_some_and(|k| (1..=64).contains(&k.len())) {
+                if !m
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| (1..=64).contains(&k.len()) && k.split('.').all(|part| !part.is_empty()))
+                {
                     return Err("client.mcp.key: the table its servers go under, 64 characters at most".into());
                 }
+            }
+            if !m.settings.is_empty() && m.via != McpWay::ConfigFile {
+                return Err("client.mcp.settings: only for via = \"config-file\"".into());
             }
             if m.via == McpWay::None && (!m.rename.is_empty() || !m.drop.is_empty()) {
                 return Err("client.mcp: rename and drop are for servers that reach it (flag or config-file)".into());
@@ -454,6 +521,9 @@ impl ManifestClient {
             return Err(format!("{} is built into the node", ext.id));
         }
         let m = Manifest::parse(text)?;
+        if m.key.as_ref().is_some_and(|k| k.secret != format!("{}.key", ext.id)) {
+            return Err("client.key.secret must belong to this client".into());
+        }
         let i = &m.install;
         let source = match i.from {
             InstallFrom::Native => {
@@ -486,13 +556,20 @@ impl ManifestClient {
         }));
         let sign_in = m.sign_in.clone();
         let words = m.limits.iter().flat_map(|l| &l.words).filter_map(|w| Regex::new(w).ok()).collect();
-        let secrets: Vec<String> =
-            m.mcp.iter().filter(|x| x.via == McpWay::ConfigFile).filter_map(|x| x.file.clone()).collect();
+        let secrets: Vec<String> = m
+            .mcp
+            .iter()
+            .filter(|x| x.via == McpWay::ConfigFile)
+            .filter_map(|x| x.file.clone())
+            .chain(m.key.iter().filter_map(|k| k.file.clone()))
+            .collect();
         Ok(ManifestClient {
             client,
             how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
             check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
-            keys: leak_all(&m.api_keys),
+            keys: leak_all(
+                &m.api_keys.iter().cloned().chain(m.key.iter().filter_map(|k| k.env.clone())).collect::<Vec<_>>(),
+            ),
             secrets: leak_all(&secrets),
             dir: dir.to_path_buf(),
             words,
@@ -522,13 +599,50 @@ impl ManifestClient {
             out.insert(name.clone(), Value::Object(server));
         }
         let (file, key) = (mcp.file.as_deref().unwrap_or_default(), mcp.key.as_deref().unwrap_or_default());
-        let doc = json!({ key: out });
+        let mut doc = match std::fs::read_to_string(home.join(file)) {
+            Ok(text) if file.ends_with(".toml") => {
+                let value: toml::Value = toml::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+                serde_json::to_value(value).map_err(|e| format!("{file}: {e}"))?
+            }
+            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+            Err(e) => return Err(format!("{file}: {e}")),
+        };
+        if !doc.is_object() {
+            return Err(format!("{file}: its root must be a config table"));
+        }
+        merge_settings(&mut doc, &Value::Object(mcp.settings.clone()));
+        // The node owns the server table as a whole: an old grant must not survive after it is removed.
+        let mut table = &mut doc;
+        let keys: Vec<_> = key.split('.').collect();
+        for part in &keys[..keys.len() - 1] {
+            table = table
+                .as_object_mut()
+                .ok_or_else(|| format!("{file}: {part} must be a table"))?
+                .entry((*part).to_string())
+                .or_insert_with(|| json!({}));
+        }
+        table
+            .as_object_mut()
+            .ok_or_else(|| format!("{file}: {key} must be a table"))?
+            .insert(keys[keys.len() - 1].to_string(), Value::Object(out));
         let text = if file.ends_with(".toml") {
             toml::to_string(&toml::Value::try_from(doc).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
         } else {
             doc.to_string()
         };
         write_in(home, file, &text)
+    }
+}
+
+/// Required settings replace only their own leaves; model/provider choices and sign-in data stay as they were.
+fn merge_settings(into: &mut Value, settings: &Value) {
+    if let (Some(dst), Some(src)) = (into.as_object_mut(), settings.as_object()) {
+        for (key, value) in src {
+            merge_settings(dst.entry(key.clone()).or_insert(Value::Null), value);
+        }
+    } else {
+        *into = settings.clone();
     }
 }
 
@@ -567,12 +681,67 @@ impl ClientSpec for ManifestClient {
         SignIn { how: self.how, check: self.check.map_or(Check::None, Check::Exit) }
     }
 
+    fn client_key(&self) -> Option<&Key> {
+        self.m.key.as_ref()
+    }
+
+    fn apply_client_key(
+        &self,
+        state: &Path,
+        handle: &str,
+        value: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let Some(key) = &self.m.key else {
+            return Ok(Vec::new());
+        };
+        if !matches(r"^[a-z0-9][a-z0-9_-]{0,63}$", handle) {
+            return Err("client key delivery requires a valid agent handle".into());
+        }
+        if value.is_some_and(|v| v.trim().is_empty() || v.contains('\0')) {
+            return Err("client key must be nonempty text without NUL".into());
+        }
+        if let Some(env) = &key.env {
+            return Ok(value.map(|v| vec![(env.clone(), v.to_string())]).unwrap_or_default());
+        }
+        // Only the node owns this file; manual vendor-login configuration remains separate.
+        let home = state.join("homes").join(self.client.name).join(handle);
+        let file = key.file.as_deref().unwrap_or_default();
+        let path = home.join(file);
+        let mut parent = state.to_path_buf();
+        let relative = path.strip_prefix(state).map_err(|_| "client key path must stay in its home")?;
+        for part in relative.components() {
+            parent.push(part);
+            if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err("client key path must not contain symbolic links".into());
+            }
+        }
+        let Some(value) = value else {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("could not remove the managed client key file".into()),
+            }
+            return Ok(Vec::new());
+        };
+        self.home(state, handle)?;
+        let mut config = Value::Object(key.settings.clone());
+        let slot = config
+            .pointer_mut(key.path.as_deref().unwrap_or_default())
+            .ok_or("client.key.path must name a value in client.key.settings")?;
+        *slot = Value::String(value.to_string());
+        write_in(&home, file, &config.to_string()).map_err(|_| "could not write the managed client key file")?;
+        Ok(vec![(key.env_file.clone().unwrap_or_default(), path.to_string_lossy().into_owned())])
+    }
+
     fn not_inherited(&self) -> &'static [&'static str] {
         self.keys
     }
 
     fn runs(&self) -> bool {
-        matches!(self.m.protocol, Protocol::Text | Protocol::ClaudeStream) && self.m.run.is_some()
+        matches!(
+            self.m.protocol,
+            Protocol::Text | Protocol::ClaudeStream | Protocol::GrokStream | Protocol::ZcodeStream
+        ) && self.m.run.is_some()
     }
 
     fn live(&self) -> bool {
@@ -662,13 +831,19 @@ impl ClientSpec for ManifestClient {
                 other => argv.push(other.replace("{home}", &home_said)),
             }
         }
-        let env = self.m.home_env.iter().map(|k| (k.clone(), home_said.clone())).collect();
+        let mut env: BTreeMap<String, String> =
+            run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
+        // The declared home always wins over an accidental contradictory run.env entry.
+        if let Some(key) = &self.m.home_env {
+            env.insert(key.clone(), home_said);
+        }
+        let env = env.into_iter().collect();
         Ok(CommandLine { argv, env, prompt: apart.then_some(prompt) })
     }
 
     /// A text run takes no posts while it works: they go to its next wake.
     fn queue(&self, _: &Path, run: i64, _: &str) -> Option<Result<(), String>> {
-        (self.m.protocol == Protocol::Text).then(|| {
+        matches!(self.m.protocol, Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream).then(|| {
             Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label))
         })
     }
@@ -679,6 +854,7 @@ impl ClientSpec for ManifestClient {
             Protocol::Text => {
                 keep_text(logs, run, argv, self.m.run.as_ref().is_some_and(|r| r.prompt == PromptVia::Stdin))
             }
+            Protocol::GrokStream | Protocol::ZcodeStream => crate::clientstream::keep(logs, run, argv, self.m.protocol),
             Protocol::CodexExec | Protocol::Acp => {
                 crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", self.client.label))
             }
@@ -690,12 +866,22 @@ impl ClientSpec for ManifestClient {
             Protocol::ClaudeStream => crate::claude::Claude.events(line),
             Protocol::Text => text_events(line),
             Protocol::CodexExec => crate::codex::Codex.events(line),
+            Protocol::GrokStream | Protocol::ZcodeStream => crate::clientstream::events(self.m.protocol, line),
             Protocol::Acp => Vec::new(),
         }
     }
 
     fn last_limits(&self, log: &Path) -> Option<Value> {
-        (self.m.protocol == Protocol::ClaudeStream).then(|| crate::claude::Claude.last_limits(log)).flatten()
+        if self.m.protocol == Protocol::ClaudeStream {
+            return crate::claude::Claude.last_limits(log);
+        }
+        let text = std::fs::read_to_string(log).ok()?;
+        text.lines().rev().find_map(|line| {
+            self.events(line).into_iter().find_map(|event| match event {
+                Event::Limit { info } => Some(info),
+                _ => None,
+            })
+        })
     }
 
     fn agent_home(&self, state: &Path, handle: &str) -> Option<PathBuf> {
@@ -879,6 +1065,117 @@ mod tests {
     }
 
     #[test]
+    fn stream_clients_take_prompts_in_argv_and_have_no_live_session() {
+        for protocol in ["grok-stream", "zcode-stream"] {
+            let text = TOY.replace("protocol = \"text\"", &format!("protocol = \"{protocol}\""));
+            let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+            assert!(client.runs() && !client.resident() && !client.live());
+            let text = text.replace("[client.run]", "[client.run]\nprompt = \"stdin\"").replace("\"{prompt}\", ", "");
+            assert!(Manifest::parse(&text).unwrap_err().contains("takes its prompt in argv"));
+        }
+    }
+
+    #[test]
+    fn mcp_updates_preserve_config_but_remove_old_server_grants() {
+        let text = TOY.to_string()
+            + r#"
+[client.mcp]
+via = "config-file"
+file = "config.json"
+key = "mcp.servers"
+settings = { features = { mcp = true } }
+"#;
+        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let home = std::env::temp_dir().join(format!("mb-client-config-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let path = home.join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"model":"chosen","features":{"other":true},"mcp":{"servers":{"old":{"url":"https://old.example"}}}}"#,
+        )
+        .unwrap();
+        let servers = json!({"pointman": {"url": "https://board.example/mcp"}});
+        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &servers).unwrap();
+        let got: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(got["model"], "chosen");
+        assert_eq!(got["features"], json!({"other": true, "mcp": true}));
+        assert_eq!(got["mcp"]["servers"], servers);
+        let bad = "{incomplete";
+        std::fs::write(&path, bad).unwrap();
+        assert!(client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &servers).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn toml_mcp_updates_keep_auth_and_clear_revoked_grants() {
+        let text = TOY.to_string()
+            + r#"
+[client.mcp]
+via = "config-file"
+file = ".vendor/config.toml"
+key = "mcp_servers"
+settings = { compat = { claude = { mcps = false } } }
+"#;
+        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let home = std::env::temp_dir().join(format!("mb-client-toml-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".vendor")).unwrap();
+        let path = home.join(".vendor/config.toml");
+        std::fs::write(&path, "model = 'chosen'\n[auth]\nprovider = 'login'\n[mcp_servers.revoked]\nurl = 'old'\n")
+            .unwrap();
+        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).unwrap();
+        let got: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(got["model"].as_str(), Some("chosen"));
+        assert_eq!(got["auth"]["provider"].as_str(), Some("login"));
+        assert_eq!(got["compat"]["claude"]["mcps"].as_bool(), Some(false));
+        assert!(got["mcp_servers"].as_table().unwrap().is_empty());
+        std::fs::write(&path, "invalid = [").unwrap();
+        assert!(client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &json!({})).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid = [");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn managed_client_keys_are_private_isolated_rotated_and_removed() {
+        let text = TOY.to_string()
+            + r#"
+[client.key]
+secret = "toy.key"
+file = ".vendor/pointman.json"
+env_file = "VENDOR_PROVIDER_FILE"
+path = "/providers/0/apiKey"
+settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
+"#;
+        let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+        let state = std::env::temp_dir().join(format!("mb-client-key-{}", std::process::id()));
+        let home = state.join("homes/toy/one");
+        let manual = home.join(".vendor/manual.json");
+        std::fs::create_dir_all(manual.parent().unwrap()).unwrap();
+        std::fs::write(&manual, "manual login").unwrap();
+        assert!(client.apply_client_key(&state, "one", None).unwrap().is_empty());
+        let env = client.apply_client_key(&state, "one", Some("first-fixture-key")).unwrap();
+        let file = home.join(".vendor/pointman.json");
+        assert_eq!(env, [("VENDOR_PROVIDER_FILE".into(), file.to_string_lossy().into_owned())]);
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(read()["providers"][0]["apiKey"], "first-fixture-key");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!state.join("homes/toy/two/.vendor/pointman.json").exists());
+        client.apply_client_key(&state, "one", Some("rotated-fixture-key")).unwrap();
+        assert_eq!(read()["providers"][0]["apiKey"], "rotated-fixture-key");
+        assert!(client.home_secrets().contains(&".vendor/pointman.json"));
+        client.apply_client_key(&state, "one", None).unwrap();
+        assert!(!file.exists());
+        assert_eq!(std::fs::read_to_string(&manual).unwrap(), "manual login");
+        let outside = state.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::remove_dir_all(home.join(".vendor")).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join(".vendor")).unwrap();
+        assert!(client.apply_client_key(&state, "one", Some("never-written")).is_err());
+        assert!(!outside.join("pointman.json").exists());
+        let _ = std::fs::remove_dir_all(state);
+    }
+
+    #[test]
     fn a_manifest_says_each_thing_it_gets_wrong() {
         assert!(with("").is_ok());
         let refused = |text: &str, why: &str| {
@@ -951,8 +1248,9 @@ mod tests {
 
     #[test]
     fn its_command_line_is_its_args_with_the_wakes_words_in() {
+        let isolated = TOY.replace("[client.run]", "[client.run]\nenv = { VENDOR_HOME = \"{home}/.vendor\" }");
         let toy = format!(
-            "{TOY}[client.mcp]\nvia = \"config-file\"\nfile = \"mcp.toml\"\nkey = \"mcp_servers\"\n\
+            "{isolated}[client.mcp]\nvia = \"config-file\"\nfile = \"mcp.toml\"\nkey = \"mcp_servers\"\n\
              rename = {{ headers = \"http_headers\" }}\ndrop = [\"type\"]\n\
              [client.instructions]\nvia = \"flag\"\nargs = [\"--system\", \"{{value}}\"]\n\
              [client.limits]\nwords = [\"(?i)toy quota\"]\n"
@@ -988,7 +1286,13 @@ mod tests {
         // the prompt alone (never a flag), its guidance by its flag, the model in its words; no MCP flag (it's in its home)
         assert_eq!(line.argv, ["/bin/toy", "-p", " -Hi.", "--model", "big", "--system", "Check twice."]);
         let home = state.join("homes/toy/toyer");
-        assert_eq!(line.env, [("TOY_HOME".to_string(), home.to_string_lossy().into_owned())]);
+        assert_eq!(
+            line.env,
+            [
+                ("TOY_HOME".to_string(), home.to_string_lossy().into_owned()),
+                ("VENDOR_HOME".to_string(), home.join(".vendor").to_string_lossy().into_owned()),
+            ]
+        );
         assert_eq!(line.prompt.as_deref(), Some("-Hi."));
         let mcp: toml::Value = toml::from_str(&std::fs::read_to_string(home.join("mcp.toml")).unwrap()).unwrap();
         assert_eq!(mcp["mcp_servers"]["docs"]["http_headers"]["A"].as_str(), Some("b"));

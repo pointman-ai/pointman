@@ -2737,9 +2737,44 @@ final class AgentSettingsTests: XCTestCase {
     private var scene: BoardV1.Agent {
         get throws {
             try agent(#"""
-            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": {"name": "studio"}, "folder": "~/Documents/youtube/scene", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
+            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": {"name": "studio"}, "folder": "~/Documents/youtube/scene", "clientExtension": {"id": "claude"}, "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
             """#)
         }
+    }
+
+    func testClientChoicesComeFromTheCatalogueAndKeepTheCurrentValue() throws {
+        let list = try Typed.extensions(#"{"extensions":[{"id":"grok","name":"Grok Build","kind":"KIND_CLIENT"},{"id":"custom","name":"A custom client","kind":"KIND_CLIENT"},{"id":"linear","name":"Linear","kind":"KIND_MCP"}]}"#)
+        let choices = AgentSettings.clients(in: list, current: "grok")
+        XCTAssertEqual(choices.map(\.id), ["custom", "grok"])
+        XCTAssertEqual(choices.map(\.name), ["A custom client", "Grok Build"])
+        XCTAssertEqual(AgentSettings.clients(in: [], current: "claude").map(\.id), ["claude"])
+        XCTAssertEqual(AgentSettings.clients(in: list, current: "removed").map(\.id), ["custom", "grok", "removed"])
+    }
+
+    func testClientReferencesDecodeAndUpdateWithoutAnEnum() throws {
+        let raw = try BoardV1.decode(Components.Schemas.Agent.self, from: Data(#"{"id":"mem_12","handle":"helper","clientExtension":{"id":"grok"}}"#.utf8))
+        let agent = try XCTUnwrap(BoardV1.Agent(raw, linked: .none))
+        XCTAssertEqual(agent.client, "grok")
+        let request = BoardV1.AgentChanges(client: "custom-client").request("helper")
+        XCTAssertEqual(request.changes?.clientExtension?.id, "custom-client")
+        XCTAssertEqual(request.updateMask, "clientExtension")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        let changes = try XCTUnwrap(json["changes"] as? [String: Any])
+        XCTAssertEqual(changes["clientExtension"] as? [String: String], ["id": "custom-client"])
+        let member = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"grok"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(member).client, "grok")
+        let summary = try BoardV1.decode(Components.Schemas.MemberSummary.self, from: Data(#"{"id":"mem_12","handle":"helper","kind":"KIND_AGENT","clientExtension":{"id":"custom-client"}}"#.utf8))
+        XCTAssertEqual(V1Models.member(summary).client, "custom-client")
+        let person = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"{"id":"mem_2","handle":"james","kind":"KIND_PERSON"}"#.utf8))
+        XCTAssertNil(V1Models.member(person).client)
+    }
+
+    func testSpawnAcceptsNewCatalogueClientChoicesFromCore() throws {
+        let arg = BoardCommand.Arg(name: "type", hint: nil, choices: ["grok", "grok:fast", "custom-client"],
+                                   optional: true, rest: nil, prefixes: nil, choicesBy: nil)
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: ""), ["grok", "grok:fast", "custom-client"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "cu"), ["custom-client"])
+        XCTAssertEqual(CommandInput.choices(for: arg, partial: "", within: ["grok"]), ["grok", "grok:fast"])
     }
 
     func testSettingsReadAsWords() throws {

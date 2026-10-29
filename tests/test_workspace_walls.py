@@ -679,6 +679,17 @@ def test_bs_mentions_dont_name_as_members(walls):
      "spawning.spawn (spawning.py:173), spawning.machines (spawning.py:40); the spawn job has no workspace",
      "spawn only on the workspace's own machines; stamp the job's workspace")
 def test_b_cant_spawn_on_as_machine(walls, a_machine):
+    # Client validation now precedes machine selection. Without a client in B's catalogue,
+    # this would pass because /spawn is rejected before it reaches the machine wall.
+    from tests.conftest import put_in_catalogue, FIXTURES
+    from messageboard.server import extension_releases, agent_registry
+    put_in_catalogue(walls["data"] / "board.db", extension_releases.folder_files(FIXTURES / "claude"), 2)
+    cx = db.connect(walls["data"] / "board.db")
+    try:
+        if "claude" not in agent_registry.clients(cx, 2):
+            raise Setup("B has no usable client for the spawn wall")
+    finally:
+        cx.close()
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/spawn intruder claude alpha-mac")
     assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")

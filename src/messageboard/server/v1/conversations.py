@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, names, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_registry, agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, names, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -116,8 +116,9 @@ def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
     ids = list(set(ids))
     if not ids:
         return {}
-    rows = c.execute(f"SELECT id, handle, name, kind, session_id, {names.machine_named('machine_id')}, avatar_sha "
-                     f"FROM members WHERE id IN ({marks(ids)})", ids).fetchall()
+    rows = c.execute(f"SELECT m.id, m.handle, m.name, m.kind, m.session_id, {names.machine_named('m.machine_id')}, "
+                     f"m.avatar_sha, {agent_registry.member_client_columns()} FROM members m "
+                     f"{agent_registry.member_client_joins()} WHERE m.id IN ({marks(ids)})", ids).fetchall()
     answer.members(rows)
     return {r["id"]: r for r in rows}
 

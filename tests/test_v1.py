@@ -1060,7 +1060,8 @@ def test_the_agent_registry(env):
     on_node(env["data"], "scene", "studio", "/elsewhere")
     assert ok(c.get(url, headers=james))["agent"]["folder"] == "/Users/j/Documents/youtube/scene"
     # checked: no relative folders, no .., known clients only; agents and nodes can't edit
-    for bad in ({"folder": "relative/path"}, {"folder": "/a/../etc"}, {"client": "bash"}, {"tools": "everything"}):
+    for bad in ({"folder": "relative/path"}, {"folder": "/a/../etc"}, {"clientExtension": {"id": "bash"}},
+                {"tools": "everything"}):
         r = c.patch(url, json={"changes": bad}, headers=james)
         assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", bad
     assert c.patch(url, json={"changes": {"model": "x"}}, headers=scene).status_code == 403
@@ -1073,6 +1074,12 @@ def test_the_agent_registry(env):
     agent_events = [e for e in events if "agentUpdated" in e]
     assert len(agent_events) == 2 and agent_events[-1]["agentUpdated"]["agent"]["resident"]
     assert "channel" not in agent_events[-1]
+    # Retired enum input is skipped, even when its value names another client.
+    before = ok(c.get(url, headers=james))["agent"]["clientExtension"]
+    assert before == {"id": "claude"}
+    ignored = ok(c.patch(url, json={"changes": {"client": "CLIENT_CODEX"}}, headers=james))["agent"]
+    assert ignored["clientExtension"] == before
+    assert ok(c.get(url, headers=james))["agent"]["clientExtension"] == before
 
 
 def test_behaviours_in_the_registry(env):

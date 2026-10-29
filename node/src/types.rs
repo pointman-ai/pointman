@@ -93,6 +93,44 @@ mod tests {
     }
 
     #[test]
+    fn agent_clients_are_extension_refs_in_json_and_binary() {
+        for id in ["claude", "codex", "grok", "zcode", "my-custom-client"] {
+            let wire = json!({"clientExtension": {"id": id}});
+            let agent: Agent = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(agent.client_extension.id, id);
+            assert_eq!(serde_json::to_value(&agent).unwrap(), wire);
+            assert_eq!(Agent::decode_from_slice(&agent.encode_to_vec()).unwrap(), agent);
+            let member: Member = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(member.client_extension.id, id);
+            assert_eq!(serde_json::to_value(&member).unwrap(), wire);
+            assert_eq!(Member::decode_from_slice(&member.encode_to_vec()).unwrap(), member);
+            let summary: MemberSummary = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(summary.client_extension.id, id);
+            assert_eq!(serde_json::to_value(&summary).unwrap(), wire);
+            assert_eq!(MemberSummary::decode_from_slice(&summary.encode_to_vec()).unwrap(), summary);
+            let register: RegisterAgentRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(register.client_extension.id, id);
+            assert_eq!(serde_json::to_value(&register).unwrap(), wire);
+            assert_eq!(RegisterAgentRequest::decode_from_slice(&register.encode_to_vec()).unwrap(), register);
+        }
+        assert!(super::pool().enum_by_name("pointman.v1.Client").is_none());
+        for legacy in [json!("CLIENT_CLAUDE"), json!("CLIENT_CODEX"), json!(1)] {
+            let wire = json!({"clientExtension": legacy});
+            assert!(serde_json::from_value::<Agent>(wire.clone()).is_err());
+            assert!(serde_json::from_value::<RegisterAgentRequest>(wire.clone()).is_err());
+            assert!(serde_json::from_value::<Member>(wire.clone()).is_err());
+            assert!(serde_json::from_value::<MemberSummary>(wire).is_err());
+        }
+        // Retired JSON names are unknown too: old readers and writers do not see a changed type.
+        let old = json!({"client": "CLIENT_CODEX"});
+        assert!(serde_json::from_value::<Agent>(old.clone()).unwrap().client_extension.is_unset());
+        assert!(serde_json::from_value::<RegisterAgentRequest>(old).unwrap().client_extension.is_unset());
+        // The old field numbers are unknown fields, never interpreted as the new client.
+        assert!(Agent::decode_from_slice(&[7 << 3, 1]).unwrap().client_extension.is_unset());
+        assert!(RegisterAgentRequest::decode_from_slice(&[5 << 3, 2]).unwrap().client_extension.is_unset());
+    }
+
+    #[test]
     fn enums_are_their_prefixed_names() {
         let item = list::Item { title: "Tests".into(), tone: Tone::TONE_GOOD.into(), ..Default::default() };
         let wire = json!({"title": "Tests", "tone": "TONE_GOOD"});

@@ -230,7 +230,7 @@ class QuestionOption(BaseModel):
 class SpawnOut(BaseModel):
     """A /spawn or /despawn in a thread, drawn as a card (spawning.py keeps it on the post)."""
     handle: str = Field(description="the agent")
-    type: str | None = Field(None, description="claude | codex")
+    type: str | None = Field(None, description="a client extension id")
     label: str | None = Field(None, description="what the type reads as (Claude Code)")
     machine: str | None = None
     dir: str | None = Field(None, description="the folder it works in")
@@ -1142,7 +1142,7 @@ class AgentOut(BaseModel):
     description: str | None = None
     machine: str | None = Field(None, description="the machine whose node runs it")
     folder: str | None = Field(None, description="its project folder there")
-    client: str = Field("claude", description="claude | codex")
+    client: str = Field("claude", description="a client extension id")
     model: str | None = None
     mcp: str = Field("board", description="board: the board's tools only (faster) | all: every connector")
     resident: bool = Field(False, description="lives in an open session in its node instead of a run per wake")
@@ -1302,7 +1302,7 @@ class AgentRegistration(BaseModel):
     against its own allowlist at every wake)."""
     machine: str = Field(min_length=1, max_length=64)
     folder: str = Field(min_length=1, max_length=500, description="an absolute path there, or ~/…")
-    client: str | None = Field(None, description="claude | codex [default: as it was, else claude]")
+    client: str | None = Field(None, description="a client extension id [default: as it was, else claude]")
     model: str | None = None
     resident: bool | None = Field(None, description="lives in an open session in its node instead of a run per wake")
     session_id: str | None = Field(None, min_length=1, max_length=64,

@@ -254,9 +254,11 @@ def layout_out(c: sqlite3.Connection, row, device: dict | None = None) -> Layout
     if row is None:
         return LayoutOut(version=0, device=device_out(device))
     # (with what a typed answer's Linked takes of them: answer.py)
-    by = c.execute("""SELECT id, handle, name, kind, avatar_sha,
-                             id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
-                      FROM members WHERE id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
+    from .. import agent_registry
+    by = c.execute(f"""SELECT m.id, m.handle, m.name, m.kind, m.avatar_sha,
+                             {agent_registry.member_client_columns()},
+                             m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
+                      FROM members m {agent_registry.member_client_joins()} WHERE m.id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
         if row["updated_by"] else None
     answer.members([by] if by else [], row["workspace_id"])
     return LayoutOut(version=row["version"], windows=(core_db.loads(row["layout"], None) or {}).get("windows"),

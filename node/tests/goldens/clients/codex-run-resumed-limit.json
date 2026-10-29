@@ -20,6 +20,7 @@
       "env": {
         "ANTHROPIC_API_KEY": null,
         "ANTHROPIC_AUTH_TOKEN": null,
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "CODEX_API_KEY": null,
         "CODEX_HOME": "$DIR/codex/astra",
         "GEMINI_API_KEY": null,

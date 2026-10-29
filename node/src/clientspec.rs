@@ -37,6 +37,24 @@ pub fn named(name: &str) -> Option<&'static dyn ClientSpec> {
         .or_else(|| crate::clientmanifest::installed().into_iter().find(|s| s.client().name == name))
 }
 
+/// Resolve an installed client extension or a built-in spec. Unknown ids name the command that adds them.
+pub fn resolve(name: &str) -> Result<&'static dyn ClientSpec, String> {
+    named(name).ok_or_else(|| format!("no client called {name} here: `pm add {name}`"))
+}
+
+/// A spawn or wake needs a spec whose protocol this node can run.
+pub fn runnable(name: &str) -> Result<&'static dyn ClientSpec, String> {
+    let spec = resolve(name)?;
+    if !spec.runs() {
+        return Err(format!(
+            "{} agents don't run on nodes yet: they run {}",
+            spec.client().label,
+            crate::clients::runs().join(", ")
+        ));
+    }
+    Ok(spec)
+}
+
 /// How a client's runs talk, which is code in the node: the rest of a client can be data (clientmanifest.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,6 +65,10 @@ pub enum Protocol {
     CodexExec,
     /// plain text out: what it says is its answer, its exit code whether it failed
     Text,
+    /// Grok Build headless NDJSON, with its prompt in argv.
+    GrokStream,
+    /// ZCode headless NDJSON, with its prompt in argv.
+    ZcodeStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
 }
@@ -180,6 +202,19 @@ pub trait ClientSpec: Sync {
     /// Its name (the agent type, and its program's), npm's package for it, what it's called and where the node
     /// gets it (clients.rs).
     fn client(&self) -> &'static Client;
+
+    /// A client-owned key, opened at each run start. Values never belong in saved launch metadata.
+    fn client_key(&self) -> Option<&crate::clientmanifest::Key> {
+        None
+    }
+    fn apply_client_key(
+        &self,
+        _state: &Path,
+        _handle: &str,
+        _value: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
 
     /// The program the node was given for it (`--claude-bin`), looked for before any other.
     fn given(&self, _search: &Search) -> Option<PathBuf> {
