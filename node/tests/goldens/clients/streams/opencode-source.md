@@ -1,25 +1,47 @@
-OpenCode fixtures use the official installed 2.2.1 binary's bundled JavaScript emitter,
-inspected on 2026-10-29. They are constructed fixtures, not authenticated model captures.
-The binary came from anomalyco/tap/opencode-v2 2.2.1; its SHA-256 is
-`7cd7cda88168b29cdfbac704c056a9a3bc6e0e57c6c56cb593835639983e0d0c`.
+# OpenCode capture provenance
 
-References:
+These six fixtures are byte-for-byte copies of Loupe's real OpenCode 2.2.1
+captures from 2026-10-29 on mac-m4, supplied for AGC-75 review item 3:
+`/Users/jamesbriggs/Documents/loupe-ship.noindex/agc75-samples/{run3,run4,s1,s2,e1,e2}.jsonl`.
+The repository adds the `opencode-` filename prefix only. No event, identifier,
+timestamp, text, or harness gate/exit entry has been added or rewritten.
 
-- https://opencode.ai/v2/docs/cli/commands/ documents `run`, `--standalone`, `--session`, `--auto`, and JSON mode.
-- Installed `opencode run --help` confirms that `--session` creates the ID if it does not exist,
-  and the model spelling is `provider/model#variant`.
-- Bundled `runNonInteractive` writes `{type, timestamp, sessionID, ...payload}` as NDJSON.
-  It emits completed `text` parts, `tool_use` on tool completion/error, and `step_finish`
-  with `part.reason`, `part.cost`, and `part.tokens`. Tool failure can be recovered by the model;
-  only the top-level `error` event is a run failure. `reasoning` is private.
-- Bundled `SessionExecution` maps provider failures to `provider.auth`, `provider.rate-limit`,
-  `provider.quota`, `provider.free-limit`, `provider.budget-limit`, and `provider.model-budget-limit`.
-  Errors contain `type`, `message`, optional HTTP `status`, optional `retryAfterMs`, and potentially
-  a provider response body. Account state intentionally omits that body.
-- A final `step_finish` with `reason: stop` is successful; `tool-calls` is an intermediate step.
-  Per-step cost is not presented as cumulative session cost.
+| Fixture | Events actually captured |
+| --- | --- |
+| `opencode-run3.jsonl` | `step_start`, then completed text `hi` |
+| `opencode-run4.jsonl` | Completed text `hi`, with no `step_start` |
+| `opencode-s1.jsonl` | `step_start`, then completed text `OK` |
+| `opencode-s2.jsonl` | `step_start`, then completed text `walnut`, with the same session ID as s1 |
+| `opencode-e1.jsonl` | `provider.no-route`: `Model unavailable: zai-coding-plan/no-such-model` |
+| `opencode-e2.jsonl` | `provider.no-route`: `Model unavailable: nosuchprovider/x` |
 
-The shared fake client interprets the `#` gate/exit entries; these are test controls,
-not OpenCode events. `python3 node/tests/check_clientstream.py` runs the actual stream
-modules, process keeper, model validators, and account-limit reader offline without a
-full node build. The node fake-client integration test is in `client_goldens.rs`.
+The s1/s2 session is `ses_edc72f1f-c5f6-48bf-b521-32ce3c3751ab`.
+The other four captures each have their own OpenCode session ID. Text events
+include `part.time.start` and `part.time.end`. None of the captures contains a
+`step_finish`, token counts, cost, tool use, reasoning, auth failure, or usage
+limit. The error captures are unavailable-model failures, not auth/limit samples.
+The files contain no command line, stderr, process exit status, or effective
+configuration; those facts cannot be inferred from JSONL alone.
+
+`node/tests/client_goldens.rs` replays s1/s2 through the shared fake client to
+check two wakes in the captured session, the new/resume command lines, and
+summaries `OK` / `walnut`. No artificial step or synchronization gate is inserted.
+`node/src/clientstream/opencode.rs` checks all six captures in the decoder and
+through the actual process keeper with a simulated clean process exit. The
+successful captures require the keeper's existing completed-text fallback;
+the decoder alone does not invent a terminal event. The explicit no-route
+errors still fail even with exit 0. Simulated exit 0 is a test condition, not
+recorded capture metadata.
+
+Synthetic Rust unit cases separately cover final `step_finish` events, token
+accounting, recoverable tool errors, private tool/reasoning payloads, structured
+auth/limit failures, and nonzero exits. They are not claims about these captures.
+The previous constructed `opencode-run`, `opencode-auth`, and `opencode-limit`
+stream fixtures have been removed. These samples do not establish live MCP
+isolation, account exhaustion, or sign-in behavior.
+
+Earlier emitter inspection used the installed anomalyco/tap/opencode-v2 2.2.1
+binary (SHA-256
+`7cd7cda88168b29cdfbac704c056a9a3bc6e0e57c6c56cb593835639983e0d0c`).
+That inspection informed the synthetic unit cases; it is distinct from the six
+real capture files above.

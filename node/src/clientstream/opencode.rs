@@ -195,19 +195,83 @@ mod tests {
         }
     }
 
+    const CAPTURES: [(&str, &str, &str, bool); 6] = [
+        ("run3", include_str!("../../tests/goldens/clients/streams/opencode-run3.jsonl"), "hi", false),
+        ("run4", include_str!("../../tests/goldens/clients/streams/opencode-run4.jsonl"), "hi", false),
+        ("s1", include_str!("../../tests/goldens/clients/streams/opencode-s1.jsonl"), "OK", false),
+        ("s2", include_str!("../../tests/goldens/clients/streams/opencode-s2.jsonl"), "walnut", false),
+        (
+            "e1",
+            include_str!("../../tests/goldens/clients/streams/opencode-e1.jsonl"),
+            "Model unavailable: zai-coding-plan/no-such-model",
+            true,
+        ),
+        (
+            "e2",
+            include_str!("../../tests/goldens/clients/streams/opencode-e2.jsonl"),
+            "Model unavailable: nosuchprovider/x",
+            true,
+        ),
+    ];
+
     #[test]
-    fn shared_fake_client_fixtures_keep_private_parts_out_of_normalized_events() {
-        let fixture = include_str!("../../tests/goldens/clients/streams/opencode-run.jsonl");
-        let decoded: Vec<_> = fixture.lines().flat_map(events).collect();
-        assert!(decoded.iter().any(|e| matches!(e, Event::ToolUse { activity:Some(name) } if name == "bash")));
-        assert!(decoded.iter().any(|e| matches!(e, Event::Message { text } if text == "Checked.\nDone.")));
-        assert!(!format!("{decoded:?}").contains("private"));
-        assert_eq!(decoded.iter().filter(|e| matches!(e, Event::Result(_))).count(), 1);
-        for fixture in [
-            include_str!("../../tests/goldens/clients/streams/opencode-auth.jsonl"),
-            include_str!("../../tests/goldens/clients/streams/opencode-limit.jsonl"),
-        ] {
-            assert!(fixture.lines().flat_map(events).any(|e| matches!(e, Event::Result(o) if o.error)));
+    fn real_captures_decode_text_without_inventing_terminal_events_or_usage() {
+        for (name, fixture, text, error) in CAPTURES {
+            let first: Value = serde_json::from_str(fixture.lines().next().unwrap()).unwrap();
+            let session = Protocol::OpencodeStream.core_session(first["sessionID"].as_str().unwrap());
+            let decoded: Vec<_> = fixture.lines().flat_map(events).collect();
+            let expected = if error {
+                vec![Event::Result(Outcome { error: true, text: text.into(), cost: None, session: Some(session) })]
+            } else {
+                let mut expected = Vec::new();
+                if name != "run4" {
+                    expected.push(Event::Started { session: Some(session) });
+                }
+                expected.push(Event::Message { text: text.into() });
+                expected
+            };
+            assert_eq!(decoded, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn real_captures_finish_through_the_keeper_on_a_clean_process_exit() {
+        // The JSONL captures contain no process exit metadata. Replay with exit 0:
+        // completed text repairs success, while explicit no-route errors still fail.
+        for (name, fixture, text, error) in CAPTURES {
+            let dir = std::env::temp_dir().join(format!("mb-opencode-capture-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let source = dir.join("capture.jsonl");
+            std::fs::write(&source, fixture).unwrap();
+            let first: Value = serde_json::from_str(fixture.lines().next().unwrap()).unwrap();
+            let session = first["sessionID"].as_str().unwrap();
+            let argv = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "cat \"$1\"".into(),
+                "capture".into(),
+                source.to_string_lossy().into_owned(),
+                "--session".into(),
+                session.into(),
+            ];
+            assert_eq!(super::super::keep(&dir, 1, &argv, Protocol::OpencodeStream), i32::from(error), "{name}");
+            let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+            let results: Vec<_> = output
+                .lines()
+                .flat_map(|line| super::super::events(Protocol::OpencodeStream, line))
+                .filter_map(|e| if let Event::Result(o) = e { Some(o) } else { None })
+                .collect();
+            assert_eq!(
+                results,
+                vec![Outcome {
+                    error,
+                    text: text.into(),
+                    cost: None,
+                    session: Some(Protocol::OpencodeStream.core_session(session)),
+                }],
+                "{name}"
+            );
+            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }

@@ -708,7 +708,8 @@ async fn manifest_claude_stream_client_runs_as_claude_code_reads() {
     c.check("manifest-claude-stream", got);
 }
 
-/// Emitter-shaped fixtures, not paid model recordings. The installed v2.2.1 emitter is the reference.
+/// Loupe's real OpenCode 2.2.1 captures: two wakes in the same explicit session,
+/// both returning completed text without a final step_finish event.
 #[tokio::test]
 async fn manifest_opencode_runs_once_per_wake_and_resumes_its_own_session() {
     let manifest = r#"
@@ -733,47 +734,28 @@ resume = ["--session", "{value}"]
         tag: "opencode-wakes",
         handle: "ocoder",
         allow: "",
-        plan: &["opencode-run", "opencode-limit", "opencode-auth"],
+        plan: &["opencode-s1", "opencode-s2"],
         behaviours: false,
         codex_home: None,
         flags: &[],
         manifests: &[("opencode", manifest, "opencode")],
     })
     .await;
-    for (index, how) in ["new", "resume", "resume"].into_iter().enumerate() {
+    const SESSION: &str = "edc72f1f-c5f6-48bf-b521-32ce3c3751ab";
+    for (index, how) in ["new", "resume"].into_iter().enumerate() {
         let run = 920 + index as i64;
-        let mut w = wake("ocoder", run, "opencode", &c.work(), (CLAUDE_NEW, how), "Check this.");
+        let mut w = wake("ocoder", run, "opencode", &c.work(), (SESSION, how), "Check this.");
         w["model"] = json!("zai-coding-plan/glm-5.3");
         c.send(100 + index as i64, "agent.wake", w);
         assert_eq!(c.report(100 + index as i64).await["status"], "done");
-        let reports = c
-            .run_reports(run, async |c: &Case, step| {
-                if index == 0 && step == 1 {
-                    c.send(110, "agent.prompt", json!({"run_id":run,"handle":"ocoder","text":"Next post."}));
-                    assert_eq!(c.report(110).await["status"], "failed");
-                }
-            })
-            .await;
+        let reports = c.run_reports(run, async |_: &Case, _| {}).await;
         let final_report = reports.last().unwrap();
-        match index {
-            0 => {
-                assert_eq!(final_report["status"], "done");
-                assert_eq!(final_report["summary"], "Checked.\nDone.");
-                assert_eq!(final_report["context_tokens"], 35);
-            }
-            1 => {
-                assert_eq!(final_report["status"], "failed");
-                assert_eq!(final_report["error"], "Account exhausted");
-                assert_eq!(final_report["limit"]["client"], "opencode");
-            }
-            _ => {
-                assert_eq!(final_report["status"], "failed");
-                assert!(final_report["error"].as_str().unwrap().contains("opencode auth login"));
-            }
-        }
+        assert_eq!(final_report["status"], "done");
+        assert_eq!(final_report["summary"], ["OK", "walnut"][index]);
+        assert!(final_report["context_tokens"].is_null(), "the capture has no token counts");
     }
     let calls = c.calls();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 2);
     for call in calls {
         assert_eq!(
             call["args"],
@@ -783,7 +765,7 @@ resume = ["--session", "{value}"]
                 "--format",
                 "json",
                 "--session",
-                format!("ses_{CLAUDE_NEW}"),
+                format!("ses_{SESSION}"),
                 "--auto",
                 "-m",
                 "zai-coding-plan/glm-5.3",
