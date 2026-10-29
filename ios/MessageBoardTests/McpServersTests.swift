@@ -484,6 +484,25 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(model.mcpServers.map(\.name), ["linear"])
     }
 
+    /// A node that moves ten extensions sends ten `extension.updated`: the list is read once, not ten times (MB-713: 68 reads
+    /// of it in 70 minutes, in bursts of ten at 4 s each).
+    func testAManyExtensionUpdatedEventsReadTheListOnce() async throws {
+        let core: McpCore
+        do { core = try await McpCore.start() } catch let error as NWError where error == .posix(.EPERM) {
+            throw XCTSkip("This test host can't listen on 127.0.0.1.")
+        }
+        defer { core.stop() }
+        let api = API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "mb_owner_\(core.port)")
+        let model = AppModel(api: api)
+        await model.refreshExtensions()
+        let reads = { core.asked.filter { $0.line.components(separatedBy: "?")[0].hasSuffix("/extensions") }.count }
+        let before = reads()
+        let updates = try (0..<10).map { try Typed.boardEvent(Typed.event("ev_\($0 + 2)", "extension.updated", ["extension": ["id": "ext\($0)"]])) }
+        model.apply(updates)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(reads() - before, 1, "ten events in a burst, one read of the list")
+    }
+
     // MARK: renders
 
     /// Settings › Agents & Extensions with servers among the extensions, each form, and an agent's page, light and
