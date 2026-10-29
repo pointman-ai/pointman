@@ -84,6 +84,23 @@ final class DeviceKeyTests: XCTestCase {
     }
 
     /// On a simulator (no enclave) a debug build keeps a stand-in key: the same one each time.
+    /// MB-720 (James, 1018 [27041]): the key is read from the Keychain once a launch, not for every signature: on the
+    /// Mac each read of an item that trusts another build asked for the login password again.
+    func testTheKeychainIsReadOnceForManySignatures() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("on a device or a Mac this would make the app's real key")
+        #else
+        try XCTSkipUnless(DeviceKey.available, "no key can be had here")
+        _ = try DeviceKey.fingerprint()                 // made or found, kept
+        DeviceKey.dropKeptForTests()
+        let before = DeviceKey.keychainReads
+        let first = try DeviceKey.fingerprint()
+        for _ in 0..<20 { _ = try DeviceKey.sign("payload") }
+        XCTAssertEqual(try DeviceKey.fingerprint(), first)
+        XCTAssertEqual(DeviceKey.keychainReads - before, 1, "one read for a fingerprint and twenty signatures")
+        #endif
+    }
+
     func testTheKeyStays() throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("on a device or a Mac this would make the app's real key")

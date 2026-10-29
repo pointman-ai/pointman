@@ -133,6 +133,7 @@ enum DeviceKey {
     /// `blob` is this device's key from now on, in the old one's place.
     static func adopt(_ blob: Data) throws {
         SecItemDelete(query() as CFDictionary)
+        kept.withLock { $0 = nil }
         try store(blob, needs: signsUnasked)
     }
 
@@ -162,6 +163,7 @@ enum DeviceKey {
     /// one made before that was written down), so a replacement can be run.
     static func keepForTests(_ raw: Data, needs: String?) throws {
         SecItemDelete(query() as CFDictionary)
+        kept.withLock { $0 = nil }
         try store(raw, needs: needs)
     }
     #endif
@@ -169,10 +171,23 @@ enum DeviceKey {
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
     static func forget() {
         SecItemDelete(query() as CFDictionary)
+        kept.withLock { $0 = nil }
         UserDefaults.standard.removeObject(forKey: DeviceRegistration.registeredKey)
     }
 
     // MARK: - the Keychain
+
+    /// What the Keychain gave for the key, kept for the app's life (MB-720): every signature read the item again, and
+    /// on the Mac a read of an item that trusts only another build's signature asks for the login password each time
+    /// (James, 1018 [27041]: "I had to allow maybe 20 times over and over"). Read once a launch now; it holds only the
+    /// enclave's handle, which no other device can use. Nil until read, and when there's none.
+    private static let kept = Locked<(blob: Data, needs: String?)?>(nil)
+    #if DEBUG
+    /// how many times the Keychain itself was read for the key, for tests
+    nonisolated(unsafe) static var keychainReads = 0
+    /// Tests: the next use reads the Keychain again.
+    static func dropKeptForTests() { kept.withLock { $0 = nil } }
+    #endif
 
     private static func query() -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
@@ -181,6 +196,10 @@ enum DeviceKey {
 
     /// the key's blob, and what it was made to ask for (nil for one made before that was kept)
     private static func stored() throws -> (blob: Data, needs: String?)? {
+        if let held = kept.withLock({ $0 }) { return held }
+        #if DEBUG
+        keychainReads += 1
+        #endif
         var q = query()
         q[kSecReturnData as String] = true
         q[kSecReturnAttributes as String] = true
@@ -191,7 +210,9 @@ enum DeviceKey {
         guard let item = out as? [String: Any], let blob = item[kSecValueData as String] as? Data else {
             throw Problem.keychain(errSecDecode)
         }
-        return (blob, item[kSecAttrDescription as String] as? String)
+        let found = (blob: blob, needs: item[kSecAttrDescription as String] as? String)
+        kept.withLock { $0 = found }
+        return found
     }
 
     private static func store(_ blob: Data, needs: String?) throws {
@@ -201,6 +222,8 @@ enum DeviceKey {
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else { throw Problem.keychain(status) }
+        // a duplicate: what's kept is another's, so the next use reads it rather than trust this one
+        kept.withLock { $0 = status == errSecSuccess ? (blob: blob, needs: needs) : nil }
     }
 }
 
