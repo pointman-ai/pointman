@@ -541,6 +541,13 @@ doc = "Where app.toml (`pointman/app.toml`) is."
 source = "node/src/appconfig.rs"
 
 [[group.setting]]
+key = "XDG_DATA_HOME"
+type = "path"
+default = "~/.local/share"
+doc = "Where OpenCode keeps its sign-in: an OpenCode agent's runs get a private HOME and config but keep this data folder."
+source = "node/src/clientmanifest.rs"
+
+[[group.setting]]
 key = "XDG_BIN_HOME"
 type = "path"
 default = "~/.local/bin"
