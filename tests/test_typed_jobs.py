@@ -86,6 +86,17 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     assert r.status_code == 422 and "own params say where it posts" in r.text
 
 
+def test_a_thread_for_a_command_that_never_posts_says_so():
+    """EXT-110: a command that posts its result itself takes thread_id; one whose closed params have none never posts,
+    so a thread for it is refused with why, not only that thread_id wasn't expected (linear.create, before 0.7.1)."""
+    from messageboard.typed.jobs import no_thread
+    closed = {"type": "object", "properties": {"team": {"type": "string"}}, "additionalProperties": False}
+    assert no_thread("linear.create", closed) == \
+        "thread: linear.create doesn't post to a thread (its params have no thread_id): leave out thread"
+    assert no_thread("resolve.render", {**closed, "properties": {"thread_id": {"type": "integer"}}}) is None
+    assert no_thread("dailies.rescan", {"type": "object"}) is None           # open params: thread_id may be read
+
+
 def test_a_render_split_across_machines(env):  # noqa: F811
     from tests.test_board import channel_id
     from tests.test_server import make_token
