@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .. import audit, docs, extension_releases, github, github_app, github_evidence, github_links, github_mirror
+from .. import node_binding
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
 from .conversations import actor, visible
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 MAX_BODY = 5 << 20
 BAD_SIGNATURES = (0.2, 10.0)      # per address: a secret can't be guessed by trying many
+NODE_TOKEN_LEFT = 900             # seconds a token given to a node has to go, at least
 
 
 class GitHubAppOut(BaseModel):
@@ -391,6 +393,57 @@ def remove_installation(installation: str, w: Workspace = Depends(workspace), p=
     with core_db.transaction(c):
         c.execute("DELETE FROM github_installations WHERE id = ?", (row["id"],))
         audit.by(c, p, "github.disconnected", installation, {"account": row["account"]}, w.id)
+
+
+class NodeTokenIn(BaseModel):
+    owner: str = Field(pattern=github_app.ACCOUNT.pattern, examples=["Alai-Studios"],
+                       description="the user or organisation whose repos the token is for")
+
+
+def _node_app(p) -> github_app.App:
+    """The App, for a node's call: 403 for anything but a node's token, 503 `no_app` when core has none."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    a = github_app.app()
+    if a is None or not a.slug:
+        raise ApiError(503, "no_app", "this core has no GitHub App")
+    return a
+
+
+@router.get("/node/github/app", include_in_schema=False)
+def node_github_app(p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """The App a node's agents work on GitHub as (MB-707): its slug, the bot user its commits name, and the node's
+    workspace's installations that aren't suspended, by owner, which /node/github/token gives tokens for."""
+    a = _node_app(p)
+    try:
+        bot = github_app.bot(a)
+    except github_app.GitHubError as e:
+        raise ApiError(502, "upstream", str(e)) from None
+    ws = audit.workspace_of(c, p.member_id)
+    return {"slug": a.slug, "bot": bot, "installations": [{"owner": r["account"], "id": r["id"]}
+                                                          for r in github_app.installations(c, ws)
+                                                          if r["suspended_at"] is None]}
+
+
+@router.post("/node/github/token", include_in_schema=False)
+def node_github_token(body: NodeTokenIn, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """A token for the App's installation on `owner` (any case), for a node of a workspace it's installed for and
+    not suspended (else 404 `not_installed`), with at least NODE_TOKEN_LEFT to go. Each one given is audited: the
+    node and the owner, never the token."""
+    _node_app(p)
+    ws = audit.workspace_of(c, p.member_id)
+    inst = github_app.installation_for(c, ws, body.owner)
+    if inst is None:
+        raise ApiError(404, "not_installed", f"the GitHub App isn't installed on {body.owner} for this workspace")
+    try:
+        token, expires = github_app.installation_grant(inst["id"], NODE_TOKEN_LEFT)
+    except github_app.GitHubError as e:
+        code = {404: "not_installed", 503: "no_app"}.get(e.status, "upstream")
+        raise ApiError(e.status if code != "upstream" else 502, code, str(e)) from None
+    with core_db.transaction(c):
+        audit.by(c, p, "github.token", f"ghi_{inst['id']}",
+                 {"owner": inst["account"], "machine": node_binding.machine_of(c, p.token_id)}, ws)
+    return {"owner": inst["account"], "token": token, "expires_at": iso(expires)}
 
 
 @router.get("/workspaces/{ws}/github/repos", response_model=list[RepoOut], tags=["github"])

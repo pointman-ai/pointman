@@ -791,6 +791,16 @@ fn answer(
     {
         return Some((Duration::ZERO, 200, json!({})));
     }
+    // the board's GitHub App and a token for an owner's installation, as core gives them to a node (MB-707)
+    if method == "GET" && path == "/api/github/app" {
+        let bot = json!({"name": "pointman-app[bot]", "email": "9+pointman-app[bot]@users.noreply.github.com"});
+        return Some((Duration::ZERO, 200, json!({"slug": "pointman-app", "bot": bot,
+                                                 "installations": [{"owner": "pointman-ai", "id": 123}]})));
+    }
+    if method == "POST" && path == "/api/github/token" {
+        return Some((Duration::ZERO, 200, json!({"owner": body["owner"], "token": "ghs_mock",
+                                                 "expires_at": "2099-01-01T00:00:00.000Z"})));
+    }
     if method == "GET" && path == "/api/devices" {
         let devices = vault.lock().unwrap().devices.clone();
         return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));

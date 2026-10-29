@@ -158,6 +158,10 @@ const CORE_CALLS: &[(&str, &str)] = &[
     ("POST", "/v1/node/notes/"),
 ];
 
+/// And the `github` extension's own, by method and whole path (MB-707): the board's GitHub App and short-lived tokens
+/// for its installations, so agents work on GitHub as the App's bot and not as a person. No other extension gets them.
+const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST", "/v1/node/github/token")];
+
 /// And `GET /v1/node/messages/{id}`, for a post the extension made itself (its `files.publish` with a `post`,
 /// whose answer has the `message_id`, or its `board.post`): just its reactions, so a ✅ on a Resolve marker's post
 /// turns the marker green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
@@ -2639,7 +2643,8 @@ impl NodeMethods for Extensions {
                         };
                         return Ok(core_reply(status, &body));
                     }
-                    let ok = CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                    let ok = (CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                        || (id == "github" && GITHUB_CALLS.iter().any(|(cm, p)| *cm == m && path == *p)))
                         && !path.contains("..");
                     if !ok {
                         return Err(format!("{id} may not call {m} {path} on core"));
