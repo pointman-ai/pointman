@@ -19,8 +19,8 @@ struct MainWindow: View {
     var model: AppModel?
     var nav: Navigator?
     // links inside posts (messageboard://asset/…) open here rather than in another app
-    private(set) lazy var action = OpenURLAction { [unowned self] url in
-        guard let nav, let model else { return .systemAction }
+    private(set) lazy var action = OpenURLAction { [weak self] url in
+        guard let self, let nav = self.nav, let model = self.model else { return .systemAction }
         return nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
     }
 }
