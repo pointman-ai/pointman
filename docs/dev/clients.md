@@ -27,4 +27,6 @@ Native NDJSON is retained. Tool activity and structured account limits are decod
 
 OpenCode v2.2.1's transcript repair can omit the last step event. Its keeper accepts a clean exit with completed, nonempty text from the requested session in that case. Empty, tool-only, unknown-only or mismatched-session output fails. Structured errors remain failures after text or a later successful step; auth failures name the sign-in action and provider limits reach the common account state. Per-step spend is not reported as a session total.
 
+If OpenCode produces no stdout within 120 seconds, the keeper terminates and reaps the process and reports "OpenCode didn't start" with the timeout. Closing stdout without exiting does not bypass this deadline. The first stdout byte ends the startup timeout; it does not limit a running turn or change other clients' waits.
+
 Release acceptance still requires installing on macOS and NixOS, testing board MCP and two wakes on a real account, and running the full node harness. ZCode's Linux SEA uses glibc; its platform name does not imply musl or NixOS compatibility. Its extension includes an unevaluated Nix wrapper candidate, which is not an on-demand node installer yet.
