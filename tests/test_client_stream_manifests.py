@@ -15,7 +15,7 @@ def client(**changes):
 
 
 def test_stream_clients_have_explicit_isolated_paths():
-    for protocol in ("grok-stream", "zcode-stream"):
+    for protocol in ("grok-stream", "zcode-stream", "opencode-stream"):
         c = client(protocol=protocol)
         assert c.run.env["VENDOR_HOME"] == "{home}/.vendor"
         assert c.mcp.key == "mcp.servers"
@@ -41,9 +41,25 @@ def test_home_placeholder_needs_an_isolated_home():
 
 
 def test_streams_require_an_argv_prompt():
-    for protocol in ("grok-stream", "zcode-stream"):
+    for protocol in ("grok-stream", "zcode-stream", "opencode-stream"):
         with pytest.raises(ValueError):
             client(protocol=protocol, run={"args": [], "prompt": "stdin"})
+
+
+def test_opencode_keeps_machine_sign_in_and_cannot_accept_a_vault_key():
+    c = client(protocol="opencode-stream", home_env="XDG_CONFIG_HOME",
+               run={"args": ["run", "--standalone", "--format", "json", "{session}", "{model}", "{prompt}"],
+                    "new_session": ["--session", "{value}"], "resume": ["--session", "{value}"],
+                    "model": ["--model", "{value}"],
+                    "env": {"OPENCODE_DISABLE_PROJECT_CONFIG": "1"}})
+    assert c.key is None
+    assert c.run.new_session == c.run.resume == ["--session", "{value}"]
+    with pytest.raises(ValueError, match="client.key"):
+        client(protocol="opencode-stream", key={"secret": "vendor.key", "env": "VENDOR_KEY"})
+    with pytest.raises(ValueError, match="live"):
+        client(protocol="opencode-stream", live=True)
+    with pytest.raises(ValueError, match="prompt"):
+        client(protocol="opencode-stream", run={"args": ["run"]})
 
 
 def test_both_release_asset_platform_conventions_work():
