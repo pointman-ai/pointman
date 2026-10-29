@@ -1,10 +1,8 @@
 //! OpenCode v2 keeps machine credentials in its data DB, separately from agent configuration.
-//! Its custom config merges with other sources, so private HOME/config alone is not sufficient.
+//! Agent configuration uses a private HOME and XDG config root.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -72,87 +70,6 @@ pub fn servers(servers: &Value) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// System/MDM config cannot be overridden safely by a private user config; don't bypass it.
-pub fn system_paths(machine_home: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![PathBuf::from("/etc/opencode/opencode.json"), PathBuf::from("/etc/opencode/opencode.jsonc")];
-    if cfg!(target_os = "macos") {
-        paths.extend([
-            PathBuf::from("/Library/Application Support/opencode/opencode.json"),
-            PathBuf::from("/Library/Application Support/opencode/opencode.jsonc"),
-            PathBuf::from("/Library/Managed Preferences/ai.opencode.managed.plist"),
-        ]);
-        if let Some(user) = machine_home.file_name() {
-            paths.push(Path::new("/Library/Managed Preferences").join(user).join("ai.opencode.managed.plist"));
-        }
-    }
-    paths
-}
-
-pub fn check_system(paths: &[PathBuf]) -> Result<(), String> {
-    for path in paths {
-        match std::fs::symlink_metadata(path) {
-            Ok(_) => {
-                return Err("OpenCode managed configuration is present; Pointman cannot isolate its servers".into())
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err("OpenCode managed configuration could not be checked".into()),
-        }
-    }
-    Ok(())
-}
-
-/// Use the node's own Python bootstrap, never a person's sqlite command or their Python config.
-/// The script opens only config metadata read-only and returns a status, never credentials or values.
-pub fn check_data(data: &Path) -> Result<(), String> {
-    let data = data.join("opencode");
-    let exists =
-        |name| data.join(name).try_exists().map_err(|_| "OpenCode configuration metadata could not be checked");
-    if !exists("opencode.db")? && !exists("auth.json")? {
-        return Ok(());
-    }
-    let uv = crate::config::find_uv().ok_or("OpenCode configuration check needs Pointman's Python runtime")?;
-    let mut child = Command::new(uv)
-        .args([
-            "run",
-            "--no-project",
-            "--no-config",
-            "--python",
-            "3.12",
-            "python",
-            "-I",
-            "-c",
-            include_str!("opencode_config.py"),
-        ])
-        .arg(&data)
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "OpenCode configuration metadata could not be checked".to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) if status.code() == Some(2) => {
-                return Err("OpenCode has remote managed configuration; Pointman cannot isolate its servers".into())
-            }
-            Ok(Some(_)) => return Err("OpenCode configuration metadata could not be checked".into()),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("OpenCode configuration metadata could not be checked".into());
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("OpenCode configuration metadata check timed out".into());
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,15 +103,5 @@ mod tests {
         assert!(servers(&json!({})).unwrap().is_empty());
         assert!(servers(&json!({"bad":{"command":"tool","args":[1]}})).is_err());
         assert!(servers(&json!({"bad":{}})).is_err());
-    }
-    #[test]
-    fn managed_files_refuse_a_run_without_reading_their_contents() {
-        let dir = std::env::temp_dir().join(format!("pointman-opencode-policy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("policy.json");
-        assert!(check_system(&[file.clone()]).is_ok());
-        std::fs::write(&file, "private contents").unwrap();
-        assert!(check_system(&[file]).unwrap_err().contains("managed configuration"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -20,7 +20,7 @@ def test_provider_model_names_reach_the_spawn_and_settings(model):
         "spawn", "helper", f"opencode:{model}", "mac-m4", "~/work", None)
 
 
-def test_catalogue_clients_offer_the_default_and_recent_provider_models(monkeypatch):
+def test_catalogue_clients_offer_only_recent_provider_models(monkeypatch):
     c = sqlite3.connect(":memory:")
     c.executescript("""
         CREATE TABLE usage (tool TEXT, model TEXT, hour REAL);
@@ -38,6 +38,8 @@ def test_catalogue_clients_offer_the_default_and_recent_provider_models(monkeypa
     try:
         assert spawning.type_choices(c) == ["opencode", "opencode:zai-coding-plan/glm-5.3",
                                             "opencode:zai-coding-plan/glm-5.3#high", "opencode:other/model-v2"]
+        c.execute("DELETE FROM usage")
+        assert spawning.type_choices(c) == ["opencode"], "unused clients have no board-wide model default"
         monkeypatch.setattr(agent_registry, "clients", lambda conn, workspace_id: {"codex": "Codex CLI"})
         assert spawning.type_choices(c) == ["codex"], "absent clients contribute no suggestions"
     finally:

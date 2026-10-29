@@ -54,7 +54,7 @@ ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "cod
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # a client's own names for the latest of each model (`claude --help`: "an alias for the latest model");
 # the full names /spawn suggests come from what the machines have run (models)
-LATEST = {"claude": ["fable", "opus", "sonnet", "haiku"], "opencode": ["zai-coding-plan/glm-5.3"]}
+LATEST = {"claude": ["fable", "opus", "sonnet", "haiku"]}
 RUN_MODEL = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/#\[\]-]{0,99}$")  # no synthetic markers, spaces or flags
 PROFILE_KIND = "agent.profile"      # a node that runs agent profiles lists it among its kinds (old ones don't)
 SEED_FILES, SEED_BYTES = 50, 8192   # what a profile's memory folder seeds at most: files, and bytes each

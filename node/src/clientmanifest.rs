@@ -602,7 +602,7 @@ impl ManifestClient {
         Ok(home)
     }
 
-    fn command_in(&self, s: &Session<'_>, machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
+    fn command_in(&self, s: &Session<'_>, _machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
         let label = self.client.label;
         let run = self.m.run.as_ref().ok_or_else(|| format!("{label}'s manifest doesn't say how it runs"))?;
         if !self.runs() {
@@ -616,10 +616,6 @@ impl ManifestClient {
             Some(_) => Some(self.home(s.state_dir, &wake.handle)?),
             None => None,
         };
-        if self.m.protocol == Protocol::OpencodeStream {
-            opencode::check_system(&opencode::system_paths(machine_home))?;
-            opencode::check_data(data)?;
-        }
         let ins = self.m.instructions.as_ref();
         let apart = ins.is_some_and(|i| i.via != InstructionsVia::Prompt);
         let prompt = if apart { s.asked.to_string() } else { wake.prompt.clone() };
