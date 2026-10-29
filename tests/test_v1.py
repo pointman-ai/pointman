@@ -1395,7 +1395,7 @@ def test_channels_dms_renaming_pins_and_commands(env):
                      "pinnedAt": pins[0]["pinnedAt"]}]
     bad = c.post("/v1/workspaces/ws_1/posts", json={"thread": {"id": tid}, "blocks": [
         {"text": {"markdown": "/pin not-a-link"}}]}, headers=james)
-    assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_request"
+    assert bad.status_code == 201 and text_of(bad.json()["post"]) == "/pin not-a-link"     # kept, with @board's why (MB-718)
 
 
 def test_notes_on_files(env):
