@@ -126,6 +126,11 @@ def test_a_posted_secrets_add_is_refused_so_a_value_is_never_posted(env):
     text, err = call(env["client"], env["scene"], "create_post", thread=root,
                      blocks=["/secrets add DEER_API_KEY sk-live-not-for-a-post"])
     assert err and not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
+    # however its name is cased, a refused one keeps no post: its words may hold the value (MB-718)
+    for name in ("/Secrets", "/SECRETS"):
+        r = reply(env, root, f"{name} add DEER_API_KEY sk-live-not-for-a-post")
+        assert r.status_code == 400 and "sk-live" not in r.text, (name, r.text)
+    assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
 
 
 def test_an_agents_pointer_is_posted_and_anything_else_refused(env):

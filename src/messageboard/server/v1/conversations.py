@@ -364,7 +364,8 @@ def attempt(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
     raise: a command that's run, not posted, the 403s (guests, permissions) and a sealed /secrets, whose words may
     hold a value and so are never kept."""
     unposted(text)
-    if (text or "").split(maxsplit=1)[:1] == ["/secrets"]:
+    word = (text or "").split(maxsplit=1)[:1]
+    if word and word[0].lower() == "/secrets":          # (the name's case doesn't matter, as in command())
         return command(c, p, text, thread_id, channel_id, **kw), None
     c.execute("SAVEPOINT command")
     try:
@@ -817,7 +818,8 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
                then=None, author: int | None = None):
     """reply's work. A typed post gives its files as `attachments`, checked, its blocks as `rows` (board.post writes
     them), and `then(post id)`, which writes what else it has in the same transaction once an ordinary post is made
-    (not a command's). A command its handler refused is kept as a post, and the answer carries `refused`: why. `author`: another member it's from, an extension's robot posted by the node that runs it
+    (not a command's). A command its handler refused is kept as a post, and the answer carries `refused`: why.
+    `author`: another member it's from, an extension's robot posted by the node that runs it
     (EXT-83), whose words never run as a command; the caller's access to the thread is what's checked."""
     root = thread_row(c, w, p, thr)
     board.writable(c, root["id"])   # (a slash command in it too)
