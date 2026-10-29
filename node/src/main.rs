@@ -1530,6 +1530,7 @@ async fn run(a: RunArgs) -> Result<()> {
         stream: stream.clone(),
         state_root: workflow_run::state_root(),
         timeout: None,
+        uv: None,
     });
     let steps_stop = run_steps.clone();
     let ctx = jobs::Ctx {
