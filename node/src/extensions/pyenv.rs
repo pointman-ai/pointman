@@ -56,8 +56,8 @@ pub fn python_for(
     Ok((python, true))
 }
 
-/// uv's Python of `version`, installed by uv first if it has none.
-fn find(uv: &Path, version: &str, scratch: &Path) -> Result<PathBuf, String> {
+/// uv's Python of `version`, installed by uv first if it has none. A workflow's python3 step runs on it too (FLOW-53).
+pub fn find(uv: &Path, version: &str, scratch: &Path) -> Result<PathBuf, String> {
     let look = || {
         uv_in(uv, scratch)
             .args(["python", "find", "--no-project", version])
