@@ -86,7 +86,8 @@ for line in sys.stdin:
                                                 "files": [{"role": "main", "sha256": "ab" * 32}],
                                                 "post": {"thread_id": 5}}})][:1 if p["params"].get("post", True) else 0]
             asks += [(m, prm) for m, prm in p["params"].get("asks", [])]
-            asks += [("core.call", {"method": m, "path": path}) for m, path in p["params"]["calls"]]
+            asks += [("core.call", {"method": c[0], "path": c[1], **({"body": c[2]} if len(c) > 2 else {})})
+                     for c in p["params"]["calls"]]
             answers = []
             for n, (method, params) in enumerate(asks):
                 send({"jsonrpc": "2.0", "id": 910 + n, "method": method, "params": params})
@@ -145,14 +146,19 @@ fn python() -> &'static str {
 
 /// A scratch node home: the extension installed as `<ext>/demo/0.2.0`, agent.toml turning it on.
 fn setup(dir: &Scratch) {
-    let root = dir.path("ext/demo/0.2.0");
+    setup_as(dir, "demo")
+}
+
+/// The same with the stand-in as extension `id` (its id, kinds and secrets' prefix).
+fn setup_as(dir: &Scratch, id: &str) {
+    let root = dir.path(&format!("ext/{id}/0.2.0"));
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
-    std::fs::write(root.join("demo.py"), SCRIPT).unwrap();
-    std::fs::create_dir_all(dir.path("ext/demo/0.1.0")).unwrap(); // an older one without a manifest: skipped
+    std::fs::write(root.join("extension.toml"), MANIFEST.replace("demo", id)).unwrap();
+    std::fs::write(root.join(format!("{id}.py")), SCRIPT.replace("demo", id)).unwrap();
+    std::fs::create_dir_all(dir.path(&format!("ext/{id}/0.1.0"))).unwrap(); // an older one without a manifest: skipped
     std::fs::write(
         dir.path("agent.toml"),
-        format!("extensions = [\"demo\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+        format!("extensions = [\"{id}\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
     )
     .unwrap();
     std::fs::write(dir.path("allow.toml"), "").unwrap();
@@ -266,7 +272,20 @@ async fn posts_job(
     rid: i64,
     params: Value,
 ) -> Value {
-    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": "demo.posts", "params": params}))).unwrap();
+    posts_job_as(core, ctl, node, rid, "demo", params).await
+}
+
+/// `<id>.posts`, done, for the stand-in as extension `id` (setup_as).
+async fn posts_job_as(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    id: &str,
+    params: Value,
+) -> Value {
+    let kind = format!("{id}.posts");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": kind, "params": params}))).unwrap();
     let path = format!("/v1/node/requests/{rid}");
     let done = core
         .call(20.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string())
@@ -370,6 +389,58 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
         posts_job(&mut core, &ctl, &node, 521, json!({"post": false, "calls": [["GET", "/v1/node/messages/4301"]]}))
             .await;
     assert_eq!(answers[0]["result"], own, "{answers}");
+}
+
+/// MB-707: the `github` extension asks core for the board's GitHub App and a token for an owner's installation
+/// through `core.call`, its body passed on and core's answer passed back, so agents work on GitHub as the App. Only
+/// those two calls, by their whole paths; and any other extension asking the same is refused before core is asked.
+#[tokio::test]
+async fn only_the_github_extension_asks_core_for_the_github_app_and_its_tokens() {
+    let calls = json!([
+        ["GET", "/v1/node/github/app"],
+        ["POST", "/v1/node/github/token", {"owner": "Alai-Studios"}],
+        ["GET", "/v1/node/github/token"],
+        ["POST", "/v1/node/github/tokens"],
+        ["POST", "/v1/node/github/app/../token"],
+        ["GET", "/v1/node/github/app/"]
+    ]);
+    for id in ["github", "demo"] {
+        let dir = Scratch::new(&format!("gh-{id}"));
+        setup_as(&dir, id);
+        let mut core = Mock::start(Opts::default()).await;
+        let node = start(&dir, &core);
+        let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+        let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+        running.unwrap_or_else(|| panic!("{id} never ran:\n{}", node.log_text()));
+
+        let answers = posts_job_as(&mut core, &ctl, &node, 560, id, json!({"post": false, "calls": calls})).await;
+        let asked: Vec<Value> = core
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/github")))
+            .map(|f| json!([f["method"], f["path"], f["body"]]))
+            .collect();
+        let refused_from = if id == "github" {
+            assert_eq!(answers[0]["result"]["status"], 200, "{answers}");
+            assert_eq!(answers[0]["result"]["body"]["bot"]["name"], "pointman-app[bot]", "{answers}");
+            let token = json!({"status": 200, "body": {"owner": "Alai-Studios", "token": "ghs_mock",
+                                                       "expires_at": "2099-01-01T00:00:00.000Z"}});
+            assert_eq!(answers[1]["result"], token, "{answers}");
+            let want = json!([["GET", "/v1/node/github/app", null],
+                              ["POST", "/v1/node/github/token", {"owner": "Alai-Studios"}]]);
+            assert_eq!(Value::from(asked), want, "core is asked those two alone");
+            2
+        } else {
+            assert!(asked.is_empty(), "core never asked for another extension: {asked:?}");
+            0
+        };
+        for n in refused_from..6 {
+            let refused = answers[n]["error"]["message"].as_str().unwrap_or("");
+            assert!(refused.starts_with(&format!("{id} may not call")), "{n}: {answers}");
+        }
+    }
 }
 
 /// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs
