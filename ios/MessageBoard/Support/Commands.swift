@@ -12,6 +12,7 @@ struct CommandSuggestions: View {
     @Binding var text: String
     @State private var commands: [BoardCommand]?
     @State private var loadedAt = Date.distantPast
+    @State private var clientCards = MarketplaceStore()
     /// how tall the list of commands gets before it scrolls: four and a half rows
     @ScaledMetric(relativeTo: .subheadline) private var listCap: CGFloat = 260
 
@@ -128,6 +129,9 @@ struct CommandSuggestions: View {
             CommandInput.choices(for: $0, partial: partial, earlier: earlier, except: CommandInput.profileWords(cmd, index: index, allProfiles),
                                  within: CommandInput.profileClients(cmd, index: index, earlier: earlier, allProfiles))
         } ?? []
+        let clients = choices.compactMap {
+            CommandInput.clientExtension($0, arg: arg?.name, in: cmd, catalogue: model.extensions ?? [])
+        }
         // a flag's start typed ("--pr"), or past the arguments: the flag is what's being typed
         let flagTyped = arg == nil || (!partial.isEmpty && !flags.isEmpty && choices.isEmpty && profiles.isEmpty)
         let current = flagTyped ? cmd.args.indices.filter { i in flags.contains { $0.name == cmd.args[i].name } } : [index]
@@ -138,9 +142,15 @@ struct CommandSuggestions: View {
                     HStack(spacing: 6) {
                         ForEach(choices, id: \.self) { choice in
                             Button { pick(choice, cmd: cmd, index: index) } label: {
-                                Text(CommandInput.label(choice)).font(.subheadline)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
+                                HStack(spacing: 5) {
+                                    if let ext = CommandInput.clientExtension(choice, arg: arg?.name, in: cmd,
+                                                                             catalogue: model.extensions ?? []) {
+                                        ExtensionIcon(ext, card: clientCards.card(for: ext), size: 16)
+                                    }
+                                    Text(CommandInput.label(choice)).font(.subheadline)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
                             }
                             .buttonStyle(.plain).clickable()
                             .help(choice)
@@ -173,6 +183,11 @@ struct CommandSuggestions: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
+        // Only the client/model chips on screen need catalogue cards; the composer exists even before "/".
+        .task(id: clients) {
+            guard !clients.isEmpty else { return }
+            await clientCards.loadOwned(clients)
+        }
     }
 
     /// After /spawn's `--profile`: the agent profiles, each its id, what it runs in and its description; a tap puts its id in.
@@ -185,7 +200,7 @@ struct CommandSuggestions: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(p.id).font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                            if let runs = ExtensionList.runsIn(p) {
+                            if let runs = ExtensionList.runsIn(p, catalogue: model.extensions ?? []) {
                                 Text(runs).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
@@ -516,6 +531,14 @@ enum CommandInput {
         var seen = Set<String>()
         let offered = all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }
         return Array(offered.prefix(verbArgs.contains(arg.name) ? offered.count : shown))
+    }
+
+    /// A spawn client or model choice takes its icon from that client's extension.
+    static func clientExtension(_ choice: String, arg: String?, in cmd: BoardCommand,
+                                catalogue: [BoardV1.Extension]) -> BoardV1.Extension? {
+        guard cmd.name == "spawn", arg == "type" else { return nil }
+        let id = String(choice.split(separator: ":", maxSplits: 1).first ?? "")
+        return catalogue.first { ExtensionList.isClient($0) && $0.id == id }
     }
 
     /// What a choice names, when it's an object that opens (MB-660), as core's menu has them: someone (an @handle, or

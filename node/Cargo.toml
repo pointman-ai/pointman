@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.2"     # Grok/ZCode streams, isolated run environment and MCP config; these clients ask for >=0.4.2
+version = "0.4.3"     # OpenCode v2 stream, machine sign-in and isolated agent configuration
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

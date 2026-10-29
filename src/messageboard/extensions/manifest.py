@@ -701,6 +701,8 @@ class Client(_Strict):
 
     @model_validator(mode="after")
     def _home(self) -> Client:
+        if self.protocol == "opencode-stream" and self.home_env != "HOME":
+            raise ValueError("client.home_env: opencode-stream requires an isolated HOME")
         if self.home_env is None:
             if self.key and self.key.file:
                 raise ValueError("client.key.file: requires home_env")

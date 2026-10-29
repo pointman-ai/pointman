@@ -1,0 +1,7 @@
+{"type":"step_start","timestamp":1793272273690,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"id":"prt-1","type":"step-start"}}
+{"type":"tool_use","timestamp":1793272273691,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"type":"tool","tool":"bash","id":"call-1","state":{"status":"completed","input":{"command":"true"},"output":"private tool output"}}}
+{"#":"gate"}
+{"type":"step_finish","timestamp":1793272273692,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"type":"step-finish","reason":"tool-calls","cost":0.01}}
+{"type":"reasoning","timestamp":1793272273693,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"type":"reasoning","text":"private reasoning"}}
+{"type":"text","timestamp":1793272273694,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"type":"text","text":"Checked.\nDone."}}
+{"type":"step_finish","timestamp":1793272273695,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"type":"step-finish","reason":"stop","cost":0.02,"tokens":{"input":20,"output":8,"reasoning":3,"cache":{"read":10,"write":5}}}}

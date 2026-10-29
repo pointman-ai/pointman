@@ -69,8 +69,55 @@ pub enum Protocol {
     GrokStream,
     /// ZCode headless NDJSON, with its prompt in argv.
     ZcodeStream,
+    /// OpenCode `run --format json`, with its prompt in argv.
+    OpencodeStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
+}
+
+impl Protocol {
+    /// Pointman stores UUIDs; OpenCode v2's Session.ID schema requires a `ses` prefix.
+    pub fn native_session(self, id: &str) -> String {
+        if self == Self::OpencodeStream {
+            format!("ses_{id}")
+        } else {
+            id.to_string()
+        }
+    }
+
+    /// Only our reversible UUID spelling is translated; other native ids stay visible as given.
+    pub fn core_session(self, id: &str) -> String {
+        if self == Self::OpencodeStream {
+            if let Some(uuid) = id.strip_prefix("ses_").filter(|s| {
+                s.len() == 36
+                    && s.bytes().enumerate().all(|(i, c)| {
+                        if matches!(i, 8 | 13 | 18 | 23) {
+                            c == b'-'
+                        } else {
+                            c.is_ascii_hexdigit()
+                        }
+                    })
+            }) {
+                return uuid.to_string();
+            }
+        }
+        id.to_string()
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::Protocol;
+    #[test]
+    fn opencode_native_session_is_stable_and_reversible_without_changing_other_clients() {
+        let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
+        let native = Protocol::OpencodeStream.native_session(id);
+        assert_eq!(native, format!("ses_{id}"));
+        assert_eq!(Protocol::OpencodeStream.core_session(&native), id);
+        assert_eq!(Protocol::OpencodeStream.core_session("ses_unrelated"), "ses_unrelated");
+        assert_eq!(Protocol::GrokStream.native_session(id), id);
+        assert_eq!(Protocol::ZcodeStream.core_session(&native), native);
+    }
 }
 
 /// How MCP servers reach a client's sessions.

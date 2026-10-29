@@ -291,10 +291,10 @@ enum ExtensionList {
     }
 
     /// What an agent from it runs in: "Claude Code (opus), or Codex".
-    static func runsIn(_ p: AgentProfile) -> String? {
+    static func runsIn(_ p: AgentProfile, catalogue: [BoardV1.Extension] = []) -> String? {
         guard let first = p.defaultClient else { return nil }
-        let others = p.clients.filter { $0 != first }.map(AgentSettings.client)
-        return AgentSettings.client(first) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
+        let others = p.clients.filter { $0 != first }.map { AgentSettings.client($0, catalogue: catalogue) }
+        return AgentSettings.client(first, catalogue: catalogue) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
     }
 
     /// A client on one machine: added by Pointman (`pm add`'s copy, which Add and Remove change), or the person's
@@ -601,7 +601,7 @@ struct ExtensionRow: View {
                     Text(adds).font(.caption).foregroundStyle(.secondary)
                 }
                 if let profile = ExtensionList.profile(ext) {
-                    if let runs = ExtensionList.runsIn(profile) {
+                    if let runs = ExtensionList.runsIn(profile, catalogue: model.extensions ?? []) {
                         Text(runs).font(.caption).foregroundStyle(.secondary)
                     }
                     Text("/spawn <name> --profile \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)

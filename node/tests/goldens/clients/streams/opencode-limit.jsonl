@@ -1,0 +1,3 @@
+{"type":"error","timestamp":1793272273690,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","error":{"type":"provider.quota","message":"Account exhausted","status":429,"retryAfterMs":1000}}
+{"type":"step_finish","timestamp":1793272273691,"sessionID":"ses_3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c","part":{"type":"step-finish","reason":"stop"}}
+{"#":"exit","code":1}

@@ -47,13 +47,15 @@ def test_streams_require_an_argv_prompt():
 
 
 def test_opencode_keeps_machine_sign_in_and_cannot_accept_a_vault_key():
-    c = client(protocol="opencode-stream", home_env="XDG_CONFIG_HOME",
+    c = client(protocol="opencode-stream", home_env="HOME",
                run={"args": ["run", "--standalone", "--format", "json", "{session}", "{model}", "{prompt}"],
                     "new_session": ["--session", "{value}"], "resume": ["--session", "{value}"],
                     "model": ["--model", "{value}"],
                     "env": {"OPENCODE_DISABLE_PROJECT_CONFIG": "1"}})
     assert c.key is None
     assert c.run.new_session == c.run.resume == ["--session", "{value}"]
+    with pytest.raises(ValueError, match="isolated HOME"):
+        client(protocol="opencode-stream", home_env="XDG_CONFIG_HOME")
     with pytest.raises(ValueError, match="client.key"):
         client(protocol="opencode-stream", key={"secret": "vendor.key", "env": "VENDOR_KEY"})
     with pytest.raises(ValueError, match="live"):

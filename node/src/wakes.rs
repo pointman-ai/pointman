@@ -425,11 +425,11 @@ pub fn valid_tool(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '-'))
 }
 
-/// A model's name or alias: `opus`, `claude-sonnet-4-5-20250929`, `opus[1m]`. Never a flag.
+/// A model's name or alias, including OpenCode's `provider/model#variant`. Never a flag.
 pub fn valid_model(s: &str) -> bool {
     s.len() <= 64
         && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '[' | ']'))
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '[' | ']' | '/' | '#'))
 }
 
 /// An `agent.wake`'s params as today's JSON has them (a job's, or core's live route's answer): read through its
@@ -3523,7 +3523,11 @@ mod tests {
             assert!(!valid_tool(flag), "{flag}");
         }
         assert!(valid_model("opus") && valid_model("claude-opus-4-5") && valid_model("opus[1m]"));
+        assert!(valid_model("zai-coding-plan/glm-5.3") && valid_model("zai-coding-plan/glm-5.3#high"));
         assert!(!valid_model("-x") && !valid_model("a b") && !valid_model(""));
+        for model in ["--model=bad", "provider/model;pwd", "provider/$(pwd)", "provider/model\n", "a\0b"] {
+            assert!(!valid_model(model), "{model:?}");
+        }
     }
 
     fn scratch(tag: &str) -> PathBuf {
