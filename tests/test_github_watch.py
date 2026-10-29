@@ -52,6 +52,15 @@ def refused(r) -> str:
     return r.json()["error"]["message"]
 
 
+def didnt_run(made, r) -> str:
+    """A refused command stays in the thread, with @board's "Didn't run: …" in its side thread (MB-718): the words."""
+    assert r.status_code == 201, r.text
+    post = r.json()["post"]
+    side = made["client"].get(f"{NEXT}/posts", headers=made["james"],
+                              params={"thread": post["thread"]["id"], "side_of": post["id"]}).json()["posts"]
+    return side[-1]["blocks"][0]["text"]["markdown"].removeprefix("Didn't run: ")
+
+
 def board_rows(made, sql, *args):
     conn = db.connect(made["env"]["data"] / "board.db")
     try:
@@ -139,11 +148,11 @@ def test_already_finished_unwatch_watching_and_mistakes(made):
         assert says in refused(watch(made, thr, bad)), bad
     # posted, `/github watch` is no command of core's now: refused, and nothing is watched
     for text in (f"/github watch {PR_URL}", "/github unwatch", "/github watching"):
-        assert refused(say(made, thr, text)) == "/github takes one of: get", text
+        assert didnt_run(made, say(made, thr, text)) == "/github takes one of: get", text
     ch = channel_id(c, made["env"]["james"], "general")
     r = c.post(f"{NEXT}/threads", headers=made["james"], json={                                  # CreateThread
         "channel": {"id": f"ch_{ch}"}, "title": "x", "blocks": [{"text": {"markdown": f"/github watch {PR_URL}"}}]})
-    assert r.status_code == 400, r.text
+    assert r.status_code == 201, r.text           # (kept as written, with @board's why under it: MB-718)
     assert board_rows(made, "SELECT COUNT(*) AS n FROM github_watches WHERE done_at IS NULL") == [{"n": 0}]
 
     names = [x["name"] for x in c.get("/api/commands", headers=made["env"]["james"]).json()["commands"]]

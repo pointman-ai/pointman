@@ -566,8 +566,12 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     assert r.status_code == 201, r.text
     [answer] = [b["extensionAnswer"] for b in r.json()["post"]["blocks"] if "extensionAnswer" in b]
     assert answer["command"] == "github.add", r.text
-    assert "/github takes one of: get, add" in post("/github frob").json()["error"]["message"]
-    assert "/github takes one of: get, add" in post("/github").json()["error"]["message"]
+    for text in ("/github frob", "/github"):
+        r = post(text)
+        assert r.status_code == 201, r.text
+        [reply] = c.get("/v1/workspaces/ws_1/posts", headers=james, params={
+            "thread": thr, "side_of": r.json()["post"]["id"]}).json()["posts"][1:]
+        assert reply["blocks"][0]["text"]["markdown"] == "Didn't run: /github takes one of: get, add"
     assert "run, not posted" in post("/github get").json()["error"]["message"]
     assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"
 

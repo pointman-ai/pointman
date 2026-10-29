@@ -335,6 +335,15 @@ def agent_command(w, who, text: str):
                     headers=who)
 
 
+def didnt_run(w, r) -> str:
+    """A refused command stays in the thread; @board's "Didn't run: …" is in its side thread (MB-718): the words."""
+    assert r.status_code == 201, r.text
+    side = w.c.get(f"{W}/posts", headers=w.james, params={"thread": f"thr_{w.tid}", "side_of": r.json()["post"]["id"]})
+    last = side.json()["posts"][-1]
+    assert last["author"]["name"].lower() == "board", last
+    return last["blocks"][0]["text"]["markdown"].removeprefix("Didn't run: ")
+
+
 def said(r) -> str:
     """The words of the post CreatePost answers with."""
     return r.json()["post"]["blocks"][0]["text"]["markdown"]
@@ -376,7 +385,7 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert w.c.patch(url, json={"changes": {"notes": "x" * 4000}}, headers=w.james).status_code == 200
     assert w.c.patch(url, json={"changes": {"notes": "mine"}}, headers=w.sam).status_code == 403
     r = agent_command(w, w.sam, "/agent ux2 notes mine")
-    assert r.status_code in (400, 403) and "owners and admins" in r.json()["error"]["message"]
+    assert "owners and admins" in didnt_run(w, r)
     # an upgrade of its profile leaves them
     land(w.data, loupe("0.3.1"))
     assert agent_of(w, "ux2")["notes"] == "x" * 4000
@@ -403,15 +412,15 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     assert said(agent_command(w, w.james, "/agent plain")).startswith("🧩 **plain** has profile: loupe; ")
     # one that isn't in the catalogue names those that are, and changes nothing
     r = agent_command(w, w.james, "/agent plain profile nope")
-    assert r.status_code == 400 and r.json()["error"]["message"] == (
+    assert didnt_run(w, r) == (
         "nope isn't an agent profile in the workspace's catalogue (its profiles: loupe): `pointman add <id>` adds "
         "one"), r.text
-    assert agent_command(w, w.james, "/agent plain profile").status_code == 400          # usage
+    assert "usage" in didnt_run(w, agent_command(w, w.james, "/agent plain profile"))          # usage
     assert agent_of(w, "plain")["profile"] == {"id": "loupe"}
     # owners and admins only: not a member, nor an agent
     for who in (w.sam, w.scene):
         r = agent_command(w, who, "/agent plain profile none")
-        assert r.status_code in (400, 403) and "owners and admins" in r.json()["error"]["message"], r.text
+        assert "owners and admins" in didnt_run(w, r), r.text
     assert agent_of(w, "plain")["profile"] == {"id": "loupe"}
     # none clears it
     r = agent_command(w, w.james, "/agent plain profile none")

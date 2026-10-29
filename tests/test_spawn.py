@@ -180,7 +180,7 @@ def test_a_catalogue_client_still_needs_its_node(world):
     r = run(c, james, "/spawn gem gemini studio")
     assert r.status_code == 400 and GEMINI in r.text, r.text
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn gem gemini"])
-    assert err and GEMINI in text, text
+    assert not err and GEMINI in didnt_run(c, james, tid), text
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
     assert r.status_code == 400 and r.json()["detail"] == (
         "client 'gemini-cli' isn't a client extension in the workspace's catalogue (pm add gemini-cli)")
@@ -235,7 +235,14 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert "helper" not in [m["handle"] for m in c.get("/api/members", headers=james).json()]
     assert _post(c, james, tid, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert err and "already been despawned" in text
+    assert not err and "already been despawned" in didnt_run(c, james, tid), text
+
+
+def didnt_run(c, who, tid) -> str:
+    """What @board has said in the thread, "Didn't run: …": a refused command stays as written, with why under it
+    (MB-718)."""
+    posts = c.get(f"/api/threads/{tid}", headers=who).json()["posts"]
+    return "\n".join(p["body"].replace("\u2060", "") for p in posts if p["body"].startswith("Didn't run: "))
 
 
 def test_who_may_despawn(world):
@@ -246,9 +253,9 @@ def test_who_may_despawn(world):
     call(c, scene, "create_post", thread=tid, blocks=["/spawn helper codex"])
     # an agent can't take away what a person spawned, nor another agent's
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn thumbs"])
-    assert err and "only a person can despawn it" in text
+    assert not err and "only a person can despawn it" in didnt_run(c, james, tid), text
     text, err = call(c, editor, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert err and "only @scene or a person" in text
+    assert not err and "only @scene or a person" in didnt_run(c, james, tid), text
     # a person can take away any of them; something never spawned can't be
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james)
     assert r.status_code == 200 and r.json()["kind"] == "spawn" and r.json()["author"]["handle"] == "james"
@@ -396,7 +403,7 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     node.take("despawn")
     # still there, so a /spawn of it brings it back rather than failing
     text, err = call(c, editor, "create_post", thread=tid, blocks=["/spawn thumbs codex"])
-    assert err and "a person can bring it back" in text
+    assert not err and "a person can bring it back" in didnt_run(c, james, tid), text
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/spawn thumbs codex studio ~/Documents/youtube"])
     assert not err, text
     card = _post(c, james, tid, post_id(text))
@@ -406,7 +413,7 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     assert _post(c, james, tid, first)["meta"]["spawn"]["handle"] == "thumbs"          # its history stays
     # one that's still on isn't spawned twice; a person can bring back anyone's
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/spawn thumbs codex"])
-    assert err and "already exists" in text
+    assert not err and "already exists" in didnt_run(c, james, tid), text
     call(c, scene, "create_post", thread=tid, blocks=["/despawn thumbs"])
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     assert r.status_code == 200 and r.json()["body"].startswith("⏳ Bringing **thumbs** back")
