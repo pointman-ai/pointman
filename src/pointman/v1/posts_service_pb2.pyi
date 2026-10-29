@@ -329,12 +329,14 @@ class MoveBlockRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., block: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ..., after: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ...) -> None: ...
 
 class CreatePostResponse(_message.Message):
-    __slots__ = ("post", "linked")
+    __slots__ = ("post", "linked", "refused")
     POST_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
+    REFUSED_FIELD_NUMBER: _ClassVar[int]
     post: _conversations_pb2.Post
     linked: _common_pb2.Linked
-    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    refused: str
+    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., refused: _Optional[str] = ...) -> None: ...
 
 class GetPostResponse(_message.Message):
     __slots__ = ("post", "linked", "activity")

@@ -423,7 +423,7 @@ def test_an_agent_posts_one_too(tally):
     assert not err and "Tally is working on `/tally bump`" in text, text
     assert c_job(tally, "tally.bump")["params"] == {"by": 2}
     text, err = call(tally["client"], tally["scene"], "create_post", thread=thr, blocks=["/tally frob"])
-    assert not err and "/tally frob" in text, text          # posted as written; @board says why it didn't run
+    assert not err and "/tally frob" in text and "refused: " in text and "usage, bump" in text, text          # posted as written; @board says why it didn't run
 
 
 def c_job(env, kind):

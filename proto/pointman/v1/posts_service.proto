@@ -395,6 +395,9 @@ message MoveBlockRequest {
 message CreatePostResponse {
   Post post = 1;
   Linked linked = 2;
+  // Set when the post was a slash command its handler refused: the post is kept as written, the command didn't run,
+  // and this is why (@board says it under the post too). Absent when it ran, or was an ordinary post.
+  optional string refused = 3;
 }
 
 // What GetPost answers: the post, with the summaries of what it links.

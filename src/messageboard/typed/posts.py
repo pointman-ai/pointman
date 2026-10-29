@@ -180,9 +180,13 @@ def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_servi
     q = v1_conv.post_reply(req.thread.id, body, x.request, req.request_id if req.HasField("request_id") else None,
                            x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
                            author=author)
+    refused = q.pop("refused", None) if isinstance(q, dict) else None      # a command that didn't run (MB-718)
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
     [post], _ = posts_pb(x.c, [q])
-    return posts_service_pb2.CreatePostResponse(post=post, linked=convert.linked(x, post))
+    out = posts_service_pb2.CreatePostResponse(post=post, linked=convert.linked(x, post))
+    if refused:
+        out.refused = refused
+    return out
 
 
 def ListPosts(req: posts_service_pb2.ListPostsRequest, x: Call) -> posts_service_pb2.ListPostsResponse:

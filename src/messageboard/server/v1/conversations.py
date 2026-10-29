@@ -817,7 +817,7 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
                then=None, author: int | None = None):
     """reply's work. A typed post gives its files as `attachments`, checked, its blocks as `rows` (board.post writes
     them), and `then(post id)`, which writes what else it has in the same transaction once an ordinary post is made
-    (not a command's). `author`: another member it's from, an extension's robot posted by the node that runs it
+    (not a command's). A command its handler refused is kept as a post, and the answer carries `refused`: why. `author`: another member it's from, an extension's robot posted by the node that runs it
     (EXT-83), whose words never run as a command; the caller's access to the thread is what's checked."""
     root = thread_row(c, w, p, thr)
     board.writable(c, root["id"])   # (a slash command in it too)
@@ -840,7 +840,8 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
             if why:
                 refused(c, mid, why)
         made.append(mid)
-        return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
+        out = posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
+        return {**out, "refused": why} if why else out          # (CreatePost's `refused`; the REST answer drops it)
     try:
         return once(c, p, idempotency_key, make, post=lambda: made[0])
     except replies.Misplaced as e:

@@ -70,7 +70,7 @@ def test_agents_pin_and_unpin_over_mcp(env):
     assert c.get(f"/api/threads/{tid}", headers=james).json()["thread"]["pins"] == []
     # a refused command stays in the thread as written, with @board's "Didn't run: …" under it (MB-718)
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/unpin nothing-here"])
-    assert not err and "/unpin nothing-here" in text, text
+    assert not err and "/unpin nothing-here" in text and "\nrefused: " in text, text    # the answer says it didn't run
     text, err = call(c, scene, "create_thread", channel_id=f"ch_{env['general']}", title="New", blocks=[f"/pin {DOCS}"])
     assert not err and f"/pin {DOCS}" in text, text
     said = [m["body"] for m in c.get(f"/api/threads/{tid}", headers=james).json()["posts"]]
