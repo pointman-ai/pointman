@@ -218,7 +218,7 @@ final class LocalNode {
                     self?.failed(nil)
                     try await session.listen { s in Task { @MainActor in self?.take(s) } }
                 } catch {
-                    if !Task.isCancelled { self?.failed(String(describing: error)) }
+                    if !Task.isCancelled { self?.failed(String(describing: error)) }   // error-words: kept for the debug log only, never shown
                 }
                 socket.close()
                 if Task.isCancelled { return }      // stopped or replaced: the next session owns the state now
