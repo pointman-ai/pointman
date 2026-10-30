@@ -33,6 +33,7 @@ struct MessageBoardMacApp: App {
                 nav.workspaceLink = { [weak model] in model?.openWorkspace($0) }   // a workspace's signs in to it
                 nav.engagements = model.engagements
                 nav.model = model                                          // a run's, a call's… link finds where it lives
+                attachToNode(model)
             }
         }
         .defaultSize(width: 1280, height: 820)
@@ -271,4 +272,17 @@ extension Notification.Name {
     /// object: a ThreadCommand, for the open thread (the Thread menu)
     static let threadCommand = Notification.Name("mb.threadCommand")
     static let keyMap = Notification.Name("mb.keyMap")
+}
+
+extension MessageBoardMacApp {
+    /// This Mac's node over its local API, with no core in the path (MB-730): attached once the workspace is known, its
+    /// state on This Mac's row at once. Not in the tests' host, and not in a build without the node.
+    @MainActor func attachToNode(_ model: AppModel) {
+        guard ThisMacNode.inThisBuild, NSClassFromString("XCTestCase") == nil else { return }
+        LocalNode.shared.onChange = { [weak model] state in
+            model?.localNode = state.map { LocalNodeFacts(machine: $0.machine, version: $0.version, coreUp: $0.coreUp) }
+        }
+        model.workspaceHeard = { LocalNode.shared.start(workspace: $0) }
+        if let ws = model.heardWorkspace { LocalNode.shared.start(workspace: ws) }
+    }
 }
