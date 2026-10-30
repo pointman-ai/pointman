@@ -59,7 +59,7 @@ Task { @MainActor in
     let at = "2026-10-29T15:00:00Z"
     fixture["posts"] = nil
     var linked = (fixture["linked"] as? [String: Any]) ?? [:]
-    linked["channels"] = [["id": "ch_3", "name": "c3", "kind": "KIND_CHANNEL"]]
+    linked["channels"] = [["id": "ch_3", "name": "c3", "kind": "KIND_CHANNEL"], ["id": "ch_4", "name": "c4", "kind": "KIND_CHANNEL"]]
     let headBig: [String: Any] = [
         "thread": ["id": "thr_\(big)", "channel": ["id": "ch_3"], "title": "Bug reports", "createdAt": at, "replies": newest.count],
         "posts": Array(newest.reversed()), "linked": linked]
@@ -67,6 +67,16 @@ Task { @MainActor in
         "thread": ["id": "thr_100", "channel": ["id": "ch_3"], "title": "Small", "createdAt": at, "replies": 1],
         "posts": [["id": "post_1000", "thread": ["id": "thr_100"], "author": ["id": "mem_2"], "createdAt": at,
                    "blocks": [["text": ["markdown": "one post"]]]]], "linked": linked]
+    // the list: 30 threads a channel (ch_3 has thread 1018 and the small one among them)
+    func listData(_ ch: Int) -> Data {
+        var items: [[String: Any]] = []
+        for i in 0..<30 {
+            let id = ch == 3 ? (i == 0 ? big : i == 1 ? 100 : 200 + i) : 400 + i
+            items.append(["id": "thr_\(id)", "channel": ["id": "ch_\(ch)"], "title": i == 0 && ch == 3 ? "Bug reports" : "Thread \(id): something people said",
+                          "createdAt": at, "lastPostAt": at, "replies": 3 + i, "preview": "the last thing said in thread \(id)"])
+        }
+        return (try? JSONSerialization.data(withJSONObject: ["threads": items, "page": [String: Any](), "linked": linked])) ?? Data()
+    }
     let bigData = (try? JSONSerialization.data(withJSONObject: headBig)) ?? Data()
     let smallData = (try? JSONSerialization.data(withJSONObject: small)) ?? Data()
 
@@ -78,6 +88,9 @@ Task { @MainActor in
         }
         if method == "GET", p.contains("/threads/thr_\(big)"), !p.contains("/threads/thr_\(big)/") { return (200, bigData) }
         if method == "GET", p.contains("/threads/thr_100"), !p.contains("/threads/thr_100/") { return (200, smallData) }
+        if method == "GET", p.contains("/threads"), !p.contains("/threads/"), let ch = p.range(of: "channel=ch_").map({ Int(p[$0.upperBound...].prefix { $0.isNumber }) ?? 3 }) {
+            return (200, listData(ch))
+        }
         if method == "GET", p.contains("/events") { try? await Task.sleep(for: .seconds(25)); return (200, Data("{}".utf8)) }   // a long poll
         if method == "GET" { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -87,6 +100,10 @@ Task { @MainActor in
     model.me = try? API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: james))
     model.members = (try? [API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: james))]) ?? []
     Directory.shared.learn(members: model.members)
+    let nowSec = Date().timeIntervalSince1970
+    model.channels = ((try? [3, 4].map { n in try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        "id": n, "name": "c\(n)", "kind": "channel", "created_at": nowSec, "last_message_at": nowSec, "unread": 0, "last_read": 0,
+        "mentions": 0, "title": "c\(n)"] as [String: Any])) }) ?? [])
     let nav = Navigator()
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
@@ -122,6 +139,18 @@ Task { @MainActor in
         }
         let h = meter.since(t0)
         return (h.reduce(0) { $0 + $1.ms }, h.map(\.ms).max() ?? 0, drawn, last - t0)
+    }
+    mainPort = mach_thread_self()
+    let only = ProcessInfo.processInfo.environment["RENDER_BENCH_ONLY"]
+    if only != "opens" {
+        let turns = Turns()
+        turns.start()
+        let lat = await driveLatency(Rig(model: model, nav: nav, window: window, turns: turns, big: big, small: 100, otherChannel: 4, channel: 3,
+                                         settle: { await settle($0) }),
+                                     runs: Int(ProcessInfo.processInfo.environment["RENDER_BENCH_RUNS"] ?? "") ?? 20)
+        let held = lat.report()
+        print("RESULT latency budgets: \(held ? "all held" : "over budget")")
+        if only == "latency" { window.orderOut(nil); exit(0) }
     }
     var rows: [String] = []
     var totals: [Double] = []
