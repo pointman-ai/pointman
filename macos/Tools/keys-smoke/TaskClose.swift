@@ -68,8 +68,11 @@ final class TaskCloseCore: @unchecked Sendable {
         case ("GET", nil) where named != nil:
             guard let n, let c = cards.withLock({ $0.first { $0.n == n } }) else { return notFound }
             return (200, TypedJSON.data(["task": task(c), "linked": linked()]))
-        case ("GET", _):
+        case ("GET", _) where bare.hasPrefix(TypedJSON.path("/tasks")) || bare.contains("/follows")
+                || ["/posts", "/moves", "/epics", "/sprints", "/milestones"].contains(where: { bare == TypedJSON.path($0) }):
             return (200, Data("{}".utf8))           // the epics, a task's posts and moves, the sprints and milestones: none
+        // the app's other reads (its channels, inbox, threads) aren't answered empty: a refresh that lands after this
+        // stand-in took over would leave the sidebar without channel 3, and the open channel gone opens Today (MB-729)
         case ("POST", "transition"?):
             let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
             guard let n, let i = cards.withLock({ $0.firstIndex { $0.n == n } }) else { return notFound }
