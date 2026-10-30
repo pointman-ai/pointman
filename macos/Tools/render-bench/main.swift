@@ -95,9 +95,9 @@ Task { @MainActor in
     let rect = NSRect(x: -9000, y: 200, width: size.width, height: size.height)
     let window = BenchWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {
+    let host = NSHostingView<AnyView>(rootView: AnyView(Zoomed(minSize: CGSize(width: 900, height: 560)) {
         MainWindow().environment(model).environment(nav).lookScheme()
-    }.frame(maxWidth: .infinity, maxHeight: .infinity))
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)))
     host.frame = NSRect(origin: .zero, size: size)
     window.contentView = host
     window.setFrame(rect, display: true)
@@ -122,6 +122,42 @@ Task { @MainActor in
         }
         let h = meter.since(t0)
         return (h.reduce(0) { $0 + $1.ms }, h.map(\.ms).max() ?? 0, drawn, last - t0)
+    }
+    // RENDER_BENCH_FLOOR=1: SwiftUI's own floor (MB-716): 40 bare rows, an author line and its words, drawn the way the
+    // thread draws them (a LazyVStack in a ScrollView), the main thread's held time to settled, no app views at all.
+    if ProcessInfo.processInfo.environment["RENDER_BENCH_FLOOR"] != nil {
+        struct Bare: View {
+            let posts: [[String: Any]]
+            var body: some View {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(0..<posts.count, id: \.self) { i in
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) { Text("Author \(i)").fontWeight(.semibold); Text("10:0\(i % 10)").font(.caption).foregroundStyle(.secondary) }
+                                Text((posts[i]["id"] as? String) ?? "a post that says something in a line or two of words")
+                                    .font(.system(size: 15)).lineSpacing(5)
+                            }
+                            .frame(maxWidth: 700, alignment: .leading).frame(maxWidth: .infinity)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                        }
+                    }
+                }
+            }
+        }
+        var floors: [Double] = []
+        for _ in 0..<opens {
+            host.rootView = AnyView(Color.clear)
+            await settle(0.5)
+            let t0 = now()
+            host.rootView = AnyView(Bare(posts: Array(newest.prefix(40))))
+            host.layoutSubtreeIfNeeded()          // the layout and draw itself, on this thread, timed directly (the meter sees holds over 25 ms)
+            host.displayIfNeeded()
+            let direct = (now() - t0) * 1000
+            await settle(1.0)
+            floors.append(max(direct, meter.since(t0).reduce(0) { $0 + $1.ms }))
+        }
+        floors.sort()
+        print(String(format: "RESULT floor: 40 bare rows, median held %.0f ms (min %.0f, max %.0f)", floors[floors.count / 2], floors.first ?? 0, floors.last ?? 0))
     }
     var rows: [String] = []
     var totals: [Double] = []

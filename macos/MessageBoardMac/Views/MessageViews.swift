@@ -319,7 +319,7 @@ struct MessageRow: View {
     }
 
     /// The reading column's width: the room a line of 15 pt words reads in.
-    static let column: CGFloat = 700
+    static let column: CGFloat = 640
 
     /// Its menu's items, in a view of their own: SwiftUI makes them when a menu opens, not for every post.
     private func menu(full: Bool) -> PostMenuItems {
