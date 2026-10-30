@@ -1031,6 +1031,16 @@ pub fn set_dir(dir: &Path) {
     }
 }
 
+/// Whether the extension unpacked at `root` is a client (it has a `[client]`): a package `pm add` or core's job has just
+/// installed (AGC-76). The folder is read again for it at once, not within [`AGAIN`].
+pub fn is_client(root: &Path) -> bool {
+    let is = std::fs::read_to_string(root.join("extension.toml")).is_ok_and(|t| t.contains("[client"));
+    if is {
+        KNOWN.lock().unwrap().at = None;
+    }
+    is
+}
+
 /// Each extension in `dir` whose manifest has a `[client]`, by id, its folder read with a limit (guarded.rs; the node
 /// asks for these before its socket, and on 22 Oct one linked into ~/Documents held that up for 4 h 47 min): None for
 /// one whose folder hasn't answered.
