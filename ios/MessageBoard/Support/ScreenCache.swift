@@ -7,6 +7,9 @@ import Foundation
 
 extension AppModel {
     static let threadCacheLimit = 30
+    static let prefetchAtOnce = 3
+    /// the threads in a list's view fetched ahead: its newest, not only the unread (prefetch)
+    static let prefetchInView = 12
 
     /// Where an opening thread's posts come from, for its timing (MB-199): fetched ahead and not
     /// opened yet, kept from an earlier visit, or nothing yet.
@@ -40,21 +43,35 @@ extension AppModel {
         }
     }
 
-    /// Fetch threads ahead (at most three at a time), skipping ones already up to date.
+    /// Fetch threads ahead, a few at a time at low priority (never ahead of a click: an open is a normal-priority
+    /// task), skipping ones already up to date. Asked again, it replaces the line of those still waiting, so
+    /// the list in view is the one fetched; threads fetched this session are only fetched again once the
+    /// list says they have a newer post (MB-729: a read thread you hadn't opened was cold, and its open waited on core).
     func prefetch(threads: [(id: Int, lastPostAt: Double?)]) {
-        guard let api else { return }
-        let wanted = threads.filter { t in
-            !prefetching.contains(t.id)
-                && (threadCache[t.id].map { $0.posts.last?.createdAt ?? 0 < (t.lastPostAt ?? 0) } ?? true)
-        }.prefix(3)
-        for t in wanted {
+        prefetchLine = threads.filter { t in
+            !prefetching.contains(t.id) && (threadCache[t.id].map { $0.posts.last?.createdAt ?? 0 < (t.lastPostAt ?? 0) }
+                                            ?? !prefetchTried.contains(t.id))
+        }
+        pumpPrefetch()
+    }
+
+    private func pumpPrefetch() {
+        guard let api else { prefetchLine = []; return }
+        while prefetching.count < Self.prefetchAtOnce, !prefetchLine.isEmpty {
+            let t = prefetchLine.removeFirst()
+            guard !prefetching.contains(t.id) else { continue }
             prefetching.insert(t.id)
+            prefetchTried.insert(t.id)
             Task(priority: .utility) {
-                defer { prefetching.remove(t.id) }
                 if let detail = try? await api.threadScreen(t.id).detail {   // one request where core can (MB-313)
-                    remember(detail)
-                    prefetchedThreads.insert(t.id)      // its first open counts as "prefetched" (Perf)
+                    // the page the open itself kept is newer than a fetch that was already on its way
+                    if let own = threadCache[t.id], own.posts.last?.id ?? 0 >= detail.posts.last?.id ?? 0 {} else {
+                        remember(detail)
+                        prefetchedThreads.insert(t.id)      // its first open counts as "prefetched" (Perf)
+                    }
                 }
+                prefetching.remove(t.id)
+                pumpPrefetch()
             }
         }
     }

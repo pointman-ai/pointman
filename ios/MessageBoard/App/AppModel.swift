@@ -312,6 +312,8 @@ final class AppModel {
     /// the records were asked for since the events started following on from their cursor (or since a sign-in)
     @ObservationIgnored private var recordsAsked = false
     @ObservationIgnored var prefetching: Set<Int> = []
+    @ObservationIgnored var prefetchLine: [(id: Int, lastPostAt: Double?)] = []
+    @ObservationIgnored var prefetchTried: Set<Int> = []
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
     @ObservationIgnored private var boardReloadedAt = Date.distantPast
@@ -1699,6 +1701,8 @@ final class AppModel {
         threadCache = [:]
         threadCacheOrder = []
         prefetchedThreads = []
+        prefetchLine = []
+        prefetchTried = []
         threadMedia = [:]
         channelCache = [:]
         inboxCache = nil
@@ -1717,6 +1721,11 @@ final class AppModel {
 
     func unpair() {
         disk?.clear()                                    // what this device kept of the board goes too
+        threadCache = [:]                                // and in memory: the next sign-in never opens on these
+        threadCacheOrder = []
+        prefetchedThreads = []
+        prefetchLine = []
+        prefetchTried = []
         todayStore.reset()
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")
