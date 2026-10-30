@@ -54,6 +54,7 @@ RENDER_BENCH_LEVEL = "render-bench's environment, not the apps': with RENDER_BEN
 RENDER_BENCH_ONLY = "render-bench's environment, not the apps': which suite to run (latency, opens)"
 RENDER_BENCH_RUNS = "render-bench's environment, not the apps': how many runs each latency interaction gets"
 RENDER_BENCH_JSON = "render-bench's environment, not the apps': a file the latency suite writes its figures to"
+XCTestConfigurationFilePath = "XCTest's environment, not the apps': set in a test host, so the Mac app keeps its Keychain in memory (MB-740)"
 
 [[group]]
 id = "app-theme"
