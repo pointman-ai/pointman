@@ -837,6 +837,15 @@ impl View {
         (n > 0).then(|| Line::from(words).style(Style::new().fg(Color::DarkGray)))
     }
 
+    /// A list's title, and how many quiet agents are folded away: its fold line is at the bottom, past what a short
+    /// terminal shows (cairn's clean-up at 80×24, PT-14).
+    fn folded(&self, title: String) -> String {
+        match self.quiet() {
+            n if n > 0 && !self.all => format!("{title} · +{n} quiet"),
+            _ => title,
+        }
+    }
+
     /// Of `rows`, this machine's agents with no session of its node's to open: Chat's second half.
     fn without_session<'a>(&'a self, rows: Vec<Row<'a>>) -> impl Iterator<Item = Row<'a>> + 'a {
         let here = self.machine(&self.here).map_or(self.here.as_str(), |m| m.name.as_str());
@@ -1006,11 +1015,7 @@ impl View {
         let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
         let now = (self.clock)();
         let lines: Vec<Line> = rows.iter().map(|r| row_line(r, now)).chain(self.fold_line()).collect();
-        // the box shows its top: how many are folded away, in its title too
-        let mut title = format!("Agents · {running} of {} running", rows.len());
-        if !self.all && self.quiet() > 0 {
-            title.push_str(&format!(" · +{} quiet", self.quiet()));
-        }
+        let title = self.folded(format!("Agents · {running} of {} running", rows.len()));
         f.render_widget(Paragraph::new(lines).block(boxed(&title)), agents);
         let (_, waits) = Screen::Needs.later().unwrap_or(("", ""));
         let text = Paragraph::new(Line::from(waits).style(Style::new().fg(Color::DarkGray)))
@@ -1172,7 +1177,7 @@ impl View {
         let items: Vec<ListItem> =
             rows.iter().map(|r| ListItem::new(row_line(r, now))).chain(self.fold_line().map(ListItem::new)).collect();
         let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
-        let title = format!("Agents · {running} of {} running", rows.len());
+        let title = self.folded(format!("Agents · {running} of {} running", rows.len()));
         picked_list(f, left, &title, items, (!rows.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
@@ -1206,7 +1211,8 @@ impl View {
             })
             .chain(self.fold_line().map(ListItem::new))
             .collect();
-        picked_list(f, left, &format!("Agents on {}", self.here), items, (!talks.is_empty()).then_some(self.picked));
+        let title = self.folded(format!("Agents on {}", self.here));
+        picked_list(f, left, &title, items, (!talks.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
         match talks.get(self.picked) {
@@ -2395,7 +2401,10 @@ mod tests {
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
-        assert!(has(&lines, "+1 quiet · a shows all"), "{lines:#?}");
+        assert!(
+            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2 of 5 running · +1 quiet"),
+            "{lines:#?}"
+        );
         // the fold line isn't one to pick: j stops at the last agent
         for _ in 0..9 {
             v.key(key(KeyCode::Char('j')));
@@ -2495,7 +2504,11 @@ mod tests {
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
-        assert!(at("w2V-p1") < at("@macnet") && at("@macnet") < at("@editor") && at("@editor") < at("+1 quiet"));
+        assert!(
+            at("w2V-p1") < at("@macnet")
+                && at("@macnet") < at("@editor")
+                && at("@editor") < at("+1 quiet · a shows all")
+        );
         assert!(!has(&lines, "@airsetup"), "the Air's agents are the Air's");
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
         assert!(lines[at("@macnet")].contains("running") && lines[at("@macnet")].contains("no session"));
