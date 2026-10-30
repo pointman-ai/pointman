@@ -2045,8 +2045,12 @@ final class AppModel {
     }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
-    /// dailies:// as older posts have them.
-    nonisolated static let schemes: Set<String> = ["pointman", "messageboard", "dailies"]
+    /// dailies:// as older posts have them. The Mac's Debug build registers them with `-dev` (MB-740), so a link opened
+    /// from outside reaches it as pointman-dev:// and goes where pointman:// would.
+    nonisolated static let schemes: Set<String> = {
+        let own: Set<String> = ["pointman", "messageboard", "dailies"]
+        return Bundle.main.bundleIdentifier == PairedBoard.macDev ? own.union(own.map { $0 + "-dev" }) : own
+    }()
 
     /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
     nonisolated static func route(for url: URL) -> Route? {

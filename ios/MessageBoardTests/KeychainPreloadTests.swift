@@ -43,6 +43,8 @@ final class KeychainPreloadTests: XCTestCase {
     func testTheMacTestHostNeverTouchesTheKeychain() throws {
         XCTAssertEqual(Bundle.main.bundleIdentifier, PairedBoard.macDev, "the test host is the Debug build, not his app")
         XCTAssertEqual(PairedBoard.folder(), "Pointman-dev", "its caches are its own")
+        XCTAssertTrue(AppModel.schemes.isSuperset(of: ["pointman-dev", "messageboard-dev", "dailies-dev", "pointman"]),
+                      "its own links, as its Info.plist registers them, and the board's")
         XCTAssertTrue(Keychain.startsInMemory)
         XCTAssertTrue(Keychain.inMemoryOnly)
         let saved = MachineTrust.all()
