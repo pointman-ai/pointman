@@ -53,9 +53,9 @@ actor MediaCache {
     init() {
         // in folders of Pointman's own: out of the sandbox, Caches and Application Support are the whole Mac's
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        imageDir = caches.appendingPathComponent("Pointman/images", isDirectory: true)
+        imageDir = caches.appendingPathComponent("\(PairedBoard.folder())/images", isDirectory: true)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        offlineDir = support.appendingPathComponent("Pointman/offline", isDirectory: true)
+        offlineDir = support.appendingPathComponent("\(PairedBoard.folder())/offline", isDirectory: true)
         try? FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: offlineDir, withIntermediateDirectories: true)
         memory.totalCostLimit = 400 * 1024 * 1024
@@ -213,7 +213,7 @@ actor MediaCache {
     nonisolated func offlineURL(for file: FileRef) -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let ext = file.fileExtension.isEmpty ? "bin" : file.fileExtension
-        return support.appendingPathComponent("Pointman/offline/\(file.sha256).\(ext)")
+        return support.appendingPathComponent("\(PairedBoard.folder())/offline/\(file.sha256).\(ext)")
     }
 
     nonisolated func isOffline(_ file: FileRef) -> Bool {

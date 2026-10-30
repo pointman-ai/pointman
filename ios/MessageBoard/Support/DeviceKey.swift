@@ -132,7 +132,7 @@ enum DeviceKey {
 
     /// `blob` is this device's key from now on, in the old one's place.
     static func adopt(_ blob: Data) throws {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
         kept.withLock { $0 = nil }
         try store(blob, needs: signsUnasked)
     }
@@ -165,7 +165,7 @@ enum DeviceKey {
     /// Tests on the simulator: `raw`, a stand-in key, kept as this device's, as made to ask for `needs` (nil:
     /// one made before that was written down), so a replacement can be run.
     static func keepForTests(_ raw: Data, needs: String?) throws {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
         kept.withLock { $0 = nil }
         try store(raw, needs: needs)
     }
@@ -173,7 +173,7 @@ enum DeviceKey {
 
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
     static func forget() {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
         kept.withLock { $0 = nil }
         UserDefaults.standard.removeObject(forKey: DeviceRegistration.registeredKey)
     }
@@ -200,6 +200,7 @@ enum DeviceKey {
     /// the key's blob, and what it was made to ask for (nil for one made before that was kept)
     private static func stored() throws -> (blob: Data, needs: String?)? {
         if let held = kept.withLock({ $0 }) { return held }
+        if Keychain.inMemoryOnly { return nil }           // a harness or a test: a key of its own, in memory (MB-740)
         #if DEBUG
         keychainReads += 1
         #endif
@@ -219,6 +220,7 @@ enum DeviceKey {
     }
 
     private static func store(_ blob: Data, needs: String?) throws {
+        if Keychain.inMemoryOnly { kept.withLock { $0 = (blob: blob, needs: needs) }; return }
         var q = query()
         q[kSecValueData as String] = blob
         q[kSecAttrDescription as String] = needs

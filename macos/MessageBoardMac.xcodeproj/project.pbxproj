@@ -1742,7 +1742,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac;
+				MB_URL_SUFFIX = "-dev";
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac.dev;
 				PRODUCT_MODULE_NAME = Message_Board;
 				PRODUCT_NAME = Pointman;
 				SDKROOT = macosx;
@@ -1849,6 +1850,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				MB_URL_SUFFIX = "";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac;
 				PRODUCT_MODULE_NAME = Message_Board;
 				PRODUCT_NAME = Pointman;

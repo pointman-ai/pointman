@@ -239,6 +239,7 @@ Task { @MainActor in
     exit(0)
 }
 
+Keychain.inMemory()                        // never the login Keychain: each build is a new app to macOS, so a read prompted James (MB-740)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 app.run()
