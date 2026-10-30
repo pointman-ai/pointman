@@ -104,6 +104,8 @@ pub struct Options {
     pub workspace_mcp: Option<WorkspaceMcp>,
     /// fseventsd's watch, on a Mac (fseventsd.rs): part `fseventsd`, from its last reading.
     pub fseventsd: Option<Arc<super::fseventsd::Watch>>,
+    /// The disk home is on (disk.rs): part `disk`, from its last reading.
+    pub disk: Option<Arc<super::disk::Watch>>,
     /// Folders that haven't answered a read (guarded.rs, MB-612): part `folders` while any is out.
     pub folders: Option<Arc<crate::guarded::Watch>>,
     /// node.keep_awake, followed (awake.rs): part `node/awake` while it's on.
@@ -330,6 +332,7 @@ impl Health {
                 .map(|p| crate::socketwire::answer(p, &super::PART_NULLS).to_value()),
         );
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
+        out.extend(self.o.disk.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.folders.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
         out.extend(self.o.relay.as_ref().and_then(|r| r.part()).map(|p| p.value()));
@@ -1082,6 +1085,7 @@ mod tests {
                 other_accounts: None,
                 workspace_mcp: None,
                 fseventsd,
+                disk: None,
                 folders: None,
                 awake,
                 relay: None,
