@@ -225,10 +225,10 @@ final class Navigator {
     }
 
     /// A profile, a file, a post's files or a task's card (MB-737): the panel already showing it, else a new one beside the one
-    /// with the keys, which takes them.
+    /// with the keys, which takes the focus. Its views take the keys themselves (a card's Posts after T); enterPanel would
+    /// clear the first responder they've just taken.
     func showInPanel(_ content: PanelContent) {
         withAnimation(.snappy(duration: 0.2)) { panels.show(content) }
-        Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
     }
 
     /// A page from a link: in a panel beside the open thread (649 [4330]), or beside the panel with the keys where
