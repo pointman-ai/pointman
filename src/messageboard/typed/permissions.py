@@ -1,7 +1,6 @@
 """permissions_service.proto's PermissionService in core (TYPES-5): each call is today's /v1 route underneath
-(v1/permissions.py), answered as the .proto's messages. /v1's handles become MemberRefs, its list names an enum. A
-rule for an agent's own session (CreatePermission without a list: TYPES-7) goes through
-mcp_access.create_permission: a decision on its post, with no id of its own."""
+(v1/permissions.py), answered as the .proto's messages. /v1's handles become MemberRefs, its list names an enum,
+and a rule asked for without a list goes in the one its form says (MB-722: permissions.list_for)."""
 
 from __future__ import annotations
 
@@ -9,7 +8,7 @@ from starlette.responses import Response
 
 from pointman.v1 import common_pb2, refs_pb2, permissions_pb2, permissions_service_pb2
 
-from ..server import board, db, mcp_access, permissions
+from ..server import board, permissions
 from ..server.v1 import permissions as v1_perm
 from ..server.v1.common import ApiError, decode, encode
 from ..server.v1.models import NewPermission, PermissionApproval, Signed
@@ -44,9 +43,11 @@ def permission_pb(c, q) -> tuple[permissions_pb2.Permission, common_pb2.Linked]:
 
 
 def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
-    if not req.HasField("list"):
-        return session_rule(req, x)
-    body = checked(NewPermission, rule=req.rule, list=NAMES[req.list], why=req.why, thread=req.thread.id,
+    try:
+        list_ = NAMES[req.list] if req.HasField("list") else permissions.list_for(req.rule)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    body = checked(NewPermission, rule=req.rule, list=list_, why=req.why, thread=req.thread.id,
                    machine=req.machine.name if req.HasField("machine") else None)
     q = v1_perm.create_permission(body, Response(), w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
@@ -54,32 +55,6 @@ def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Ca
                        (decode("permission", q.id),)).fetchone()["message_id"]
     return link(x, permissions_service_pb2.CreatePermissionResponse(
         permission=perm, linked=linked, post=refs_pb2.PostRef(id=encode("post", card))))
-
-
-def session_rule(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
-    """A rule without a list: a decision for the owners in the thread; allowed, the agent's session starts
-    again with the rule."""
-    me = board.member(x.c, x.p.member_id)
-    if me["kind"] != "agent":
-        raise ApiError(403, "forbidden", "list: a person asks for a rule in a machine's settings file; without a list "
-                                         "it's an agent's own session's")
-    if req.HasField("machine"):
-        raise ApiError(422, "invalid_request", "machine: only with list, for a machine's settings file; your session's "
-                                               "rule is for wherever you run")
-    try:
-        with db.transaction(x.c):
-            mid = mcp_access.create_permission(x.c, x.p.member_id, req.rule, req.why,
-                                               decode("thread", req.thread.id))
-            board.in_thread(x.c, x.p.member_id, mid, "posting")
-    except board.BoardError as e:
-        raise ApiError(400, "invalid_request", str(e)) from None
-    ids, summaries = members(x.c, [me["handle"]])
-    perm = permissions_pb2.Permission(rule=db.loads(board.message(x.c, mid)["meta"], {})["permission"]["rule"],
-                                      why=req.why, asked_by=ids[me["handle"]], state=State.STATE_OPEN)
-    if machine := permissions.machine_of(me):
-        perm.machine.name = machine
-    return link(x, permissions_service_pb2.CreatePermissionResponse(
-        permission=perm, linked=common_pb2.Linked(members=summaries), post=refs_pb2.PostRef(id=encode("post", mid))))
 
 
 def GetPermission(req: permissions_service_pb2.GetPermissionRequest, x: Call):

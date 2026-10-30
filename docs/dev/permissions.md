@@ -8,10 +8,12 @@ device-key signature.
 Every verb names its list, allow or deny or one of the others (James, [5142]), and the apps can see
 what's there on each machine.
 
-This is a second path beside `create_permission`'s per-agent grants (no `list`) (agents-mcp.md §13): those go on the
-agent's registry entry and into its runs' `--allowedTools`. These go in the machine's settings file, so
-every Claude Code session of that user on that machine has them, including `autoMode` rules, which Claude
-Code reads only from there.
+These go in the machine's settings file, so every Claude Code session of that user on that machine has them,
+including `autoMode` rules, which Claude Code reads only from there. Since MB-722 (James, 649 [27159]: "ask once
+and that permission is given to agents on that node") it's the only place an agent's `create_permission`
+asks for: without a `list`, `permissions.allow` for a Claude Code rule, `autoMode.allow` for one in words. The
+per-agent rules of before, on the agent's registry entry and into its runs' `--allowedTools` (agents-mcp.md §13),
+are only set by people now.
 
 ## The flow
 
@@ -24,7 +26,8 @@ Code reads only from there.
    unchanged. **Not now** declines it, unsigned.
 3. **Add** (the node). The node checks the signature against the devices pinned on that machine, writes
    the rule, and answers the job. Core marks the card and replies in the thread, mentioning whoever asked,
-   so an agent wakes and carries on. The rule applies from the agent's next run.
+   so an agent wakes and carries on. The rule applies from each agent's next run there; an agent that asked for
+   its own machine's starts again with it at once (waking.renew).
 4. **Remove** (no signature, at the machine). `pointman permissions remove <list> <rule>` only takes rules
    **out of** lists that allow (`permissions.allow`, `autoMode.allow`, `autoMode.environment`). Removing a deny
    or ask rule loosens things, so it's refused: ask James.
