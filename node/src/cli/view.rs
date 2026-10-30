@@ -873,10 +873,11 @@ impl View {
     }
 
     /// The Agents box's title: how many are running of every agent, quiet ones too, and how many are quiet (cairn's
-    /// review, PT-14: "of" the ones shown read as all of them, fewer than the quiet).
+    /// review, PT-14: "of" the ones shown read as all of them, fewer than the quiet). "12/170", so at 80 columns
+    /// there's room for a digit more of each (pt14nix, [28477]).
     fn agents_title(&self, rows: &[Row]) -> String {
         let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
-        self.folded(format!("Agents · {running} of {} running", self.every_row().len()))
+        self.folded(format!("Agents · {running}/{} running", self.every_row().len()))
     }
 
     /// Of `rows`, this machine's agents with no session of its node's to open: Chat's second half.
@@ -2438,7 +2439,7 @@ mod tests {
         let mut v = view();
         v.took(Ok(board()), "10:38");
         // of every agent, the quiet one too (cairn's review, PT-14: "of" the five shown read as all of them)
-        assert!(has(&drawn(&v), "Agents · 2 of 6 running · 1 quiet"), "the overview's box");
+        assert!(has(&drawn(&v), "Agents · 2/6 running · 1 quiet"), "the overview's box");
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
@@ -2477,7 +2478,7 @@ mod tests {
         let lines = drawn(&v);
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
         assert!(
-            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2 of 6 running · 1 quiet"),
+            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2/6 running · 1 quiet"),
             "{lines:#?}"
         );
         // the fold line isn't one to pick: j stops at the last agent
@@ -2488,7 +2489,7 @@ mod tests {
         v.key(key(KeyCode::Char('a')));
         let lines = drawn(&v);
         assert!(has(&lines, "@agentgone") && has(&lines, "1 quiet shown · a folds them"), "{lines:#?}");
-        assert!(has(&lines, "Agents · 2 of 6 running · 1 quiet"), "the same agents, shown or folded");
+        assert!(has(&lines, "Agents · 2/6 running · 1 quiet"), "the same agents, shown or folded");
         assert!(!has(&lines, "@archive"), "despawned stays out, all or not");
         assert_eq!(v.rows()[v.picked].handle, "editor", "the pick stays on its agent");
         // @agentgone, @airsetup, @editor: back two to it
@@ -2614,7 +2615,7 @@ mod tests {
         v.took_local(Ok(local()));
         v.key(key(KeyCode::Tab));
         let lines = drawn_at(&v, 80, 24);
-        assert!(has(&lines, "Agents · 2 of 6 running · 1 quiet "), "{lines:#?}");
+        assert!(has(&lines, "Agents · 2/6 running · 1 quiet "), "{lines:#?}");
         assert!(lines.iter().any(|l| l.contains("@macnet") && l.contains("mac-m4")), "{lines:#?}");
         v.key(key(KeyCode::Tab));
         let lines = drawn_at(&v, 80, 24);
