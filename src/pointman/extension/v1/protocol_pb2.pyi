@@ -410,20 +410,22 @@ class PaneEventRequest(_message.Message):
     def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class SessionPrepareRequest(_message.Message):
-    __slots__ = ("run", "agent", "client", "folder", "model", "connectors")
+    __slots__ = ("run", "agent", "client", "folder", "model", "connectors", "key_labels")
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     CLIENT_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     CONNECTORS_FIELD_NUMBER: _ClassVar[int]
+    KEY_LABELS_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
     client: str
     folder: str
     model: str
     connectors: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ...) -> None: ...
+    key_labels: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ..., key_labels: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SessionPrepareResponse(_message.Message):
     __slots__ = ("env", "account", "key_label")

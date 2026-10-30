@@ -2186,7 +2186,7 @@ impl Extensions {
 
     /// What the extensions with `[sessions]` add to a run before it starts: {env, account}. Only the
     /// variables each one's manifest names are kept, and one that fails or is slow changes nothing.
-    pub async fn prepare_session(&self, info: SessionPrepareRequest) -> crate::runs::Prepared {
+    pub async fn prepare_session(&self, mut info: SessionPrepareRequest) -> crate::runs::Prepared {
         let client = info.client.clone();
         let mut out_env: BTreeMap<String, String> = BTreeMap::new();
         let mut account = None;
@@ -2194,6 +2194,10 @@ impl Extensions {
         // all asked at once, each run's start waiting on the slowest rather than on them all in turn (rota
         // and github each may ask core for their vault items first), and taken in order as before
         let hosts = self.session_hosts(&client);
+        // the client's keys to pick from, by label (EXT-113): the node reads its key, so no hook needs to open one
+        if !hosts.is_empty() {
+            info.key_labels = self.client_key_labels(&client).await;
+        }
         let asks = hosts.iter().map(|host| {
             let info = &info;
             async move {
@@ -2251,6 +2255,20 @@ impl Extensions {
                 crate::runs::Prepared { env: out_env.into_iter().collect(), account, error: None }
             }
             Err(error) => crate::runs::Prepared { error: Some(error), ..Default::default() },
+        }
+    }
+
+    /// The labels of a client's own keys this machine holds a seal of (EXT-113): "" for its key itself, and each
+    /// `<key>.<label>`'s label. Empty for a client with no vault key, or when core can't say.
+    async fn client_key_labels(&self, client: &str) -> Vec<String> {
+        let Some(key) = crate::clientspec::named(client).and_then(|s| s.client_key()) else { return vec![] };
+        let Some((ext, _)) = key.secret.split_once('.') else { return vec![] };
+        match self.vault_names(&format!("{ext}.")).await {
+            Ok(names) => key_labels(&key.secret, &names),
+            Err(e) => {
+                warn!("couldn't list {client}'s keys for a run: {e}");
+                vec![]
+            }
         }
     }
 
@@ -2603,6 +2621,21 @@ fn valid_key_label(l: &str) -> bool {
     (1..=32).contains(&l.len())
         && l.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The labels among the vault's `names` of the key `secret` (EXT-113): "" for `secret` itself, and each
+/// `<secret>.<label>` a hook may name, sorted.
+fn key_labels(secret: &str, names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = names
+        .iter()
+        .filter_map(|n| match n.strip_prefix(secret)? {
+            "" => Some(String::new()),
+            rest => rest.strip_prefix('.').filter(|l| valid_key_label(l)).map(str::to_string),
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// A run's PATH with each extension's `[sessions] path` folders first, by extension id (MB-708), then `rest`: None
@@ -3094,6 +3127,14 @@ env = "VAULT_FIXTURE_KEY"
             assert!(validate_client_key(&ext, &state, "vaulttoy", name).is_err(), "{name}");
         }
         assert!(valid_key_label("work-2") && !valid_key_label("") && !valid_key_label(&"a".repeat(33)));
+        // what a session hook hears it may pick from: the same names, as labels, and "" for the key itself
+        let names: Vec<String> = ["vaulttoy.key.work", "vaulttoy.other", "vaulttoy.key", "vaulttoy.key.Work"]
+            .into_iter()
+            .chain(["vaulttoy.keyx", "vaulttoy.key.a.b", "vaulttoy.key.home", "vaulttoy.key.work"])
+            .map(String::from)
+            .collect();
+        assert_eq!(key_labels("vaulttoy.key", &names), ["", "home", "work"]);
+        assert!(key_labels("vaulttoy.key", &["vaulttoy.other".into()]).is_empty());
         for (id, name) in [("vaulttoy", "other.key"), ("../vaulttoy", "../vaulttoy.key"), ("missing", "missing.key")] {
             assert!(validate_client_key(&ext, &state, id, name).is_err());
         }

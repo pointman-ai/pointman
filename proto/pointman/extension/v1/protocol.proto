@@ -484,6 +484,10 @@ message SessionPrepareRequest {
   optional string model = 5;
   // The connectors its run has.
   repeated string connectors = 6;
+  // Which of the client's sealed keys this machine holds, for `key_label` to pick from (EXT-113): the label of each
+  // `<client.key.secret>.<label>`, and "" for `<client.key.secret>` itself. Names only, so a hook can pick a key
+  // without being able to open one. Empty for a client with no vault key.
+  repeated string key_labels = 7;
 }
 
 message SessionPrepareResponse {
