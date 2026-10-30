@@ -410,23 +410,25 @@ class PaneEventRequest(_message.Message):
     def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class SessionPrepareRequest(_message.Message):
-    __slots__ = ("run", "agent", "client", "folder", "model", "connectors")
+    __slots__ = ("run", "agent", "client", "folder", "model", "connectors", "key_labels")
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     CLIENT_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     CONNECTORS_FIELD_NUMBER: _ClassVar[int]
+    KEY_LABELS_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
     client: str
     folder: str
     model: str
     connectors: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ...) -> None: ...
+    key_labels: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ..., key_labels: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SessionPrepareResponse(_message.Message):
-    __slots__ = ("env", "account")
+    __slots__ = ("env", "account", "key_label")
     class EnvEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -436,9 +438,11 @@ class SessionPrepareResponse(_message.Message):
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     ENV_FIELD_NUMBER: _ClassVar[int]
     ACCOUNT_FIELD_NUMBER: _ClassVar[int]
+    KEY_LABEL_FIELD_NUMBER: _ClassVar[int]
     env: _containers.ScalarMap[str, str]
     account: str
-    def __init__(self, env: _Optional[_Mapping[str, str]] = ..., account: _Optional[str] = ...) -> None: ...
+    key_label: str
+    def __init__(self, env: _Optional[_Mapping[str, str]] = ..., account: _Optional[str] = ..., key_label: _Optional[str] = ...) -> None: ...
 
 class SessionEndedRequest(_message.Message):
     __slots__ = ("run", "agent", "client", "account", "status", "error", "limits")

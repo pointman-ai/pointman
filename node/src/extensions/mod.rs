@@ -2186,13 +2186,18 @@ impl Extensions {
 
     /// What the extensions with `[sessions]` add to a run before it starts: {env, account}. Only the
     /// variables each one's manifest names are kept, and one that fails or is slow changes nothing.
-    pub async fn prepare_session(&self, info: SessionPrepareRequest) -> crate::runs::Prepared {
+    pub async fn prepare_session(&self, mut info: SessionPrepareRequest) -> crate::runs::Prepared {
         let client = info.client.clone();
         let mut out_env: BTreeMap<String, String> = BTreeMap::new();
         let mut account = None;
+        let mut key_label: Option<String> = None;
         // all asked at once, each run's start waiting on the slowest rather than on them all in turn (rota
         // and github each may ask core for their vault items first), and taken in order as before
         let hosts = self.session_hosts(&client);
+        // the client's keys to pick from, by label (EXT-113): the node reads its key, so no hook needs to open one
+        if !hosts.is_empty() {
+            info.key_labels = self.client_key_labels(&client).await;
+        }
         let asks = hosts.iter().map(|host| {
             let info = &info;
             async move {
@@ -2223,6 +2228,11 @@ impl Extensions {
             if let Some(a) = got.account {
                 account = Some(a.chars().take(64).collect());
             }
+            // which of the client's sealed keys (EXT-113): a label only, never the key itself. When two hosts both
+            // answer one, the last in host order wins.
+            if let Some(l) = got.key_label.filter(|l| valid_key_label(l)) {
+                key_label = Some(l);
+            }
         }
         // their own folders first on the run's PATH ([sessions] path, MB-708), in extension-id order
         let firsts: Vec<(String, PathBuf, Vec<String>)> = hosts
@@ -2239,7 +2249,7 @@ impl Extensions {
             }
         }
         // Required client credentials are delivered last, so session hooks cannot override them.
-        match self.prepare_client_key(&client, &info.agent.name).await {
+        match self.prepare_client_key(&client, &info.agent.name, key_label.as_deref()).await {
             Ok(env) => {
                 out_env.extend(env);
                 crate::runs::Prepared { env: out_env.into_iter().collect(), account, error: None }
@@ -2248,16 +2258,36 @@ impl Extensions {
         }
     }
 
+    /// The labels of a client's own keys this machine holds a seal of (EXT-113): "" for its key itself, and each
+    /// `<key>.<label>`'s label. Empty for a client with no vault key, or when core can't say.
+    async fn client_key_labels(&self, client: &str) -> Vec<String> {
+        let Some(key) = crate::clientspec::named(client).and_then(|s| s.client_key()) else { return vec![] };
+        let Some((ext, _)) = key.secret.split_once('.') else { return vec![] };
+        match self.vault_names(&format!("{ext}.")).await {
+            Ok(names) => key_labels(&key.secret, &names),
+            Err(e) => {
+                warn!("couldn't list {client}'s keys for a run: {e}");
+                vec![]
+            }
+        }
+    }
+
     /// Only an installed client's own declared key is fetched; built-in/vendor-login clients need none.
-    async fn prepare_client_key(&self, client: &str, handle: &str) -> Result<Vec<(String, String)>, String> {
+    async fn prepare_client_key(
+        &self,
+        client: &str,
+        handle: &str,
+        label: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
         let spec = crate::clientspec::named(client).ok_or("the run's client is not installed")?;
-        self.deliver_client_key(spec, handle).await
+        self.deliver_client_key(spec, handle, label).await
     }
 
     async fn deliver_client_key(
         &self,
         spec: &dyn crate::clientspec::ClientSpec,
         handle: &str,
+        label: Option<&str>,
     ) -> Result<Vec<(String, String)>, String> {
         let client = spec.client().name;
         let Some(key) = spec.client_key() else { return Ok(vec![]) };
@@ -2270,7 +2300,11 @@ impl Extensions {
             None if key.file.is_none() => self.opts.state_dir.clone(), // env-only delivery never writes here
             None => return Err("the client's home root has not been configured".into()),
         };
-        let name = key.secret.clone();
+        // A session hook may pick which of the client's sealed keys (`<secret>.<label>`), never set one.
+        let name = match label {
+            Some(l) => format!("{}.{l}", key.secret),
+            None => key.secret.clone(),
+        };
         let (dir, state, id, item) =
             (self.opts.extensions_dir.clone(), self.ext_state(), client.to_string(), name.clone());
         let watch = format!("client-key:{client}:{handle}");
@@ -2285,6 +2319,10 @@ impl Extensions {
             .open_secret_if_present(&name, client, true)
             .await
             .map_err(|_| "the client's vault key could not be opened; check this machine's vault access".to_string())?;
+        // A hook that names a label asked for that one key: without it the run must not start keyless.
+        if label.is_some() && value.is_none() {
+            return Err(format!("no vault item {name} sealed for this machine"));
+        }
         spec.apply_client_key(&home_root, handle, value.as_deref())
             // Never return an adapter error that could include the value it was handed.
             .map_err(|_| "the client's vault key could not be delivered".to_string())
@@ -2555,7 +2593,10 @@ impl Extensions {
 /// or a development manifest's provenance claim. Errors deliberately omit manifest contents.
 fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Result<(), String> {
     let denied = || "the client's key must be declared and permitted by its installed release".to_string();
-    if !crate::behaviors::valid_id(client) || name != format!("{client}.key") {
+    // the key itself, or one of its labels (`<client>.key.<label>`, EXT-113): both are the key the client declares
+    let declared = format!("{client}.key");
+    let labelled = name.strip_prefix(&format!("{declared}.")).is_some_and(valid_key_label);
+    if !crate::behaviors::valid_id(client) || (name != declared && !labelled) {
         return Err(denied());
     }
     let root = root_in(dir, state, client).ok_or_else(denied)?;
@@ -2567,12 +2608,34 @@ fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Re
     if manifest.id() != client
         || !version::valid(manifest.version())
         || root != dir.join(client).join(manifest.version())
-        || declaration != Some(name)
-        || !manifest.allows_secret(name)
+        || declaration != Some(declared.as_str())
+        || !manifest.allows_secret(&declared)
     {
         return Err(denied());
     }
     Ok(())
+}
+
+/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault.
+fn valid_key_label(l: &str) -> bool {
+    (1..=32).contains(&l.len())
+        && l.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The labels among the vault's `names` of the key `secret` (EXT-113): "" for `secret` itself, and each
+/// `<secret>.<label>` a hook may name, sorted.
+fn key_labels(secret: &str, names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = names
+        .iter()
+        .filter_map(|n| match n.strip_prefix(secret)? {
+            "" => Some(String::new()),
+            rest => rest.strip_prefix('.').filter(|l| valid_key_label(l)).map(str::to_string),
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// A run's PATH with each extension's `[sessions] path` folders first, by extension id (MB-708), then `rest`: None
@@ -3058,6 +3121,20 @@ env = "VAULT_FIXTURE_KEY"
         let ext = dir.join("ext");
         let state = dir.join("state/extensions");
         assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_ok());
+        // a label of the declared key is the same key (EXT-113); no other name under it is
+        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key.work").is_ok());
+        for name in ["vaulttoy.key.", "vaulttoy.key.Work", "vaulttoy.key.a.b", "vaulttoy.key.-x", "vaulttoy.keyx", "vaulttoy.other.work"] {
+            assert!(validate_client_key(&ext, &state, "vaulttoy", name).is_err(), "{name}");
+        }
+        assert!(valid_key_label("work-2") && !valid_key_label("") && !valid_key_label(&"a".repeat(33)));
+        // what a session hook hears it may pick from: the same names, as labels, and "" for the key itself
+        let names: Vec<String> = ["vaulttoy.key.work", "vaulttoy.other", "vaulttoy.key", "vaulttoy.key.Work"]
+            .into_iter()
+            .chain(["vaulttoy.keyx", "vaulttoy.key.a.b", "vaulttoy.key.home", "vaulttoy.key.work"])
+            .map(String::from)
+            .collect();
+        assert_eq!(key_labels("vaulttoy.key", &names), ["", "home", "work"]);
+        assert!(key_labels("vaulttoy.key", &["vaulttoy.other".into()]).is_empty());
         for (id, name) in [("vaulttoy", "other.key"), ("../vaulttoy", "../vaulttoy.key"), ("missing", "missing.key")] {
             assert!(validate_client_key(&ext, &state, id, name).is_err());
         }
@@ -3119,7 +3196,7 @@ env = "VAULT_FIXTURE_KEY"
         let other = key_client(&dir, "vaultother");
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
-        let error = x.deliver_client_key(&ResidentKey(&toy), "scene").await.unwrap_err();
+        let error = x.deliver_client_key(&ResidentKey(&toy), "scene", None).await.unwrap_err();
         assert!(error.contains("resident"));
         assert!(rx.try_recv().is_err(), "resident key delivery must fail before reading the vault");
         let key = x.vault.key().unwrap();
@@ -3136,7 +3213,7 @@ env = "VAULT_FIXTURE_KEY"
                 (200, json!({"secret": 17, "sealed": "fixture-key-never-in-errors"}), None),
                 (200, json!({"sealed": sealed}), None),
             ] {
-                let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene"));
+                let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene", None));
                 let answer = async {
                     let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
                     let frame = Stream::today_for_test(&raw);
@@ -3161,13 +3238,41 @@ env = "VAULT_FIXTURE_KEY"
         // An offline transport is an error, never vendor-login fallback. Dropping a fake
         // receiver does not detach Stream as its real connection loop does.
         let disconnected = demo_node(&dir, "/nowhere/python3");
-        let error = tokio::time::timeout(Duration::from_secs(2), disconnected.deliver_client_key(&toy, "scene"))
+        let error = tokio::time::timeout(Duration::from_secs(2), disconnected.deliver_client_key(&toy, "scene", None))
             .await
             .expect("an offline key read must finish within the stream's wait")
             .unwrap_err();
         assert!(!error.contains("fixture-key-never-in-errors"));
         // No delivery path writes the raw env value to state or a launch file.
         assert!(!dir.join("state").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_labelled_client_key_reads_its_own_item_and_fails_the_run_when_it_is_missing() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-label-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toy = key_client(&dir, "vaulttoy");
+        let x = demo_node(&dir, "/nowhere/python3");
+        let mut rx = x.stream.connect_for_test();
+        let sealed = pointman_vault::seal(b"labelled-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        for (status, body) in [(200, json!({"secret": 17, "sealed": sealed})), (404, json!({"detail": "none"}))] {
+            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&toy, "labelled", Some("work")));
+            let answer = async {
+                let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
+                let frame = Stream::today_for_test(&raw);
+                assert_eq!(frame["path"], "/v1/node/vault/vaulttoy.key.work");
+                assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), status, &body));
+            };
+            let (got, ()) = tokio::join!(delivery, answer);
+            let got = got.expect("key delivery must finish after core's reply");
+            if status == 200 {
+                assert_eq!(got.unwrap(), [("VAULT_FIXTURE_KEY".into(), "labelled-fixture-key".into())]);
+            } else {
+                let error = got.unwrap_err();
+                assert!(error.contains("vaulttoy.key.work"), "{error}");
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3185,7 +3290,7 @@ env = "VAULT_FIXTURE_KEY"
         let spec = crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap();
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
-        assert!(x.deliver_client_key(&spec, "scene").await.is_err());
+        assert!(x.deliver_client_key(&spec, "scene", None).await.is_err());
         assert!(rx.try_recv().is_err(), "missing home root fails before reading the vault");
         let home_root = dir.join("waker-state");
         x.set_client_home_root(home_root.clone());
@@ -3197,7 +3302,7 @@ env = "VAULT_FIXTURE_KEY"
             assert_eq!(f["path"], "/v1/node/vault/vaultfile.key");
             assert!(x.stream.answer_for_test(f["id"].as_u64().unwrap(), 200, &json!({"secret":17,"sealed":sealed})));
         };
-        let (env, ()) = tokio::join!(x.deliver_client_key(&spec, "scene"), answer);
+        let (env, ()) = tokio::join!(x.deliver_client_key(&spec, "scene", None), answer);
         let file = home_root.join("homes/vaultfile/scene/.vendor/managed.json");
         assert_eq!(env.unwrap(), [("VENDOR_CONFIG".into(), file.to_string_lossy().into_owned())]);
         assert_eq!(
