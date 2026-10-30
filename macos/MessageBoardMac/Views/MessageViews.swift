@@ -14,8 +14,6 @@ enum Pasteboard {
 // MARK: - avatar
 
 struct Avatar: View {
-    @Environment(AppModel.self) private var model: AppModel?
-    @State private var catalogue = ClientBadgeCatalogue.shared
     let member: Member?
     var size: CGFloat = 36
 
@@ -37,8 +35,12 @@ struct Avatar: View {
                             .foregroundStyle(.white)
                     }
                 }
-            // Keep the agent/session identity while the catalogue or image is missing or loading.
-            if member?.isAgent == true && member?.handle != "mac" && size >= 24 {
+            // An agent's client logo in the star's place (MB-742), its circle while it loads; the star for an agent with
+            // no client. Only a face with a client loads the catalogue (MB-716: a task on every row's face cost each post).
+            if let client = ClientAvatarBadge.client(member) {
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46))
+                    .offset(x: size * 0.08, y: size * 0.08)
+            } else if member?.isAgent == true && member?.handle != "mac" && size >= 24 {
                 Image(systemName: "sparkles")
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(Tone.ink)
@@ -46,18 +48,6 @@ struct Avatar: View {
                     .background(Tone.new, in: Circle())      // the theme's: in a sheet Color.accentColor is the system's (graphite)
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                     .offset(x: size * 0.08, y: size * 0.08)
-            }
-            // only an avatar with a client badge loads the catalogue (MB-716: a task on every row's face cost each post)
-            if let client = ClientAvatarBadge.client(member) {
-                ZStack {
-                    if let url = ClientAvatarBadge.url(catalogue.icon(for: client, in: model?.extensions)) {
-                        ClientAvatarBadge(url: url, size: max(9, size * 0.46))
-                            .offset(x: size * 0.08, y: size * 0.08)
-                    }
-                }
-                .task(id: ClientBadgeCatalogue.Key(client: client, extensions: model?.extensions)) {
-                    if let model { await catalogue.load(model) }
-                }
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")

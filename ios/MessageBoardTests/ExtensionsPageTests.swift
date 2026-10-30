@@ -24,9 +24,161 @@ final class ExtensionsPageTests: XCTestCase {
         URLProtocol.unregisterClass(ExtensionsPageIndex.self)
         ExtensionsProbe.on = false
         ExtensionsProbe.seen = nil
+        ClientBadgeCatalogue.shared = ClientBadgeCatalogue()
+        ClientBadgeImages.shared = ClientBadgeImages()
     }
 
-    // MARK: client avatar badges (MB-706)
+    // MARK: client avatar badges (MB-706, MB-742)
+
+    /// The chain a post's face follows (MB-742), from core's answer to the logo's bytes, with a stand-in marketplace:
+    /// the author's client from its member in `linked` → the workspace's client extension → its publisher's card → the
+    /// card's icon → the image.
+    func testClientBadgeChainFromAPostsAuthorToItsLogo() async throws {
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [
+            Typed.james, Typed.member(5, "patchgpt").merging(["clientExtension": ["id": "codex"]]) { $1 }]))))
+        let post = try BoardV1.decode(Components.Schemas.Post.self, from: Typed.json(Typed.post(901, author: 5)))
+        let author = try XCTUnwrap(V1Models.messages([post], activity: nil, linked: linked).first?.author)
+        let client = try XCTUnwrap(ClientAvatarBadge.client(author), "core's clientExtension is the author's client")
+        XCTAssertEqual(client, "codex")
+
+        let model = try await workspaceModel()
+        XCTAssertEqual(model.extensions?.first { $0.id == client }?.kind, "client")
+        let catalogue = ClientBadgeCatalogue(cards: MarketplaceStore(client: ExtensionsPageIndex.client))
+        await catalogue.load(model)
+        XCTAssertTrue(ExtensionsPageIndex.publishers().contains("/v1/marketplace/publishers/pointman-ai"), "the clients' publisher is asked")
+        let url = try XCTUnwrap(ClientAvatarBadge.url(catalogue.icon(for: client, in: model.extensions)))
+        XCTAssertEqual(url.path, "/v1/marketplace/icons/pointman-ai/codex.png")
+
+        let fetched = await Self.standInImages().data(url)
+        let data = try XCTUnwrap(fetched)
+        #if os(macOS)
+        XCTAssertNotNil(NSImage(data: data), "the logo decodes")
+        #else
+        XCTAssertNotNil(UIImage(data: data), "the logo decodes")
+        #endif
+    }
+
+    /// On screen, an agent's face with a client asks for its catalogue and then its logo by itself (MB-742: the logo's
+    /// task sat on a Group that was empty until the logo loaded, and SwiftUI never runs a task on an empty Group, so no
+    /// face ever asked and every agent kept the star).
+    func testAnAgentsFaceOnScreenLoadsItsClientsLogo() async throws {
+        let version = UUID().uuidString        // a logo no other test has drawn (ClientAvatarBadge keeps those drawn)
+        ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: Self.clientsMarketplace(["codex"], version: version))
+        ClientBadgeImages.shared = Self.standInImages()
+        let model = try await workspaceModel()
+        ExtensionsPageIndex.reset()
+        let agent = Member(id: 5, handle: "patchgpt", name: "PatchGPT", kind: "agent", description: nil, lastSeen: nil, wake: nil,
+                           client: "codex")
+        let shown = try host(Avatar(member: agent, size: 36), model: model, size: CGSize(width: 60, height: 60))
+        defer { shown.close() }
+        let logo = "/v1/marketplace/icons/pointman-ai/codex.png?v=\(version)"
+        try await waitFor({ ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.contains(logo) } }, seconds: 10)
+    }
+
+    // MARK: renders (TEST_RUNNER_CLIENTLOGO_RENDER_DIR=<dir>, and TEST_RUNNER_CLIENTLOGO_ICONS_DIR=<dir> with the
+    // marketplace's own <client>.png for real logos): a thread's posts by agents on Claude, Codex and OpenCode, one on
+    // no client, and a person, by day and by night
+
+    #if os(iOS)
+    func testRenderAThreadOfAgentsOnTheirClients() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["CLIENTLOGO_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("CLIENTLOGO_RENDER_DIR not set")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: Self.clientsMarketplace(["claude", "codex", "opencode"]))
+            ClientBadgeImages.shared = Self.standInImages()
+            let model = try Self.renderModel()
+            let kept = try XCTUnwrap(UserDefaults(suiteName: "touch-clientlogo"))
+            kept.removePersistentDomain(forName: "touch-clientlogo")
+            let tiles = TouchTiles(defaults: kept, key: "tiles")
+            tiles.connect(model)
+            model.tab = .board
+            model.paths[.board] = [.thread(649)]
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(3))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+            let url = dir.appendingPathComponent("\(device)-clientlogo-thread-\(look).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// Thread 649 with posts by James, @loupe (Claude), @patchgpt (Codex), @opencoder (OpenCode) and @scene (no client),
+    /// the workspace's three clients installed; no core.
+    private static func renderModel() throws -> AppModel {
+        let model = AppModel()
+        let now = Date().timeIntervalSince1970
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+            try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        func agent(_ id: Int, _ handle: String, _ name: String, _ client: String?) -> [String: Any] {
+            var a: [String: Any] = ["id": id, "handle": handle, "name": name, "kind": "agent"]
+            if let client { a["client"] = client }
+            return a
+        }
+        let loupe = agent(4, "loupe", "Loupe", "claude"), patch = agent(5, "patchgpt", "PatchGPT", "codex")
+        let open = agent(6, "opencoder", "OpenCoder", "opencode"), scene = agent(7, "scene", "Scene", nil)
+        model.me = try decode(Member.self, james)
+        model.members = try [james, loupe, patch, open, scene].map { try decode(Member.self, $0) }
+        Directory.shared.learn(members: model.members)
+        model.extensions = try Typed.extensions("""
+        {"extensions": [
+          {"id": "claude", "name": "Claude Code", "version": "0.3.1", "source": {"repo": "pointman-ai/pointman-claude"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
+          {"id": "codex", "name": "Codex CLI", "version": "0.2.1", "source": {"repo": "pointman-ai/pointman-codex"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
+          {"id": "opencode", "name": "OpenCode", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-opencode"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}]}
+        """)
+        model.channels = [try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400, "unread": 0,
+                                                    "last_read": 0, "mentions": 0, "title": "#board-eng"])]
+        func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) throws -> Message {
+            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
+                                    "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+                                    "reactions": [], "mentions": []]
+            if id == 649 { m["thread_id"] = nil }
+            return try decode(Message.self, m)
+        }
+        let thread = try decode(ForumThread.self, ["id": 649, "channel_id": 3, "title": "UI/UX", "author": james, "created_at": now - 7200,
+                                                   "kind": "thread", "last_post_at": now - 60, "reply_count": 4, "unread": 0, "mentions": 0,
+                                                   "preview": "", "attachments": [], "attachment_count": 0])
+        model.threadCache[649] = ThreadDetail(thread: thread, posts: [
+            try post(649, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
+            try post(28157, loupe, "On it: each agent's client logo takes the star's place.", ago: 3600),
+            try post(28160, patch, "Codex here: my face should show Codex's mark.", ago: 1800),
+            try post(28161, open, "And OpenCode's on mine.", ago: 900),
+            try post(28162, scene, "No client on me, so I keep the star.", ago: 60),
+        ])
+        return model
+    }
+    #endif
+
+    /// A marketplace whose pointman-ai publisher has `clients`' cards, each icon at the stand-in index (`version`: a
+    /// logo URL of its own).
+    private static func clientsMarketplace(_ clients: [String], version: String = UUID().uuidString) -> MarketplaceStore {
+        let cards = clients.map { id -> [String: Any] in
+            ["id": id, "publisher": "pointman-ai", "name": id, "repo": "pointman-ai/pointman-\(id)", "kind": "client", "kinds": ["client"],
+             "icon": "\(ExtensionsPageIndex.base.absoluteString)/v1/marketplace/icons/pointman-ai/\(id).png?v=\(version)"]
+        }
+        let body = Typed.json(["publisher": "pointman-ai", "extensions": cards])
+        return MarketplaceStore(client: Marketplace.Client(base: ExtensionsPageIndex.base) { request in
+            (body, HTTPURLResponse(url: request.url ?? ExtensionsPageIndex.base, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+    }
+
+    /// The logos' cache, fetching from the stand-in index.
+    private static func standInImages() -> ClientBadgeImages {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ExtensionsPageIndex.self]
+        return ClientBadgeImages(session: URLSession(configuration: config))
+    }
 
     func testClientBadgesUseExtensionIdsOnlyForAgents() {
         for client in ["claude", "codex", "gemini", "grok", "zcode", "custom-client"] {
@@ -387,7 +539,10 @@ final class ExtensionsPageIndex: URLProtocol {
         var status = 404, data = Data(#"{"message": "No such extension."}"#.utf8), type = "application/json"
         func json(_ object: Any) { (status, data) = (200, (try? JSONSerialization.data(withJSONObject: object)) ?? Data()) }
         if url.path.hasSuffix(".png") {
-            (status, data, type) = (200, Self.square(url.path), "image/png")
+            // the marketplace's own logo, for renders, when CLIENTLOGO_ICONS_DIR has it; else a square of colour
+            let real = ProcessInfo.processInfo.environment["CLIENTLOGO_ICONS_DIR"]
+                .flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0).appendingPathComponent(url.lastPathComponent)) }
+            (status, data, type) = (200, real ?? Self.square(url.path), "image/png")
         } else if parts == ["v1", "marketplace", "extensions"] {
             let words = value("q").lowercased(), tiers = Set(value("tier").split(separator: ",").map(String.init)), kind = value("kind")
             json(["items": Self.cards.filter { c in
