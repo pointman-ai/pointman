@@ -588,8 +588,12 @@ final class AppModel {
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
         }
-        if PairedBoard.usable, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
-            api = API(baseURL: url, token: token)
+        // The Keychain is read off the main thread (MB-739): `loadKeychain` sets the board when it's done, and the
+        // window shows nothing until then. Tests and unpaired launches have nothing to wait for.
+        if PairedBoard.usable, UserDefaults.standard.url(forKey: "serverURL") != nil {
+            Task { await loadKeychain() }
+        } else {
+            keychainLoaded = true
         }
         #if DEBUG
         // simulator runs: -DailiesServer http://localhost:8787 -DailiesToken dl_...
@@ -675,6 +679,23 @@ final class AppModel {
     }
 
     var isPaired: Bool { api != nil }
+
+    /// The Keychain's items are read and the board, if this device has one, is set (see `loadKeychain`)
+    var keychainLoaded = false
+
+    /// At launch: reads every item the app keeps (the token, the account, the device key, the trusted machines) once,
+    /// off the main thread, so a Keychain prompt waits in the background and the window never does (MB-739).
+    func loadKeychain() async {
+        await Keychain.preload(["token", "pointman-account"])
+        await Task.detached(priority: .userInitiated) {
+            DeviceKey.preload()
+            MachineTrust.preload()
+        }.value
+        if api == nil, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
+            api = API(baseURL: url, token: token)
+        }
+        keychainLoaded = true
+    }
     var agent: AgentStatus? { status?.agents.first }
     var macOnline: Bool { agent?.online ?? false }
 

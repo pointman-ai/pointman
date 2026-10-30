@@ -56,6 +56,7 @@ targets:
       - path: ../ios/MessageBoard/Support/Throttled.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Keychain.swift
+      - path: ../ios/MessageBoard/Views/KeychainWait.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Format.swift
         group: Shared
@@ -370,6 +371,7 @@ targets:
       - path: ../ios/MessageBoardTests/TerminalTests.swift
       - path: ../ios/MessageBoardTests/TerminalDirectTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
+      - path: ../ios/MessageBoardTests/KeychainPreloadTests.swift
       - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
       # Sign in with Pointman against the stand-in (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/SignInTests.swift

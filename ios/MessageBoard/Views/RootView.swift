@@ -11,7 +11,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.isPaired {
+            if !model.keychainLoaded {
+                KeychainWait()                            // the Keychain is read off the main thread first (MB-739)
+            } else if model.isPaired {
                 MainTabs()
             } else {
                 PairingView()

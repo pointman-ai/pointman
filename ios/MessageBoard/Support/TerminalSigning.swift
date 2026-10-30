@@ -132,7 +132,10 @@ enum MachineTrust {
     }
 
     /// Forgets every machine (tests; a device being handed on).
-    static func forgetAll() { SecItemDelete(query() as CFDictionary) }
+    static func forgetAll() {
+        SecItemDelete(query() as CFDictionary)
+        kept.withLock { $0 = [:] }
+    }
 
     // MARK: the Keychain
 
@@ -140,7 +143,22 @@ enum MachineTrust {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
 
+    /// What the Keychain gave, read once a launch (MB-739): the main thread asked for it at every launch and waited on a
+    /// prompt. Nil until read.
+    private static let kept = Locked<[String: [String]]?>(nil)
+
+    /// Reads the Keychain now (off the main thread, at launch), so `all()` answers from memory.
+    static func preload() { _ = all() }
+
     static func all() -> [String: [String]] {
+        if let held = kept.withLock({ $0 }) { return held }
+        if Thread.isMainThread && NSClassFromString("XCTestCase") == nil { return [:] }   // never a Keychain read on main
+        let found = readKeychain()
+        kept.withLock { $0 = found }
+        return found
+    }
+
+    private static func readKeychain() -> [String: [String]] {
         var q = query()
         q[kSecReturnData as String] = true
         var out: AnyObject?
@@ -150,6 +168,7 @@ enum MachineTrust {
 
     static func save(_ everything: [String: [String]]) {
         guard let data = try? JSONEncoder().encode(everything) else { return }
+        kept.withLock { $0 = everything }
         SecItemDelete(query() as CFDictionary)
         var q = query()
         q[kSecValueData as String] = data
