@@ -1923,6 +1923,40 @@ final class DiskCacheTests: XCTestCase {
         XCTAssertEqual(after.openingFrom(2255), "cache")
         XCTAssertLessThan(ms, 100)                                          // the aim: under 100 ms
     }
+
+    /// MB-729: the threads in view are fetched ahead three at a time; the rest wait in a line a newer list replaces.
+    @MainActor func testPrefetchRunsAFewAtATimeAndTheNewestListWins() {
+        let model = AppModel(api: api())
+        model.prefetch(threads: (1...8).map { ($0, 1_790_000_000) })
+        XCTAssertEqual(model.prefetching.count, AppModel.prefetchAtOnce)
+        XCTAssertEqual(model.prefetchLine.map(\.id), [4, 5, 6, 7, 8])
+        model.prefetch(threads: [(20, nil), (21, nil)])
+        XCTAssertEqual(model.prefetchLine.map(\.id), [20, 21])        // those already in flight aren't asked twice
+    }
+
+    /// MB-729: a fetch that failed (offline, a 5xx) is asked again by the next list, not skipped for the session.
+    @MainActor func testAFailedPrefetchIsAskedAgain() async {
+        let model = AppModel(api: api())
+        model.prefetch(threads: [(7, nil)])
+        XCTAssertTrue(model.prefetching.contains(7))
+        for _ in 0..<200 where model.prefetching.contains(7) { try? await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(model.prefetching.contains(7), "the fetch should have failed and finished")
+        XCTAssertFalse(model.prefetchTried.contains(7))
+        model.prefetch(threads: [(7, nil)])
+        XCTAssertTrue(model.prefetching.contains(7))                    // asked again
+    }
+
+    /// MB-729: a thread kept for one sign-in is never shown to the next.
+    @MainActor func testSigningOutClearsTheKeptThreads() throws {
+        let model = AppModel(api: api())
+        model.remember(detail(2255, posts: 10))
+        let disk = try XCTUnwrap(model.disk)
+        waitFor(disk.folder.appending(path: "threads/2255.json"))
+        model.unpair()
+        XCTAssertNil(model.threadCache[2255])
+        XCTAssertNil(model.cachedThread(2255))
+        XCTAssertTrue(model.prefetchLine.isEmpty)
+    }
 }
 
 /// Machines' fixes (MachineParts.swift; James, thread 1018 [3579], patchbay's [3594]): a fix's job
