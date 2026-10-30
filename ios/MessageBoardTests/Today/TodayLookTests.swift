@@ -153,9 +153,26 @@ final class TodayLookTests: XCTestCase {
         return bytes
     }
 
+    /// Where two pictures of the same size differ: the box around every pixel that does.
+    private func box(_ a: [UInt8], _ b: [UInt8], width: Int) -> String {
+        var lo = (x: Int.max, y: Int.max), hi = (x: -1, y: -1)
+        for p in 0..<(a.count / 4) where a[p * 4..<p * 4 + 4] != b[p * 4..<p * 4 + 4] {
+            let x = p % width, y = p / width
+            lo = (min(lo.x, x), min(lo.y, y))
+            hi = (max(hi.x, x), max(hi.y, y))
+        }
+        return "x \(lo.x)–\(hi.x), y \(lo.y)–\(hi.y) from the top left, \(width) px wide"
+    }
+
     /// The same day, before and after, in every look: the same size, and the same in every pixel.
     private func same(_ state: TodayStateBefore, _ name: String) throws {
         let model = try model()
+        // Both drawn once and thrown away first (MB-725): on a busy Mac the class's first picture took 27 s, not 1.5, and
+        // the busy day's first look then differed in 22-24 bytes, passing on the retry with nothing changed.
+        if let first = looks.first {
+            _ = try image(TodayContentBefore(state: state, loaded: true, open: { _ in }), first, model)
+            _ = try image(TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true), first, model)
+        }
         for look in looks {
             let before = try image(TodayContentBefore(state: state, loaded: true, open: { _ in }), look, model)
             let after = try image(TodayContent(page: TodayFake.page(state), order: TodayFake.lookOrder, loaded: true), look, model)
@@ -167,7 +184,9 @@ final class TodayLookTests: XCTestCase {
             let a = pixels(after), b = pixels(before)
             guard a != b else { continue }
             let differing = zip(a, b).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) }
-            XCTFail("\(name) \(look.name): \(differing) bytes differ")
+            try write(before, "\(name)-\(look.name)-before-differs")      // kept: a retry's pictures replace the others
+            try write(after, "\(name)-\(look.name)-after-differs")
+            XCTFail("\(name) \(look.name): \(differing) bytes differ, in \(box(a, b, width: after.width))")
         }
     }
 
