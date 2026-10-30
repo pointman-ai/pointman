@@ -36,4 +36,17 @@ final class KeychainPreloadTests: XCTestCase {
         await Task.detached { MachineTrust.preload() }.value
         _ = MachineTrust.all()
     }
+
+    #if os(macOS)
+    /// MB-740: the Mac's test host is a new build to macOS each time, so a read of an item another build made asked James
+    /// for his password on his screen. Its items, device key and trusted machines live in memory only.
+    func testTheMacTestHostNeverTouchesTheKeychain() throws {
+        XCTAssertTrue(Keychain.startsInMemory)
+        XCTAssertTrue(Keychain.inMemoryOnly)
+        let saved = MachineTrust.all()
+        defer { MachineTrust.save(saved) }
+        MachineTrust.trust("7574198efee49ade", for: "mb740")
+        XCTAssertTrue(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "mb740"), "kept in memory")
+    }
+    #endif
 }

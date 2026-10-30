@@ -133,7 +133,7 @@ enum MachineTrust {
 
     /// Forgets every machine (tests; a device being handed on).
     static func forgetAll() {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
         kept.withLock { $0 = [:] }
     }
 
@@ -152,6 +152,7 @@ enum MachineTrust {
 
     static func all() -> [String: [String]] {
         if let held = kept.withLock({ $0 }) { return held }
+        if Keychain.inMemoryOnly { kept.withLock { $0 = [:] }; return [:] }   // a harness or a test: in memory (MB-740)
         if Thread.isMainThread && NSClassFromString("XCTestCase") == nil { return [:] }   // never a Keychain read on main
         let found = readKeychain()
         kept.withLock { $0 = found }
@@ -169,6 +170,7 @@ enum MachineTrust {
     static func save(_ everything: [String: [String]]) {
         guard let data = try? JSONEncoder().encode(everything) else { return }
         kept.withLock { $0 = everything }
+        if Keychain.inMemoryOnly { return }
         SecItemDelete(query() as CFDictionary)
         var q = query()
         q[kSecValueData as String] = data

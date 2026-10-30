@@ -10,12 +10,30 @@ enum Keychain {
     /// A harness's items (keys-smoke), in memory and never SecItem: an ad-hoc signed harness is a new app to macOS
     /// with every build, so reading any item had macOS ask for James's password on his screen, and the run waited
     /// on it (approveapps, thread 10562 [11425]: 18 min in SecItemCopyMatching, from Settings' Switch Workspace).
-    nonisolated(unsafe) private static var memory: [String: String]?
+    /// On the Mac it starts that way in anything but Pointman itself (`startsInMemory`).
+    nonisolated(unsafe) private static var memory: [String: String]? = startsInMemory ? [:] : nil
     private static let lock = NSLock()
     private static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "keychain")
 
     /// From here on, items live in this process's memory only (a harness calls it first thing).
     static func inMemory() { lock.withLock { memory = [:] } }
+
+    /// Whether items live in memory only: DeviceKey and MachineTrust keep theirs there too, so a harness or a test
+    /// makes no SecItem call at all (MB-740).
+    static var inMemoryOnly: Bool { lock.withLock { memory != nil } }
+
+    /// On the Mac, only Pointman itself, outside XCTest, uses the login Keychain (MB-740). The bench, keys-smoke and
+    /// the test host are each a new build to macOS, so each read of an item another build made asked James for his
+    /// password, even after "Always Allow": 34 of 36 prompts in an afternoon (shipwright, thread 26805 [28079]).
+    /// Those run under their own bundle ids (ai.aurelio.renderbench…, ai.aurelio.keyssmoke…) or with XCTest loaded.
+    static var startsInMemory: Bool {
+        #if os(macOS)
+        Bundle.main.bundleIdentifier != "ai.aurelio.messageboard.mac" || NSClassFromString("XCTestCase") != nil
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
+    }
 
     /// What the Keychain gave for each key, read once a launch (MB-739): a read of an item that trusts another build asks for
     /// the login password, and on the main thread the window waited on it (12 reads at every launch). The values are
@@ -29,6 +47,7 @@ enum Keychain {
 
     /// Reads `keys` off the main thread, once, so `get` on the main thread answers from memory.
     static func preload(_ keys: [String]) async {
+        if inMemoryOnly { return }
         await Task.detached(priority: .userInitiated) {
             for key in keys where lock.withLock({ seen[key] == nil }) {
                 let value = read(key)
