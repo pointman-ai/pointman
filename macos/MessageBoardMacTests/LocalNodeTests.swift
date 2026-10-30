@@ -123,6 +123,34 @@ final class LocalNodeTests: XCTestCase {
     }
 
     @MainActor
+    func testAWorkspaceChangeAttachesAgainAndTheSameOneDoesNot() async throws {
+        var signed: [String] = []
+        var sockets: [Scripted] = []
+        let node = LocalNode()
+        node.waits = (.milliseconds(20), .milliseconds(40))
+        node.sign = { payload in signed.append(payload); return ("AAAA-BBBB-CCCC-DDDD", "c2ln") }
+        node.connect = { _ in
+            let s = Scripted()
+            s.say(["t": "hello", "v": 1, "machine": "studio", "challenge": "Tm9kZQ=="])
+            s.say(["t": "local_attached", "machine": "studio", "version": "0.4.4", "device": "the Mac"])
+            s.say(["t": "res", "id": 1, "ok": true, "state": Self.state])
+            sockets.append(s)
+            return s
+        }
+        node.start(workspace: "ws_1")
+        try await until { node.state != nil }
+        node.start(workspace: "ws_1")
+        XCTAssertEqual(sockets.count, 1, "the same workspace does nothing")
+        node.start(workspace: "ws_2")
+        try await until { sockets.count == 2 && node.state != nil }
+        try await until { sockets[0].closed }
+        XCTAssertTrue(signed.last?.contains("\nws_2\n") == true, "attached as the new workspace")
+        node.stop()
+        XCTAssertNil(node.state, "signing out detaches")
+        try await until { sockets[1].closed }
+    }
+
+    @MainActor
     func testTheNodesWordThatItClosedEndsTheSession() async throws {
         let node = LocalNode()
         node.waits = (.milliseconds(500), .milliseconds(500))

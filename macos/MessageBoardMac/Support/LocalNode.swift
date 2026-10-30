@@ -185,6 +185,7 @@ final class LocalNode {
     @ObservationIgnored var onChange: ((LocalNodeState?) -> Void)?
 
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var attachedWorkspace: String?
     @ObservationIgnored var connect: @Sendable (URL) -> LocalSocket = { URLSessionLocalSocket(url: $0) }
     /// the device's fingerprint and its signature over a payload
     @ObservationIgnored var sign: @Sendable (String) throws -> (device: String, signature: String) = { payload in
@@ -194,9 +195,14 @@ final class LocalNode {
     @ObservationIgnored var waits: (min: Duration, max: Duration) = (.seconds(1), .seconds(15))
 
     /// Attaches to the node on this Mac and keeps its state, until `stop()`. `workspace` is the id the node pins its
-    /// devices with. Calling it again with the same workspace does nothing.
+    /// devices with. Calling it again with the same workspace does nothing; a different one ends the session and
+    /// attaches again as that workspace.
     func start(workspace: String, port: Int = LocalNode.defaultPort) {
-        guard task == nil else { return }
+        if task != nil {
+            guard workspace != attachedWorkspace else { return }
+            stop()
+        }
+        attachedWorkspace = workspace
         let (connect, sign, waits) = (connect, sign, waits)
         task = Task { [weak self] in
             var wait = waits.min
@@ -212,9 +218,10 @@ final class LocalNode {
                     self?.failed(nil)
                     try await session.listen { s in Task { @MainActor in self?.take(s) } }
                 } catch {
-                    self?.failed(String(describing: error))
+                    if !Task.isCancelled { self?.failed(String(describing: error)) }
                 }
                 socket.close()
+                if Task.isCancelled { return }      // stopped or replaced: the next session owns the state now
                 self?.take(nil)
                 try? await Task.sleep(for: wait)
                 wait = min(wait * 2, waits.max)
@@ -225,6 +232,7 @@ final class LocalNode {
     func stop() {
         task?.cancel()
         task = nil
+        attachedWorkspace = nil
         take(nil)
     }
 

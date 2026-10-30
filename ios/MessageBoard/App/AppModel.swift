@@ -553,6 +553,8 @@ final class AppModel {
     /// told once with the workspace's id, and again if it changes (the Mac attaches to its node with it, MB-730)
     @ObservationIgnored var workspaceHeard: ((String) -> Void)?
     @ObservationIgnored private(set) var heardWorkspace: String?
+    /// told when the app signs out, so the Mac drops its session with its node
+    @ObservationIgnored var workspaceLeft: (() -> Void)?
 
     func workspaceID(_ v1: BoardV1) async throws -> String? {
         let w = try await v1.workspace()
@@ -1739,6 +1741,8 @@ final class AppModel {
     }
 
     func unpair() {
+        heardWorkspace = nil
+        workspaceLeft?()
         disk?.clear()                                    // what this device kept of the board goes too
         todayStore.reset()
         UserDefaults.standard.removeObject(forKey: "serverURL")

@@ -283,6 +283,7 @@ extension MessageBoardMacApp {
             model?.localNode = state.map { LocalNodeFacts(machine: $0.machine, version: $0.version, coreUp: $0.coreUp) }
         }
         model.workspaceHeard = { LocalNode.shared.start(workspace: $0) }
+        model.workspaceLeft = { LocalNode.shared.stop() }
         if let ws = model.heardWorkspace { LocalNode.shared.start(workspace: ws) }
     }
 }
