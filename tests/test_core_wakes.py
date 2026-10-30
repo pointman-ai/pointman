@@ -1227,7 +1227,7 @@ def test_a_run_knows_the_person_whose_post_started_it(core):
         assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "scene", queue(core, cmd)
         assert cmd["params"]["person"] == "james", cmd["params"]
         c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
-        c.post(f"/api/channels/{ch}/messages", headers=other, json={"body": "@relay take over the loft lights"})
+        c.post(f"/api/channels/{ch}/messages", headers=core["scene"], json={"body": "@relay take over the loft lights"})
         cmd = command(ws)
         assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "relay", queue(core, cmd)
         assert "person" not in cmd["params"] or cmd["params"]["person"] is None, cmd["params"]
