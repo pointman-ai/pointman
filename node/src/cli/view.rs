@@ -299,6 +299,29 @@ impl Happened {
                 let how = if k == "itemCreated" { "new".to_string() } else { text(&item["work"]["state"]["name"]) };
                 (format!("{named} {}", or_q(&how)), text(&item["work"]["title"]))
             }
+            // what moved where, and who moved it: a bare "item moved" said neither (pt14nix's pass on nixos, PT-14)
+            Some("itemMoved") => {
+                let m = &payload["move"];
+                let named = text(&m["item"]["name"]);
+                let name = |k: &str| m[k]["name"].as_str();
+                let moved = match (name("fromState"), name("toState"), name("toProject")) {
+                    (Some(from), Some(to), _) => format!("{named} {from} → {to}"),
+                    (_, _, Some(project)) => format!("{} moved to {project}", m["oldRef"].as_str().unwrap_or(&named)),
+                    _ => format!("{named} moved"),
+                };
+                let by = m["by"]["name"].as_str().map(|b| format!(" by @{b}")).unwrap_or_default();
+                let item = ["task", "epic", "project", "initiative"].iter().find_map(|k| payload.get(*k));
+                (format!("{moved}{by}"), item.map(|i| text(&i["work"]["title"])).unwrap_or_default())
+            }
+            // an extension someone added, installed or signed in to; one a node changed by itself as it started is
+            // left out, as `node_updated` is: a restart said "extension updated" for each, fifty lines (PT-14)
+            Some("extensionUpdated") => match payload["by"]["name"].as_str() {
+                Some(by) => {
+                    let change = text(&payload["change"]).replace("CHANGE_", "").to_lowercase().replace('_', " ");
+                    (format!("{} {} by @{by}", text(&payload["extension"]["id"]), or_q(&change)), String::new())
+                }
+                None => (String::new(), String::new()),
+            },
             Some(k) => (format!("{}{place}", spaced(k)), String::new()),
             None => (String::new(), String::new()),
         };
@@ -850,10 +873,11 @@ impl View {
     }
 
     /// The Agents box's title: how many are running of every agent, quiet ones too, and how many are quiet (cairn's
-    /// review, PT-14: "of" the ones shown read as all of them, fewer than the quiet).
+    /// review, PT-14: "of" the ones shown read as all of them, fewer than the quiet). "12/170", so at 80 columns
+    /// there's room for a digit more of each (pt14nix, [28477]).
     fn agents_title(&self, rows: &[Row]) -> String {
         let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
-        self.folded(format!("Agents · {running} of {} running", self.every_row().len()))
+        self.folded(format!("Agents · {running}/{} running", self.every_row().len()))
     }
 
     /// Of `rows`, this machine's agents with no session of its node's to open: Chat's second half.
@@ -2187,6 +2211,13 @@ mod tests {
                     "blocks": [{"text": {"markdown": "the panels are all waiting\nsince 21 Oct"}}]}}}),
                 "task" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:40:00Z", "itemCreated": {"task": {"ref": "PT-14",
                     "work": {"title": "pm's panels wait on core", "state": {"name": "In progress"}}}}}),
+                "moved" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:42:00Z", "itemMoved": {"move": {
+                    "item": {"id": "task_1384", "name": "MB-743"}, "fromState": {"name": "Backlog"}, "toState": {"name": "In progress"},
+                    "by": {"id": "mem_290", "name": "loupe"}}, "task": {"ref": "MB-743", "work": {"title": "Two back buttons"}}}}),
+                "restarted" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:43:00Z", "extensionUpdated": {
+                    "extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}}),
+                "installed" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:44:00Z", "extensionUpdated": {
+                    "extension": {"id": "tuis"}, "change": "CHANGE_INSTALLED", "by": {"id": "mem_2", "name": "james"}}}),
                 _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"handle": "x"}}}),
             })
             .collect();
@@ -2217,6 +2248,22 @@ mod tests {
         // started again (it wasn't showing for a while): what was shown goes
         v.took_feed(Feed::Activity, Ok(events(true, &[(9, "member")])));
         assert_eq!(v.happened.len(), 1);
+    }
+
+    /// pt14nix's pass on nixos (PT-14): Activity was a column of bare "extension updated" after a node restarted, and
+    /// "item moved" named nothing.
+    #[test]
+    fn activity_says_what_moved_and_leaves_out_extensions_a_node_changed_by_itself() {
+        let mut v = view();
+        v.took_feed(Feed::Activity, Ok(events(true, &[(1, "moved"), (2, "restarted"), (3, "installed")])));
+        for _ in 0..6 {
+            v.key(key(KeyCode::Tab));
+        }
+        let lines = drawn(&v);
+        assert!(has(&lines, "MB-743 Backlog → In progress by @loupe: Two back buttons"), "{lines:#?}");
+        assert!(has(&lines, "tuis installed by @james"), "{lines:#?}");
+        assert!(!has(&lines, "rota") && !has(&lines, "extension updated"), "{lines:#?}");
+        assert_eq!(v.happened.len(), 2);
     }
 
     #[test]
@@ -2392,7 +2439,7 @@ mod tests {
         let mut v = view();
         v.took(Ok(board()), "10:38");
         // of every agent, the quiet one too (cairn's review, PT-14: "of" the five shown read as all of them)
-        assert!(has(&drawn(&v), "Agents · 2 of 6 running · 1 quiet"), "the overview's box");
+        assert!(has(&drawn(&v), "Agents · 2/6 running · 1 quiet"), "the overview's box");
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
@@ -2431,7 +2478,7 @@ mod tests {
         let lines = drawn(&v);
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
         assert!(
-            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2 of 6 running · 1 quiet"),
+            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2/6 running · 1 quiet"),
             "{lines:#?}"
         );
         // the fold line isn't one to pick: j stops at the last agent
@@ -2442,7 +2489,7 @@ mod tests {
         v.key(key(KeyCode::Char('a')));
         let lines = drawn(&v);
         assert!(has(&lines, "@agentgone") && has(&lines, "1 quiet shown · a folds them"), "{lines:#?}");
-        assert!(has(&lines, "Agents · 2 of 6 running · 1 quiet"), "the same agents, shown or folded");
+        assert!(has(&lines, "Agents · 2/6 running · 1 quiet"), "the same agents, shown or folded");
         assert!(!has(&lines, "@archive"), "despawned stays out, all or not");
         assert_eq!(v.rows()[v.picked].handle, "editor", "the pick stays on its agent");
         // @agentgone, @airsetup, @editor: back two to it
@@ -2568,7 +2615,7 @@ mod tests {
         v.took_local(Ok(local()));
         v.key(key(KeyCode::Tab));
         let lines = drawn_at(&v, 80, 24);
-        assert!(has(&lines, "Agents · 2 of 6 running · 1 quiet "), "{lines:#?}");
+        assert!(has(&lines, "Agents · 2/6 running · 1 quiet "), "{lines:#?}");
         assert!(lines.iter().any(|l| l.contains("@macnet") && l.contains("mac-m4")), "{lines:#?}");
         v.key(key(KeyCode::Tab));
         let lines = drawn_at(&v, 80, 24);
