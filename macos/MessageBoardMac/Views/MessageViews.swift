@@ -360,7 +360,7 @@ struct MessageRow: View {
                     ReactionsRow(reactions: message.reactions, onReact: onReact).disabled(archived)
                 }
                 if let side = message.side, let onSide {
-                    SideThreadLine(side: side, onOpen: onSide)
+                    QuietSideLine(side: side, onOpen: onSide)
                 }
             }
         }
@@ -517,6 +517,32 @@ private struct PostMenuItems: View {
                 model.notice = tables.count == 1 ? "Copied the table" : "Copied the tables"
             }
         }
+    }
+}
+
+/// A side thread under its post as page A draws it (MB-716): "3 replies ›" and nothing else; what's new in bold. The
+/// replies' people and last time are in the tooltip and VoiceOver, as SideThreadLine has them.
+struct QuietSideLine: View {
+    let side: SideInfo
+    var onOpen: () -> Void = {}
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 4) {
+                Text(side.count == 1 ? "1 reply" : "\(side.count) replies").fontWeight(.semibold).foregroundStyle(Tone.new)
+                if side.unread > 0 { Text("· \(side.unread) new").fontWeight(.semibold) }
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .font(.footnote)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).clickable()
+        .help("Open the side thread: \(Replies.peopleText(side.people)) replied")
+        .contextMenu { RefMenuItems(side.people.map { RefTarget.member($0) }) }   // who replied (MB-660)
+        .accessibilityLabel(Replies.sideLine(side) + ", from " + Replies.peopleText(side.people))
+        .accessibilityHint("Opens the side thread")
+        .accessibilityIdentifier("side-line")
     }
 }
 
