@@ -304,6 +304,10 @@ extension Components {
             internal var agent: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/eyes`.
             internal var eyes: Components.Schemas.PostRef?
+            /// The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the session's environment can't change after it starts. Unset when no person's did.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/person`.
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/run`.
             internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/text`.
@@ -317,18 +321,21 @@ extension Components {
             /// - Parameters:
             ///   - agent:
             ///   - eyes:
+            ///   - person: The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the session's environment can't change after it starts. Unset when no person's did.
             ///   - run:
             ///   - text:
             ///   - thread: After it ends (as agent.wake's).
             internal init(
                 agent: Components.Schemas.MemberRef,
                 eyes: Components.Schemas.PostRef? = nil,
+                person: Components.Schemas.MemberRef? = nil,
                 run: Components.Schemas.RunRef? = nil,
                 text: Swift.String? = nil,
                 thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.agent = agent
                 self.eyes = eyes
+                self.person = person
                 self.run = run
                 self.text = text
                 self.thread = thread
@@ -336,6 +343,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case agent
                 case eyes
+                case person
                 case run
                 case text
                 case thread

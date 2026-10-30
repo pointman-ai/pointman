@@ -61,7 +61,7 @@ use crate::stream::Stream;
 use crate::types::pointman::node::v1::SocketSessionStartAnswer;
 use crate::types::pointman::v1::{
     agent, agent_wake_params, AgentPromptParams, AgentPromptResult, AgentStopParams,
-    AgentStopResult, AgentWakeParams, AgentWakeResult, RunRef,
+    AgentStopResult, AgentWakeParams, AgentWakeResult, MemberRef, RunRef,
 };
 
 /// The command kinds this module answers.
@@ -441,10 +441,26 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
     wake_of(jobparams::v1(p)?)
 }
 
-/// What a run's environment says of who it is (MB-727): `MB_RUN_ID`, and `MB_RUN_PERSON`, the handle of the person whose
-/// post started it, empty when none did. Every place a run or session is started takes both from here.
-fn run_ids(w: &Wake) -> [(String, String); 2] {
-    [("MB_RUN_ID".to_string(), w.run_id.to_string()), ("MB_RUN_PERSON".to_string(), w.person.clone())]
+/// A person's handle as core gives it, "" for none.
+fn person_of(m: Option<&MemberRef>) -> String {
+    m.map(|m| m.name.clone()).unwrap_or_default()
+}
+
+/// What a run's environment says of who it is (MB-727): `MB_RUN_ID`, `MB_RUN_PERSON` (the handle of the person whose
+/// post started it, empty when none did) and `MB_RUN_PERSON_FILE`. A resident session's environment can't change
+/// after it starts, so that file is what it reads for the person of the turn it's in: written at every wake and
+/// prompt (`Waker::note_person`). Every place a run or session is started takes all three from here.
+fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 3] {
+    [
+        ("MB_RUN_ID".to_string(), w.run_id.to_string()),
+        ("MB_RUN_PERSON".to_string(), w.person.clone()),
+        ("MB_RUN_PERSON_FILE".to_string(), person_file(state_dir, &w.handle).to_string_lossy().into_owned()),
+    ]
+}
+
+/// Where an agent's current person is kept (MB-727): the handle, or nothing for no person.
+pub fn person_file(state_dir: &Path, handle: &str) -> PathBuf {
+    state_dir.join("run-person").join(handle)
 }
 
 /// A run's number, as core gives it.
@@ -461,7 +477,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
     }
     let thread = p.thread.as_option().and_then(|t| jobs::id_number(&t.id));
     let thread = thread.and_then(|t| u64::try_from(t).ok()).ok_or("no thread")?;
-    let person = p.person.as_option().map(|m| m.name.clone()).unwrap_or_default();
+    let person = person_of(p.person.as_option());
     let folder = p.folder.filter(|f| !f.is_empty()).ok_or("no folder")?;
     let client = p.client.clone().unwrap_or_else(|| crate::clientspec::DEFAULT.to_string());
     let model = match p.model {
@@ -1358,7 +1374,7 @@ pub enum Restarted {
 /// A wake or prompt for an agent being moved into the node, kept until it's here.
 enum Held {
     Wake(Box<Wake>),
-    Prompt { run: Option<i64>, text: String },
+    Prompt { run: Option<i64>, text: String, person: String },
 }
 
 /// The MCP servers running in this node's extensions (extensions/mcp.rs: Spacesheep), by name, and the
@@ -1660,7 +1676,7 @@ impl Waker {
         let file = self.runs.system_file(wake.run_id);
         let argv =
             spec.live_argv(spec.run_argv(argv), Some(&file), j.effort.as_deref()).ok_or("it can't join a call")?;
-        let mut env = run_ids(&wake).to_vec();
+        let mut env = run_ids(&wake, &self.opts.state_dir).to_vec();
         env.extend([
             ("PATH".to_string(), session_path()),
             ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
@@ -1746,6 +1762,23 @@ impl Waker {
         }
     }
 
+    /// Keeps who the turn now starting is for where its session reads it (`person_file`), before the posts reach
+    /// it: a wake or prompt from no person's post empties it, so a session James started doesn't commit as him for
+    /// work a schedule or an agent gave it (MB-727). If it can't be written, the old one is removed rather than left.
+    fn note_person(&self, handle: &str, person: &str) {
+        let file = person_file(&self.opts.state_dir, handle);
+        let wrote = file
+            .parent()
+            .map(std::fs::create_dir_all)
+            .unwrap_or(Ok(()))
+            .and_then(|_| std::fs::write(file.with_extension("tmp"), person))
+            .and_then(|_| std::fs::rename(file.with_extension("tmp"), &file));
+        if let Err(e) = wrote {
+            warn!("@{handle}: its person ({person:?}) isn't written: {e}");
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+
     async fn wake(&self, params: AgentWakeParams) -> Result<(String, Value), String> {
         let begun = std::time::Instant::now();
         let wake = wake_of(params)?;
@@ -1758,6 +1791,7 @@ impl Waker {
             held.push(Held::Wake(Box::new(wake)));
             return Ok((said, woke("working")));
         }
+        self.note_person(&wake.handle, &wake.person);
         // while it starts, a prompt core sends for it (its posts came meanwhile) is refused without failing it
         let _starting = Starting::new(&self.starting, wake.run_id);
         // one wake at a time per agent, through to its run's start: two waiting on one run's end would both
@@ -1829,7 +1863,7 @@ impl Waker {
         }
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
-            let mut env = run_ids(&wake).to_vec();
+            let mut env = run_ids(&wake, &self.opts.state_dir).to_vec();
             env.extend([
                 ("PATH".to_string(), session_path()),
                 ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
@@ -1877,7 +1911,7 @@ impl Waker {
             let r = AgentWakeResult { state: Some("working".into()), pid: Some(pid.into()), ..Default::default() };
             return Ok((format!("@{}'s run started ({how})", wake.handle), jobparams::value(&r)));
         }
-        let mut base: BTreeMap<String, String> = run_ids(&wake).into_iter().collect();
+        let mut base: BTreeMap<String, String> = run_ids(&wake, &self.opts.state_dir).into_iter().collect();
         base.insert("PATH".to_string(), session_path());
         let mut launched = Launched {
             handle: wake.handle.clone(),
@@ -2138,7 +2172,7 @@ impl Waker {
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
             let run = run_number(params.run.as_option());
             let text = params.text.clone();
-            held.push(Held::Prompt { run, text });
+            held.push(Held::Prompt { run, text, person: person_of(params.person.as_option()) });
             info!("agent.prompt: @{handle} is being moved into the node: this waits for it");
             return Ok((
                 format!("@{handle} is being moved into the node: this goes in once it's there"),
@@ -2150,6 +2184,7 @@ impl Waker {
         if text.chars().count() > 20_000 {
             return Err("the text is over 20,000 characters".into());
         }
+        self.note_person(&handle, &person_of(params.person.as_option()));
         if let Some(going) = self.runs.has(&handle) {
             // a `claude -p` run going on: the posts reach it at its next step
             let run = match self.runs.prompt(&handle, text).await {
@@ -2239,9 +2274,9 @@ impl Waker {
     pub async fn release(&self, handle: &str, moved: bool) {
         let waited = self.held.lock().unwrap().remove(handle).unwrap_or_default();
         for h in waited {
-            let (run, text) = match h {
-                Held::Wake(w) => (Some(w.run_id), w.prompt),
-                Held::Prompt { run, text } => (run, text),
+            let (run, text, person) = match h {
+                Held::Wake(w) => (Some(w.run_id), w.prompt, w.person),
+                Held::Prompt { run, text, person } => (run, text, person),
             };
             if !moved {
                 if let Some(r) = run {
@@ -2250,6 +2285,7 @@ impl Waker {
                 }
                 continue;
             }
+            self.note_person(handle, &person);
             match self.sessions.prompt_session(handle, &text).await {
                 Ok(a) => {
                     info!("agent.prompt: @{handle}: what waited for its move went in");
@@ -2328,6 +2364,7 @@ impl Waker {
         if let Some(w) = first {
             (wake.prompt, wake.run_id, wake.thread, wake.person) = (w.prompt.clone(), w.run_id, w.thread, w.person.clone());
         }
+        self.note_person(&wake.handle, &wake.person);
         let c = crate::runs::off_runtime(|| self.configure(wake, true, false))?;
         // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
         // from then on
@@ -2341,7 +2378,7 @@ impl Waker {
         };
         let mut base = BTreeMap::from([("PATH".to_string(), session_path())]);
         if let Some(w) = first {
-            base.extend(run_ids(w));
+            base.extend(run_ids(w, &self.opts.state_dir));
         }
         let mut launched = Launched {
             handle: spec.handle.clone(),
@@ -2985,13 +3022,36 @@ mod tests {
 
     #[test]
     fn a_run_knows_the_person_who_started_it() {
-        let env = |p: Value| run_ids(&parse_wake(&p).unwrap()).into_iter().collect::<BTreeMap<_, _>>();
+        let d = scratch("person-env");
+        let env = |p: Value| run_ids(&parse_wake(&p).unwrap(), &d).into_iter().collect::<BTreeMap<_, _>>();
         // a person's post: their handle
         let james = env(with("person", json!("james")));
         assert_eq!((james["MB_RUN_ID"].as_str(), james["MB_RUN_PERSON"].as_str()), ("512", "james"));
         // an agent's mention, a schedule, a workflow: none, but the variable is there, empty
         let none = env(wake_params());
         assert_eq!(none["MB_RUN_PERSON"], "");
+        // and the file a resident session reads for each turn's
+        assert_eq!(james["MB_RUN_PERSON_FILE"], d.join("run-person/scene").to_string_lossy());
+    }
+
+    #[tokio::test]
+    async fn a_resident_session_is_told_each_turns_person() {
+        // the session's environment can't change after it starts: every prompt writes the person of its posts
+        let d = scratch("person-file");
+        let waker = waker_in(&d);
+        let file = person_file(&waker.opts.state_dir, "scene");
+        let prompt = |person: Option<&str>| {
+            let mut p = json!({"handle": "scene", "text": "[1] @x: hi"});
+            if let Some(h) = person {
+                p["person"] = json!(h);
+            }
+            jobparams::v1::<AgentPromptParams>(&p).unwrap()
+        };
+        // (no session to type into: the prompt is refused, after the person is kept)
+        let _ = waker.prompt(&prompt(Some("james"))).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "james");
+        let _ = waker.prompt(&prompt(None)).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
     }
 
     #[test]
@@ -3634,7 +3694,7 @@ mod tests {
             );
         }
         match &waker.held.lock().unwrap()["scene"][..] {
-            [Held::Wake(w), Held::Prompt { run, text }] => {
+            [Held::Wake(w), Held::Prompt { run, text, .. }] => {
                 assert_eq!((w.run_id, *run, text.as_str()), (3301, Some(3302), "[19850] @james: and the outro"))
             }
             other => panic!("{} held", other.len()),

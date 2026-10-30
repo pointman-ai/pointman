@@ -1231,3 +1231,13 @@ def test_a_run_knows_the_person_whose_post_started_it(core):
         cmd = command(ws)
         assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "relay", queue(core, cmd)
         assert "person" not in cmd["params"] or cmd["params"]["person"] is None, cmd["params"]
+        # the same for posts typed into a session that's going: its environment can't change, so each prompt says
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene and the stairs too"})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and cmd["params"]["handle"] == "scene", queue(core, cmd)
+        assert cmd["params"]["person"] == "james", cmd["params"]
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "typed"})
+        c.post(f"/api/channels/{ch}/messages", headers=other, json={"body": "@scene relay here: the porch light"})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and cmd["params"]["handle"] == "scene", queue(core, cmd)
+        assert cmd["params"].get("person") is None, cmd["params"]

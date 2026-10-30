@@ -484,18 +484,20 @@ class AgentWakeResult(_message.Message):
     def __init__(self, state: _Optional[str] = ..., pane: _Optional[str] = ..., pid: _Optional[int] = ..., into_run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ...) -> None: ...
 
 class AgentPromptParams(_message.Message):
-    __slots__ = ("run", "agent", "text", "thread", "eyes")
+    __slots__ = ("run", "agent", "text", "thread", "eyes", "person")
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     EYES_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
     text: str
     thread: _refs_pb2.ThreadRef
     eyes: _refs_pb2.PostRef
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., text: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    person: _refs_pb2.MemberRef
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., text: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class AgentPromptResult(_message.Message):
     __slots__ = ("state", "reason")

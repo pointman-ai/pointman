@@ -253,6 +253,12 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
         "missing": dependencies.missing(conn, workspace, a.get("profile"), a.get("machine"), handle)}
 
 
+def person_of(post: dict) -> str | None:
+    """The handle of the person whose post this is, None for an agent's or a machine's (MB-727): who a run, or a turn
+    typed into a session, is for. The node keeps it where the session reads it (MB_RUN_PERSON, MB_RUN_PERSON_FILE)."""
+    return post["author"] if post.get("author_kind") == "human" else None
+
+
 def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None, first: int | None = None) -> int:
     """A job for the agent's node. `first`: the first post it carries (post_id), for give_back."""
     t = db.now()
@@ -538,7 +544,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
-                                                    "text": resident_prompt(items)}, a.get("machine"), m["id"],
+                                                    "text": resident_prompt(items), "person": person_of(woke)},
+                             a.get("machine"), m["id"],
                              items[0]["id"])
                 conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE member_id = ?",
                              (through, m["id"]))
@@ -592,7 +599,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
                 keep_session(conn, handle, session_id)
                 run = create_run(conn, m["id"], trigger, session_id, through, a.get("machine"))
-                kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items)}
+                kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items),
+                                                "person": person_of(trigger)}
             else:
                 # its session grew too long to resume (MB-684): a fresh one, told where what it knew is
                 fresh = outgrown(conn, known)
@@ -600,7 +608,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 run = create_run(conn, m["id"], trigger, session[0], through, a.get("machine"))
                 kind, params = "agent.wake", {
                     **wake_params(conn, m["id"], handle, a, run, root, session,
-                                  person=trigger["author"] if trigger.get("author_kind") == "human" else None),
+                                  person=person_of(trigger)),
                     "prompt": prompt_v4(handle, items, fresh=fresh),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session

@@ -363,6 +363,9 @@ message AgentPromptParams {
   // After it ends (as agent.wake's).
   optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   optional PostRef eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the
+  // session's environment can't change after it starts. Unset when no person's did.
+  optional MemberRef person = 6;
 }
 message AgentPromptResult {
   optional string state = 1;

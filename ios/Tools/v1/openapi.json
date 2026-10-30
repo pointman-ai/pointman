@@ -171,6 +171,10 @@
      "eyes": {
       "$ref": "#/components/schemas/PostRef"
      },
+     "person": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the session's environment can't change after it starts. Unset when no person's did."
+     },
      "run": {
       "$ref": "#/components/schemas/RunRef"
      },
