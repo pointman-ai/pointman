@@ -104,6 +104,13 @@ DMG over it, until the app has an updater).
 carry over. Items a development build made (Apple Development) trust that signature. A Developer ID build asks
 once for each one, and Always Allow ends that. New installs have nothing to carry over.
 
+**Debug is another app (MB-740):** `ai.aurelio.messageboard.mac.dev`, with its own defaults, Keychain items
+(`….dev` services), `Pointman-dev` folders in Caches and Application Support, and `pointman-dev://` links, so the
+test host and a build you run by hand never touch the Pointman you use. Only Pointman and that Debug build, signed
+by the team and outside XCTest, use the login Keychain (`Keychain.usesTheKeychain`); the test host, the bench,
+keys-smoke and any ad-hoc build keep their items in memory, because each new build of theirs would make macOS ask
+for the login password.
+
 ## Releases
 
 `macos/Tools/release.sh` makes a release from a clean checkout:

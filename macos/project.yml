@@ -313,6 +313,14 @@ targets:
         INFOPLIST_FILE: MessageBoardMac/Info.plist
         CODE_SIGN_ENTITLEMENTS: MessageBoardMac/MessageBoardMac.entitlements
         COMBINE_HIDPI_IMAGES: YES
+        MB_URL_SUFFIX: ""
+      # Debug (the test host, a build run by hand) is an app of its own (MB-740): its own defaults, Keychain items
+      # (PairedBoard.keychain) and folders (PairedBoard.folder), and links of its own, so it never takes pointman:// from
+      # the Pointman you use. Under the same id the test host wrote James's settings (his zoom, thread 26805 [28075]).
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.messageboard.mac.dev
+          MB_URL_SUFFIX: "-dev"
     info:
       path: MessageBoardMac/Info.plist
       properties:
@@ -329,8 +337,8 @@ targets:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Pointman connects to a board on this Mac or your network, and straight to your machines there so their terminals answer faster.
         CFBundleURLTypes:
-          - CFBundleURLName: ai.aurelio.messageboard.mac
-            CFBundleURLSchemes: [pointman, messageboard, dailies]
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [pointman$(MB_URL_SUFFIX), messageboard$(MB_URL_SUFFIX), dailies$(MB_URL_SUFFIX)]
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
         MBFallbackServer: https://james.pointman.network
         # Sign in with Pointman (Support/SignIn.swift, thread 9927): the apps' WorkOS client (public: PKCE, no secret)

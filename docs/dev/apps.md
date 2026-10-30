@@ -10,7 +10,7 @@ Two SwiftUI clients for the same board. Both talk to the server's REST API (`/ap
 | Project spec | `ios/project.yml` (XcodeGen) | `macos/project.yml` (XcodeGen) |
 | Targets | `MessageBoard`, `MessageBoardTests`, `MessageBoardUITests` | `MessageBoardMac`, `MessageBoardMacTests` |
 | Scheme | `MessageBoard` | `MessageBoardMac` |
-| Bundle id | `ai.aurelio.dailies` (kept from v1, so it installs over Dailies and stays paired) | `ai.aurelio.messageboard.mac` |
+| Bundle id | `ai.aurelio.dailies` (kept from v1, so it installs over Dailies and stays paired) | `ai.aurelio.messageboard.mac` (Debug: `ai.aurelio.messageboard.mac.dev`, its own settings, Keychain items and folders; MB-740) |
 | Minimum OS | iOS 18.0 | macOS 15.0 (sandboxed, hardened runtime) |
 | Entry point | `ios/MessageBoard/App/MessageBoardApp.swift` | `macos/MessageBoardMac/App/MessageBoardMacApp.swift` |
 | Navigation | a `TabView` of three tabs, a `NavigationStack` per tab | a three-column `NavigationSplitView`, plus file and chart windows |

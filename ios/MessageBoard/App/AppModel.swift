@@ -2127,5 +2127,23 @@ enum PairedBoard {
     /// A test emptied the list of James's trusted machines and put it back after (TerminalTests), which a
     /// test run stopped halfway would have lost; and a test build that can't read the app's items has
     /// macOS ask for the login password, on James's screen, with the suite waiting on it (9 Oct).
-    static func keychain(_ service: String) -> String { usable ? service : service + ".tests" }
+    static func keychain(_ service: String) -> String {
+        !usable ? service + ".tests" : Bundle.main.bundleIdentifier == macDev ? service + ".dev" : service
+    }
+
+    /// The Mac app, and its Debug build (MB-740): the test host and a build run by hand have defaults, Keychain items
+    /// and folders of their own, so neither reads or writes those of the Pointman you use (the test host left
+    /// James's zoom at 110%, shipwright, thread 26805 [28075]).
+    static let macApp = "ai.aurelio.messageboard.mac"
+    static let macDev = "ai.aurelio.messageboard.mac.dev"
+
+    /// The folder in Caches and Application Support: `name` for Pointman itself (and the iPhone's, in its own
+    /// container); `Pointman-dev` for anything else built from the Mac's sources, so it never touches his cache.
+    static func folder(_ name: String = "Pointman") -> String {
+        #if os(macOS)
+        Bundle.main.bundleIdentifier == macApp ? name : "Pointman-dev"
+        #else
+        name
+        #endif
+    }
 }

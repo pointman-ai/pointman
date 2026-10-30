@@ -22,12 +22,12 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>ai.aurelio.messageboard.mac</string>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>pointman</string>
-				<string>messageboard</string>
-				<string>dailies</string>
+				<string>pointman$(MB_URL_SUFFIX)</string>
+				<string>messageboard$(MB_URL_SUFFIX)</string>
+				<string>dailies$(MB_URL_SUFFIX)</string>
 			</array>
 		</dict>
 	</array>
