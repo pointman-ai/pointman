@@ -319,6 +319,25 @@ enum PanelTitles {
 /// [5719]): on top; over the panel's top while the pointer's near it, in a band the bar's height and a
 /// little more (so what's under keeps its size, and a terminal you type in keeps its top rows; loupe,
 /// 5179 [5771]); or not at all.
+/// The panel's edge: the one mark of where the keys are (MB-736). The focused panel is marked only while the sidebar and
+/// the thread list don't have the keys, so no two things are marked. A stroke only, in a view of its own: a move
+/// redraws this, not the panel (no layout).
+struct PanelEdge: View {
+    @Environment(Navigator.self) private var nav
+    let id: UUID
+    let shape: RoundedRectangle
+    let focused: Bool
+    /// What each panel's edge shows now (the keys-smoke reads it: exactly one is true).
+    @MainActor static var drawn: [UUID: Bool] = [:]
+
+    var body: some View {
+        let marked = focused && nav.keysIn == nil
+        shape.strokeBorder(marked ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: marked ? 1.5 : 1)
+            .allowsHitTesting(false)
+            .onChange(of: marked, initial: true) { _, now in Self.drawn[id] = now }
+    }
+}
+
 private struct PanelFrame: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -384,8 +403,7 @@ private struct PanelFrame: View {
             .background { if chrome { PaneSky(opacity: opacity).clipShape(shape).contentShape(shape) } }
             .overlay {
                 if chrome {
-                    shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
-                        .allowsHitTesting(false)
+                    PanelEdge(id: panel.id, shape: shape, focused: focused)
                 }
             }
             // its strip, or with the strip turned off the band where it would be (James, 5966 [6043]), picks it up:

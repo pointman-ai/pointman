@@ -278,11 +278,13 @@ struct BoardSplitView: View {
             withAnimation(snappy) { columns = show ? .all : .doubleColumn }
             fold.folded = false                    // yours: widening the window doesn't bring it back
         case "focus.sidebar":
+            nav.keys(in: .sidebar, true)           // marked at once; the sidebar's focus confirms it
             if sidebarShown { nav.sidebarFocus = true; return }
             withAnimation(snappy) { columns = .all }
             Task { try? await Task.sleep(for: .milliseconds(300)); nav.sidebarFocus = true }   // once it's there
         case "focus.threads":
             guard middleList else { return }
+            nav.keys(in: .list, true)              // marked at once; the list's focus confirms it
             nav.listFocus = true
         case "go.next_channel": stepChannel(1)
         case "go.previous_channel": stepChannel(-1)
@@ -571,6 +573,7 @@ struct Sidebar: View {
         .inFrontLook(inFront)
         .focused($focused)
         .environment(\.listHasKeys, focused)
+        .keysEdge(.sidebar)
         .onChange(of: nav.sidebarFocus, initial: true) { _, now in   // ⌥⌘1: ↑↓ open what they move to
             guard now else { return }
             nav.sidebarFocus = false

@@ -75,6 +75,7 @@ enum PanelKeys {
     private static func focus(_ event: NSEvent, nav: Navigator, model: AppModel?) {
         guard !nav.panels.isSingle || !nav.panels.sides.isEmpty, isMain(event.window),
               let hit = panel(at: event.locationInWindow, in: event.window) else { return }
+        nav.keysLeaveParts()                 // a click in a panel takes the mark from the sidebar or the list (MB-736)
         let panels = nav.panels
         if panels.sides.side(in: hit) != nil, let f = frames[hit], let p = point(event.locationInWindow, in: event.window) {
             // the panel's body, under its strip when there's one, halved as SideSplitView halves it

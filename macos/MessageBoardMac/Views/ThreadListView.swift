@@ -61,6 +61,7 @@ struct ThreadListView: View {
         .environment(\.refScope, .list)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
+        .keysEdge(.list)
         .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
             let row = listed.first { $0.id == nav.thread }.map { ThreadMenuRow($0) }
             return ListKeys.press(press, nav, picked: nav.thread != nil, move: move, row: row, model: model)

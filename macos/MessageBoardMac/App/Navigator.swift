@@ -91,12 +91,16 @@ final class Navigator {
     @ObservationIgnored var sidebarProject: String?
     /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
     /// ⌥⌘← → go on from where they are (BoardSplitView).
-    @ObservationIgnored private(set) var keysIn: WindowPart?
+    /// Observed: the panels' mark follows it (a panel is marked only while neither of these has the keys; PanelEdge).
+    private(set) var keysIn: WindowPart?
 
     /// The sidebar or the list got the keys, or lost them.
     func keys(in part: WindowPart, _ has: Bool) {
         if has { keysIn = part } else if keysIn == part { keysIn = nil }
     }
+    /// The keys are in a panel (clicked, or moved into): neither the sidebar nor the list has them, at once, not when
+    /// SwiftUI's focus catches up, so one mark shows on every move (MB-736).
+    func keysLeaveParts() { if keysIn != nil { keysIn = nil } }
     /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
     /// → in the list, ⌥⌘↑): PostKeys.swift.
     var postsFocus = false
@@ -365,6 +369,7 @@ extension Navigator {
     /// outline is (James, thread 1018 [7147]): a thread's reply box if you were `typing`, else its posts (the
     /// newest selected); a terminal's lines; a project's cards; a page takes them itself. None stay with the panel you left.
     @MainActor func enterPanel(typing: Bool = false) {
+        keysLeaveParts()
         PanelKeys.window?.makeFirstResponder(nil)
         boardFocus = false                                          // a board's ask its panel left before it was drawn
         guard let content = panels.focusedPanel?.content else { return }
