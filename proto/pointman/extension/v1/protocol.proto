@@ -491,6 +491,10 @@ message SessionPrepareResponse {
   map<string, string> env = 1;
   // The account it chose, for the run's log.
   optional string account = 2 [(buf.validate.field).string.max_len = 64];
+  // Which of the client's sealed keys the run uses (EXT-113): the node reads the vault item `<client.key.secret>.<label>`
+  // instead of `<client.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
+  // can't set the key itself.
+  optional string key_label = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9-]{0,31}$"];
 }
 
 message SessionEndedRequest {

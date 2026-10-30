@@ -1593,6 +1593,10 @@ class SessionPrepareResponse(Message):
     env: dict[str, str] = _field(default_factory=dict)
     # The account it chose, for the run's log.
     account: str | None = None
+    # Which of the client's sealed keys the run uses (EXT-113): the node reads the vault item `<client.key.secret>.<label>`
+    # instead of `<client.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
+    # can't set the key itself.
+    key_label: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -2262,7 +2266,7 @@ PaneAudioRequest._ONEOFS = {'sound': ('aac', 'opus')}
 PaneFlushRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None),)
 PaneEventRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('event', 'event', 'struct', None, 'opt', None))
 SessionPrepareRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'one', None), ('model', 'model', 'string', None, 'opt', None), ('connectors', 'connectors', 'string', None, 'rep', None))
-SessionPrepareResponse._SPEC = (('env', 'env', 'string', None, 'map', None), ('account', 'account', 'string', None, 'opt', None))
+SessionPrepareResponse._SPEC = (('env', 'env', 'string', None, 'map', None), ('account', 'account', 'string', None, 'opt', None), ('key_label', 'keyLabel', 'string', None, 'opt', None))
 SessionEndedRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('account', 'account', 'string', None, 'opt', None), ('status', 'status', 'enum', SessionEndedRequest.Status, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('limits', 'limits', 'struct', None, 'opt', None))
 SessionEndedResponse._SPEC = ()
 HealthCheckRequest._SPEC = (('people', 'people', 'message', MemberRef, 'rep', None),)

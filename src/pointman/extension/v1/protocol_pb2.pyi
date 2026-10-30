@@ -426,7 +426,7 @@ class SessionPrepareRequest(_message.Message):
     def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., folder: _Optional[str] = ..., model: _Optional[str] = ..., connectors: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SessionPrepareResponse(_message.Message):
-    __slots__ = ("env", "account")
+    __slots__ = ("env", "account", "key_label")
     class EnvEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -436,9 +436,11 @@ class SessionPrepareResponse(_message.Message):
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     ENV_FIELD_NUMBER: _ClassVar[int]
     ACCOUNT_FIELD_NUMBER: _ClassVar[int]
+    KEY_LABEL_FIELD_NUMBER: _ClassVar[int]
     env: _containers.ScalarMap[str, str]
     account: str
-    def __init__(self, env: _Optional[_Mapping[str, str]] = ..., account: _Optional[str] = ...) -> None: ...
+    key_label: str
+    def __init__(self, env: _Optional[_Mapping[str, str]] = ..., account: _Optional[str] = ..., key_label: _Optional[str] = ...) -> None: ...
 
 class SessionEndedRequest(_message.Message):
     __slots__ = ("run", "agent", "client", "account", "status", "error", "limits")
