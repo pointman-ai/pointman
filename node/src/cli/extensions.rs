@@ -1447,6 +1447,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
             Ok(got) => {
                 took.push(here.board.name.clone());
                 if crate::clientmanifest::is_client(&got.1) {
+                    crate::clientmanifest::forget();
                     // a client that isn't built in (AGC-76): its manifest is in, so it's known now; its program next
                     let search = crate::clients::Search::here(None);
                     match crate::clients::install(&search, &name, &here.board.name) {

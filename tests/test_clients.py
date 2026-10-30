@@ -281,9 +281,9 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     assert (codex["kind"], codex["name"], codex["runsIn"], codex["state"], codex.get("version"), codex.get("nodes"),
             codex["npm"]) == ("KIND_CLIENT", "Codex CLI", "RUNS_IN_NODE", "STATE_AVAILABLE", None, None,
                               "@openai/codex")
-    # nothing to download: each node installs it from npm
+    # core serves a client's package like any other's (AGC-76); the node's built-in path never asks for it
     r = c.get("/v1/extensions/codex/package", headers=mac)
-    assert r.status_code == 400 and "pm add codex" in r.text
+    assert r.status_code == 200 and r.headers["x-mb-version"], r.text
     # nor is one agent given it: it's for whole nodes
     r = c.post("/v1/workspaces/ws_1/agents/scene/extensions:grant", json={"name": "codex"}, headers=james)
     assert r.status_code == 400 and "`pm add codex`" in r.text
