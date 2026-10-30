@@ -277,4 +277,30 @@ mod tests {
         let by_mac = sign(&mac.0, &mac.1.fingerprint, &json!({"op": "terminal.open"}));
         assert_eq!(Joined::none().devices(&by_mac, &allow).await, vec![root.1.clone()]);
     }
+
+    #[tokio::test]
+    async fn a_device_already_proven_stays_trusted_while_core_cant_be_asked_but_not_for_ever() {
+        let (root, phone) = (device(1), device(2));
+        let joined = Joined::new(crate::stream::Stream::new(crate::proto::Offer::default())); // never connected
+        let mut allow = Allow::default();
+        allow.devices = vec![root.1.clone()];
+        allow.workspace = Some(WS.into());
+        let signed = json!({"device": phone.1.fingerprint});
+        assert!(joined.trusts(&phone.1.fingerprint, &allow).await == false, "not proven yet, and core is away");
+        // proven two minutes ago: past the minute it's kept with core up, within the hour with core away
+        joined.kept.lock().unwrap().insert(
+            phone.1.fingerprint.clone(),
+            (phone.1.clone(), std::time::Instant::now() - Duration::from_secs(120)),
+        );
+        assert_eq!(joined.devices(&signed, &allow).await.len(), 2);
+        joined.set_offline_keep(Duration::from_secs(60));
+        assert_eq!(joined.devices(&signed, &allow).await.len(), 1, "past the grace: refused");
+        joined.set_offline_keep(Duration::from_secs(0));
+        assert!(!joined.trusts(&phone.1.fingerprint, &allow).await, "a grace of 0: only pinned devices count");
+        // core said it left
+        joined.set_offline_keep(Duration::from_secs(3600));
+        assert!(joined.trusts(&phone.1.fingerprint, &allow).await);
+        joined.forget(&phone.1.fingerprint);
+        assert!(!joined.trusts(&phone.1.fingerprint, &allow).await, "forgotten at once");
+    }
 }
