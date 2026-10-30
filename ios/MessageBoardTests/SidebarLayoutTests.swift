@@ -387,6 +387,51 @@ final class TouchSidebarTests: XCTestCase {
         }
     }
 
+    /// A thread opened from a tab past the fifth has one navigation bar, so one back button (MB-743): iOS's own More put
+    /// its navigation bar over the tab's own stack, and every page under it showed two ‹ stacked.
+    func testATabPastTheFifthHasOneNavigationBar() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's tabs") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for path: [Route] in [[], [.thread(9921)]] {
+            let model = try proofModel(nil)
+            XCTAssertEqual(model.tabs.count, 6, "the default: six tabs, the Board sixth")
+            let tiles = try freshTiles()
+            tiles.connect(model)
+            model.tab = .board
+            model.paths[.board] = path
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2))
+            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "the Board's list" : "a thread in it")
+            window.isHidden = true
+        }
+    }
+
+    /// The navigation bars on screen in `window`.
+    private static func navigationBars(in window: UIWindow) -> Int {
+        func shown(_ view: UIView) -> Bool {
+            var at: UIView? = view
+            while let v = at {
+                if v.isHidden || v.alpha < 0.01 { return false }
+                at = v.superview
+            }
+            return view.convert(view.bounds, to: window).intersects(window.bounds) && !view.bounds.isEmpty
+        }
+        func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+        return all(window).filter { $0 is UINavigationBar && shown($0) }.count
+    }
+
+    /// The Board past the fifth tab (MB-743): its list under More, and a thread in it.
+    func testRenderTheBoardUnderMore() async throws {
+        try await shoot("more-board", items: nil) { model in model.tab = .board }
+        try await shoot("more-thread", items: nil) { model in
+            model.tab = .board
+            model.paths[.board] = [.thread(9921)]
+        }
+    }
+
     /// The default: Today, Needs you (open: its tab, or its tile on the iPad), Extensions and the Board.
     func testRenderTheDefault() async throws {
         try await shoot("default", items: nil) { model in model.go(to: .needsYou) }

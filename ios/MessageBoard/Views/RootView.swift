@@ -143,6 +143,10 @@ struct MainTabs: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// the window's width, once it's laid out
     @State private var width: CGFloat?
+    /// More's list, over this tab of those past the fifth (nil: the tab itself)
+    @State private var listOver: Tab?
+    /// the tab past the fifth More showed last
+    @State private var lastMore: Tab?
 
     /// The iPad's three columns (SplitView.swift), unless the window is narrow, or its tiles would be too
     /// narrow for the text size (TilesView.fit): then the iPhone's tabs and panes, one at a time.
@@ -228,14 +232,22 @@ struct MainTabs: View {
     }
 
     /// Your tabs (app.sidebar.items; James, thread 9921 [12929]), in your order: by default Today, Needs you, Extensions
-    /// and the Board. Past five, iOS's More holds the rest.
+    /// and the Board. Past five, the first four and our own More with the rest (TabSlot): iOS's More put its navigation
+    /// bar over each tab's own stack, two back buttons on every page under it (MB-743).
     private var tabs: some View {
-        return TabView(selection: tabPick) {
-            ForEach(model.tabs) { tab in
+        let more = TabSlot.inMore(model.tabs)
+        return TabView(selection: slotPick) {
+            ForEach(TabSlot.inBar(model.tabs)) { tab in
                 stack(tab) { TabList(tab: tab) }
                     .tabItem { Label(tab.name, systemImage: tab.symbol) }
                     .badge(model.badge(tab))
-                    .tag(tab)
+                    .tag(TabSlot.tab(tab))
+            }
+            if !more.isEmpty {
+                moreTab(more)
+                    .tabItem { Label("More", systemImage: "ellipsis") }
+                    .badge(more.map(model.badge).reduce(0, +))
+                    .tag(TabSlot.more)
             }
         }
         .overlay(alignment: .top) { if tiles.hasPanes { PaneStrip() } }     // the panes' pills, over every page
@@ -243,6 +255,13 @@ struct MainTabs: View {
         .onChange(of: model.tabs, initial: true) { _, now in
             if !now.contains(model.tab), let first = now.first { model.tab = first }
         }
+        // More: the tab it showed last, and its list only while it's over the tab in front; a link that opens
+        // something there (another tab, or a page on this one) takes the list away
+        .onChange(of: model.tab) { _, tab in
+            if more.contains(tab) { lastMore = tab }
+            if tab != listOver { listOver = nil }
+        }
+        .onChange(of: model.paths[model.tab] ?? []) { listOver = nil }
         // a list that isn't one of your tabs, opened by its ring, a link or a key: over the tabs, with its own stack
         .sheet(item: Bindable(model).listSheet) { list in
             NavigationStack(path: model.binding(for: list)) {
@@ -263,6 +282,59 @@ struct MainTabs: View {
             .animation(.smooth, value: model.needsPending)
             .animation(.smooth, value: model.pins.undo)
             .frontSheets(model, on: true)
+        }
+    }
+
+    /// The tab bar's pick: More for a tab past the fifth. More from another tab goes back to what it showed last, the
+    /// tab or its list, as iOS's did.
+    private var slotPick: Binding<TabSlot> {
+        Binding(get: { TabSlot.of(model.tab, in: model.tabs) }, set: { slot in
+            switch slot {
+            case .tab(let tab):
+                tabPick.wrappedValue = tab
+            case .more:
+                let more = TabSlot.inMore(model.tabs)
+                guard !more.contains(model.tab), let tab = lastMore.flatMap({ more.contains($0) ? $0 : nil }) ?? more.first else { return }
+                if lastMore != tab { listOver = tab }        // never been: its list
+                tabPick.wrappedValue = tab
+            }
+        })
+    }
+
+    /// More: your tabs past the fifth in a list, and the one picked in its own stack, a button at its root's leading
+    /// edge back to the list; one navigation bar on every page.
+    @ViewBuilder private func moreTab(_ more: [Tab]) -> some View {
+        if listOver == model.tab || !more.contains(model.tab) {
+            NavigationStack {
+                List(more, id: \.self) { tab in
+                    Button {
+                        listOver = nil
+                        tabPick.wrappedValue = tab
+                    } label: {
+                        HStack {
+                            Label(tab.name, systemImage: tab.symbol)
+                            Spacer()
+                            if model.badge(tab) > 0 { Text("\(model.badge(tab))").foregroundStyle(.secondary) }
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("more-\(tab.rawValue)")
+                }
+                .navigationTitle("More")
+            }
+        } else {
+            stack(model.tab) {
+                TabList(tab: model.tab)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { listOver = model.tab } label: { Label("More", systemImage: "chevron.backward") }
+                                .accessibilityIdentifier("more-back")
+                        }
+                    }
+            }
+            .id(model.tab)
         }
     }
 
@@ -290,6 +362,18 @@ struct MainTabs: View {
         }
     }
 
+}
+
+/// A place in the iPhone's tab bar: one of your tabs, or More, which holds those past the fifth (MB-743).
+enum TabSlot: Hashable {
+    case tab(Tab)
+    case more
+
+    /// the tabs in the bar: all of them up to five, else the first four, More the fifth
+    static func inBar(_ tabs: [Tab]) -> [Tab] { tabs.count > 5 ? Array(tabs.prefix(4)) : tabs }
+    /// those in More
+    static func inMore(_ tabs: [Tab]) -> [Tab] { tabs.count > 5 ? Array(tabs.dropFirst(4)) : [] }
+    static func of(_ tab: Tab, in tabs: [Tab]) -> TabSlot { inMore(tabs).contains(tab) ? .more : .tab(tab) }
 }
 
 /// A tab's list, in its tab or (when it isn't one of your tabs) in its sheet over them.
