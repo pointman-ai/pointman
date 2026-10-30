@@ -374,6 +374,7 @@ targets:
       # Sign in with Pointman against the stand-in (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/SignInTests.swift
       # panes' frames, patches and blocks, and the boxes code and diffs are drawn in (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/StreamFrameTests.swift
       - path: ../ios/MessageBoardTests/Panes
       # the typed calls' answers as core writes them, for the shared tests' stand-ins (TYPES-11)
       - path: ../ios/MessageBoardTests/TypedFixtures.swift
