@@ -50,6 +50,10 @@ RENDER_BENCH_POSTS = "render-bench's environment, not the apps': the posts fixtu
 RENDER_BENCH_OPENS = "render-bench's environment, not the apps': how many times it opens the thread"
 RENDER_BENCH_KEY = "render-bench's environment, not the apps': set, its window is made key, as the one you use"
 RENDER_BENCH_FLOOR = "render-bench's environment, not the apps': set, it measures SwiftUI's bare-row floor instead of the app (MB-716)"
+RENDER_BENCH_LEVEL = "render-bench's environment, not the apps': with RENDER_BENCH_FLOOR, the one level to run (MB-716)"
+RENDER_BENCH_ONLY = "render-bench's environment, not the apps': which suite to run (latency, opens)"
+RENDER_BENCH_RUNS = "render-bench's environment, not the apps': how many runs each latency interaction gets"
+RENDER_BENCH_JSON = "render-bench's environment, not the apps': a file the latency suite writes its figures to"
 
 [[group]]
 id = "app-theme"

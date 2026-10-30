@@ -59,7 +59,7 @@ Task { @MainActor in
     let at = "2026-10-29T15:00:00Z"
     fixture["posts"] = nil
     var linked = (fixture["linked"] as? [String: Any]) ?? [:]
-    linked["channels"] = [["id": "ch_3", "name": "c3", "kind": "KIND_CHANNEL"]]
+    linked["channels"] = [["id": "ch_3", "name": "c3", "kind": "KIND_CHANNEL"], ["id": "ch_4", "name": "c4", "kind": "KIND_CHANNEL"]]
     let headBig: [String: Any] = [
         "thread": ["id": "thr_\(big)", "channel": ["id": "ch_3"], "title": "Bug reports", "createdAt": at, "replies": newest.count],
         "posts": Array(newest.reversed()), "linked": linked]
@@ -67,6 +67,16 @@ Task { @MainActor in
         "thread": ["id": "thr_100", "channel": ["id": "ch_3"], "title": "Small", "createdAt": at, "replies": 1],
         "posts": [["id": "post_1000", "thread": ["id": "thr_100"], "author": ["id": "mem_2"], "createdAt": at,
                    "blocks": [["text": ["markdown": "one post"]]]]], "linked": linked]
+    // the list: 30 threads a channel (ch_3 has thread 1018 and the small one among them)
+    func listData(_ ch: Int) -> Data {
+        var items: [[String: Any]] = []
+        for i in 0..<30 {
+            let id = ch == 3 ? (i == 0 ? big : i == 1 ? 100 : 200 + i) : 400 + i
+            items.append(["id": "thr_\(id)", "channel": ["id": "ch_\(ch)"], "title": i == 0 && ch == 3 ? "Bug reports" : "Thread \(id): something people said",
+                          "createdAt": at, "lastPostAt": at, "replies": 3 + i, "preview": "the last thing said in thread \(id)"])
+        }
+        return (try? JSONSerialization.data(withJSONObject: ["threads": items, "page": [String: Any](), "linked": linked])) ?? Data()
+    }
     let bigData = (try? JSONSerialization.data(withJSONObject: headBig)) ?? Data()
     let smallData = (try? JSONSerialization.data(withJSONObject: small)) ?? Data()
 
@@ -78,6 +88,9 @@ Task { @MainActor in
         }
         if method == "GET", p.contains("/threads/thr_\(big)"), !p.contains("/threads/thr_\(big)/") { return (200, bigData) }
         if method == "GET", p.contains("/threads/thr_100"), !p.contains("/threads/thr_100/") { return (200, smallData) }
+        if method == "GET", p.contains("/threads"), !p.contains("/threads/"), let ch = p.range(of: "channel=ch_").map({ Int(p[$0.upperBound...].prefix { $0.isNumber }) ?? 3 }) {
+            return (200, listData(ch))
+        }
         if method == "GET", p.contains("/events") { try? await Task.sleep(for: .seconds(25)); return (200, Data("{}".utf8)) }   // a long poll
         if method == "GET" { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -87,6 +100,10 @@ Task { @MainActor in
     model.me = try? API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: james))
     model.members = (try? [API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: james))]) ?? []
     Directory.shared.learn(members: model.members)
+    let nowSec = Date().timeIntervalSince1970
+    model.channels = ((try? [3, 4].map { n in try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+        "id": n, "name": "c\(n)", "kind": "channel", "created_at": nowSec, "last_message_at": nowSec, "unread": 0, "last_read": 0,
+        "mentions": 0, "title": "c\(n)"] as [String: Any])) }) ?? [])
     let nav = Navigator()
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
@@ -95,9 +112,9 @@ Task { @MainActor in
     let rect = NSRect(x: -9000, y: 200, width: size.width, height: size.height)
     let window = BenchWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    let host = NSHostingView<AnyView>(rootView: AnyView(Zoomed(minSize: CGSize(width: 900, height: 560)) {
+    let host = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {
         MainWindow().environment(model).environment(nav).lookScheme()
-    }.frame(maxWidth: .infinity, maxHeight: .infinity)))
+    }.frame(maxWidth: .infinity, maxHeight: .infinity))
     host.frame = NSRect(origin: .zero, size: size)
     window.contentView = host
     window.setFrame(rect, display: true)
@@ -123,41 +140,83 @@ Task { @MainActor in
         let h = meter.since(t0)
         return (h.reduce(0) { $0 + $1.ms }, h.map(\.ms).max() ?? 0, drawn, last - t0)
     }
-    // RENDER_BENCH_FLOOR=1: SwiftUI's own floor (MB-716): 40 bare rows, an author line and its words, drawn the way the
-    // thread draws them (a LazyVStack in a ScrollView), the main thread's held time to settled, no app views at all.
+    mainPort = mach_thread_self()
+    let only = ProcessInfo.processInfo.environment["RENDER_BENCH_ONLY"]
+    // RENDER_BENCH_FLOOR=1 (MB-716): the thread's rows built up one piece at a time, 40 posts in a LazyVStack, the open's main-thread
+    // CPU (layout + draw, timed directly), median of RENDER_BENCH_OPENS:
+    //  0 bare: author line + plain Text   1 + MessageText, not selectable   2 + selectable   3 + the real header and Avatar
+    //  4 the real MessageRow, as the thread builds it (its 40 newest posts from the cache after one open)
     if ProcessInfo.processInfo.environment["RENDER_BENCH_FLOOR"] != nil {
         struct Bare: View {
             let posts: [[String: Any]]
+            let level: Int
+            var msgs: [Message] = []
+            @Environment(AppModel.self) private var model
+            @Environment(Navigator.self) private var nav
+            func words(_ i: Int) -> String {
+                let blocks = posts[i]["blocks"] as? [[String: Any]] ?? []
+                return blocks.compactMap { ($0["text"] as? [String: Any])?["markdown"] as? String }.joined(separator: "\n\n")
+            }
+            @ViewBuilder func text(_ i: Int) -> some View {
+                switch level {
+                case 0: Text(words(i)).font(.system(size: 15)).lineSpacing(5)
+                case 1: MessageText(text: words(i), selectable: false).font(.system(size: 15)).lineSpacing(5)
+                default: MessageText(text: words(i)).font(.system(size: 15)).lineSpacing(5)
+                }
+            }
             var body: some View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(0..<posts.count, id: \.self) { i in
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 6) { Text("Author \(i)").fontWeight(.semibold); Text("10:0\(i % 10)").font(.caption).foregroundStyle(.secondary) }
-                                Text((posts[i]["id"] as? String) ?? "a post that says something in a line or two of words")
-                                    .font(.system(size: 15)).lineSpacing(5)
+                        ForEach(0..<(level == 4 ? msgs.count : posts.count), id: \.self) { i in
+                            if level == 4 {
+                                MessageRow(message: msgs[i], showHeader: true, onSide: {}, onReply: {}).environment(nav)
+                            } else {
+                            HStack(alignment: .top, spacing: 10) {
+                                if level >= 3 { Avatar(member: model.me, size: 34) }
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 6) { Text(level >= 3 ? "James" : "Author \(i)").fontWeight(.semibold); Text("10:0\(i % 10)").font(.caption).foregroundStyle(.secondary) }
+                                    text(i)
+                                }
                             }
-                            .frame(maxWidth: 700, alignment: .leading).frame(maxWidth: .infinity)
+                            .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
                             .padding(.horizontal, 16).padding(.vertical, 10)
+                            }
                         }
                     }
                 }
             }
         }
-        var floors: [Double] = []
-        for _ in 0..<opens {
-            host.rootView = AnyView(Color.clear)
-            await settle(0.5)
-            let t0 = now()
-            host.rootView = AnyView(Bare(posts: Array(newest.prefix(40))))
-            host.layoutSubtreeIfNeeded()          // the layout and draw itself, on this thread, timed directly (the meter sees holds over 25 ms)
-            host.displayIfNeeded()
-            let direct = (now() - t0) * 1000
-            await settle(1.0)
-            floors.append(max(direct, meter.since(t0).reduce(0) { $0 + $1.ms }))
+        let realPosts: [Message] = Array(((try? await model.api?.threadScreen(big))?.0.posts ?? []).suffix(40))
+        print("RESULT floor level 4 posts: \(realPosts.count)")
+        let fh = NSHostingView(rootView: AnyView(Color.clear))
+        fh.frame = NSRect(origin: .zero, size: size)
+        window.contentView = fh
+        for level in (Int(ProcessInfo.processInfo.environment["RENDER_BENCH_LEVEL"] ?? "").map { [$0] } ?? Array(0...4)) {
+            var cpus: [Double] = [], walls: [Double] = []
+            for _ in 0..<opens {
+                fh.rootView = AnyView(Color.clear)
+                await settle(0.5)
+                let c0 = mainCPU(), t0 = now()
+                fh.rootView = AnyView(Bare(posts: Array(newest.prefix(40)), level: level, msgs: realPosts).environment(model).environment(nav))
+                fh.layoutSubtreeIfNeeded()
+                fh.displayIfNeeded()
+                cpus.append((mainCPU() - c0) * 1000); walls.append((now() - t0) * 1000)
+                await settle(1.0)
+            }
+            print(String(format: "RESULT floor level %d: 40 posts, main-thread cpu median %.1f ms (runs %@); wall median %.1f", level, percentile(cpus, 0.5),
+                         cpus.map { String(format: "%.1f", $0) }.joined(separator: " "), percentile(walls, 0.5)))
         }
-        floors.sort()
-        print(String(format: "RESULT floor: 40 bare rows, median held %.0f ms (min %.0f, max %.0f)", floors[floors.count / 2], floors.first ?? 0, floors.last ?? 0))
+        window.orderOut(nil); exit(0)
+    }
+    if only != "opens" {
+        let turns = Turns()
+        turns.start()
+        let lat = await driveLatency(Rig(model: model, nav: nav, window: window, turns: turns, big: big, small: 100, otherChannel: 4, channel: 3,
+                                         settle: { await settle($0) }),
+                                     runs: Int(ProcessInfo.processInfo.environment["RENDER_BENCH_RUNS"] ?? "") ?? 20)
+        let held = lat.report()
+        print("RESULT latency budgets: \(held ? "all held" : "over budget")")
+        if only == "latency" { window.orderOut(nil); exit(0) }
     }
     var rows: [String] = []
     var totals: [Double] = []

@@ -7,12 +7,18 @@
 #   macos/Tools/render-bench/run.sh               # builds into $TMPDIR/render-bench, runs, exits 1 on a failure
 #   macos/Tools/render-bench/run.sh --build-only  # builds it and stops
 #
+# The latency suite (MB-728): RENDER_BENCH_ONLY=latency RENDER_BENCH_POSTS=<thread 1018's 60 newest posts, `pointman posts list
+# --thread thr_1018 --order newest --limit 60 --json`> [RENDER_BENCH_RUNS=20] [RENDER_BENCH_JSON=<file>] [RENDER_BENCH_WORK=<build folder>]
+#   macos/Tools/render-bench/run.sh
+# prints `RESULT lat <interaction>` lines: the main thread's CPU time p50/p95/max against its budget, wall time beside. Run it
+# under the heavy lock. Hover rows measure the pointer's event path only (SwiftUI's hover state doesn't change off screen).
+#
 # Copying it for your own checks? Keep its failures exits (stop(_:)), never traps: an app that crashes puts
 # macOS's "quit unexpectedly" dialog on the screen of whoever's at the Mac (thread 5827 [6990]).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
-work="${TMPDIR:-/tmp}/render-bench"
+work="${RENDER_BENCH_WORK:-${TMPDIR:-/tmp}/render-bench}"
 mkdir -p "$work"
 python3 - "$repo" "$here" "$work" <<'PY'
 # the Mac app's sources from macos/project.yml, its @main file left out (a copy without @main instead)
@@ -70,5 +76,5 @@ xcodegen --spec project.yml --quiet
 xcodebuild -project RenderBench.xcodeproj -scheme RenderBench -configuration Release SWIFT_COMPILATION_MODE=incremental -derivedDataPath "$work/build" \
     CODE_SIGNING_ALLOWED=NO build -quiet
 [[ "${1:-}" == "--build-only" ]] && { echo "built: $work/build/Build/Products/Release/RenderBench.app"; exit 0; }
-"$work/build/Build/Products/Release/RenderBench.app/Contents/MacOS/RenderBench" 2>&1 | grep -E "^(PASS|FAIL|open |RESULT|[0-9]+ of)"
+"$work/build/Build/Products/Release/RenderBench.app/Contents/MacOS/RenderBench" 2>&1 | grep -E "^(PASS|FAIL|STEP|open |RESULT|[0-9]+ of)"
 exit "${PIPESTATUS[0]}"
