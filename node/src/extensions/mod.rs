@@ -2224,7 +2224,8 @@ impl Extensions {
             if let Some(a) = got.account {
                 account = Some(a.chars().take(64).collect());
             }
-            // which of the client's sealed keys (EXT-113): a label only, never the key itself
+            // which of the client's sealed keys (EXT-113): a label only, never the key itself. When two hosts both
+            // answer one, the last in host order wins.
             if let Some(l) = got.key_label.filter(|l| valid_key_label(l)) {
                 key_label = Some(l);
             }
@@ -2300,6 +2301,10 @@ impl Extensions {
             .open_secret_if_present(&name, client, true)
             .await
             .map_err(|_| "the client's vault key could not be opened; check this machine's vault access".to_string())?;
+        // A hook that names a label asked for that one key: without it the run must not start keyless.
+        if label.is_some() && value.is_none() {
+            return Err(format!("no vault item {name} sealed for this machine"));
+        }
         spec.apply_client_key(&home_root, handle, value.as_deref())
             // Never return an adapter error that could include the value it was handed.
             .map_err(|_| "the client's vault key could not be delivered".to_string())
@@ -3199,6 +3204,34 @@ env = "VAULT_FIXTURE_KEY"
         assert!(!error.contains("fixture-key-never-in-errors"));
         // No delivery path writes the raw env value to state or a launch file.
         assert!(!dir.join("state").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_labelled_client_key_reads_its_own_item_and_fails_the_run_when_it_is_missing() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-label-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toy = key_client(&dir, "vaulttoy");
+        let x = demo_node(&dir, "/nowhere/python3");
+        let mut rx = x.stream.connect_for_test();
+        let sealed = pointman_vault::seal(b"labelled-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        for (status, body) in [(200, json!({"secret": 17, "sealed": sealed})), (404, json!({"detail": "none"}))] {
+            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&toy, "labelled", Some("work")));
+            let answer = async {
+                let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
+                let frame = Stream::today_for_test(&raw);
+                assert_eq!(frame["path"], "/v1/node/vault/vaulttoy.key.work");
+                assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), status, &body));
+            };
+            let (got, ()) = tokio::join!(delivery, answer);
+            let got = got.expect("key delivery must finish after core's reply");
+            if status == 200 {
+                assert_eq!(got.unwrap(), [("VAULT_FIXTURE_KEY".into(), "labelled-fixture-key".into())]);
+            } else {
+                let error = got.unwrap_err();
+                assert!(error.contains("vaulttoy.key.work"), "{error}");
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
