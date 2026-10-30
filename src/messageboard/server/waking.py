@@ -229,8 +229,8 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
     settings (resident_agents); `session`: (id, how), start_session's; `person`: the handle of the person whose
     post started the run (MB-727: the node puts it in the run's MB_RUN_PERSON), None when none did."""
     workspace = audit.workspace_of(conn, member_id)
-    return {
-        "run_id": run, "handle": handle, "thread": thread, "folder": a.get("folder"), "person": person,
+    return ({"person": person} if person else {}) | {
+        "run_id": run, "handle": handle, "thread": thread, "folder": a.get("folder"),
         "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
         # no permission mode or tools allowed without asking: those are the node's alone
         # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
