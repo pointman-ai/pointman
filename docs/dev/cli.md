@@ -208,8 +208,12 @@ https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
   <kbd>a</kbd> shows them or folds them again. Chat lists this machine's agents: Enter opens one with a session
   (PT-12); the rest have none to open. It asks for the machines every 5 seconds; what the agents are up to every 30
   seconds, and only while Overview, Agents or Chat shows them (the registry itself each minute).
-- **Coming:** runs, projects and activity, once core lets a node read what an agent reads (PT-3, PT-6). Your
-  own Needs you and DMs will ask your phone once, read-only, when you open them. Keys that act come with PT-7.
+- **Runs, Activity and Projects** (PT-6) read as an agent does, with the node's own token (PT-3): the runs at work
+  and the newest 30, each with where it is, what it's on and what woke it; what happened, newest first, from about a
+  quarter of an hour before the view opened (presence, statuses and runs left out); and each project's tasks in
+  progress and in review. Each is asked only while a screen shows it: runs every 30 seconds, what happened every 10
+  (from a cursor), projects each minute.
+- **Coming:** your own Needs you and DMs, once it's settled how the machine reads them. Keys that act come with PT-7.
 - **Only for people at a terminal:** `pm` opens the view only when its input and output are both a terminal.
   Through a pipe or in a script it prints help, as before. The node sets `POINTMAN_VIEW=off` in every agent's
   session and run, so an agent's plain `pm` prints help even in a terminal of its own.

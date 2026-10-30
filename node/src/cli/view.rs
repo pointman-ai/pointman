@@ -3,9 +3,10 @@
 //! https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal
 //!
 //! This is its frame: eight screens, Tab and Shift+Tab between them (James, [16848]: digits stay free to answer
-//! decisions), and what this machine's node may read today: the network's machines, their extensions, their
-//! agents' sessions and memory (GET …/nodes). Runs, Needs you, projects and activity come once core lets a node
-//! read what an agent reads (PT-3, PT-6; James, [16875]).
+//! decisions), and what this machine's node reads as an agent does (PT-3): the network's machines, their extensions,
+//! their agents' sessions and memory (GET …/nodes); runs, what happened and the projects' open work (PT-6; James,
+//! thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to show
+//! everything"). Each is asked only while a screen shows it.
 //!
 //! Chat (PT-12; James, thread 4555 [25669], [25677]) is for when the board can't be reached: this machine's agents'
 //! sessions, from the node's own socket, and Enter opens one live, its terminal drawn here and your keys typed into
@@ -16,11 +17,12 @@
 //! mention for a run that ends with its turn, so a node's sessions are only its resident agents'. Despawned ones are
 //! left out, and those not active in a week fold into one line till `a` shows them (shipwright's review, [28142]).
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -56,6 +58,29 @@ const SEEN_EVERY: Duration = Duration::from_secs(30);
 /// An agent not active for this long, nor at work or in a session now, is folded away as quiet (shipwright's review,
 /// [28142]: "@agentgone, last seen 9 Oct, shouldn't be on the first screen").
 const QUIET: i64 = 7 * 86_400;
+
+/// How far back Activity starts: this many events before now, about a quarter of an hour on a busy day (30 Oct).
+const REWIND: u64 = 5_000;
+
+/// The most lines Activity keeps.
+const KEEP: usize = 300;
+
+/// Kinds Activity leaves out (ListEvents' `skip`): who's reading or present, statuses and edits as they stream, and
+/// runs, which Runs shows.
+const NOISE: [&str; 12] = [
+    "work_updated",
+    "run_updated",
+    "thread_read",
+    "thread_present",
+    "thread_status",
+    "today_updated",
+    "side_updated",
+    "follow_updated",
+    "node_updated",
+    "job_updated",
+    "reaction_changed",
+    "post_edited",
+];
 
 /// How often this machine's sessions are asked of its node again (Chat).
 const LOCAL_EVERY: Duration = Duration::from_secs(2);
@@ -121,18 +146,195 @@ impl Screen {
         SCREENS[(self.at() as isize + by).rem_euclid(SCREENS.len() as isize) as usize]
     }
 
-    /// What a screen that needs more than the node may read yet will show, and what it waits on.
+    /// What a screen that isn't drawn yet will show, and what it waits on.
     fn later(self) -> Option<(&'static str, &'static str)> {
-        let reads = "Comes once core lets this machine read what an agent reads (PT-3, PT-6).";
         match self {
-            Screen::Runs => Some(("Every run now and today, step by step.", reads)),
             Screen::Needs => Some((
                 "Decisions, questions, approvals and failures waiting on you.",
-                "Yours alone: it asks your phone once, read-only, when you open it (PT-3, PT-6).",
+                "Yours alone, not an agent's: shown here once it's settled how this machine reads them (PT-6).",
             )),
-            Screen::Projects => Some(("Each project's progress, and what's in progress.", reads)),
-            Screen::Activity => Some(("Everything that happened, newest first.", reads)),
             _ => None,
+        }
+    }
+
+    /// Whether it shows the agents, so [`follow`] asks core what they're up to (shipwright's review, [28142]).
+    fn shows_agents(self) -> bool {
+        matches!(self, Screen::Overview | Screen::Agents | Screen::Chat)
+    }
+}
+
+/// What the board's screens read besides the machines and the agents (PT-6): each asked only while a screen shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Feed {
+    Runs,
+    Activity,
+    Projects,
+}
+
+impl Feed {
+    const ALL: [Feed; 3] = [Feed::Runs, Feed::Activity, Feed::Projects];
+
+    /// Whether `screen` shows it: Overview has a box of runs and one of what happened.
+    fn on(self, screen: Screen) -> bool {
+        match self {
+            Feed::Runs => matches!(screen, Screen::Overview | Screen::Runs),
+            Feed::Activity => matches!(screen, Screen::Overview | Screen::Activity),
+            Feed::Projects => screen == Screen::Projects,
+        }
+    }
+
+    /// How often it's asked again while it shows: runs as the agents are (30 s, [28142]); what happened from a cursor,
+    /// whose next page is cheap; the projects' open work seldom.
+    fn every(self) -> Duration {
+        Duration::from_secs(match self {
+            Feed::Runs => 30,
+            Feed::Activity => 10,
+            Feed::Projects => 60,
+        })
+    }
+}
+
+/// A run, as ListRuns says it is, with its thread's title and the words of the post that woke it from the answer's
+/// `linked`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Run {
+    pub id: String,
+    pub agent: String,
+    /// running, stopping, done, failed or stopped
+    pub state: String,
+    pub channel: String,
+    pub thread: String,
+    pub started: Option<String>,
+    pub finished: Option<String>,
+    pub activity: String,
+    pub summary: String,
+    pub error: String,
+    pub steps: Option<i64>,
+    pub cost: Option<f64>,
+    /// The project item it's on: its ref.
+    pub item: String,
+    pub woke_by: String,
+}
+
+impl Run {
+    pub fn from(r: &Value, linked: &Value) -> Run {
+        let find = |kind: &str, id: &Value| list(&linked[kind]).iter().find(|x| x["id"] == *id).cloned();
+        let state = match r["state"].as_str() {
+            Some("STATE_RUNNING") => "running",
+            Some("STATE_CANCELLING") => "stopping",
+            Some("STATE_DONE") => "done",
+            Some("STATE_FAILED") => "failed",
+            Some("STATE_CANCELLED") => "stopped",
+            _ => "?",
+        };
+        Run {
+            id: text(&r["id"]),
+            agent: text(&r["agent"]["name"]),
+            state: state.into(),
+            channel: text(&r["channel"]["name"]),
+            thread: find("threads", &r["thread"]["id"]).map(|t| text(&t["title"])).unwrap_or_default(),
+            started: r["startedAt"].as_str().map(str::to_string),
+            finished: r["finishedAt"].as_str().map(str::to_string),
+            activity: one_line(&text(&r["activity"])),
+            summary: text(&r["summary"]),
+            error: text(&r["error"]),
+            steps: r["steps"].as_i64(),
+            cost: r["costUsd"].as_f64(),
+            item: text(&r["item"]["item"]["name"]),
+            woke_by: find("posts", &r["trigger"]["id"]).map(|p| one_line(&text(&p["preview"]))).unwrap_or_default(),
+        }
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.state.as_str(), "running" | "stopping")
+    }
+
+    /// #channel › its thread's title
+    fn place(&self) -> String {
+        match (self.channel.as_str(), self.thread.as_str()) {
+            ("", _) => self.thread.clone(),
+            (c, "") => format!("#{c}"),
+            (c, t) => format!("#{c} › {t}"),
+        }
+    }
+}
+
+/// Something that happened, as a line of Activity: when, who and where, and its words.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Happened {
+    pub id: String,
+    pub at: Option<String>,
+    pub what: String,
+    pub words: String,
+}
+
+impl Happened {
+    /// One of ListEvents' events, its thread's title from the answer's `linked`.
+    pub fn from(e: &Value, linked: &Value) -> Happened {
+        let channel = e["channel"]["name"].as_str().map(|c| format!(" in #{c}")).unwrap_or_default();
+        let title = list(&linked["threads"]).iter().find(|t| t["id"] == e["thread"]["id"]).map(|t| text(&t["title"]));
+        let place = match title.filter(|t| !t.is_empty()) {
+            Some(t) => format!("{channel} › {t}"),
+            None => channel,
+        };
+        let words = |post: &Value| {
+            let first = list(&post["blocks"]).iter().find_map(|b| b["text"]["markdown"].as_str());
+            one_line(first.or(post["preview"].as_str()).unwrap_or(""))
+        };
+        let kind = e.as_object().and_then(|o| {
+            o.keys().find(|k| !matches!(k.as_str(), "id" | "time" | "workspace" | "channel" | "thread")).cloned()
+        });
+        let payload = kind.as_ref().map(|k| &e[k.as_str()]).unwrap_or(&Value::Null);
+        let (what, words) = match kind.as_deref() {
+            Some("postCreated") => {
+                (format!("@{}{place}", text(&payload["post"]["author"]["name"])), words(&payload["post"]))
+            }
+            Some("threadCreated") => (
+                format!("@{} started a thread{place}", text(&payload["post"]["author"]["name"])),
+                words(&payload["post"]),
+            ),
+            Some(k @ ("itemCreated" | "itemUpdated")) => {
+                let item = payload.as_object().and_then(|o| o.values().next()).unwrap_or(&Value::Null);
+                let named = item["ref"].as_str().or(item["key"].as_str()).unwrap_or("?");
+                let how = if k == "itemCreated" { "new".to_string() } else { text(&item["work"]["state"]["name"]) };
+                (format!("{named} {}", or_q(&how)), text(&item["work"]["title"]))
+            }
+            Some(k) => (format!("{}{place}", spaced(k)), String::new()),
+            None => (String::new(), String::new()),
+        };
+        Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), what, words }
+    }
+}
+
+/// An event's kind as words: `memberCreated` → "member created".
+fn spaced(kind: &str) -> String {
+    kind.chars().flat_map(|c| if c.is_uppercase() { vec![' ', c.to_ascii_lowercase()] } else { vec![c] }).collect()
+}
+
+/// A task in progress or in review, as ListTasks says (Projects).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Work {
+    pub reference: String,
+    /// Its project's key.
+    pub project: String,
+    pub title: String,
+    pub state: String,
+    pub review: bool,
+    pub owner: String,
+    pub updated: Option<String>,
+}
+
+impl Work {
+    pub fn from(t: &Value) -> Work {
+        let w = &t["work"];
+        Work {
+            reference: text(&t["ref"]),
+            project: text(&t["project"]["name"]),
+            title: one_line(&text(&w["title"])),
+            state: text(&w["state"]["name"]),
+            review: w["state"]["category"] == "CATEGORY_REVIEW",
+            owner: text(&w["owner"]["name"]),
+            updated: w["updatedAt"].as_str().map(str::to_string),
         }
     }
 }
@@ -406,6 +608,14 @@ pub struct View {
     all: bool,
     /// Now, in unix seconds: what's quiet goes by it.
     clock: fn() -> i64,
+    /// What the board's screens show (PT-6): runs, at work first; what happened, newest first; the projects' names by
+    /// key and their open work. And what went wrong asking for each.
+    runs: Vec<Run>,
+    happened: Vec<Happened>,
+    projects: HashMap<String, String>,
+    work: Vec<Work>,
+    feed_news: HashMap<Feed, String>,
+    answered: std::collections::HashSet<Feed>,
 }
 
 impl View {
@@ -424,12 +634,81 @@ impl View {
             open: None,
             all: false,
             clock: now,
+            runs: vec![],
+            happened: vec![],
+            projects: HashMap::new(),
+            work: vec![],
+            feed_news: HashMap::new(),
+            answered: Default::default(),
         }
     }
 
     /// Whether the screen shows the agents, so [`follow`] asks core what they're up to (shipwright's review, [28142]).
     pub fn shows_agents(&self) -> bool {
-        matches!(self.screen, Screen::Overview | Screen::Agents | Screen::Chat)
+        self.screen.shows_agents()
+    }
+
+    /// The screen showing, as its place in [`SCREENS`]: what [`follow`] and [`follow_board`] ask for goes by it.
+    pub fn on(&self) -> usize {
+        self.screen.at()
+    }
+
+    /// What [`follow_board`] got for a screen (PT-6). A failed ask keeps what it showed, and says why on it.
+    pub fn took_feed(&mut self, feed: Feed, got: Result<Value, String>) {
+        let picked = self.picked_key();
+        let answer = match got {
+            Ok(answer) => answer,
+            Err(e) => {
+                self.feed_news.insert(feed, e);
+                return;
+            }
+        };
+        self.feed_news.remove(&feed);
+        self.answered.insert(feed);
+        match feed {
+            Feed::Runs => {
+                let all = list(&answer["active"]).iter().chain(list(&answer["recent"]));
+                let mut runs: Vec<Run> = all.map(|r| Run::from(r, &answer["linked"])).collect();
+                let mut ids = std::collections::HashSet::new();
+                runs.retain(|r| ids.insert(r.id.clone()));
+                // at work first, then the newest
+                runs.sort_by(|a, b| b.running().cmp(&a.running()).then(b.started.cmp(&a.started)));
+                self.runs = runs;
+            }
+            Feed::Activity => {
+                if answer["fresh"] == true {
+                    self.happened.clear();
+                }
+                let new = list(&answer["events"]).iter().rev().map(|e| Happened::from(e, &answer["linked"]));
+                let new: Vec<Happened> = new.filter(|h| !h.what.is_empty()).collect();
+                self.happened.splice(0..0, new);
+                self.happened.truncate(KEEP);
+            }
+            Feed::Projects => {
+                self.projects =
+                    list(&answer["projects"]).iter().map(|p| (text(&p["key"]), text(&p["work"]["title"]))).collect();
+                self.work = list(&answer["tasks"]).iter().map(Work::from).collect();
+            }
+        }
+        self.repick(picked);
+    }
+
+    /// The projects with work open, the most first, each with its name and its tasks: in review first, then the most
+    /// lately changed.
+    fn open_projects(&self) -> Vec<(&str, &str, Vec<&Work>)> {
+        let mut keys: Vec<&str> = self.work.iter().map(|w| w.project.as_str()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        let mut out: Vec<(&str, &str, Vec<&Work>)> = keys
+            .into_iter()
+            .map(|key| {
+                let mut tasks: Vec<&Work> = self.work.iter().filter(|w| w.project == key).collect();
+                tasks.sort_by(|a, b| b.review.cmp(&a.review).then(b.updated.cmp(&a.updated)));
+                (key, self.projects.get(key).map_or("", String::as_str), tasks)
+            })
+            .collect();
+        out.sort_by(|a, b| b.2.len().cmp(&a.2.len()).then(a.0.cmp(b.0)));
+        out
     }
 
     /// What the node said this machine's sessions are (`session.list`'s answer). A failed ask keeps the ones from
@@ -558,6 +837,15 @@ impl View {
         (n > 0).then(|| Line::from(words).style(Style::new().fg(Color::DarkGray)))
     }
 
+    /// A list's title, and how many quiet agents are folded away: its fold line is at the bottom, past what a short
+    /// terminal shows (cairn's clean-up at 80×24, PT-14).
+    fn folded(&self, title: String) -> String {
+        match self.quiet() {
+            n if n > 0 && !self.all => format!("{title} · +{n} quiet"),
+            _ => title,
+        }
+    }
+
     /// Of `rows`, this machine's agents with no session of its node's to open: Chat's second half.
     fn without_session<'a>(&'a self, rows: Vec<Row<'a>>) -> impl Iterator<Item = Row<'a>> + 'a {
         let here = self.machine(&self.here).map_or(self.here.as_str(), |m| m.name.as_str());
@@ -579,6 +867,9 @@ impl View {
             Screen::Machines => self.machines.len(),
             Screen::Agents => self.rows().len(),
             Screen::Chat => self.talks().len(),
+            Screen::Runs => self.runs.len(),
+            Screen::Activity => self.happened.len(),
+            Screen::Projects => self.open_projects().len(),
             _ => 0,
         }
     }
@@ -590,6 +881,9 @@ impl View {
             Screen::Machines => self.machines.get(self.picked).map(|m| m.name.clone()),
             Screen::Agents => self.rows().get(self.picked).map(|r| format!("@{}@{}", r.handle, r.machine)),
             Screen::Chat => self.talks().get(self.picked).map(talk_key),
+            Screen::Runs => self.runs.get(self.picked).map(|r| r.id.clone()),
+            Screen::Activity => self.happened.get(self.picked).map(|h| h.id.clone()),
+            Screen::Projects => self.open_projects().get(self.picked).map(|p| p.0.to_string()),
             _ => None,
         }
     }
@@ -600,6 +894,9 @@ impl View {
             Screen::Machines => self.machines.iter().position(|m| m.name == k),
             Screen::Agents => self.rows().iter().position(|r| format!("@{}@{}", r.handle, r.machine) == k),
             Screen::Chat => self.talks().iter().position(|t| talk_key(t) == k),
+            Screen::Runs => self.runs.iter().position(|r| r.id == k),
+            Screen::Activity => self.happened.iter().position(|h| h.id == k),
+            Screen::Projects => self.open_projects().iter().position(|p| p.0 == k),
             _ => None,
         });
         if let Some(at) = at {
@@ -662,6 +959,9 @@ impl View {
             Screen::Overview => self.overview(f, body),
             Screen::Agents => self.agents(f, body),
             Screen::Chat => self.chat(f, body),
+            Screen::Runs => self.runs(f, body),
+            Screen::Activity => self.activity(f, body),
+            Screen::Projects => self.projects(f, body),
             Screen::Machines => self.machines(f, body),
             other => {
                 let (shows, waits) = other.later().unwrap_or(("", ""));
@@ -715,19 +1015,159 @@ impl View {
         let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
         let now = (self.clock)();
         let lines: Vec<Line> = rows.iter().map(|r| row_line(r, now)).chain(self.fold_line()).collect();
-        // the box shows its top: how many are folded away, in its title too
-        let mut title = format!("Agents · {running} of {} running", rows.len());
-        if !self.all && self.quiet() > 0 {
-            title.push_str(&format!(" · +{} quiet", self.quiet()));
-        }
+        let title = self.folded(format!("Agents · {running} of {} running", rows.len()));
         f.render_widget(Paragraph::new(lines).block(boxed(&title)), agents);
-        for (screen, area) in [(Screen::Needs, needs), (Screen::Runs, runs), (Screen::Activity, activity)] {
-            let (_, waits) = screen.later().unwrap_or(("", ""));
-            let text = Paragraph::new(Line::from(waits).style(Style::new().fg(Color::DarkGray)))
-                .wrap(Wrap { trim: true })
-                .block(boxed(screen.name()));
-            f.render_widget(text, area);
+        let (_, waits) = Screen::Needs.later().unwrap_or(("", ""));
+        let text = Paragraph::new(Line::from(waits).style(Style::new().fg(Color::DarkGray)))
+            .wrap(Wrap { trim: true })
+            .block(boxed(Screen::Needs.name()));
+        f.render_widget(text, needs);
+        // the runs at work, what each is doing; then what happened, newest first
+        let dim = Style::new().fg(Color::DarkGray);
+        let at_work: Vec<&Run> = self.runs.iter().filter(|r| r.running()).collect();
+        let mut lines: Vec<Line> = at_work
+            .iter()
+            .map(|r| {
+                Line::from(vec![
+                    Span::styled(format!("@{:<14} ", r.agent), Style::new().fg(Color::Yellow)),
+                    Span::raw(if r.activity.is_empty() { r.place() } else { r.activity.clone() }),
+                ])
+            })
+            .collect();
+        if lines.is_empty() {
+            lines.push(Line::from(self.feed_line(Feed::Runs, "No runs at work.")).style(dim));
         }
+        let title = format!("Runs · {} at work", at_work.len());
+        f.render_widget(Paragraph::new(lines).block(boxed(&title)), runs);
+        let mut lines: Vec<Line> = self.happened.iter().map(happened_line).collect();
+        if lines.is_empty() {
+            lines.push(Line::from(self.feed_line(Feed::Activity, "Nothing yet.")).style(dim));
+        }
+        f.render_widget(Paragraph::new(lines).block(boxed("Activity")), activity);
+    }
+
+    /// What an empty feed says: still asking, why it couldn't be read, or `none`.
+    fn feed_line(&self, feed: Feed, none: &str) -> String {
+        match self.feed_news.get(&feed) {
+            Some(e) => one_line(e),
+            None if !self.answered.contains(&feed) => "asking…".into(),
+            None => none.into(),
+        }
+    }
+
+    /// Every run at work, then the newest; the picked one's what, where and how it went beside them (PT-6).
+    fn runs(&self, f: &mut Frame, area: Rect) {
+        let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
+        let items: Vec<ListItem> = self.runs.iter().map(|r| ListItem::new(run_line(r))).collect();
+        let running = self.runs.iter().filter(|r| r.running()).count();
+        let title = format!("Runs · {running} at work");
+        picked_list(f, left, &title, items, (!self.runs.is_empty()).then_some(self.picked));
+        let dim = Style::new().fg(Color::DarkGray);
+        let now = (self.clock)();
+        let mut lines = vec![];
+        match self.runs.get(self.picked) {
+            Some(r) => {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("@{}", r.agent), Style::new().add_modifier(Modifier::BOLD)),
+                    Span::styled(format!("  {}", r.id), dim),
+                ]));
+                let took = took(r.started.as_deref(), r.finished.as_deref(), now);
+                lines.push(Line::from(match &r.finished {
+                    Some(at) if !r.running() => format!("{} at {}, after {took}.", cap(&r.state), local_hhmm(Some(at))),
+                    _ => format!("{} since {}, for {took}.", cap(&r.state), local_hhmm(r.started.as_deref())),
+                }));
+                lines.push(Line::from(format!("In {}.", or_q(&r.place()))));
+                if !r.item.is_empty() {
+                    lines.push(Line::from(format!("On {}.", r.item)));
+                }
+                if !r.woke_by.is_empty() {
+                    lines.push(Line::from(vec![Span::styled("Woken by: ", dim), Span::raw(r.woke_by.clone())]));
+                }
+                lines.push(Line::from(""));
+                if r.running() && !r.activity.is_empty() {
+                    lines.push(Line::from(format!("Now: {}", r.activity)));
+                }
+                if !r.error.is_empty() {
+                    lines.push(Line::from(r.error.clone()).style(Style::new().fg(Color::Red)));
+                } else if !r.running() && !r.summary.is_empty() {
+                    lines.extend(r.summary.lines().take(8).map(|l| Line::from(l.to_string())));
+                }
+                let mut counts = vec![];
+                if let Some(n) = r.steps {
+                    counts.push(format!("{n} steps"));
+                }
+                if let Some(usd) = r.cost.filter(|c| *c > 0.0) {
+                    counts.push(format!("${usd:.2}"));
+                }
+                if !counts.is_empty() {
+                    lines.push(Line::from(counts.join(" · ")).style(dim));
+                }
+            }
+            None => lines.push(Line::from(self.feed_line(Feed::Runs, "No runs yet.")).style(dim)),
+        }
+        if let (Some(e), false) = (self.feed_news.get(&Feed::Runs), self.runs.is_empty()) {
+            lines.push(Line::from(""));
+            lines.push(Line::from(one_line(e)).style(Style::new().fg(Color::Red)));
+        }
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
+    }
+
+    /// Everything that happened that the machine may see, newest first: posts, threads, tasks and the rest (PT-6).
+    fn activity(&self, f: &mut Frame, area: Rect) {
+        let mut items: Vec<ListItem> = self.happened.iter().map(|h| ListItem::new(happened_line(h))).collect();
+        if items.is_empty() {
+            let dim = Style::new().fg(Color::DarkGray);
+            items.push(ListItem::new(Line::from(self.feed_line(Feed::Activity, "Nothing yet.")).style(dim)));
+        }
+        let title = match self.feed_news.get(&Feed::Activity) {
+            Some(e) if !self.happened.is_empty() => format!("Activity · newest first · {}", one_line(e)),
+            _ => "Activity · newest first".to_string(),
+        };
+        picked_list(f, area, &title, items, (!self.happened.is_empty()).then_some(self.picked));
+    }
+
+    /// Each project with work open, and the picked one's tasks in review and in progress beside them (PT-6).
+    fn projects(&self, f: &mut Frame, area: Rect) {
+        let [left, right] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(area);
+        let open = self.open_projects();
+        let items: Vec<ListItem> = open
+            .iter()
+            // the count before the name, so a narrow terminal cuts the name, not the count
+            .map(|(key, name, tasks)| ListItem::new(format!("{key:<6} {:>3}  {name}", tasks.len())))
+            .collect();
+        let title = format!("Projects · {} with work open", open.len());
+        picked_list(f, left, &title, items, (!open.is_empty()).then_some(self.picked));
+        let dim = Style::new().fg(Color::DarkGray);
+        let mut lines = vec![];
+        match open.get(self.picked) {
+            Some((key, name, tasks)) => {
+                lines.push(Line::from(Span::styled(
+                    format!("{key} · {}", or_q(name)),
+                    Style::new().add_modifier(Modifier::BOLD),
+                )));
+                let review = tasks.iter().filter(|t| t.review).count();
+                lines.push(Line::from(format!("{} in progress · {review} in review", tasks.len() - review)).style(dim));
+                // above the tasks, which run past the bottom on a big project
+                if let Some(e) = self.feed_news.get(&Feed::Projects) {
+                    lines.push(Line::from(one_line(e)).style(Style::new().fg(Color::Red)));
+                }
+                lines.push(Line::from(""));
+                // a line each, its title cut at the edge
+                for t in tasks {
+                    let style = if t.review { Style::new().fg(Color::Magenta) } else { Style::new().fg(Color::Yellow) };
+                    let owner = if t.owner.is_empty() { String::new() } else { format!("@{}", t.owner) };
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{:<9}", t.reference), Style::new().add_modifier(Modifier::BOLD)),
+                        Span::styled(format!("{:<12}", t.state), style),
+                        Span::styled(format!("{owner:<15} "), dim),
+                        Span::raw(t.title.clone()),
+                    ]));
+                }
+            }
+            None => lines
+                .push(Line::from(self.feed_line(Feed::Projects, "No task is in progress or in review.")).style(dim)),
+        }
+        f.render_widget(Paragraph::new(lines).block(boxed("")), right);
     }
 
     fn agents(&self, f: &mut Frame, area: Rect) {
@@ -737,7 +1177,7 @@ impl View {
         let items: Vec<ListItem> =
             rows.iter().map(|r| ListItem::new(row_line(r, now))).chain(self.fold_line().map(ListItem::new)).collect();
         let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
-        let title = format!("Agents · {running} of {} running", rows.len());
+        let title = self.folded(format!("Agents · {running} of {} running", rows.len()));
         picked_list(f, left, &title, items, (!rows.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
@@ -748,7 +1188,7 @@ impl View {
                 lines.push(Line::from(format!("Uses {}.", memory(mb))));
             }
             lines.push(Line::from(""));
-            lines.push(Line::from("Its live steps come with its runs (PT-6).").style(dim));
+            lines.push(Line::from("Its runs, step by step, are on Runs.").style(dim));
         } else if self.quiet() > 0 {
             lines.push(Line::from("No agent has been active this week: a shows them.").style(dim));
         } else {
@@ -771,7 +1211,8 @@ impl View {
             })
             .chain(self.fold_line().map(ListItem::new))
             .collect();
-        picked_list(f, left, &format!("Agents on {}", self.here), items, (!talks.is_empty()).then_some(self.picked));
+        let title = self.folded(format!("Agents on {}", self.here));
+        picked_list(f, left, &title, items, (!talks.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
         match talks.get(self.picked) {
@@ -929,6 +1370,45 @@ fn machine_name(m: &Machine) -> Line<'static> {
     line
 }
 
+/// @agent state HH:MM #channel, a run.
+fn run_line(r: &Run) -> Line<'static> {
+    let style = match r.state.as_str() {
+        "running" | "stopping" => Style::new().fg(Color::Yellow),
+        "failed" => Style::new().fg(Color::Red),
+        _ => Style::new().fg(Color::DarkGray),
+    };
+    let channel = if r.channel.is_empty() { String::new() } else { format!("#{}", r.channel) };
+    Line::from(vec![
+        Span::raw(format!("@{:<14} ", r.agent)),
+        Span::styled(format!("{:<8}", r.state), style),
+        Span::raw(format!(" {:<6} {channel}", local_hhmm(r.started.as_deref()))),
+    ])
+}
+
+/// HH:MM who and where: its words, something that happened.
+fn happened_line(h: &Happened) -> Line<'static> {
+    let mut spans = vec![
+        Span::styled(format!("{} ", local_hhmm(h.at.as_deref())), Style::new().fg(Color::DarkGray)),
+        Span::styled(h.what.clone(), Style::new().fg(Color::Gray)),
+    ];
+    if !h.words.is_empty() {
+        spans.push(Span::raw(format!(": {}", h.words)));
+    }
+    Line::from(spans)
+}
+
+/// How long a run has gone on, or went on: "45 s", "12 min", "2 h 5 min".
+fn took(started: Option<&str>, finished: Option<&str>, now: i64) -> String {
+    let (Some(from), to) = (started.and_then(epoch), finished.and_then(epoch).unwrap_or(now)) else {
+        return "?".into();
+    };
+    match (to - from).max(0) {
+        s if s < 60 => format!("{s} s"),
+        s if s < 3600 => format!("{} min", s / 60),
+        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
 /// @handle what it's doing, since when, on its machine.
 fn row_line(r: &Row, now: i64) -> Line<'static> {
     let style = match (r.doing, r.word()) {
@@ -1075,8 +1555,8 @@ impl Slow {
 }
 
 /// Asks for the machines every few seconds, as this machine's node, while the view is open; and, while a screen shows
-/// the agents (`shown`), the registry's each minute and what core says each is up to every 30 s.
-fn follow(tx: mpsc::Sender<Result<Value, String>>, shown: Arc<AtomicBool>) {
+/// the agents (`on`: the screen showing), the registry's each minute and what core says each is up to every 30 s.
+fn follow(tx: mpsc::Sender<Result<Value, String>>, on: Arc<AtomicUsize>) {
     let mut ws: Option<String> = None;
     let (mut agents, mut seen) = (Slow::default(), Slow::default());
     loop {
@@ -1092,7 +1572,7 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>, shown: Arc<AtomicBool>) {
             let mut answer = super::typed::call(&core, "NodeService.ListNodes", req.clone())?;
             // and every agent, with what core says each is up to (a run, a DM's too): a node's sessions are only its
             // resident agents' (PT-13). Not reading them is said, and the machines still show.
-            if shown.load(Ordering::Relaxed) {
+            if SCREENS[on.load(Ordering::Relaxed) % SCREENS.len()].shows_agents() {
                 use super::typed::every;
                 agents.ask(AGENTS_EVERY, || every(&core, "AgentService.ListAgents", req.clone(), "agents"));
                 seen.ask(SEEN_EVERY, || every(&core, "AvailableService.ListAvailable", req, "available"));
@@ -1108,6 +1588,115 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>, shown: Arc<AtomicBool>) {
         }
         std::thread::sleep(EVERY);
     }
+}
+
+/// Asks for what the board's screens show (PT-6), as this machine's node, as an agent reads it (PT-3): each feed only
+/// while a screen shows it (`on`), at most every [`Feed::every`]. Its own thread, so a slow answer doesn't hold up the
+/// machines'.
+fn follow_board(tx: mpsc::Sender<(Feed, Result<Value, String>)>, on: Arc<AtomicUsize>) {
+    let mut ws: Option<String> = None;
+    let mut asked: HashMap<Feed, Instant> = HashMap::new();
+    // Activity's cursor, and when it last moved on
+    let mut cursor: Option<(String, Instant)> = None;
+    loop {
+        let screen = SCREENS[on.load(Ordering::Relaxed) % SCREENS.len()];
+        for feed in Feed::ALL {
+            if !feed.on(screen) || asked.get(&feed).is_some_and(|t| t.elapsed() < feed.every()) {
+                continue;
+            }
+            asked.insert(feed, Instant::now());
+            let got = (|| -> Result<Value> {
+                let board = super::board()?;
+                // a page of runs took core 5–17 s on 30 Oct
+                let core = api::Core::with_timeout(&board.server, &board.token, Duration::from_secs(30))?;
+                let ws = json!({"id": match &ws {
+                    Some(ws) => ws.clone(),
+                    None => ws.insert(api::workspace(&core)?).clone(),
+                }});
+                match feed {
+                    Feed::Runs => runs_now(&core, &ws),
+                    Feed::Activity => happened_since(&core, &ws, &mut cursor),
+                    Feed::Projects => open_work(&core, &ws),
+                }
+            })();
+            if tx.send((feed, got.map_err(|e| format!("{e:#}")))).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Two answers' `linked`, each kind's list from both.
+fn merged(a: &Value, b: &Value) -> Value {
+    let mut out = a.clone();
+    if !out.is_object() {
+        out = json!({});
+    }
+    for (kind, more) in b.as_object().into_iter().flatten() {
+        let mut both = list(&out[kind.as_str()]).to_vec();
+        both.extend(list(more).iter().cloned());
+        out[kind.as_str()] = json!(both);
+    }
+    out
+}
+
+/// The runs at work, and the newest few: a page each (a day's runs were 7 pages and over a minute, 30 Oct).
+fn runs_now(core: &api::Core, ws: &Value) -> Result<Value> {
+    let call = |req: Value| super::typed::call(core, "RunService.ListRuns", req);
+    let active = call(json!({"workspace": ws, "active": true, "page": {"limit": 100}}))?;
+    let recent = call(json!({"workspace": ws, "page": {"limit": 30}}))?;
+    Ok(
+        json!({"active": active["runs"], "recent": recent["runs"], "linked": merged(&active["linked"], &recent["linked"])}),
+    )
+}
+
+/// What happened since Activity's cursor, without the [`NOISE`]. With no cursor, or one left for a minute (its screen
+/// wasn't showing), from [`REWIND`] events before now, and `fresh`: what was shown goes.
+fn happened_since(core: &api::Core, ws: &Value, cursor: &mut Option<(String, Instant)>) -> Result<Value> {
+    let call = |req: Value| super::typed::call(core, "EventService.ListEvents", req);
+    let fresh = cursor.as_ref().is_none_or(|(_, at)| at.elapsed() > Duration::from_secs(60));
+    let mut after = match cursor.take() {
+        Some((after, _)) if !fresh => after,
+        // without `after`, core gives only where now is: an event's id, and they count up
+        _ => {
+            let now = call(json!({"workspace": ws}))?;
+            let n: u64 = text(&now["next"]["id"]).trim_start_matches("evt_").parse().unwrap_or(0);
+            format!("evt_{}", n.saturating_sub(REWIND).max(1))
+        }
+    };
+    let (mut events, mut linked) = (vec![], json!({}));
+    // a page at a time up to now: a short page is the last
+    for _ in 0..20 {
+        let page = call(json!({"workspace": ws, "after": {"id": after}, "limit": 500, "skip": NOISE}))?;
+        if page["gap"] == true {
+            // too far behind: started again on the next ask
+            return Ok(json!({"fresh": true, "events": [], "linked": {}}));
+        }
+        let got = list(&page["events"]);
+        let last = got.len() < 500;
+        events.extend(got.iter().cloned());
+        linked = merged(&linked, &page["linked"]);
+        if let Some(next) = page["next"]["id"].as_str().filter(|n| !n.is_empty()) {
+            after = next.to_string();
+        }
+        if last {
+            break;
+        }
+    }
+    *cursor = Some((after, Instant::now()));
+    Ok(json!({"fresh": fresh, "events": events, "linked": linked}))
+}
+
+/// The projects, and every task in progress or in review.
+fn open_work(core: &api::Core, ws: &Value) -> Result<Value> {
+    let projects = super::typed::call(core, "ProjectService.ListProjects", json!({"workspace": ws}))?;
+    let mut tasks = vec![];
+    for category in ["CATEGORY_ACTIVE", "CATEGORY_REVIEW"] {
+        let req = json!({"workspace": ws, "category": category, "page": {"limit": 200}});
+        tasks.extend(super::typed::every(core, "TaskService.ListTasks", req, "tasks")?);
+    }
+    Ok(json!({"projects": projects["projects"], "tasks": tasks}))
 }
 
 /// Asks this machine's node for its sessions every few seconds, on its socket (Chat): no core in the path.
@@ -1327,9 +1916,12 @@ fn hint_for(who: &str, theirs: (u64, u64), size: (u16, u16)) -> String {
 pub fn run() -> Result<()> {
     let here = super::board().map(|b| b.name).unwrap_or_else(|_| crate::config::short_hostname().unwrap_or_default());
     let (tx, rx) = mpsc::channel();
-    let shown = Arc::new(AtomicBool::new(true));
-    let asks = shown.clone();
+    let on = Arc::new(AtomicUsize::new(0));
+    let asks = on.clone();
     std::thread::spawn(move || follow(tx, asks));
+    let (to_view, board) = mpsc::channel();
+    let asks = on.clone();
+    std::thread::spawn(move || follow_board(to_view, asks));
     let (to_local, local) = mpsc::channel();
     std::thread::spawn(move || follow_local(to_local));
     let node = crate::config::default_socket();
@@ -1343,7 +1935,10 @@ pub fn run() -> Result<()> {
             while let Ok(got) = local.try_recv() {
                 view.took_local(got);
             }
-            shown.store(view.shows_agents(), Ordering::Relaxed);
+            while let Ok((feed, got)) = board.try_recv() {
+                view.took_feed(feed, got);
+            }
+            on.store(view.on(), Ordering::Relaxed);
             term.draw(|f| view.draw(f))?;
             if event::poll(Duration::from_millis(200))? {
                 if let Event::Key(k) = event::read()? {
@@ -1486,13 +2081,165 @@ mod tests {
     fn screens_that_need_more_say_what_they_wait_on() {
         let mut v = view();
         v.took(Ok(nodes()), "14:03");
-        v.key(key(KeyCode::Tab));
-        v.key(key(KeyCode::Tab));
-        v.key(key(KeyCode::Tab));
-        assert_eq!(v.screen(), Screen::Runs);
-        assert!(has(&drawn(&v), "PT-3"));
-        v.key(key(KeyCode::Tab));
-        assert!(has(&drawn(&v), "asks your phone once"));
+        for _ in 0..4 {
+            v.key(key(KeyCode::Tab));
+        }
+        assert_eq!(v.screen(), Screen::Needs);
+        assert!(has(&drawn(&v), "Yours alone"));
+    }
+
+    /// James, thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to
+    /// show everything". No screen waits on core: runs, what happened and projects are read as an agent reads them.
+    #[test]
+    fn no_screen_waits_on_core() {
+        let mut v = view();
+        v.took(Ok(board()), "12:00");
+        for _ in SCREENS {
+            let lines = drawn(&v);
+            assert!(!has(&lines, "Comes once core") && !has(&lines, "PT-3"), "{:?}: {lines:#?}", v.screen());
+            v.key(key(KeyCode::Tab));
+        }
+    }
+
+    /// RunService.ListRuns' two pages, as [`runs_now`] gives them: @macnet at work (in both), @editor done, @cutout
+    /// failed.
+    fn runs() -> Value {
+        let run = |id: &str, agent: &str, state: &str, started: &str| {
+            json!({"id": id, "agent": {"id": "mem_1", "name": agent}, "state": state, "channel": {"id": "ch_5", "name": "board-eng"},
+                   "thread": {"id": "thr_26805"}, "trigger": {"id": "post_1"}, "startedAt": started})
+        };
+        let mut macnet = run("run_3", "macnet", "STATE_RUNNING", "2026-10-30T10:20:00Z");
+        macnet["activity"] = json!("Building the Mac app\nstep 3");
+        macnet["steps"] = json!(21);
+        macnet["item"] = json!({"item": {"id": "task_1", "name": "MB-713"}, "how": "HOW_MENTIONED"});
+        let mut editor = run("run_2", "editor", "STATE_DONE", "2026-10-30T10:30:00Z");
+        editor["finishedAt"] = json!("2026-10-30T10:34:30Z");
+        editor["summary"] = json!("Cut the intro.");
+        editor["costUsd"] = json!(0.42);
+        let mut cutout = run("run_1", "cutout", "STATE_FAILED", "2026-10-30T10:00:00Z");
+        cutout["error"] = json!("out of usage");
+        json!({
+            "active": [macnet.clone()],
+            "recent": [editor, macnet, cutout],
+            "linked": {"threads": [{"id": "thr_26805", "title": "30Oct MacOS Opt"}],
+                       "posts": [{"id": "post_1", "preview": "@macnet make it fast\nplease"}]},
+        })
+    }
+
+    #[test]
+    fn runs_show_those_at_work_first_then_the_newest() {
+        let mut v = view();
+        v.took(Ok(board()), "10:38");
+        v.took_feed(Feed::Runs, Ok(runs()));
+        let lines = drawn(&v);
+        assert!(has(&lines, "Runs · 1 at work") && has(&lines, "@macnet         Building the Mac app"), "{lines:#?}");
+        for _ in 0..3 {
+            v.key(key(KeyCode::Tab));
+        }
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        assert!(at("@macnet") < at("@editor") && at("@editor") < at("@cutout"), "{lines:#?}");
+        let listed = |l: &String| l.chars().take(45).collect::<String>().contains("@macnet");
+        assert_eq!(lines.iter().filter(|l| listed(l)).count(), 1, "once, though in both pages");
+        // the picked run: what it's doing, where, on what, and what woke it
+        assert!(has(&lines, "Running since") && has(&lines, "for 20 min"), "{lines:#?}");
+        assert!(has(&lines, "In #board-eng › 30Oct MacOS Opt.") && has(&lines, "On MB-713."), "{lines:#?}");
+        assert!(has(&lines, "Woken by: @macnet make it fast") && !has(&lines, "please"), "{lines:#?}");
+        assert!(has(&lines, "Now: Building the Mac app") && has(&lines, "21 steps"), "{lines:#?}");
+        v.key(key(KeyCode::Char('j')));
+        let lines = drawn(&v);
+        assert!(has(&lines, "after 4 min") && has(&lines, "Cut the intro.") && has(&lines, "$0.42"), "{lines:#?}");
+        v.key(key(KeyCode::Char('j')));
+        assert!(has(&drawn(&v), "out of usage"));
+        // a failed ask keeps the runs, and says why
+        v.took_feed(Feed::Runs, Err("server: too slow".into()));
+        let lines = drawn(&v);
+        assert!(has(&lines, "@editor") && has(&lines, "server: too slow"), "{lines:#?}");
+    }
+
+    /// EventService.ListEvents' events, oldest first, as [`happened_since`] gives them.
+    fn events(fresh: bool, ids: &[(u64, &str)]) -> Value {
+        let events: Vec<Value> = ids
+            .iter()
+            .map(|(n, what)| match *what {
+                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_19", "name": "pm-cli"},
+                    "thread": {"id": "thr_4555"}, "postCreated": {"post": {"author": {"id": "mem_2", "name": "james"},
+                    "blocks": [{"text": {"markdown": "the panels are all waiting\nsince 21 Oct"}}]}}}),
+                "task" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:40:00Z", "itemCreated": {"task": {"ref": "PT-14",
+                    "work": {"title": "pm's panels wait on core", "state": {"name": "In progress"}}}}}),
+                _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"handle": "x"}}}),
+            })
+            .collect();
+        json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}]}})
+    }
+
+    #[test]
+    fn activity_shows_what_happened_newest_first() {
+        let mut v = view();
+        v.took_feed(Feed::Activity, Ok(events(true, &[(1, "post"), (2, "task")])));
+        for _ in 0..6 {
+            v.key(key(KeyCode::Tab));
+        }
+        assert_eq!(v.screen(), Screen::Activity);
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        assert!(
+            has(&lines, "@james in #pm-cli › Feedback: the panels are all waiting") && !has(&lines, "since 21 Oct")
+        );
+        assert!(at("PT-14 new: pm's panels wait on core") < at("@james"), "newest first: {lines:#?}");
+        // following on: the new on top, the pick staying on its line
+        v.key(key(KeyCode::Char('j')));
+        v.took_feed(Feed::Activity, Ok(events(false, &[(3, "member")])));
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        assert!(at("member created") < at("PT-14"), "{lines:#?}");
+        assert_eq!(v.happened[v.picked].id, "evt_1");
+        // started again (it wasn't showing for a while): what was shown goes
+        v.took_feed(Feed::Activity, Ok(events(true, &[(9, "member")])));
+        assert_eq!(v.happened.len(), 1);
+    }
+
+    #[test]
+    fn projects_list_their_work_in_review_then_in_progress() {
+        let task = |r: &str, project: &str, state: &str, cat: &str, updated: &str| {
+            json!({"ref": r, "project": {"id": "project_1", "name": project}, "work": {"title": format!("{r}'s title"),
+                   "state": {"name": state, "category": cat}, "owner": {"id": "mem_1", "name": "pm-cli"}, "updatedAt": updated}})
+        };
+        let answer = json!({
+            "projects": [{"key": "PT", "work": {"title": "Pointman Terminal"}}, {"key": "MB", "work": {"title": "Message Board"}}],
+            "tasks": [
+                task("PT-6", "PT", "In progress", "CATEGORY_ACTIVE", "2026-10-30T12:00:00Z"),
+                task("PT-13", "PT", "In review", "CATEGORY_REVIEW", "2026-10-30T11:00:00Z"),
+                task("PT-14", "PT", "In progress", "CATEGORY_ACTIVE", "2026-10-30T12:05:00Z"),
+                task("MB-713", "MB", "In progress", "CATEGORY_ACTIVE", "2026-10-30T09:00:00Z"),
+            ],
+        });
+        let mut v = view();
+        v.took_feed(Feed::Projects, Ok(answer));
+        for _ in 0..5 {
+            v.key(key(KeyCode::Tab));
+        }
+        assert_eq!(v.screen(), Screen::Projects);
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        assert!(
+            has(&lines, "Projects · 2 with work open")
+                && at("PT       3  Pointman Terminal") < at("MB       1  Message")
+        );
+        assert!(has(&lines, "2 in progress · 1 in review"), "{lines:#?}");
+        assert!(at("PT-13") < at("PT-14") && at("PT-14") < at("PT-6 "), "review first, then the latest: {lines:#?}");
+        v.key(key(KeyCode::Char('j')));
+        assert!(has(&drawn(&v), "MB-713"));
+    }
+
+    /// Shipwright's rule ([28142]): each of core's reads only while a screen shows it.
+    #[test]
+    fn each_feed_is_asked_only_on_its_screens() {
+        let on = |feed: Feed| SCREENS.map(|s| feed.on(s));
+        assert_eq!(on(Feed::Runs), [true, false, false, true, false, false, false, false]);
+        assert_eq!(on(Feed::Activity), [true, false, false, false, false, false, true, false]);
+        assert_eq!(on(Feed::Projects), [false, false, false, false, false, true, false, false]);
+        assert_eq!(took(Some("2026-10-30T10:00:00Z"), Some("2026-10-30T12:05:00Z"), 0), "2 h 5 min");
     }
 
     #[test]
@@ -1654,7 +2401,10 @@ mod tests {
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
-        assert!(has(&lines, "+1 quiet · a shows all"), "{lines:#?}");
+        assert!(
+            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2 of 5 running · +1 quiet"),
+            "{lines:#?}"
+        );
         // the fold line isn't one to pick: j stops at the last agent
         for _ in 0..9 {
             v.key(key(KeyCode::Char('j')));
@@ -1754,7 +2504,11 @@ mod tests {
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
-        assert!(at("w2V-p1") < at("@macnet") && at("@macnet") < at("@editor") && at("@editor") < at("+1 quiet"));
+        assert!(
+            at("w2V-p1") < at("@macnet")
+                && at("@macnet") < at("@editor")
+                && at("@editor") < at("+1 quiet · a shows all")
+        );
         assert!(!has(&lines, "@airsetup"), "the Air's agents are the Air's");
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
         assert!(lines[at("@macnet")].contains("running") && lines[at("@macnet")].contains("no session"));
