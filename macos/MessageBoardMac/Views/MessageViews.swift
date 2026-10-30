@@ -47,15 +47,17 @@ struct Avatar: View {
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
-            if let client = ClientAvatarBadge.client(member),
-               let url = ClientAvatarBadge.url(catalogue.icon(for: client, in: model?.extensions)) {
-                ClientAvatarBadge(url: url, size: max(9, size * 0.46))
-                    .offset(x: size * 0.08, y: size * 0.08)
-            }
-        }
-        .task(id: ClientBadgeCatalogue.Key(client: ClientAvatarBadge.client(member), extensions: model?.extensions)) {
-            if ClientAvatarBadge.client(member) != nil, let model {
-                await catalogue.load(model)
+            // only an avatar with a client badge loads the catalogue (MB-716: a task on every row's face cost each post)
+            if let client = ClientAvatarBadge.client(member) {
+                ZStack {
+                    if let url = ClientAvatarBadge.url(catalogue.icon(for: client, in: model?.extensions)) {
+                        ClientAvatarBadge(url: url, size: max(9, size * 0.46))
+                            .offset(x: size * 0.08, y: size * 0.08)
+                    }
+                }
+                .task(id: ClientBadgeCatalogue.Key(client: client, extensions: model?.extensions)) {
+                    if let model { await catalogue.load(model) }
+                }
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
@@ -85,12 +87,15 @@ struct MessageText: View {
     }
 
     var body: some View {
-        let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                                  uniquingKeysWith: { a, _ in a }),
-                                         me: model?.me?.handle, thread: { model?.knownThread($0) }, here: channel,
-                                         links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys, posted: postedAt)
+        let made = MacTextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                                         uniquingKeysWith: { a, _ in a }),
+                                                      me: model?.me?.handle, here: channel,
+                                                      links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys,
+                                                      posted: postedAt, zone: TimeZone.current.identifier),
+                                          thread: { model?.knownThread($0) })
+        let attributed = made.text
         Group {
-            if PillText.has(attributed) {       // GitHub links drawn as pills
+            if made.pills {       // GitHub links drawn as pills
                 LivePillText(attributed: attributed, selectable: selectable)
             } else if selectable {
                 LinkText.text(attributed).textSelection(.enabled)
@@ -100,21 +105,23 @@ struct MessageText: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(LinkCursor(active: attributed.runs.contains { $0.link != nil }))
+        .modifier(LinkCursor(active: made.links))
     }
 
     /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
-                           tasks: Set<String> = TaskRefs.keys, posted: Date? = nil) -> AttributedString {
+                           tasks: Set<String> = TaskRefs.keys,
+                           channel: (Int) -> String? = BoardLinks.channelName,
+                           person: (String) -> Bool = MentionLinks.known, posted: Date? = nil) -> AttributedString {
         // core's references first (MB-660): the apps' own passes link what core didn't mark
         let core = PostRefs.linkify(text, PostRefs.refs(for: text))
-        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here),
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here, channel: channel),
                                          run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
-        let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
+        let bolded = MentionLinks.linkify(linked, known: person)        // @names bold, opening their profiles (MB-610)
         let timed = LocalTimes.linkify(bolded, posted: posted)       // its UTC times in yours, last: a link of its own (MB-690)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: PostBlocks.inline(timed), options: opts)) ?? AttributedString(text)
@@ -140,6 +147,66 @@ struct MessageText: View {
             out.replaceSubrange(range, with: "[↗ \(name)](\(url))")
         }
         return out
+    }
+}
+
+/// MessageText's text, made once per text and what it's made with (as the iPhone's TextMemo, iothread, thread 7376; MB-716): a
+/// post's row draws again and again as the thread scrolls and updates, and every draw ran each linkify pass and the Markdown
+/// parser again. A link to a thread or a channel is named from what the app has loaded, so an entry holds only while those
+/// lookups still give what they gave.
+@MainActor
+enum MacTextMemo {
+    /// what the text is made with, besides itself and the lookups
+    struct Context: Equatable {
+        let titles: [Int: String]
+        let me: String?
+        let here: Int?
+        let links: [ExtensionLinks.Rule]
+        let tasks: Set<String>
+        /// the post's time and the reader's zone, for its UTC times (MB-690)
+        var posted: Date? = nil
+        var zone: String = TimeZone.current.identifier
+    }
+
+    private struct Made {
+        let context: Context
+        let threads: [Int: BoardLinks.Place?]
+        let channels: [Int: String?]
+        /// the @names it asked whether the app knows (a link to their profile, or bold words)
+        let people: [String: Bool]
+        let text: AttributedString
+        let pills: Bool
+        let links: Bool
+        /// core's references in it when it was made (PostRefs): it's made again when they come or change
+        let refs: [PostRef]
+    }
+
+    private static var made: [String: Made] = [:]
+    /// texts kept; past it, they're all let go and made again as they're drawn
+    static let limit = 3000
+
+    static func attributed(_ text: String, _ context: Context,
+                           thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool, links: Bool) {
+        let refs = PostRefs.refs(for: text)
+        if let m = made[text], m.context == context, m.refs == refs, m.threads.allSatisfy({ thread($0.key) == $0.value }),
+           m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }),
+           m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
+            return (m.text, m.pills, m.links)
+        }
+        var threads: [Int: BoardLinks.Place?] = [:]
+        var channels: [Int: String?] = [:]
+        var people: [String: Bool] = [:]
+        let out = MessageText.attributed(text, titles: context.titles, me: context.me,
+                                         thread: { id in let place = thread(id); threads.updateValue(place, forKey: id); return place },
+                                         here: context.here, links: context.links, tasks: context.tasks,
+                                         channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name },
+                                         person: { h in let known = MentionLinks.known(h); people[h] = known; return known },
+                                         posted: context.posted)
+        let pills = PillText.has(out, links: context.links)
+        let links = out.runs.contains { $0.link != nil }
+        if made.count >= limit { made.removeAll(keepingCapacity: true) }
+        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills, links: links, refs: refs)
+        return (out, pills, links)
     }
 }
 
