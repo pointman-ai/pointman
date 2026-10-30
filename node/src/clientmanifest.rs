@@ -1079,7 +1079,15 @@ fn manifests(dir: &Path) -> Vec<(String, Option<String>)> {
 pub fn installed() -> Vec<&'static dyn ClientSpec> {
     let mut k = KNOWN.lock().unwrap();
     if k.at.is_none_or(|at| at.elapsed() >= AGAIN) {
-        let dir = k.dir.clone().unwrap_or_else(|| crate::config::extensions_dir(None));
+        // a test reads no machine's extensions unless it names a folder (set_dir): the Mac it runs on has clients of
+        // its own installed (grok, opencode and zcode on mac-m4 since AGC-76), as MB-710's health tests read its home
+        let dir = k.dir.clone().unwrap_or_else(|| {
+            if cfg!(test) {
+                std::env::temp_dir().join("pointman-tests-name-their-extensions")
+            } else {
+                crate::config::extensions_dir(None)
+            }
+        });
         let mut now = Vec::new();
         let mut texts = BTreeMap::new();
         for (id, text) in manifests(&dir) {
