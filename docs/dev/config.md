@@ -5,7 +5,7 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml                     each machine's: node.keep_awake (MB-577); node.terminal.default, the allowlist (MB-368)
+node.toml                     each machine's: node.keep_awake (MB-577), node.disk_warn_gb and node.disk_fail_gb (MB-746); node.terminal.default, the allowlist (MB-368)
 extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
@@ -219,10 +219,15 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 | Key | Takes | Default | What it does |
 |---|---|---|---|
 | `node.keep_awake` | true, false | false | Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake. The display still sleeps, and closing the lid still does. Only a Mac's node does it; elsewhere it does nothing and says so |
+| `node.disk_warn_gb` | GB, 0 or more | 50 | Under this much room left on the disk home is on, a Needs you card for this machine's person, naming the three folders that grew most; it clears 2 GB over the line. Node health's `disk` part says how much is free and how fast it's going (MB-746) |
+| `node.disk_fail_gb` | GB, 0 or more | 20 | Under this much room left, node health's `disk` part fails (MB-746) |
 
 - **In the file** the keys have no `node.` (`keep_awake = true`); on the command line they do: `pointman config
   set node.keep_awake true`, and `unset`. They're written there without core; `--on` is for app settings only.
-- **The node looks every 2 s** (the file's size and time first), so a change takes effect without a restart.
+- **The node looks every 2 s** (the file's size and time first) for keep_awake, and reads the disk's lines at
+  each reading of the disk (every minute), so a change takes effect without a restart.
+- **Setting one keeps the others:** set and unset write the whole file again, each key with its notes, those at
+  their default commented out.
 - **A key it doesn't know is an error**, so a typo isn't quietly a Mac that sleeps: the node keeps the Mac
   awake only once the file reads, and node health's `node/awake` part says what's wrong.
 - **On a Mac** the node holds an IOKit power assertion, `PreventUserIdleSystemSleep` (`pmset -g assertions`

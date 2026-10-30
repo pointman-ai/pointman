@@ -14,13 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use serde::Deserialize;
 use tracing::{info, warn};
 
 use crate::health::common::Part;
 
-/// This machine's own settings: `node.*` on the command line (MB-368 brings the rest).
-pub const FILE: &str = "node.toml";
+/// This machine's own settings (nodetoml.rs): `node.*` on the command line.
+pub use crate::nodetoml::path;
 /// The setting, in the file and after `node.` on the command line.
 pub const KEY: &str = "keep_awake";
 /// Its node health part, under the machine's `node`.
@@ -33,58 +32,16 @@ const REASON: &str = "Pointman's node: node.keep_awake is on, so this Mac's jobs
 /// What health and the log say on a machine whose node can't keep it awake.
 const NOT_HERE: &str = "node.keep_awake is on, but only a Mac's node keeps its machine awake: it does nothing here";
 
-/// `$XDG_CONFIG_HOME/pointman/node.toml`, else `~/.config/pointman/node.toml`.
-pub fn path() -> PathBuf {
-    crate::config::config_dir().join(FILE)
-}
-
-/// node.toml as far as the node reads it. A key it doesn't know is an error, so a typo isn't quietly a Mac
-/// that sleeps.
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-struct NodeToml {
-    #[serde(default)]
-    keep_awake: bool,
-}
-
 /// Whether node.toml turns keep_awake on: false with no file, why when it can't be read.
 pub fn read(file: &Path) -> Result<bool, String> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", tilde(file))),
-    };
-    toml::from_str::<NodeToml>(&text).map(|t| t.keep_awake).map_err(|e| format!("{}: {}", tilde(file), e.message()))
+    crate::nodetoml::read(file).map(|t| t.keep_awake.unwrap_or(false))
 }
 
-/// Writes node.toml with keep_awake set (Some) or back at its default (None), commented as app.toml is.
+/// Sets keep_awake in node.toml (Some) or puts it back at its default (None), keeping the file's other keys: the
+/// tests' way (the command line's is nodetoml.rs's `put`).
+#[cfg(test)]
 pub fn write(file: &Path, keep_awake: Option<bool>) -> Result<(), String> {
-    let line = match keep_awake {
-        Some(v) => format!("{KEY} = {v}"),
-        None => format!("# {KEY} = false"),
-    };
-    let text = format!(
-        "# This machine's node settings: `pointman config set node.<key>` changes one, `unset` puts it back. The\n\
-         # node looks at this file every 2 s.\n\
-         \n\
-         # Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so\n\
-         # its jobs don't wait for it to wake. The display still sleeps; closing the lid still does. Only a Mac.\n\
-         #   takes:   true or false\n\
-         #   default: false\n\
-         {line}\n"
-    );
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", tilde(dir)))?;
-    }
-    std::fs::write(file, text).map_err(|e| format!("{}: {e}", tilde(file)))
-}
-
-fn tilde(p: &Path) -> String {
-    let home = crate::config::home();
-    match p.strip_prefix(&home) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => p.display().to_string(),
-    }
+    crate::nodetoml::put(file, KEY, keep_awake.map(|v| v.to_string()).as_deref()).map(|_| ())
 }
 
 /// Holds and lets go of the assertion: IOKit on a Mac; tests a fake, never a real one.
@@ -305,7 +262,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("pm-awake-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d.join(FILE)
+        d.join(crate::nodetoml::FILE)
     }
 
     /// The file written again with another size, so a look within the same second still sees the edit.

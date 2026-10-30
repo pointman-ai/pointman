@@ -65,7 +65,8 @@ Each source owns the ids under its own prefix, and nothing else can write there.
   `<machine>/sessions/<handle>/permission|question|auth|limit|error`. Core makes them the person's who
   spawned the agent, else the workspace owners'.
 - **Its checks:** account checks, unregistered agents, and extensions' health parts that need a person
-  (MB-414), fseventsd's memory on a Mac (`health/fseventsd.rs`), and folders the node reads that haven't answered,
+  (MB-414), fseventsd's memory on a Mac (`health/fseventsd.rs`), the room left on the disk home is on, under
+  `node.disk_warn_gb` (`health/disk.rs`, `health/disk`, MB-746), and folders the node reads that haven't answered,
   as macOS holds ~/Documents while it asks (`guarded.rs`, `health/folders`, MB-612): `<machine>/health/…`. Core makes them the
   machine's person's (who approved its key, else the workspace's owner) unless they name their people in `for`.
 

@@ -57,6 +57,7 @@ mod needlink;
 mod needs;
 mod agent_tools; // EXT-108: the [[tools]] of the extensions running here, as every agent's MCP tools
 mod node_tools; // TYPES-14: the node's own MCP tools, from node_tools.proto
+mod nodetoml; // MB-746: node.toml, this machine's own settings
 mod osc7501;
 mod otlp;
 mod permissions;
@@ -1373,6 +1374,25 @@ async fn run(a: RunArgs) -> Result<()> {
         w.start();
         w
     });
+    // the room left on home's disk every minute: a Needs you record under node.disk_warn_gb, failing under
+    // node.disk_fail_gb, and what grew most (health/disk.rs, MB-746)
+    let disk = a.reports.then(|| {
+        let wake = cli::setup::wake_path();
+        let agents: health::disk::AgentFolders = std::sync::Arc::new(move || {
+            cli::setup::load_wake(&wake, &config::home())
+                .map(|w| w.agents.into_iter().map(|a| a.dir).collect())
+                .unwrap_or_default()
+        });
+        let w = health::disk::Watch::new(
+            machine_name.clone(),
+            config::home(),
+            Some(nodetoml::path()),
+            needs.clone(),
+            agents,
+        );
+        w.start();
+        w
+    });
     // a Needs you record while a folder the node reads hasn't answered, as macOS holds ~/Documents while it asks
     // (guarded.rs, MB-612)
     let folders = a.reports.then(|| {
@@ -1418,6 +1438,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 parts
             }),
             fseventsd,
+            disk: disk.clone(),
             folders,
             awake: Some(awake.clone()),
             relay: Some(relay.clone()),
@@ -1425,6 +1446,10 @@ async fn run(a: RunArgs) -> Result<()> {
         h.start();
         let kick = h.clone();
         relay.on_change(std::sync::Arc::new(move || kick.kick()));
+        if let Some(d) = &disk {
+            let kick = h.clone();
+            d.on_change(std::sync::Arc::new(move || kick.kick()));
+        }
         h
     });
     let nonces = std::sync::Arc::new(signed::Nonces::default());

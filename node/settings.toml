@@ -360,7 +360,7 @@ title = "node.toml"
 emoji = "🖥️"
 path = "`~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set)"
 how = "`pointman config set node.<key>` and `unset` write it; edit it by hand"
-notes = "This machine's own settings, `node.*` on the command line (`pointman config set node.<key>`). The node looks at the file every 2 s, so a change takes effect without a restart. A key it doesn't know is an error, shown in node health."
+notes = "This machine's own settings, `node.*` on the command line (`pointman config set node.<key>`). The node looks at the file every 2 s (keep_awake) and at each reading of the disk (every minute), so a change takes effect without a restart. A key it doesn't know is an error, shown in node health."
 
 [[group.setting]]
 key = "keep_awake"
@@ -368,6 +368,20 @@ type = "bool"
 default = false
 doc = "Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake (MB-577). The display still sleeps, and closing the lid still does. Node health shows `keeps this Mac awake` while it holds it. Only a Mac's node does it: elsewhere it does nothing, and says so."
 source = "node/src/awake.rs"
+
+[[group.setting]]
+key = "disk_warn_gb"
+type = "number"
+default = 50
+doc = "Under this many GB left on the disk home is on, a Needs you card for this machine's person, naming the folders that grew most; it clears 2 GB over the line (MB-746). Node health's `disk` part says how much is free and how fast it's going. 50 leaves room for two node builds (15–22 GB each) and a render; a small disk sets its own."
+source = "node/src/health/disk.rs"
+
+[[group.setting]]
+key = "disk_fail_gb"
+type = "number"
+default = 20
+doc = "Under this many GB left on the disk home is on, node health's `disk` part fails (MB-746)."
+source = "node/src/health/disk.rs"
 
 # ------------------------------------------------------------------------------------------- environment
 

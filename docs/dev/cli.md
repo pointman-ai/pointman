@@ -880,6 +880,8 @@ extension again within 2 s of the file changing. The file lists every key, with 
 **This machine's node** (MB-577, [config.md](config.md#this-machines-node-settings-nodetoml)): `node.keep_awake`, in
 `~/.config/pointman/node.toml`, keeps a Mac awake while its node runs. `pointman config set node.keep_awake true`
 (or `on`), and `unset`; `list node` lists it before the extensions' keys. The node looks at the file every 2 s.
+`node.disk_warn_gb` (50) and `node.disk_fail_gb` (20) are where node health's `disk` part warns and fails
+(MB-746): `pointman config set node.disk_warn_gb 30` on a small disk.
 The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes new|check`
