@@ -570,6 +570,12 @@ pub enum Route {
     Local,
 }
 
+/// Whether a peer address is this machine's own loopback. A dual-stack socket shows this Mac's IPv4 connection as
+/// `::ffff:127.0.0.1`, which is loopback too; a v4-mapped LAN address is not.
+pub fn is_this_machine(ip: IpAddr) -> bool {
+    ip.to_canonical().is_loopback()
+}
+
 /// What a WebSocket path is for; `/local` only from this machine's own addresses.
 pub fn route(path: &str, loopback: bool) -> Option<Route> {
     match path {
@@ -587,7 +593,7 @@ pub fn route(path: &str, loopback: bool) -> Option<Route> {
 pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Route)> {
     let _ = tcp.set_nodelay(true);
     // `/local` is for this machine's own apps only (MB-730): never from another address
-    let loopback = tcp.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false);
+    let loopback = tcp.peer_addr().map(|a| is_this_machine(a.ip())).unwrap_or(false);
     let asked = Mutex::new(None);
     // the callback's error is tungstenite's response, by value
     #[allow(clippy::result_large_err)]
@@ -841,6 +847,16 @@ mod tests {
         }
         assert!(matches!(wire.rx.recv().await, Some(Heard::Binary(b)) if b.len() == MAX_CALL_FRAME));
         assert!(wire.rx.recv().await.is_none(), "one over ends it");
+    }
+
+    #[test]
+    fn a_v4_mapped_loopback_peer_is_this_machine_and_a_mapped_lan_address_is_not() {
+        for yes in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.5.5.5"] {
+            assert!(is_this_machine(yes.parse().unwrap()), "{yes}");
+        }
+        for no in ["192.168.1.20", "::ffff:192.168.1.20", "::ffff:8.8.8.8", "fd7a::1", "2001:db8::5"] {
+            assert!(!is_this_machine(no.parse().unwrap()), "{no}");
+        }
     }
 
     #[test]
