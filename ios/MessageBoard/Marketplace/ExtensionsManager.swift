@@ -1014,7 +1014,7 @@ actor ClientBadgeImages {
                 }
                 return data
             } catch {
-                ClientBadgeLog.once("\(url.absoluteString): \(error.localizedDescription)")
+                ClientBadgeLog.once("\(url.absoluteString): \(error.localizedDescription)")   // error-words: only to the log (ClientBadgeLog, category client-badge), never shown
                 return nil
             }
         }
