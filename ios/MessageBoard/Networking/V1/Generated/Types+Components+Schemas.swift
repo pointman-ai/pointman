@@ -500,6 +500,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/permissions`.
             internal var permissions: [Swift.String]?
+            /// The person whose post started the run (the node's MB_RUN_PERSON); unset when no person's post did.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/person`.
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/profile`.
             internal var profile: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/prompt`.
@@ -533,6 +537,7 @@ extension Components {
             ///   - notes:
             ///   - permissionMode: Set by the node's own allowlist, never by core.
             ///   - permissions: Claude Code permission rules granted it.
+            ///   - person: The person whose post started the run (the node's MB_RUN_PERSON); unset when no person's post did.
             ///   - profile:
             ///   - prompt:
             ///   - resident: A resident session kept between wakes; false: one `claude -p` run.
@@ -554,6 +559,7 @@ extension Components {
                 notes: Swift.String? = nil,
                 permissionMode: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
+                person: Components.Schemas.MemberRef? = nil,
                 profile: Components.Schemas.ExtensionRef? = nil,
                 prompt: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
@@ -575,6 +581,7 @@ extension Components {
                 self.notes = notes
                 self.permissionMode = permissionMode
                 self.permissions = permissions
+                self.person = person
                 self.profile = profile
                 self.prompt = prompt
                 self.resident = resident
@@ -597,6 +604,7 @@ extension Components {
                 case notes
                 case permissionMode
                 case permissions
+                case person
                 case profile
                 case prompt
                 case resident

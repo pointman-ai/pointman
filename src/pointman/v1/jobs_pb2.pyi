@@ -411,7 +411,7 @@ class MissingDependency(_message.Message):
     def __init__(self, id: _Optional[str] = ..., why: _Optional[str] = ..., how: _Optional[str] = ...) -> None: ...
 
 class AgentWakeParams(_message.Message):
-    __slots__ = ("run", "agent", "thread", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers", "mcp_records", "permissions", "profile", "notes", "missing", "prompt", "resident", "permission_mode", "allowed_tools", "eyes")
+    __slots__ = ("run", "agent", "thread", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers", "mcp_records", "permissions", "profile", "notes", "missing", "prompt", "resident", "permission_mode", "allowed_tools", "eyes", "person")
     class Session(_message.Message):
         __slots__ = ("id", "how")
         class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -447,6 +447,7 @@ class AgentWakeParams(_message.Message):
     PERMISSION_MODE_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_TOOLS_FIELD_NUMBER: _ClassVar[int]
     EYES_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
     thread: _refs_pb2.ThreadRef
@@ -467,7 +468,8 @@ class AgentWakeParams(_message.Message):
     permission_mode: str
     allowed_tools: _containers.RepeatedScalarFieldContainer[str]
     eyes: _refs_pb2.PostRef
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    person: _refs_pb2.MemberRef
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class AgentWakeResult(_message.Message):
     __slots__ = ("state", "pane", "pid", "into_run")

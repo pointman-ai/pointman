@@ -330,6 +330,8 @@ message AgentWakeParams {
   repeated string allowed_tools = 19;
   // After it ends, core keeps the post it put 👀 on.
   optional PostRef eyes = 20 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // The person whose post started the run (the node's MB_RUN_PERSON); unset when no person's post did.
+  optional MemberRef person = 21;
 
   message Session {
     // A UUID.

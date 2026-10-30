@@ -380,6 +380,8 @@ pub struct Wake {
     pub handle: String,
     /// The thread of the post that woke it, for the run's record: the session is the agent's, not the thread's.
     pub thread: u64,
+    /// The handle of the person whose post started the run, "" when none did: the run's `MB_RUN_PERSON` (MB-727).
+    pub person: String,
     pub folder: String,
     pub client: String,
     pub model: Option<String>,
@@ -439,6 +441,12 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
     wake_of(jobparams::v1(p)?)
 }
 
+/// What a run's environment says of who it is (MB-727): `MB_RUN_ID`, and `MB_RUN_PERSON`, the handle of the person whose
+/// post started it, empty when none did. Every place a run or session is started takes both from here.
+fn run_ids(w: &Wake) -> [(String, String); 2] {
+    [("MB_RUN_ID".to_string(), w.run_id.to_string()), ("MB_RUN_PERSON".to_string(), w.person.clone())]
+}
+
 /// A run's number, as core gives it.
 fn run_number(r: Option<&RunRef>) -> Option<i64> {
     r.and_then(|r| jobs::id_number(&r.id))
@@ -453,6 +461,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
     }
     let thread = p.thread.as_option().and_then(|t| jobs::id_number(&t.id));
     let thread = thread.and_then(|t| u64::try_from(t).ok()).ok_or("no thread")?;
+    let person = p.person.as_option().map(|m| m.name.clone()).unwrap_or_default();
     let folder = p.folder.filter(|f| !f.is_empty()).ok_or("no folder")?;
     let client = p.client.clone().unwrap_or_else(|| crate::clientspec::DEFAULT.to_string());
     let model = match p.model {
@@ -496,6 +505,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
         run_id,
         handle,
         thread,
+        person,
         folder,
         client,
         model,
@@ -999,6 +1009,7 @@ impl Launched {
             run_id: 0,
             handle: self.handle.clone(),
             thread: 0,
+            person: String::new(),
             folder: self.folder.clone(),
             client: self.client.clone(),
             model: self.model.clone(),
@@ -1079,6 +1090,7 @@ impl MoveSpec {
             run_id: 0,
             handle: self.handle.clone(),
             thread: 0,
+            person: String::new(),
             folder: self.folder.clone(),
             client: claude::CLIENT.name.into(),
             model: self.model.clone(),
@@ -1648,11 +1660,11 @@ impl Waker {
         let file = self.runs.system_file(wake.run_id);
         let argv =
             spec.live_argv(spec.run_argv(argv), Some(&file), j.effort.as_deref()).ok_or("it can't join a call")?;
-        let mut env = vec![
-            ("MB_RUN_ID".to_string(), wake.run_id.to_string()),
+        let mut env = run_ids(&wake).to_vec();
+        env.extend([
             ("PATH".to_string(), session_path()),
             ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
-        ];
+        ]);
         env.extend(run_env);
         env.extend(crate::otlp::env(&wake.client, &wake.handle));
         let pid = self
@@ -1817,11 +1829,11 @@ impl Waker {
         }
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
-            let mut env = vec![
-                ("MB_RUN_ID".to_string(), wake.run_id.to_string()),
+            let mut env = run_ids(&wake).to_vec();
+            env.extend([
                 ("PATH".to_string(), session_path()),
                 ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
-            ];
+            ]);
             env.extend(run_env);
             env.extend(crate::otlp::env(&wake.client, &wake.handle)); // Claude Code's telemetry (otlp.rs)
             let pid = self
@@ -1865,8 +1877,8 @@ impl Waker {
             let r = AgentWakeResult { state: Some("working".into()), pid: Some(pid.into()), ..Default::default() };
             return Ok((format!("@{}'s run started ({how})", wake.handle), jobparams::value(&r)));
         }
-        let base =
-            BTreeMap::from([("MB_RUN_ID".to_string(), wake.run_id.to_string()), ("PATH".to_string(), session_path())]);
+        let mut base: BTreeMap<String, String> = run_ids(&wake).into_iter().collect();
+        base.insert("PATH".to_string(), session_path());
         let mut launched = Launched {
             handle: wake.handle.clone(),
             argv: resume_argv(&argv),
@@ -2314,7 +2326,7 @@ impl Waker {
     async fn start_moved_with(&self, spec: &MoveSpec, first: Option<&Wake>) -> Result<(String, String), String> {
         let mut wake = spec.wake()?;
         if let Some(w) = first {
-            (wake.prompt, wake.run_id, wake.thread) = (w.prompt.clone(), w.run_id, w.thread);
+            (wake.prompt, wake.run_id, wake.thread, wake.person) = (w.prompt.clone(), w.run_id, w.thread, w.person.clone());
         }
         let c = crate::runs::off_runtime(|| self.configure(wake, true, false))?;
         // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
@@ -2329,7 +2341,7 @@ impl Waker {
         };
         let mut base = BTreeMap::from([("PATH".to_string(), session_path())]);
         if let Some(w) = first {
-            base.insert("MB_RUN_ID".to_string(), w.run_id.to_string());
+            base.extend(run_ids(w));
         }
         let mut launched = Launched {
             handle: spec.handle.clone(),
@@ -2969,6 +2981,17 @@ mod tests {
         let mut p = wake_params();
         p[k] = v;
         p
+    }
+
+    #[test]
+    fn a_run_knows_the_person_who_started_it() {
+        let env = |p: Value| run_ids(&parse_wake(&p).unwrap()).into_iter().collect::<BTreeMap<_, _>>();
+        // a person's post: their handle
+        let james = env(with("person", json!("james")));
+        assert_eq!((james["MB_RUN_ID"].as_str(), james["MB_RUN_PERSON"].as_str()), ("512", "james"));
+        // an agent's mention, a schedule, a workflow: none, but the variable is there, empty
+        let none = env(wake_params());
+        assert_eq!(none["MB_RUN_PERSON"], "");
     }
 
     #[test]

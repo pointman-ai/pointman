@@ -1209,3 +1209,25 @@ def test_a_wake_goes_with_the_agents_settings_as_they_are_then(tmp_path, monkeyp
     params = json.loads(job["params"])
     assert (handle, kind, params["thread"]) == ("scene", "agent.wake", post["id"])
     assert params["permissions"] == ["Bash(gh pr merge:*)"] and job["machine"] == "studio"
+
+
+def test_a_run_knows_the_person_whose_post_started_it(core):
+    """MB-727: agent.wake's `person` is the trigger post's author when that's a person (the node's MB_RUN_PERSON),
+    and absent when an agent's post started the run."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+    other = make_token(core["data"], "relay", "member", "agent")
+    on_node(core["data"], "relay", "studio")
+    core["agents"].append({**AGENT, "handle": "relay", "folder": "~/relay"})
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})
+        time.sleep(0.3)
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene relight the loft"})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "scene", queue(core, cmd)
+        assert cmd["params"]["person"] == "james", cmd["params"]
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
+        c.post(f"/api/channels/{ch}/messages", headers=other, json={"body": "@relay take over the loft lights"})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "relay", queue(core, cmd)
+        assert "person" not in cmd["params"] or cmd["params"]["person"] is None, cmd["params"]

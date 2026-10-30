@@ -222,13 +222,15 @@ def outgrown(conn, session_id: str | None) -> bool:
     return row is not None and row["context_tokens"] > ROTATE_AT
 
 
-def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: int, session: tuple[str, str]) -> dict:
+def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: int, session: tuple[str, str],
+                person: str | None = None) -> dict:
     """agent.wake's params but the waker's own (its prompt, and `resident`): what a live session starts with too
     (POST /v1/node/agents/{handle}/live, VOICE-6), from this one place, so the two can't drift. `a`: the agent's
-    settings (resident_agents); `session`: (id, how), start_session's."""
+    settings (resident_agents); `session`: (id, how), start_session's; `person`: the handle of the person whose
+    post started the run (MB-727: the node puts it in the run's MB_RUN_PERSON), None when none did."""
     workspace = audit.workspace_of(conn, member_id)
     return {
-        "run_id": run, "handle": handle, "thread": thread, "folder": a.get("folder"),
+        "run_id": run, "handle": handle, "thread": thread, "folder": a.get("folder"), "person": person,
         "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
         # no permission mode or tools allowed without asking: those are the node's alone
         # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
@@ -597,7 +599,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 session = start_session(conn, handle, None if fresh else known, now)
                 run = create_run(conn, m["id"], trigger, session[0], through, a.get("machine"))
                 kind, params = "agent.wake", {
-                    **wake_params(conn, m["id"], handle, a, run, root, session),
+                    **wake_params(conn, m["id"], handle, a, run, root, session,
+                                  person=trigger["author"] if trigger.get("author_kind") == "human" else None),
                     "prompt": prompt_v4(handle, items, fresh=fresh),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session

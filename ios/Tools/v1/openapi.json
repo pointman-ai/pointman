@@ -323,6 +323,10 @@
       },
       "type": "array"
      },
+     "person": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "The person whose post started the run (the node's MB_RUN_PERSON); unset when no person's post did."
+     },
      "profile": {
       "$ref": "#/components/schemas/ExtensionRef"
      },
