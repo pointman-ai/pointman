@@ -17,10 +17,12 @@ final class StreamFrameTests: XCTestCase {
         let today: Any?
     }
 
-    /// proto/fixtures/stream, read from the repo this test was built from.
+    /// proto/fixtures/stream, as the test bundle carries it: never from the checkout, which on a Mac in ~/Documents asks
+    /// for access (MB-740).
     static func cases() throws -> [Case] {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let folder = root.appending(path: "proto/fixtures/stream")
+        let fixtures = try XCTUnwrap(Bundle(for: StreamFrameTests.self).url(forResource: "fixtures", withExtension: nil),
+                                     "no fixtures/ in the test bundle")
+        let folder = fixtures.appending(path: "stream")
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") }.sorted()
         return try files.flatMap { file -> [Case] in
             let doc = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: file))) as? [String: Any])
