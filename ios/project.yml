@@ -133,6 +133,10 @@ targets:
     platform: iOS
     sources:
       - path: MessageBoardTests
+      # proto/fixtures as one folder in the bundle, the same files core and the node test (TYPES-12; as the Mac's)
+      - path: ../proto/fixtures
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: MessageBoard
     settings:

@@ -415,6 +415,11 @@ targets:
       # the server's own output for each chart type (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/chart-specs.json
         buildPhase: resources
+      # proto/fixtures as one folder in the bundle: the stream's frames and the pane edits, the same files core and the
+      # node test (TYPES-12). The tests read them from here, never from the checkout: in ~/Documents that asks James (MB-740)
+      - path: ../proto/fixtures
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: MessageBoardMac
     settings:

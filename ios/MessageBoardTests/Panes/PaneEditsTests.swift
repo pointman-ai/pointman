@@ -19,11 +19,12 @@ final class PaneEditsTests: XCTestCase {
         let refused: Bool?
     }
 
-    /// The fixture, from the repo this file is in.
+    /// The fixture, as the test bundle carries it: never from the checkout, which on a Mac in ~/Documents asks for
+    /// access (MB-740).
     func cases() throws -> [Case] {
-        let repo = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: repo.appendingPathComponent("proto/fixtures/panes/edits.json"))
+        let fixtures = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "fixtures", withExtension: nil),
+                                     "no fixtures/ in the test bundle")
+        let data = try Data(contentsOf: fixtures.appending(path: "panes/edits.json"))
         return try BoardV1.decode(Fixture.self, from: data).cases
     }
 
