@@ -204,8 +204,10 @@ https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
 - **What it shows today:** what this machine's node may read. That's every machine, whether it's up, its version,
   free disk (red under 20 GB) and extensions; and every agent in the registry on its machine (PT-13), each running
   (a run going on, with what it's doing), in its resident session, or woken on a mention (with when it was last
-  active), and the memory it uses. It asks again every 5 seconds. Chat lists this machine's agents: Enter opens one
-  with a session (PT-12); the rest have none to open.
+  active), and the memory it uses. Despawned agents are left out, and those not active in 7 days fold into one line:
+  <kbd>a</kbd> shows them or folds them again. Chat lists this machine's agents: Enter opens one with a session
+  (PT-12); the rest have none to open. It asks for the machines every 5 seconds; what the agents are up to every 30
+  seconds, and only while Overview, Agents or Chat shows them (the registry itself each minute).
 - **Coming:** runs, projects and activity, once core lets a node read what an agent reads (PT-3, PT-6). Your
   own Needs you and DMs will ask your phone once, read-only, when you open them. Keys that act come with PT-7.
 - **Only for people at a terminal:** `pm` opens the view only when its input and output are both a terminal.
