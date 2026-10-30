@@ -1934,6 +1934,18 @@ final class DiskCacheTests: XCTestCase {
         XCTAssertEqual(model.prefetchLine.map(\.id), [20, 21])        // those already in flight aren't asked twice
     }
 
+    /// MB-729: a fetch that failed (offline, a 5xx) is asked again by the next list, not skipped for the session.
+    @MainActor func testAFailedPrefetchIsAskedAgain() async {
+        let model = AppModel(api: api())
+        model.prefetch(threads: [(7, nil)])
+        XCTAssertTrue(model.prefetching.contains(7))
+        for _ in 0..<200 where model.prefetching.contains(7) { try? await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(model.prefetching.contains(7), "the fetch should have failed and finished")
+        XCTAssertFalse(model.prefetchTried.contains(7))
+        model.prefetch(threads: [(7, nil)])
+        XCTAssertTrue(model.prefetching.contains(7))                    // asked again
+    }
+
     /// MB-729: a thread kept for one sign-in is never shown to the next.
     @MainActor func testSigningOutClearsTheKeptThreads() throws {
         let model = AppModel(api: api())

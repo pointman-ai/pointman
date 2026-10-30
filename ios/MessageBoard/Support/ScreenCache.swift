@@ -61,9 +61,9 @@ extension AppModel {
             let t = prefetchLine.removeFirst()
             guard !prefetching.contains(t.id) else { continue }
             prefetching.insert(t.id)
-            prefetchTried.insert(t.id)
             Task(priority: .utility) {
                 if let detail = try? await api.threadScreen(t.id).detail {   // one request where core can (MB-313)
+                    prefetchTried.insert(t.id)      // only once it came: a failed fetch is asked again by the next list
                     // the page the open itself kept is newer than a fetch that was already on its way
                     if let own = threadCache[t.id], own.posts.last?.id ?? 0 >= detail.posts.last?.id ?? 0 {} else {
                         remember(detail)
