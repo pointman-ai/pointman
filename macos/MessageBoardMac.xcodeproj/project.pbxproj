@@ -259,6 +259,7 @@
 		C1D051971F26431A28F1289E /* KeyPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4234C4E8CB3D93DF4E62B518 /* KeyPicker.swift */; };
 		C2B26177567BC46D2CAA5F8F /* PlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */; };
 		C2B81BA32AAD5E6097AA96BB /* WorkflowGraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D63F16266B56E9A7D54DB4 /* WorkflowGraphView.swift */; };
+		C3A6D82B94975E119FBBC041 /* KeychainPreloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D61FA041BE3D621690A61E01 /* KeychainPreloadTests.swift */; };
 		C49ACC00BFDFE09B28355ED4 /* ArtifactPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA2577A1212EA0AD7FA5A0E /* ArtifactPanel.swift */; };
 		C49FF5EF030C66183322A39F /* PaneSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90FAB3D20ED08F60F7E37403 /* PaneSound.swift */; };
 		C4EE4637D853C9B87026E473 /* DeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = E17857428500AA6F137155A5 /* DeviceKey.swift */; };
@@ -648,6 +649,7 @@
 		D42657C60B4B1CFE37AC00C7 /* InlineVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InlineVideo.swift; path = ../ios/MessageBoard/Support/InlineVideo.swift; sourceTree = "<group>"; };
 		D46B02EAE0025C0BEBB3E12D /* PanelTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelTree.swift; sourceTree = "<group>"; };
 		D4DB1E71C0D6A638ACA182E9 /* SettingsNav.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNav.swift; sourceTree = "<group>"; };
+		D61FA041BE3D621690A61E01 /* KeychainPreloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainPreloadTests.swift; sourceTree = "<group>"; };
 		D6FFC8E274DEDC0C952F662D /* ItemRefs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemRefs.swift; sourceTree = "<group>"; };
 		D9496E2E78AE9C69B83CF01A /* ThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadView.swift; sourceTree = "<group>"; };
 		D9A6B7230D3B0151500B020E /* PaneCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCallView.swift; sourceTree = "<group>"; };
@@ -778,6 +780,7 @@
 				8985F1D7D51B2BD9C7EF2B36 /* DeviceKeyTests.swift */,
 				5D2FA9B4BF1E09AC857C7B83 /* EngagementsTests.swift */,
 				DF492A88D81E7FF0E229D2F8 /* ExtensionsPageTests.swift */,
+				D61FA041BE3D621690A61E01 /* KeychainPreloadTests.swift */,
 				D233FB2DC119485817DFA26A /* KeysTests.swift */,
 				68F4D85A606BFF0C7DB2F71E /* PermissionCardTests.swift */,
 				3F372BEB2963203414F3EAAE /* SecretHandlesTests.swift */,
@@ -1393,6 +1396,7 @@
 				685AD831C83252BDC10FF8FE /* ExtensionsPageTests.swift in Sources */,
 				70A153279B901BEE044BDF76 /* KeyPickerRenderTests.swift in Sources */,
 				36F1549291F504E2E9DD1966 /* KeyPickerTests.swift in Sources */,
+				C3A6D82B94975E119FBBC041 /* KeychainPreloadTests.swift in Sources */,
 				D617E0138B5244770B9E9FFB /* KeysTests.swift in Sources */,
 				760DB37D0E6BF9C400BD32A1 /* LayoutSyncTests.swift in Sources */,
 				AD9247741DF442ACD847F9E3 /* LinkPanesTests.swift in Sources */,

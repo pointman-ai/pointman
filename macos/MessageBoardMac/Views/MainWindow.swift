@@ -32,7 +32,9 @@ private struct MainWindowContent: View {
 
     var body: some View {
         Group {
-            if model.isPaired {
+            if !model.keychainLoaded {
+                Color.clear                               // the Keychain is read off the main thread first (MB-739)
+            } else if model.isPaired {
                 BoardSplitView()
                     .id(model.reloads)                    // made again by Force Reload: every screen loads as at a launch
             } else {

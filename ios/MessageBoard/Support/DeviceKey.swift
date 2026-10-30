@@ -137,6 +137,9 @@ enum DeviceKey {
         try store(blob, needs: signsUnasked)
     }
 
+    /// Reads the kept key's item now (off the main thread, at launch), so the first use answers from memory (MB-739).
+    static func preload() { _ = try? stored() }
+
     /// The public half as core and the nodes take it: X9.63, base64.
     static func publicKey() throws -> String { try key().publicKeyX963.base64EncodedString() }
 

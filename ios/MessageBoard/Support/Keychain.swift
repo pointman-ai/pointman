@@ -15,9 +15,25 @@ enum Keychain {
     /// From here on, items live in this process's memory only (a harness calls it first thing).
     static func inMemory() { lock.withLock { memory = [:] } }
 
+    /// What the Keychain gave for each key, read once a launch (MB-739): a read of an item that trusts another build asks for
+    /// the login password, and on the main thread the window waited on it (12 reads at every launch). The values are
+    /// the ones the app keeps itself, so holding them is what it already did in its own model.
+    nonisolated(unsafe) private static var seen: [String: String?] = [:]
+
+    /// Reads `keys` off the main thread, once, so `get` on the main thread answers from memory.
+    static func preload(_ keys: [String]) async {
+        await Task.detached(priority: .userInitiated) {
+            for key in keys where lock.withLock({ seen[key] == nil }) {
+                let value = read(key)
+                lock.withLock { seen[key] = .some(value) }
+            }
+        }.value
+    }
+
     static func set(_ value: String, for key: String) {
         if lock.withLock({ memory != nil }) { return lock.withLock { memory?[key] = value } }
-        delete(key)
+        lock.withLock { seen[key] = .some(value) }
+        delete(key, forget: false)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -30,6 +46,16 @@ enum Keychain {
 
     static func get(_ key: String) -> String? {
         if let items = lock.withLock({ memory }) { return items[key] }
+        if let known = lock.withLock({ seen[key] }) { return known }
+        // Not read yet: never on the main thread, where a prompt would freeze the window. The app waits for `preload`
+        // before it asks (AppModel.loadKeychain); tests have the Keychain to themselves.
+        if Thread.isMainThread && NSClassFromString("XCTestCase") == nil { return nil }
+        let value = read(key)
+        lock.withLock { seen[key] = .some(value) }
+        return value
+    }
+
+    private static func read(_ key: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -41,8 +67,11 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func delete(_ key: String) {
+    static func delete(_ key: String) { delete(key, forget: true) }
+
+    private static func delete(_ key: String, forget: Bool) {
         if lock.withLock({ memory != nil }) { return lock.withLock { memory?[key] = nil } }
+        if forget { lock.withLock { seen[key] = .some(nil) } }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
