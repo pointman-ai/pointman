@@ -1127,7 +1127,8 @@ impl View {
         let open = self.open_projects();
         let items: Vec<ListItem> = open
             .iter()
-            .map(|(key, name, tasks)| ListItem::new(format!("{key:<6} {:<24} {:>3}", cut(name, 24), tasks.len())))
+            // the count before the name, so a narrow terminal cuts the name, not the count
+            .map(|(key, name, tasks)| ListItem::new(format!("{key:<6} {:>3}  {name}", tasks.len())))
             .collect();
         let title = format!("Projects · {} with work open", open.len());
         picked_list(f, left, &title, items, (!open.is_empty()).then_some(self.picked));
@@ -1399,15 +1400,6 @@ fn took(started: Option<&str>, finished: Option<&str>, now: i64) -> String {
         s if s < 60 => format!("{s} s"),
         s if s < 3600 => format!("{} min", s / 60),
         s => format!("{} h {} min", s / 3600, s % 3600 / 60),
-    }
-}
-
-/// At most `n` characters of `s`, with … when it's cut.
-fn cut(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        s.chars().take(n.saturating_sub(1)).chain(['…']).collect()
     }
 }
 
@@ -2225,7 +2217,8 @@ mod tests {
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
         assert!(
-            has(&lines, "Projects · 2 with work open") && at("PT     Pointman Terminal") < at("MB     Message Board")
+            has(&lines, "Projects · 2 with work open")
+                && at("PT       3  Pointman Terminal") < at("MB       1  Message")
         );
         assert!(has(&lines, "2 in progress · 1 in review"), "{lines:#?}");
         assert!(at("PT-13") < at("PT-14") && at("PT-14") < at("PT-6 "), "review first, then the latest: {lines:#?}");
@@ -2241,7 +2234,6 @@ mod tests {
         assert_eq!(on(Feed::Activity), [true, false, false, false, false, false, true, false]);
         assert_eq!(on(Feed::Projects), [false, false, false, false, false, true, false, false]);
         assert_eq!(took(Some("2026-10-30T10:00:00Z"), Some("2026-10-30T12:05:00Z"), 0), "2 h 5 min");
-        assert_eq!(cut("Pointman Terminal", 8), "Pointma…");
     }
 
     #[test]
