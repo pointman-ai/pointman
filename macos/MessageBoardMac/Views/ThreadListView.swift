@@ -1287,14 +1287,13 @@ struct SearchResultsView: View {
     private func open(_ row: Row) {
         switch row {
         case .task(let task):                             // its card over the thread, as a tapped ref (pointman://item/AGC-16)
-            guard nav.detailPath.last != task.route else { return }   // on top already: Return again doesn't stack it
             model.engagements.note(task.route, .search, query: shownFor)
             nav.open(task.route)
         case .thread(let hit):
             model.engagements.note(.thread(hit.thread), .search, query: shownFor)
             if let jump = hit.jump { nav.go(jump) } else { nav.show(thread: hit.thread) }
         case .file(let id):
-            nav.detailPath.append(.asset(id))
+            nav.open(.asset(id))
         }
     }
 

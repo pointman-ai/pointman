@@ -597,10 +597,10 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     check("clicks: search's task row is measured before it's clicked", height >= 30,
           "row 1 \(Int(height)) pt tall after \(String(format: "%.1f", waited)) s (an unmeasured row is 24)")
     guard height >= 30 else { return threads }
-    let tasks = await clickRows("a search task", list, rows: [1, 1], window: window, skip: 0, line: 0, reset: { nav.detailPath = [] }) { _ in
-        (nav.detailPath == [.item("PFE-12")], "path \(nav.detailPath)")
+    let tasks = await clickRows("a search task", list, rows: [1, 1], window: window, skip: 0, line: 0, reset: { nav.closeRoutes() }) { _ in
+        (nav.routes == [.item("PFE-12")], "path \(nav.routes)")
     }
-    nav.detailPath = []
+    nav.closeRoutes()
     return threads + tasks
 }
 

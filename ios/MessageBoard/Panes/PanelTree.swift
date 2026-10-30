@@ -11,6 +11,8 @@ import Foundation
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
     case thread, accounts, terminal, file, artifact, page, inbox, pane, project, extensions
+    /// someone's profile, a task's card and a post's attachments: what pushed a page over the Mac's panels (MB-737)
+    case profile, item, attachments
 
     var id: String { rawValue }
 
@@ -36,6 +38,9 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .pane: "Pane"
         case .project: "Project"
         case .extensions: "Extensions"
+        case .profile: "Profile"
+        case .item: "Task"
+        case .attachments: "Files"
         }
     }
 
@@ -51,6 +56,9 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .pane: "square.on.square"
         case .project: "rectangle.split.3x1"
         case .extensions: "puzzlepiece.extension"
+        case .profile: "person.crop.circle"
+        case .item: "checkmark.square"
+        case .attachments: "paperclip"
         }
     }
 }
@@ -123,8 +131,25 @@ struct PanelContent: Codable, Hashable {
     /// an Inbox panel's list: Needs you, Machines, Telemetry, Pinned or Workflows; nil, the inbox (never `.inbox`:
     /// `list(_:)` makes them)
     var list: PanelList? = nil
+    /// a Profile panel's member, by handle (MB-737)
+    var handle: String? = nil
+    /// a Task panel's item, by id (pointman://item/MB-123)
+    var item: String? = nil
+    /// an Attachments panel's post: every file it has
+    var message: Int? = nil
+    /// a file panel's place in a video or sound, in seconds
+    var seek: Double? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
+
+    /// Someone's profile.
+    static func profile(_ handle: String) -> PanelContent { .init(kind: .profile, handle: handle) }
+
+    /// A task's card, by item id.
+    static func item(_ id: String) -> PanelContent { .init(kind: .item, item: id) }
+
+    /// Every file of a post.
+    static func attachments(of message: Int) -> PanelContent { .init(kind: .attachments, message: message) }
 
     /// A Project panel on `key`'s board (nil: asking which).
     static func project(_ key: String?) -> PanelContent { .init(kind: .project, project: key) }
@@ -134,6 +159,18 @@ struct PanelContent: Codable, Hashable {
 
     /// What a Project panel shows, as its board's identity: a project's key, the Roadmap, or nil while it asks which.
     var board: String? { roadmap == true ? "roadmap" : project }
+
+    /// Whether this panel already shows what `other` opens (a profile, a task, a post's files, a file), wherever it is in it.
+    func shows(_ other: PanelContent) -> Bool {
+        guard kind == other.kind else { return false }
+        switch kind {
+        case .profile: return handle?.lowercased() == other.handle?.lowercased()
+        case .item: return item == other.item
+        case .attachments: return message == other.message
+        case .file, .artifact: return asset == other.asset
+        default: return self == other
+        }
+    }
 
     /// An Inbox panel showing `list`.
     static func list(_ list: PanelList) -> PanelContent { .init(kind: .inbox, list: list == .inbox ? nil : list) }
@@ -502,7 +539,7 @@ enum PanelPlacement {
     /// The least room, in points, a panel of this kind works in (nil: one asking what goes in it).
     static func least(_ kind: PanelKind?) -> CGSize {
         switch kind {
-        case .thread?, .file?, .artifact?: CGSize(width: 360, height: 280)
+        case .thread?, .file?, .artifact?, .profile?, .item?, .attachments?: CGSize(width: 360, height: 280)
         case .inbox?: CGSize(width: 320, height: 280)
         case .terminal?: CGSize(width: 580, height: 280)
         case .page?: CGSize(width: 420, height: 320)

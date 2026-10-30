@@ -93,7 +93,7 @@ struct ExpandFileButton: View {
     let route: Route
 
     var body: some View {
-        NavigationLink(value: route) {
+        RouteLink(route: route) {
             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.bold)).foregroundStyle(.white)
                 .padding(8).background(.black.opacity(0.5), in: Circle())
                 #if os(iOS)

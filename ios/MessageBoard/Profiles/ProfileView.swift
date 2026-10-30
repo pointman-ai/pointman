@@ -153,7 +153,7 @@ struct ProfileView: View {
     }
 
     private func row(_ post: ProfilePost) -> some View {
-        NavigationLink(value: Route.thread(post.threadId, focus: post.message.id)) {
+        RouteLink(route: .thread(post.threadId, focus: post.message.id)) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(post.threadTitle ?? "Thread \(post.threadId)").font(.subheadline.weight(.semibold)).lineLimit(1)

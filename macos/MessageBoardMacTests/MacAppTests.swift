@@ -234,16 +234,19 @@ final class MacAppTests: XCTestCase {
         XCTAssertTrue(nav.handle(URL(string: "messageboard://thread/40")!))
         XCTAssertEqual(nav.thread, 40)
         XCTAssertTrue(nav.handle(URL(string: "messageboard://asset/12?v=3&t=81.5&thread=40")!))
-        XCTAssertEqual(nav.detailPath.last, .asset(12, seek: 81.5, version: 3, thread: 40))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .file)     // a panel beside the thread (MB-737)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.asset, 12)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.seek, 81.5)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.version, 3)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.thread, 40)
         XCTAssertTrue(nav.handle(URL(string: "messageboard://channel/3")!))
         XCTAssertEqual(nav.sidebar, .channel(3))
         XCTAssertNil(nav.thread)
-        XCTAssertTrue(nav.detailPath.isEmpty)
         // a web page is ours too unless links open in the browser (app.links.open, 20e54575): then it isn't, nor is a mail link
         XCTAssertFalse(nav.handle(URL(string: "https://example.com")!, links: .browser))
         XCTAssertFalse(nav.handle(URL(string: "mailto:someone@example.com")!))
         XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
-        XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .profile("shipwright"))
         // pointman:// as core will write them (MB-119); the old schemes keep working
         XCTAssertTrue(nav.handle(URL(string: "pointman://thread/41")!))
         XCTAssertEqual(nav.thread, 41)
@@ -3060,8 +3063,6 @@ final class PageAboveThreadTests: XCTestCase {
         XCTAssertEqual(page?.content?.thread, 40)                 // Add to Chat writes in this thread
         XCTAssertEqual(nav.panels.count, 2)
         XCTAssertEqual(nav.panels.focusedPanel?.id, page?.id)            // the page takes the focus (649 [6610])
-        XCTAssertTrue(nav.detailPath.isEmpty)
-        XCTAssertNil(nav.pages[40])                               // nothing above the thread
         let other = URL(string: "https://spacesheep.dev/@james/other")!
         XCTAssertTrue(nav.handle(other))                          // the next link: the same panel, the new page
         XCTAssertEqual(nav.panels.count, 2)
@@ -3070,11 +3071,13 @@ final class PageAboveThreadTests: XCTestCase {
         XCTAssertTrue(nav.panels.isSingle)
     }
 
-    func testWithNoThreadUnderItAPageOpensOnItsOwn() {
+    func testWithNoThreadUnderItAPageOpensInAPanelToo() {
         let nav = Navigator()
         nav.sidebar = .today
         XCTAssertTrue(nav.handle(plans))
-        XCTAssertEqual(nav.detailPath, [.doc(plans)])
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.url, plans.absoluteString)
+        XCTAssertNil(nav.panels.focusedPanel?.content?.thread)
     }
 
     func testAddToChatNamesThePageOnceThenAnElementALine() {
@@ -3115,12 +3118,13 @@ final class GitHubPageTests: XCTestCase {
     }
 
     /// With no thread to put it beside, the page opens on its own.
-    func testWithNoThreadItsPageOpensOnItsOwn() {
+    func testWithNoThreadItsPageOpensInAPanelToo() {
         let nav = Navigator()
         nav.sidebar = .today
         XCTAssertFalse(nav.handle(pr, links: .browser))
         XCTAssertTrue(nav.handle(pr))
-        XCTAssertEqual(nav.detailPath.last, .doc(pr))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.url, pr.absoluteString)
     }
 
     /// The window and a saved layout kept from before, each with a GitHub panel: both load, the panel a
@@ -3396,40 +3400,6 @@ final class TaskRefTests: XCTestCase {
         let s = MessageText.attributed("see MB-241", tasks: keys)
         XCTAssertEqual(String(s.characters), "see MB-241")
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "pointman://item/MB-241")!])
-    }
-}
-
-/// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
-/// A page pushed in the detail column (a file, a profile) is on the sky like the thread under it,
-/// not the window's grey (James, thread 1018 [3722]).
-@MainActor
-final class PushedPageSkyTests: XCTestCase {
-    private struct Window: View {
-        // RouteView with nothing on the page but its backdrop: the snapshot leaves out a scroll view's
-        // page altogether, so a real page can't be checked this way
-        @State var path: [Route] = [.channel(1)]
-        var body: some View {
-            NavigationSplitView { Text("Sidebar") } detail: {
-                NavigationStack(path: $path) {
-                    Text("The thread").navigationDestination(for: Route.self) { RouteView(route: $0) }
-                }
-                .paneBackdrop(.sky)
-            }
-        }
-    }
-
-    func testAPushedPageIsOnTheSky() async throws {
-        let host = NSHostingView(rootView: Window().environment(AppModel()).environment(Navigator()))
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 900, height: 500), styleMask: [.titled, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.contentView = host
-        window.orderFrontRegardless()
-        addTeardownBlock { window.orderOut(nil) }
-        try await Task.sleep(for: .seconds(1))
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let pixel = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide - 60, y: rep.pixelsHigh / 2))
-        XCTAssertGreaterThan(pixel.alphaComponent, 0.99, "the page draws the sky, not nothing over the window's grey")
     }
 }
 
@@ -4428,4 +4398,67 @@ final class TelemetryRenderTests: XCTestCase {
         }
     }
 
+}
+
+/// No page fills the window (MB-737; James, thread 649 [27860]): a profile, a file, a post's files and a task's card each
+/// open as a panel beside the others, the one already showing it takes the focus, and a saved layout brings them back.
+@MainActor
+final class RoutesOpenPanelsTests: XCTestCase {
+    override func setUp() { UserDefaults.standard.removeObject(forKey: Panels.key) }
+    override func tearDown() { UserDefaults.standard.removeObject(forKey: Panels.key) }
+
+    private func threadOpen() -> Navigator {
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        return nav
+    }
+
+    func testAProfileOpensAPanelBesideTheThread() {
+        let nav = threadOpen()
+        nav.open(.profile("Loupe"))
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .profile("Loupe"))
+        XCTAssertTrue(nav.panels.tree.leaves.contains { $0.content?.isThread(40) == true }, "the thread is still there")
+        nav.open(.profile("loupe"))                                  // already open: it takes the focus, no second panel
+        XCTAssertEqual(nav.panels.count, 2)
+        nav.open(.profile("shipwright"))
+        XCTAssertEqual(nav.panels.count, 3)
+    }
+
+    func testAProfileClosesLikeAnyPanel() throws {
+        let nav = threadOpen()
+        nav.open(.profile("loupe"))
+        nav.panels.close(try XCTUnwrap(nav.panels.focusedPanel).id)
+        XCTAssertTrue(nav.panels.isSingle)
+    }
+
+    func testAPostsFilesAndATasksCardOpenPanelsToo() {
+        let nav = threadOpen()
+        nav.open(.message(77))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .attachments(of: 77))
+        nav.open(.item("MB-737"))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .item("MB-737"))
+        nav.open(.asset(12))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .file)
+        nav.open(.asset(12, seek: 5))                                // the same file: its panel, at the new place
+        XCTAssertEqual(nav.panels.count, 4)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.seek, 5)
+    }
+
+    func testTheyOpenWithNoThreadOpenToo() {
+        let nav = Navigator()
+        nav.sidebar = .today
+        nav.open(.profile("james"))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .profile("james"))
+    }
+
+    func testTheyAreKeptInALayout() {
+        let kept = [PanelContent.profile("loupe"), .item("MB-737"), .attachments(of: 77),
+                    PanelContent(kind: .file, thread: 40, asset: 12, version: 3, seek: 81.5)]
+        for content in kept {
+            XCTAssertEqual(PanelLayoutBridge.content(PanelLayoutBridge.spec(content)), content)
+        }
+    }
 }

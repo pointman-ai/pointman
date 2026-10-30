@@ -108,7 +108,6 @@ struct PanelsView: View {
             if multi, case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread { nav.showFocused(thread: t) }
             // a call started or joined here: its panel, beside its thread (VOICE-16)
             model.calls.opener = { [nav] call in
-                nav.showPanels()
                 withAnimation(.snappy(duration: 0.2)) { nav.panels.openCall(call) }
             }
         }
@@ -127,7 +126,6 @@ struct PanelsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .signInDone)) { note in
             guard let link = note.object as? String else { return }
             withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
-            nav.closeDoc(link)
         }
         // a post's side thread (Reply, its line): beside its thread, opened by you, so at its newest reply marked (ThreadOpens)
         // (inside its thread's panel, which a thread just opened may not be in yet: there first, as `nav.thread` puts it)
@@ -199,6 +197,8 @@ enum PanelTitles {
         case .thread where content.root != nil: return model.sideTitle(thread: content.thread ?? 0, root: content.root ?? 0)
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
+        case .profile: return content.handle.map { h in model.members.first(where: { $0.handle == h })?.name ?? "@\(h)" } ?? content.kind.title
+        case .item: return content.item ?? content.kind.title
         case .terminal:
             let open = content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }?.target
             // a shell that starts a program says which (EXT-16): the app signs what the layout says, opening or not
@@ -475,7 +475,7 @@ private struct PanelFrame: View {
                     Divider()
                 }
                 Menu("Show Here") {
-                    ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane].contains($0) }) { kind in
+                    ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane, .profile, .item, .attachments].contains($0) }) { kind in
                         Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
                             Label(kind.title, systemImage: kind.symbol)
                         }
@@ -560,10 +560,8 @@ private struct PanelBody: View {
                 SideSplitView(side: side,
                               moveOut: { withAnimation(.snappy(duration: 0.2)) { _ = panels.moveSideOut(id) } },
                               close: { withAnimation(.snappy(duration: 0.2)) { _ = panels.closeSide(id) } }) {
-                    PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
-                        // what the app has of it, in the first frame (MB-309)
-                        ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
-                    }
+                    // what the app has of it, in the first frame (MB-309)
+                    ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
                     .environment(\.panelFocused, focused && !onSide)
                 }
                 .environment(\.panelFocused, focused && onSide)
@@ -590,8 +588,21 @@ private struct PanelBody: View {
                 .paneBackdrop(.sky)
         case .file?:
             if let asset = panel.content?.asset {
-                AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
+                if let thread = panel.content?.thread {          // swipe through the files of its thread
+                    AssetPager(threadId: thread, assetId: asset, version: panel.content?.version, seek: panel.content?.seek,
+                               known: model.threadMedia[thread] ?? [])
+                } else {
+                    AssetDetailView(assetId: asset, initialSeek: panel.content?.seek, initialVersion: panel.content?.version)
+                }
             }
+        case .profile?:
+            if let handle = panel.content?.handle {
+                NavigationStack { ProfileView(handle: handle) }.id(handle).paneBackdrop(.sky)    // its own pushes (How it runs) stay in the panel
+            }
+        case .item?:
+            if let id = panel.content?.item { ProjectItemView(id: id).id(id).paneBackdrop(.sky) }
+        case .attachments?:
+            if let message = panel.content?.message { MessageAttachmentsView(messageId: message).id(message).paneBackdrop(.sky) }
         case .artifact?:
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:

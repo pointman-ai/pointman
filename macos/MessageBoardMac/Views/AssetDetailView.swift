@@ -312,7 +312,7 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On the board").font(.headline)
             ForEach(discussions) { m in
-                NavigationLink(value: Route.thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
+                RouteLink(route: .thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
                         Avatar(member: m.author, size: 26)
                         VStack(alignment: .leading, spacing: 3) {
@@ -793,11 +793,7 @@ struct FileWindowView: View {
             }
             // a thread link in a file's window opens the thread in the main window
             .navigationDestination(for: Route.self) { route in
-                if case .thread(let id, let focus) = route {
-                    ThreadView(threadId: id, focus: focus)
-                } else {
-                    RouteView(route: route)
-                }
+                if case .thread(let id, let focus) = route { ThreadView(threadId: id, focus: focus) }
             }
         }
         .frame(minWidth: 640, minHeight: 480)

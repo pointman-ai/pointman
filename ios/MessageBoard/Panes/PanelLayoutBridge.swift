@@ -51,12 +51,20 @@ enum PanelLayoutBridge {
             if let a = c.asset { r["asset"] = .string("asset_\(a)") }
             if let v = c.version { r["version"] = .number(Double(v)) }
             if let t = c.title { r["title"] = .string(t) }
+            if let th = c.thread { r["thread"] = .string("thr_\(th)") }       // swipe through its thread's files
+            if let s = c.seek { r["seek"] = .number(s) }
             return PaneLayout.Spec(r)
         case .page:
             var r: [String: JSONValue] = ["kind": .string("page")]
             if let u = c.url { r["url"] = .string(u) }
             if let th = c.thread { r["thread"] = .string("thr_\(th)") }
             return PaneLayout.Spec(r)
+        case .profile:
+            return PaneLayout.Spec(["kind": .string("profile"), "handle": .string(c.handle ?? "")])
+        case .item:
+            return PaneLayout.Spec(["kind": .string("item"), "item": .string(c.item ?? "")])
+        case .attachments:
+            return PaneLayout.Spec(["kind": .string("attachments"), "message": .string("post_\(c.message ?? 0)")])
         case .pane:
             return c.pane ?? .thread(nil)
         }
@@ -141,8 +149,15 @@ enum PanelLayoutBridge {
         case "project":
             return raw["roadmap"] == .bool(true) ? .roadmap : .project(raw["project"]?.string)
         case "asset":
-            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, asset: number("asset", "asset_"),
-                                version: raw["version"]?.int, title: raw["title"]?.string)
+            return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, thread: number("thread", "thr_"),
+                                asset: number("asset", "asset_"), version: raw["version"]?.int, title: raw["title"]?.string,
+                                seek: raw["seek"]?.double)
+        case "profile":
+            return raw["handle"]?.string.flatMap { $0.isEmpty ? nil : PanelContent.profile($0) } ?? PanelContent(kind: .pane, pane: s)
+        case "item":
+            return raw["item"]?.string.flatMap { $0.isEmpty ? nil : PanelContent.item($0) } ?? PanelContent(kind: .pane, pane: s)
+        case "attachments":
+            return number("message", "post_").map(PanelContent.attachments(of:)) ?? PanelContent(kind: .pane, pane: s)
         case "page":
             return PanelContent(kind: .page, thread: number("thread", "thr_"), url: raw["url"]?.string)
         case "extension" where raw["extension"]?.string == "github" && raw["open"]?.string == "view":

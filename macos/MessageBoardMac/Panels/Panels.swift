@@ -219,7 +219,7 @@ final class Panels: TileTree {
     /// or in the page panel that thread opened before (the new page in it). The page takes the focus (James,
     /// 649 [6610]: it stayed on the thread), as a panel opened any other way does. A sign-in's page is
     /// named for its extension (SignInPages).
-    func openPage(_ url: URL, from thread: Int) {
+    func openPage(_ url: URL, from thread: Int?) {
         let content = PanelContent(kind: .page, thread: thread, title: SignInPages.title(for: url.absoluteString),
                                    url: url.absoluteString)
         if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
@@ -230,7 +230,23 @@ final class Panels: TileTree {
             persist()
             return
         }
-        open(content, from: tree.leaves.first { $0.content?.isThread(thread) == true }?.id)
+        open(content, from: thread.flatMap { thread in tree.leaves.first { $0.content?.isThread(thread) == true }?.id })
+    }
+
+    // MARK: profiles, task cards, files
+
+    /// A profile, a task's card, a file or a post's attachments (MB-737; James, thread 649 [27860]: no full-screen pages):
+    /// the panel already showing it takes the focus, else a new one beside the one with the keys, or where there's room.
+    /// It takes the focus.
+    func show(_ content: PanelContent) {
+        if let there = tree.leaves.first(where: { $0.content?.shows(content) == true }) {
+            tree.set(there.id, content: content)       // a file at another place in it
+            if zoomed != nil { zoomed = nil }
+            focus(there.id)
+            persist()
+            return
+        }
+        open(content)
     }
 
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page panel showing that
