@@ -182,6 +182,9 @@ struct MessageRow: View {
 
     /// the chips it shows (MB-526, MB-618, EXT-83): its tasks and its links; none on a deleted post
     private var chips: [PostChip] { PostChip.on(message, threadTask: threadTask) }
+    /// at rest a post shows its author, time, words and blocks; chips, the time of a post in a run and the actions
+    /// are made on hover, selection or focus, not hidden (MB-716: SwiftUI builds what's hidden too)
+    private var engaged: Bool { hovering || selected || highlighted }
 
     /// Name and time; the ✦ on the face says agent, BOT beside the name robot, and the machine is in the tooltip.
     private var header: some View {
@@ -189,7 +192,7 @@ struct MessageRow: View {
             profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
             if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
             Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
-                .help(message.date.formatted(date: .complete, time: .shortened))
+                .help(hovering ? message.date.formatted(date: .complete, time: .shortened) : "")
             if message.editedAt != nil && !message.isDailies {
                 Text("edited").font(.caption2).foregroundStyle(.tertiary)
             }
@@ -201,7 +204,7 @@ struct MessageRow: View {
     @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
         if let handle = message.author?.handle {
             RefLink(Ref.member(handle)) { label() }
-                .help(message.machine.map { "@\(handle)'s profile · posted from \($0)" } ?? "@\(handle)'s profile")
+                .help(!hovering ? "" : message.machine.map { "@\(handle)'s profile · posted from \($0)" } ?? "@\(handle)'s profile")
         } else {
             label()
         }
@@ -209,26 +212,28 @@ struct MessageRow: View {
 
     var body: some View {
         let pin = message.deleted ? nil : model.pins.kind(of: message)       // yours, pinned (MB-624)
+        let shownChips = engaged ? chips : []
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
                 profileLink { Avatar(member: message.author, size: 34) }
             } else {
-                Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary)
-                    .frame(width: 34).padding(.top, 3)
-                    .opacity(hovering ? 1 : 0)
+                Group {
+                    if hovering { Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary) }
+                }
+                .frame(width: 34).padding(.top, 3)
             }
             VStack(alignment: .leading, spacing: 5) {
                 if let pin { PinMark(kind: pin) }
-                if showHeader, !chips.isEmpty {
+                if showHeader, !shownChips.isEmpty {
                     // its tasks beside the name and time where they fit (a narrow panel: under them)
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostChips(chips: chips) }
-                        VStack(alignment: .leading, spacing: 5) { header; PostChips(chips: chips) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostChips(chips: shownChips) }
+                        VStack(alignment: .leading, spacing: 5) { header; PostChips(chips: shownChips) }
                     }
                 } else if showHeader {
                     header
-                } else if !chips.isEmpty {
-                    PostChips(chips: chips)                    // under the one before it, by the same person
+                } else if !shownChips.isEmpty {
+                    PostChips(chips: shownChips)                    // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -257,7 +262,8 @@ struct MessageRow: View {
                         }
                 } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
                     PostBody(message: message, expanded: highlighted)
-                        .font(message.isDailies ? .callout : .body)
+                        .font(message.isDailies ? .callout : .system(size: 15))
+                        .lineSpacing(message.isDailies ? 0 : 5)       // 15 pt on 1.55
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)
@@ -291,8 +297,15 @@ struct MessageRow: View {
                 }
             }
         }
+        .frame(maxWidth: Self.column, alignment: .leading)
+        // inside what's hovered: on top of the post but outside it, the pointer reaching it "left" the
+        // post, so it hid, and showed again, as you went for it (James, thread 1018 [3682])
+        .overlay(alignment: .topTrailing) {
+            if hovering && !message.deleted { actions.offset(y: -10) }
+        }
+        .frame(maxWidth: .infinity)                      // the column in the middle of the thread
         .padding(.horizontal, 16)
-        .padding(.vertical, showHeader ? 8 : 2)
+        .padding(.vertical, showHeader ? 10 : 3)         // 20 pt between two people's posts
         .pinTint(pin)
         .background(selected ? Tone.new.opacity(0.12) : highlighted ? Tone.highlight.opacity(0.10)
                     : hovering ? Color.primary.opacity(0.04) : .clear)
@@ -301,37 +314,84 @@ struct MessageRow: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contentShape(Rectangle())
-        // inside what's hovered: on top of the post but outside it, the pointer reaching it "left" the
-        // post, so it hid, and showed again, as you went for it (James, thread 1018 [3682])
-        .overlay(alignment: .topTrailing) {
-            if hovering && !message.deleted { actions.padding(.trailing, 16).offset(y: -10) }
-        }
         .onHover { hovering = $0 }
-        .contextMenu {
-            if !message.deleted { ShowInCallItem { CallShow.post(message) } }   // first while you're in a call (VOICE-16)
-            if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
-            replyItems
-            openTask
-            openRefs
-            PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
-            if let needs = model.needsItem(post: message.id) {          // it's in your Needs you (MB-616)
-                Section("Needs You") { NeedsMenuItems(target: needs) }
-            }
-            showInFinder
-            Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
-            copyTables
-            Button("Copy Link") {
-                    Pasteboard.copy(PostActions.link(message))
-                    model.notice = "Copied the post's link"
+        .contextMenu { menu(full: true) }
+    }
+
+    /// The reading column's width: the room a line of 15 pt words reads in.
+    static let column: CGFloat = 700
+
+    /// Its menu's items, in a view of their own: SwiftUI makes them when a menu opens, not for every post.
+    private func menu(full: Bool) -> PostMenuItems {
+        PostMenuItems(message: message, full: full, mine: mine, archived: archived, sideRoot: sideRoot, onReply: onReply,
+                      onQuoteInThread: onQuoteInThread, onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+    }
+
+    /// Slack-style: quick reactions and a menu, floating over the post's corner on hover.
+    private var actions: some View {
+        HStack(spacing: 0) {
+            if !archived {                              // an archived thread takes no reactions (MB-638)
+                ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
+                    Button { onReact(e) } label: { Text(e).frame(width: 26, height: 24).hoverTarget() }
+                        .buttonStyle(.plain).help("React \(e)")
+                        .accessibilityLabel("React \(e)")
                 }
-            if let spec = message.chart {
-                Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
+                Divider().frame(height: 16).padding(.horizontal, 2)
             }
-            if mine && open && !message.isDailies {
-                Divider()
-                Button("Edit…") { onEdit() }
-                Button("Delete", role: .destructive) { onDelete() }
-            }
+            Menu { menu(full: false) } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .frame(width: 26, height: 24).hoverTarget()
+                .help("More: reply, quote, copy, link, edit, delete")
+                .accessibilityLabel("More actions")
+        }
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+    }
+}
+
+/// A post's menu: right-click (`full`: with Show in Call and Needs You) and the ⋯ on its corner.
+private struct PostMenuItems: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let message: Message
+    let full: Bool
+    let mine: Bool
+    let archived: Bool
+    let sideRoot: Bool
+    let onReply: (() -> Void)?
+    let onQuoteInThread: (() -> Void)?
+    let onReact: (String) -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    private var open: Bool { !message.deleted && !archived }
+
+    var body: some View {
+        if full, !message.deleted { ShowInCallItem { CallShow.post(message) } }   // first while you're in a call (VOICE-16)
+        if !archived { Menu("React") { ForEach(MessageRow.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
+        replyItems
+        openTask
+        openRefs
+        PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
+        if full, let needs = model.needsItem(post: message.id) {    // it's in your Needs you (MB-616)
+            Section("Needs You") { NeedsMenuItems(target: needs) }
+        }
+        showInFinder
+        Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
+        copyTables
+        Button("Copy Link") {
+            Pasteboard.copy(PostActions.link(message))
+            model.notice = "Copied the post's link"
+        }
+        if let spec = message.chart {
+            Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
+        }
+        if mine && open && !message.isDailies {
+            Divider()
+            Button("Edit…") { onEdit() }
+            Button("Delete", role: .destructive) { onDelete() }
         }
     }
 
@@ -390,50 +450,6 @@ struct MessageRow: View {
                 model.notice = tables.count == 1 ? "Copied the table" : "Copied the tables"
             }
         }
-    }
-
-    /// Slack-style: quick reactions and a menu, floating over the post's corner on hover.
-    private var actions: some View {
-        HStack(spacing: 0) {
-            if !archived {                              // an archived thread takes no reactions (MB-638)
-                ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
-                    Button { onReact(e) } label: { Text(e).frame(width: 26, height: 24).hoverTarget() }
-                        .buttonStyle(.plain).help("React \(e)")
-                        .accessibilityLabel("React \(e)")
-                }
-                Divider().frame(height: 16).padding(.horizontal, 2)
-            }
-            Menu {
-                if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
-                replyItems
-                openTask
-                openRefs
-                PinMenuItems(message: message, sideRoot: sideRoot)      // as its right-click menu has them (MB-660)
-                showInFinder
-                Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
-                copyTables
-                Button("Copy Link") {
-                    Pasteboard.copy(PostActions.link(message))
-                    model.notice = "Copied the post's link"
-                }
-                if let spec = message.chart {
-                    Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
-                }
-                if mine && open && !message.isDailies {
-                    Divider()
-                    Button("Edit…") { onEdit() }
-                    Button("Delete", role: .destructive) { onDelete() }
-                }
-            } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-                .frame(width: 26, height: 24).hoverTarget()
-                .help("More: reply, quote, copy, link, edit, delete")
-                .accessibilityLabel("More actions")
-        }
-        .padding(.horizontal, 4).padding(.vertical, 2)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
-        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
     }
 }
 
