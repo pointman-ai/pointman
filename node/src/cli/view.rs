@@ -506,6 +506,8 @@ pub struct Local {
     pub state: String,
     /// When it began (unix seconds).
     pub since: Option<f64>,
+    /// When its state began (unix seconds): the time Agents and Machines show too, as the node told core.
+    pub state_since: Option<f64>,
 }
 
 impl Local {
@@ -516,6 +518,7 @@ impl Local {
             pane: text(&s["pane"]),
             state: text(&s["state"]),
             since: s["since"].as_f64(),
+            state_since: s["state_since"].as_f64(),
         }
     }
 
@@ -837,13 +840,20 @@ impl View {
         (n > 0).then(|| Line::from(words).style(Style::new().fg(Color::DarkGray)))
     }
 
-    /// A list's title, and how many quiet agents are folded away: its fold line is at the bottom, past what a short
+    /// A list's title, and how many of its agents are quiet: its fold line is at the bottom, past what a short
     /// terminal shows (cairn's clean-up at 80×24, PT-14).
     fn folded(&self, title: String) -> String {
         match self.quiet() {
-            n if n > 0 && !self.all => format!("{title} · +{n} quiet"),
-            _ => title,
+            0 => title,
+            n => format!("{title} · {n} quiet"),
         }
+    }
+
+    /// The Agents box's title: how many are running of every agent, quiet ones too, and how many are quiet (cairn's
+    /// review, PT-14: "of" the ones shown read as all of them, fewer than the quiet).
+    fn agents_title(&self, rows: &[Row]) -> String {
+        let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
+        self.folded(format!("Agents · {running} of {} running", self.every_row().len()))
     }
 
     /// Of `rows`, this machine's agents with no session of its node's to open: Chat's second half.
@@ -1012,11 +1022,9 @@ impl View {
         let lines: Vec<Line> = self.machines.iter().map(machine_line).collect();
         f.render_widget(Paragraph::new(lines).block(boxed("Machines")), machines);
         let rows = self.rows();
-        let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
         let now = (self.clock)();
         let lines: Vec<Line> = rows.iter().map(|r| row_line(r, now)).chain(self.fold_line()).collect();
-        let title = self.folded(format!("Agents · {running} of {} running", rows.len()));
-        f.render_widget(Paragraph::new(lines).block(boxed(&title)), agents);
+        f.render_widget(Paragraph::new(lines).block(boxed(&self.agents_title(&rows))), agents);
         let (_, waits) = Screen::Needs.later().unwrap_or(("", ""));
         let text = Paragraph::new(Line::from(waits).style(Style::new().fg(Color::DarkGray)))
             .wrap(Wrap { trim: true })
@@ -1171,14 +1179,13 @@ impl View {
     }
 
     fn agents(&self, f: &mut Frame, area: Rect) {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
+        // half, as on Overview: at 80 columns its title and a line's machine fit
+        let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(area);
         let rows = self.rows();
         let now = (self.clock)();
         let items: Vec<ListItem> =
             rows.iter().map(|r| ListItem::new(row_line(r, now))).chain(self.fold_line().map(ListItem::new)).collect();
-        let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
-        let title = self.folded(format!("Agents · {running} of {} running", rows.len()));
-        picked_list(f, left, &title, items, (!rows.is_empty()).then_some(self.picked));
+        picked_list(f, left, &self.agents_title(&rows), items, (!rows.is_empty()).then_some(self.picked));
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
         if let Some(r) = rows.get(self.picked) {
@@ -1203,11 +1210,12 @@ impl View {
         let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
         let talks = self.talks();
         let now = (self.clock)();
+        let room = usize::from(left.width.saturating_sub(2));
         let items: Vec<ListItem> = talks
             .iter()
             .map(|t| match t {
                 Talk::Session(l) => ListItem::new(local_line(l)),
-                Talk::Without(r) => ListItem::new(without_line(r, now)),
+                Talk::Without(r) => ListItem::new(without_line(r, now, room)),
             })
             .chain(self.fold_line().map(ListItem::new))
             .collect();
@@ -1218,7 +1226,8 @@ impl View {
         match talks.get(self.picked) {
             Some(Talk::Session(l)) => {
                 lines.push(Line::from(Span::styled(l.who(), Style::new().add_modifier(Modifier::BOLD))));
-                lines.push(Line::from(format!("{} since {}", or_q(&l.state), since(l.since))));
+                lines.push(Line::from(format!("{} since {}", or_q(&l.state), since(l.state_since))));
+                lines.push(Line::from(format!("Its session began at {}.", since(l.since))));
                 lines.push(Line::from(""));
                 lines.push(Line::from(format!(
                     "Enter opens {}'s session here, live: you type into it as in its own terminal.",
@@ -1424,15 +1433,22 @@ fn row_line(r: &Row, now: i64) -> Line<'static> {
     ])
 }
 
-/// @handle what it's doing, and that it has no session to open: an agent on this machine, on Chat.
-fn without_line(r: &Row, now: i64) -> Line<'static> {
+/// @handle what it's doing, and that it has no session to open, if `room` columns have space to say so (at 80 it
+/// was cut to a lone "n": cairn's review, PT-14): an agent on this machine, on Chat.
+fn without_line(r: &Row, now: i64, room: usize) -> Line<'static> {
     let style =
         if r.doing == Doing::Running { Style::new().fg(Color::Yellow) } else { Style::new().fg(Color::DarkGray) };
-    Line::from(vec![
+    let dim = Style::new().fg(Color::DarkGray);
+    let mut line = Line::from(vec![
         Span::styled(format!("{:<16} ", format!("@{}", r.handle)), Style::new().fg(Color::Gray)),
         Span::styled(format!("{:<8}", r.word()), style),
-        Span::styled(format!(" {:<6} no session", r.when(now)), Style::new().fg(Color::DarkGray)),
-    ])
+        Span::styled(format!(" {:<6}", r.when(now)), dim),
+    ]);
+    const NONE: &str = " no session";
+    if line.width() + NONE.len() <= room {
+        line.push_span(Span::styled(NONE, dim));
+    }
+    line
 }
 
 /// A Chat line's key, to keep the pick on it: a session's pane, else the agent's handle.
@@ -1481,11 +1497,11 @@ fn local_line(l: &Local) -> Line<'static> {
     Line::from(vec![
         Span::raw(format!("{:<16} ", l.who())),
         Span::styled(format!("{:<8}", l.state), style),
-        Span::raw(format!(" {}", since(l.since))),
+        Span::raw(format!(" {}", since(l.state_since))),
     ])
 }
 
-/// When a session began (unix seconds), as HH:MM here.
+/// When a session or its state began (unix seconds), as HH:MM here.
 fn since(t: Option<f64>) -> String {
     t.map(|t| hhmm(t as i64)).unwrap_or_else(|| "?".into())
 }
@@ -2027,7 +2043,11 @@ mod tests {
 
     /// The view drawn on a 100 × 30 terminal, a line each.
     fn drawn(v: &View) -> Vec<String> {
-        let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        drawn_at(v, 100, 30)
+    }
+
+    fn drawn_at(v: &View, cols: u16, rows: u16) -> Vec<String> {
+        let mut t = Terminal::new(TestBackend::new(cols, rows)).unwrap();
         t.draw(|f| v.draw(f)).unwrap();
         let buf = t.backend().buffer().clone();
         (0..buf.area.height)
@@ -2255,9 +2275,11 @@ mod tests {
     /// `session.list`'s answer: one agent's, and one whose agent the node doesn't know.
     fn local() -> Value {
         json!({"id": 1, "ok": true, "sessions": [
-            {"agent": {"id": "mem_9", "name": "cairn"}, "pane": "cairn-k2", "state": "idle", "since": 1793170000.0},
+            {"agent": {"id": "mem_9", "name": "cairn"}, "pane": "cairn-k2", "state": "idle", "since": 1793170000.0,
+             "state_since": 1793172400.0},
             {"pane": "w2V-p1", "state": "idle"},
-            {"agent": {"id": "mem_7", "name": "loupe"}, "pane": "loupe-mvr8", "state": "working", "since": 1793171000.0},
+            {"agent": {"id": "mem_7", "name": "loupe"}, "pane": "loupe-mvr8", "state": "working", "since": 1793171000.0,
+             "state_since": 1793173000.0},
         ]})
     }
 
@@ -2275,6 +2297,12 @@ mod tests {
         assert!(at("@loupe") < at("@cairn") && at("@cairn") < at("w2V-p1"), "working first, nameless last");
         assert!(has(&lines, "Agents on mac-m4") && has(&lines, "Enter opens @loupe's session here"));
         assert!(lines[29].contains("enter open"), "{}", lines[29]);
+        // the time beside a state is when that state began, as on Agents and Machines (cairn's review, PT-14)
+        let (began, idle) = (since(Some(1793170000.0)), since(Some(1793172400.0)));
+        let cairn = &lines[at("@cairn")];
+        assert!(cairn.contains(&idle) && !cairn.contains(&began), "{cairn}");
+        assert!(has(&lines, &format!("working since {}", since(Some(1793173000.0)))), "{lines:#?}");
+        assert!(has(&lines, &format!("Its session began at {}.", since(Some(1793171000.0)))), "{lines:#?}");
         assert_eq!(v.take_open(), None);
         v.key(key(KeyCode::Enter));
         assert_eq!(v.take_open(), Some(("loupe-mvr8".to_string(), "@loupe".to_string())));
@@ -2363,7 +2391,8 @@ mod tests {
     fn agents_list_every_registered_agent_and_what_each_is_doing() {
         let mut v = view();
         v.took(Ok(board()), "10:38");
-        assert!(has(&drawn(&v), "Agents · 2 of 5 running · +1 quiet"), "the overview's box");
+        // of every agent, the quiet one too (cairn's review, PT-14: "of" the five shown read as all of them)
+        assert!(has(&drawn(&v), "Agents · 2 of 6 running · 1 quiet"), "the overview's box");
         v.key(key(KeyCode::Tab));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
@@ -2402,7 +2431,7 @@ mod tests {
         let lines = drawn(&v);
         assert!(!has(&lines, "@archive") && !has(&lines, "@agentgone"), "{lines:#?}");
         assert!(
-            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2 of 5 running · +1 quiet"),
+            has(&lines, "+1 quiet · a shows all") && has(&lines, "Agents · 2 of 6 running · 1 quiet"),
             "{lines:#?}"
         );
         // the fold line isn't one to pick: j stops at the last agent
@@ -2413,6 +2442,7 @@ mod tests {
         v.key(key(KeyCode::Char('a')));
         let lines = drawn(&v);
         assert!(has(&lines, "@agentgone") && has(&lines, "1 quiet shown · a folds them"), "{lines:#?}");
+        assert!(has(&lines, "Agents · 2 of 6 running · 1 quiet"), "the same agents, shown or folded");
         assert!(!has(&lines, "@archive"), "despawned stays out, all or not");
         assert_eq!(v.rows()[v.picked].handle, "editor", "the pick stays on its agent");
         // @agentgone, @airsetup, @editor: back two to it
@@ -2528,6 +2558,23 @@ mod tests {
         fewer["sessions"].as_array_mut().unwrap().remove(1);
         v.took_local(Ok(fewer));
         assert!(matches!(v.talks().get(v.picked), Some(Talk::Without(r)) if r.handle == "editor"));
+    }
+
+    /// cairn's review at 80×24 (PT-14): Chat cut "no session" to a lone "n", and the Agents box its quiet count.
+    #[test]
+    fn at_80_columns_chat_leaves_out_what_doesnt_fit_and_the_agents_title_is_whole() {
+        let mut v = view();
+        v.took(Ok(board()), "10:38");
+        v.took_local(Ok(local()));
+        v.key(key(KeyCode::Tab));
+        let lines = drawn_at(&v, 80, 24);
+        assert!(has(&lines, "Agents · 2 of 6 running · 1 quiet "), "{lines:#?}");
+        assert!(lines.iter().any(|l| l.contains("@macnet") && l.contains("mac-m4")), "{lines:#?}");
+        v.key(key(KeyCode::Tab));
+        let lines = drawn_at(&v, 80, 24);
+        assert!(has(&lines, "@macnet") && !has(&lines, " n│") && !has(&lines, "no session"), "{lines:#?}");
+        // wide enough, it says so
+        assert!(has(&drawn_at(&v, 100, 30), "no session"));
     }
 
     #[test]

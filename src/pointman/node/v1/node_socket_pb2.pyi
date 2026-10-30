@@ -177,16 +177,18 @@ class SocketSessionListAnswer(_message.Message):
     def __init__(self, ok: _Optional[bool] = ..., sessions: _Optional[_Iterable[_Union[SocketSessionSummary, _Mapping]]] = ...) -> None: ...
 
 class SocketSessionSummary(_message.Message):
-    __slots__ = ("agent", "pane", "state", "since")
+    __slots__ = ("agent", "pane", "state", "since", "state_since")
     AGENT_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
+    STATE_SINCE_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
     pane: str
     state: str
     since: float
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ..., since: _Optional[float] = ...) -> None: ...
+    state_since: float
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., pane: _Optional[str] = ..., state: _Optional[str] = ..., since: _Optional[float] = ..., state_since: _Optional[float] = ...) -> None: ...
 
 class SocketSessionStartRequest(_message.Message):
     __slots__ = ("agent", "folder", "argv", "env", "label")
