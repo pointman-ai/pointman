@@ -383,8 +383,21 @@ final class AppModel {
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
-    /// core's list of nodes (API v1)
+    /// core's list of nodes (API v1), with this Mac's own node as it says itself (`localNode`)
     var nodes: [NodeInfo]?
+    /// this Mac's node over its local API, with no core in the path (MB-730); the Mac sets it, nil elsewhere and while
+    /// the app isn't attached. Its row in `nodes` follows it at once.
+    var localNode: LocalNodeFacts? {
+        didSet {
+            guard oldValue != localNode else { return }
+            let merged = nodes.with(local: localNode)
+            if merged != nodes { nodes = merged }
+            if var s = status, s.nodes != nil {
+                s.nodes = s.nodes.with(local: localNode)
+                status = s
+            }
+        }
+    }
     /// the workspace's extensions, its MCP servers among them (Settings › Extensions, each agent's page), nil until
     /// something shows them; `extension.updated` reads them again
     var extensions: [BoardV1.Extension]?
@@ -539,10 +552,20 @@ final class AppModel {
     }
 
     /// This app's workspace on API v1 (asked of core once per token: BoardV1.workspace), with your role in it.
+    /// told once with the workspace's id, and again if it changes (the Mac attaches to its node with it, MB-730)
+    @ObservationIgnored var workspaceHeard: ((String) -> Void)?
+    @ObservationIgnored private(set) var heardWorkspace: String?
+    /// told when the app signs out, so the Mac drops its session with its node
+    @ObservationIgnored var workspaceLeft: (() -> Void)?
+
     func workspaceID(_ v1: BoardV1) async throws -> String? {
         let w = try await v1.workspace()
         workspaceRole = w.role
         if workspaceName != w.name { workspaceName = w.name }
+        if heardWorkspace != w.id {
+            heardWorkspace = w.id
+            workspaceHeard?(w.id)
+        }
         return w.id
     }
 
@@ -868,7 +891,8 @@ final class AppModel {
         prefetchLists(inboxChanged: inboxUnread != before)
         keepBoard()
         if let s = l.status {
-            if s.nodes != nodes { nodes = s.nodes }
+            let merged = s.nodes.with(local: localNode)
+            if merged != nodes { nodes = merged }
             status = s
             statusError = nil
             lastStatusAt = Date()
@@ -1208,9 +1232,10 @@ final class AppModel {
             guard let node = e.node else { return true }
             var list = nodes ?? []
             if let i = list.firstIndex(where: { $0.id == node.id }) { list[i] = node } else { list.append(node) }
-            if list != nodes { nodes = list }
+            let merged = list.with(local: localNode)
+            if merged != nodes { nodes = merged }
             if var s = status {
-                s.nodes = list
+                s.nodes = merged
                 status = s
                 checkMachines()
             }
@@ -1720,6 +1745,8 @@ final class AppModel {
     }
 
     func unpair() {
+        heardWorkspace = nil
+        workspaceLeft?()
         disk?.clear()                                    // what this device kept of the board goes too
         threadCache = [:]                                // and in memory: the next sign-in never opens on these
         threadCacheOrder = []
@@ -1766,7 +1793,8 @@ final class AppModel {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()
             let s = try await api.status()
-            if s.nodes != nodes { nodes = s.nodes }
+            let merged = s.nodes.with(local: localNode)
+            if merged != nodes { nodes = merged }
             status = s
             statusError = nil
             lastStatusAt = Date()

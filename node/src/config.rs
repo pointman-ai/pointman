@@ -195,6 +195,34 @@ pub fn extensions_dir(config: Option<&Path>) -> PathBuf {
         .unwrap_or_else(crate::behaviors::default_dir)
 }
 
+/// agent.toml's `[local] trust_offline_minutes`: how long a device that joined stays trusted by the local API and
+/// signed requests while core can't be asked (MB-730); [`crate::joined::OFFLINE_KEEP`] (60) when it doesn't say.
+/// One that isn't a whole number of minutes from 0 to 1440 leaves the default.
+pub fn trust_offline(config: Option<&Path>) -> std::time::Duration {
+    #[derive(Deserialize)]
+    struct Local {
+        trust_offline_minutes: Option<toml::Value>,
+    }
+    #[derive(Deserialize)]
+    struct LocalTop {
+        local: Option<Local>,
+    }
+    let path = config.map(expand).unwrap_or_else(default_config_path);
+    let minutes = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| toml::from_str::<LocalTop>(&t).ok())
+        .and_then(|t| t.local)
+        .and_then(|l| l.trust_offline_minutes);
+    match minutes {
+        None => crate::joined::OFFLINE_KEEP,
+        Some(toml::Value::Integer(n)) if (0..=1440).contains(&n) => std::time::Duration::from_secs(n as u64 * 60),
+        Some(_) => {
+            tracing::warn!("{}: [local] trust_offline_minutes isn't a number of minutes from 0 to 1440; using 60", path.display());
+            crate::joined::OFFLINE_KEEP
+        }
+    }
+}
+
 /// agent.toml's `[terminals]`.
 #[derive(Deserialize, Default)]
 struct Terminals {

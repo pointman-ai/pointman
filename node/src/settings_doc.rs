@@ -400,6 +400,8 @@ mod tests {
         ("agent-toml", "node/src/config.rs", What::Struct("Dir"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("Top"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("Terminals"), "terminals."),
+        ("agent-toml", "node/src/config.rs", What::Struct("LocalTop"), ""),
+        ("agent-toml", "node/src/config.rs", What::Struct("Local"), "local."),
         ("agent-toml", "node/src/config.rs", What::Struct("DeliveriesTop"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("DeliveriesTable"), "deliveries."),
         ("agent-toml", "node/src/cli/mod.rs", What::Struct("File"), ""),

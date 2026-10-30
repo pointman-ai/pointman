@@ -11,6 +11,7 @@ mod awake;
 mod behaviors;
 mod bench;
 mod call;
+mod local; // MB-730: what an app on this machine asks of its node without core
 mod call_shares; // VOICE-33: a hosted call's shares and their recent frames, for its agents
 mod call_sight; // VOICE-33: what agents in calls see of what's shared
 mod callrelay; // VOICE-23: agents' live sessions in calls across machines, through core
@@ -1076,6 +1077,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let extensions_dir = config::extensions_dir(a.config.as_deref());
     clientmanifest::set_dir(&extensions_dir); // the clients installed there as extensions
     // --direct-listen (tests) replaces agent.toml's port: an address, or off
+    let trust_offline = config::trust_offline(a.config.as_deref());
     let (direct_listen, direct_port) = match a.direct_listen.as_deref() {
         Some("off") => (None, 0),
         Some(addr) => (Some(anyhow::Context::with_context(addr.parse(), || format!("--direct-listen {addr}"))?), 0),
@@ -1135,6 +1137,7 @@ async fn run(a: RunArgs) -> Result<()> {
 
     let takes_secrets = offer.kinds.iter().any(|k| secrets::is_secret_kind(k));
     let key_file = a.key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file);
+    let key_stamp_file = key_file.clone();
     let vault = secrets::Vault::new(key_file, link.machine.clone(), config::home());
     if takes_secrets {
         // a key that can't be read stops the node now, not at its first secret
@@ -1426,6 +1429,7 @@ async fn run(a: RunArgs) -> Result<()> {
     });
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let joined = joined::Joined::new(stream.clone());
+    joined.set_offline_keep(trust_offline);
     let terminals = terminals::Terminals::new(
         terminals::Options {
             allow_file: allow_file.clone(),
@@ -1467,6 +1471,37 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_terminals(terminals.clone(), Duration::from_secs(a.video_no_viewer_secs.max(1)));
     }
     let terminals_stop = terminals.clone();
+    // the local API (MB-730): what an app on this machine asks of this node, with no core in the path
+    {
+        let (s_sessions, s_extensions, s_stream) = (sessions.clone(), extensions.clone(), stream.clone());
+        let state: local::StateFn = std::sync::Arc::new(move || {
+            let (sessions, extensions, stream) = (s_sessions.clone(), s_extensions.clone(), s_stream.clone());
+            Box::pin(async move {
+                let list = sessions.list_sessions().await.map(|l| l.sessions).unwrap_or_default();
+                let sessions: Vec<serde_json::Value> = list
+                    .iter()
+                    .map(|s| serde_json::json!({"agent": s.agent.name, "pane": s.pane, "state": s.state, "since": s.since}))
+                    .collect();
+                let extensions = extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
+                serde_json::json!({"sessions": sessions, "extensions": extensions, "queue": stream.backlog()})
+            })
+        });
+        let identity: local::IdentityFn = std::sync::Arc::new(move || {
+            // a machine key re-approved is a new file: its size and time
+            match std::fs::metadata(&key_stamp_file) {
+                Ok(m) => format!("{}:{:?}", m.len(), m.modified().ok()),
+                Err(_) => "none".to_string(),
+            }
+        });
+        terminals.set_local(local::Local::new(
+            machine_name.clone(),
+            allow_file.clone(),
+            joined.clone(),
+            stream.clone(),
+            state,
+            identity,
+        ));
+    }
     // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
     // app.<on>.toml (MB-366; thread 7945)
     appconfig::follow(

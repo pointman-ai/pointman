@@ -189,6 +189,13 @@ doc = "The port terminals' frames come to the node on directly, from an app on t
 source = "node/src/config.rs"
 
 [[group.setting]]
+key = "local.trust_offline_minutes"
+type = "int"
+default = 60
+doc = "How long a device that joined your network stays trusted on this machine while core can't be asked (the node's stream to core is down): by the local API an app on this Mac uses without core (docs/dev/node-local.md) and by signed requests. A device that left can't be told then, so keep it short. 0: only devices pinned here count while core is away."
+source = "node/src/config.rs"
+
+[[group.setting]]
 key = "terminals.iroh"
 type = "bool"
 default = true
