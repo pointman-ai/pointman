@@ -326,6 +326,22 @@ fn package(id: &str, name: &str, version: &str, extra: &str) -> Vec<u8> {
         "[extension]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\npublisher = \"aurelio\"\nsummary = \"x\"\n\n\
          [run]\ncommand = [\"python\", \"-m\", \"pointman_{id}\"]\nruntime = \"python3.12\"\n{extra}"
     );
+    pack(&manifest, id)
+}
+
+/// A client extension's package: a `[client]` and no `[run]` (AGC-17).
+fn client_package(id: &str, name: &str, version: &str) -> Vec<u8> {
+    let manifest = format!(
+        "[extension]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\npublisher = \"aurelio\"\nsummary = \"x\"\n\n\
+         [client]\nbinaries = [\"{id}\"]\nprotocol = \"text\"\nhome_env = \"TOY_HOME\"\napi_keys = [\"TOY_API_KEY\"]\n\
+         [client.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
+         [client.run]\nargs = [\"-p\", \"{{prompt}}\", \"{{model}}\", \"{{mcp}}\", \"{{instructions}}\"]\n\
+         model = [\"--model\", \"{{value}}\"]\n"
+    );
+    pack(&manifest, id)
+}
+
+fn pack(manifest: &str, id: &str) -> Vec<u8> {
     let mut tar = vec![];
     for (path, data) in
         [("extension.toml", manifest.as_bytes()), (&format!("pointman_{id}/__main__.py") as &str, b"print(1)\n")]
@@ -980,6 +996,34 @@ fn add_brings_a_client_into_the_catalogue_first() {
     let calls = core.calls();
     assert!(calls.contains(&"POST /v1/workspaces/ws_1/extensions/codex:install".to_string()), "{calls:?}");
     assert!(!calls.contains(&"POST /v1/workspaces/ws_1/extensions".to_string()), "{calls:?}");
+}
+
+/// A client that isn't built in (AGC-76): core serves its package, the node unpacks its manifest (a `[client]` and no
+/// `[run]`), so the client is known here (`clients::named`), then goes on to the program, which the person already has
+/// in bin/ and keeps.
+#[test]
+fn add_installs_a_clients_extension_then_its_program() {
+    let core = Core::start();
+    let m = Machine::new("clientpkg", &core, false);
+    core.set("GET /v1/packages", packages(&[("toyc", "Toy CLI", "0.1.0")]));
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
+    core.set("GET /v1/packages/toyc/versions", approved(&["0.1.0"]));
+    core.set("GET /v1/extensions/toyc/package", bytes(client_package("toyc", "Toy CLI", "0.1.0"), "0.1.0", "x.tar.gz"));
+    let program = m.dir.join("bin/toyc");
+    std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (code, out, err) = m.pointman(&["add", "toyc", "--nodes", "studio"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("is on studio already") && out.contains("left as it is"), "{out}");
+    assert!(out.contains("Toy CLI 0.1.0 added on studio"), "{out}");
+    assert!(m.dir.join("installed/toyc/0.1.0/extension.toml").exists());
+    // known now: a second add goes the client's way (no package fetched again)
+    assert!(core.calls().iter().any(|c| c.contains("/extensions/toyc/package")));
+    let (code, out, err) = m.pointman(&["add", "toyc", "--nodes", "studio"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("left as it is"), "{out}");
+    assert!(!core.calls().iter().any(|c| c.contains("/extensions/toyc/package")));
 }
 
 #[test]

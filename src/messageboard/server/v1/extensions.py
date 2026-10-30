@@ -281,7 +281,8 @@ def extension_package(ext: str, request: Request, version: str | None = None,
                                                    examples=["macos-arm64"]),
                       p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """An extension's package: the newest release core keeps from its own repo for one of the caller's
-    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A client extension (`[client]`, AGC-17) is served like any other: the node
+    unpacks its manifest, then installs the client's program from its maker (AGC-76). A compiled one (`runtime = "binary"`) has a package per platform:
     `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
@@ -295,9 +296,6 @@ def extension_package(ext: str, request: Request, version: str | None = None,
                        f"an owner turned down {ext} {version}: it isn't served", more={"state": held})
     if got is None or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
-    if got.manifest.client is not None:
-        raise ApiError(400, "invalid_request",
-                       f"{ext} is a client: each node installs it from its maker (`pm add {ext}`)")
     version = got.manifest.extension.version
     if got.manifest.binary:
         builds = got.source.get("builds") or {}         # none: kept as source before builds were

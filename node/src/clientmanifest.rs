@@ -1031,6 +1031,23 @@ pub fn set_dir(dir: &Path) {
     }
 }
 
+/// Whether the extension unpacked at `root` has a `[client]` table (AGC-76): the manifest parsed, not searched for text.
+pub fn is_client(root: &Path) -> bool {
+    #[derive(Deserialize)]
+    struct File {
+        client: Option<toml::Value>,
+    }
+    std::fs::read_to_string(root.join("extension.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<File>(&t).ok())
+        .is_some_and(|f| f.client.is_some())
+}
+
+/// Forget what's installed, so the next [`installed`] reads the folder again, not within [`AGAIN`]: after an install.
+pub fn forget() {
+    KNOWN.lock().unwrap().at = None;
+}
+
 /// Each extension in `dir` whose manifest has a `[client]`, by id, its folder read with a limit (guarded.rs; the node
 /// asks for these before its socket, and on 22 Oct one linked into ~/Documents held that up for 4 h 47 min): None for
 /// one whose folder hasn't answered.

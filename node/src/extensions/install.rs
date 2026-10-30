@@ -131,6 +131,12 @@ impl Extensions {
         };
         let name = if got.extension.name.is_empty() { id } else { got.extension.name.as_str() };
         let (version, machine) = (got.version(), &self.opts.machine);
+        if crate::clientmanifest::is_client(&dest) {
+            crate::clientmanifest::forget();
+            // a client that isn't built in (AGC-76): its manifest is in, so it's known here; now its program, from its maker
+            let program = self.client_job(id, false, None).await?;
+            return Ok(format!("{name} {version} installed on {machine}; {program}"));
+        }
         let base = dest.parent().unwrap_or(&dest);
         let note = if base.join("extension.toml").exists() {
             format!(" (a development copy at {} is used instead)", base.display())

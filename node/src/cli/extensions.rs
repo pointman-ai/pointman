@@ -1446,6 +1446,18 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         match add_on_this_node(here, &raw, &node, &name, want.clone(), exact.as_deref()) {
             Ok(got) => {
                 took.push(here.board.name.clone());
+                if crate::clientmanifest::is_client(&got.1) {
+                    crate::clientmanifest::forget();
+                    // a client that isn't built in (AGC-76): its manifest is in, so it's known now; its program next
+                    let search = crate::clients::Search::here(None);
+                    match crate::clients::install(&search, &name, &here.board.name) {
+                        Ok(line) => println!("{line}\n{CLIENT_HEARD}"),
+                        Err(e) => {
+                            println!("{}: {e}", here.board.name);
+                            bad += 1;
+                        }
+                    }
+                }
                 local = Some(got);
             }
             Err(e) if here.only_here(pick) => return Err(e),
