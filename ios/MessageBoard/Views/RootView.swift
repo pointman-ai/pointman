@@ -143,10 +143,8 @@ struct MainTabs: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// the window's width, once it's laid out
     @State private var width: CGFloat?
-    /// More's list, over this tab of those past the fifth (nil: the tab itself)
-    @State private var listOver: Tab?
-    /// the tab past the fifth More showed last
-    @State private var lastMore: Tab?
+    /// what More shows: its list or a tab, and the tab it showed last
+    @State private var moreNav = MoreNav()
 
     /// The iPad's three columns (SplitView.swift), unless the window is narrow, or its tiles would be too
     /// narrow for the text size (TilesView.fit): then the iPhone's tabs and panes, one at a time.
@@ -255,13 +253,10 @@ struct MainTabs: View {
         .onChange(of: model.tabs, initial: true) { _, now in
             if !now.contains(model.tab), let first = now.first { model.tab = first }
         }
-        // More: the tab it showed last, and its list only while it's over the tab in front; a link that opens
-        // something there (another tab, or a page on this one) takes the list away
-        .onChange(of: model.tab) { _, tab in
-            if more.contains(tab) { lastMore = tab }
-            if tab != listOver { listOver = nil }
-        }
-        .onChange(of: model.paths[model.tab] ?? []) { listOver = nil }
+        // More: the tab it showed last, and its list while it's left there; a link that opens something there
+        // (another of its tabs, or a page on the one under the list) takes the list away
+        .onChange(of: model.tab, initial: true) { _, tab in moreNav.shown(tab, more: more) }
+        .onChange(of: moreNav.listOver.flatMap { model.paths[$0] } ?? []) { _, path in moreNav.opened(path) }
         // a list that isn't one of your tabs, opened by its ring, a link or a key: over the tabs, with its own stack
         .sheet(item: Bindable(model).listSheet) { list in
             NavigationStack(path: model.binding(for: list)) {
@@ -293,10 +288,7 @@ struct MainTabs: View {
             case .tab(let tab):
                 tabPick.wrappedValue = tab
             case .more:
-                let more = TabSlot.inMore(model.tabs)
-                guard !more.contains(model.tab), let tab = lastMore.flatMap({ more.contains($0) ? $0 : nil }) ?? more.first else { return }
-                if lastMore != tab { listOver = tab }        // never been: its list
-                tabPick.wrappedValue = tab
+                if let tab = moreNav.tapped(from: model.tab, more: TabSlot.inMore(model.tabs)) { tabPick.wrappedValue = tab }
             }
         })
     }
@@ -304,11 +296,11 @@ struct MainTabs: View {
     /// More: your tabs past the fifth in a list, and the one picked in its own stack, a button at its root's leading
     /// edge back to the list; one navigation bar on every page.
     @ViewBuilder private func moreTab(_ more: [Tab]) -> some View {
-        if listOver == model.tab || !more.contains(model.tab) {
+        if moreNav.showsList(model.tab, more: more) {
             NavigationStack {
                 List(more, id: \.self) { tab in
                     Button {
-                        listOver = nil
+                        moreNav.picked()
                         tabPick.wrappedValue = tab
                     } label: {
                         HStack {
@@ -329,7 +321,7 @@ struct MainTabs: View {
                 TabList(tab: model.tab)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
-                            Button { listOver = model.tab } label: { Label("More", systemImage: "chevron.backward") }
+                            Button { moreNav.back(from: model.tab) } label: { Label("More", systemImage: "chevron.backward") }
                                 .accessibilityIdentifier("more-back")
                         }
                     }
@@ -374,6 +366,43 @@ enum TabSlot: Hashable {
     /// those in More
     static func inMore(_ tabs: [Tab]) -> [Tab] { tabs.count > 5 ? Array(tabs.dropFirst(4)) : [] }
     static func of(_ tab: Tab, in tabs: [Tab]) -> TabSlot { inMore(tabs).contains(tab) ? .more : .tab(tab) }
+}
+
+/// What the iPhone's own More shows (MB-743): its list over one of its tabs, or the tab; and the tab it showed last,
+/// which More tapped from another tab goes back to, as it was left.
+struct MoreNav: Equatable {
+    /// More's list, over this tab of those past the fifth (nil: the tab itself)
+    var listOver: Tab?
+    /// the tab past the fifth More showed last
+    var lastMore: Tab?
+
+    /// More shows its list, `tab` in front: over its tab, or while another tab's in front
+    func showsList(_ tab: Tab, more: [Tab]) -> Bool { listOver == tab || !more.contains(tab) }
+
+    /// More tapped from `tab`: the tab to go to, the one it showed last (its list too, if it was left there), or its
+    /// list over the first the first time; nil when More's in front already.
+    mutating func tapped(from tab: Tab, more: [Tab]) -> Tab? {
+        guard !more.contains(tab), let to = lastMore.flatMap({ more.contains($0) ? $0 : nil }) ?? more.first else { return nil }
+        if lastMore != to { listOver = to }          // never been: its list
+        return to
+    }
+
+    /// A tab picked in More's list.
+    mutating func picked() { listOver = nil }
+
+    /// More's button at a tab's root: back to the list.
+    mutating func back(from tab: Tab) { listOver = tab }
+
+    /// `tab` is in front now. Another of More's, opened by a link, takes the list away; one in the bar leaves it, so
+    /// More tapped again shows it.
+    mutating func shown(_ tab: Tab, more: [Tab]) {
+        guard more.contains(tab) else { return }
+        lastMore = tab
+        if tab != listOver { listOver = nil }
+    }
+
+    /// The path of the tab under the list now `path`: a page opened there (a link) takes the list away.
+    mutating func opened(_ path: [Route]) { if !path.isEmpty { listOver = nil } }
 }
 
 /// A tab's list, in its tab or (when it isn't one of your tabs) in its sheet over them.

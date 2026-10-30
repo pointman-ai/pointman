@@ -409,6 +409,52 @@ final class TouchSidebarTests: XCTestCase {
         }
     }
 
+    /// More left at its list, another tab, then More again: its list, as iOS's More did; left on a tab, that tab (MB-743).
+    /// Each step is what MainTabs calls: its tab bar's pick (tapped), the tab in front changing (shown), More's list and
+    /// the button back to it (picked, back), a page opened (opened).
+    func testMoreTappedAgainShowsWhatItShowedLast() {
+        let more: [Tab] = [.workflows, .board]
+        var nav = MoreNav()
+        nav.shown(.today, more: more)                                    // launched on Today
+        XCTAssertEqual(nav.tapped(from: .today, more: more), .workflows, "More the first time: its first tab")
+        nav.shown(.workflows, more: more)
+        XCTAssertTrue(nav.showsList(.workflows, more: more), "under its list")
+        nav.picked()
+        nav.shown(.board, more: more)
+        XCTAssertFalse(nav.showsList(.board, more: more), "the Board picked in it")
+        nav.back(from: .board)
+        XCTAssertTrue(nav.showsList(.board, more: more), "back to the list")
+
+        nav.shown(.today, more: more)                                    // another tab, then More again
+        XCTAssertEqual(nav.tapped(from: .today, more: more), .board)
+        nav.shown(.board, more: more)
+        XCTAssertTrue(nav.showsList(.board, more: more), "More left at its list shows its list")
+        XCTAssertNil(nav.tapped(from: .board, more: more), "More in front already")
+
+        nav.picked()                                                     // left on the Board: the Board
+        nav.shown(.board, more: more)
+        nav.shown(.pinned, more: more)
+        XCTAssertEqual(nav.tapped(from: .pinned, more: more), .board)
+        nav.shown(.board, more: more)
+        XCTAssertFalse(nav.showsList(.board, more: more), "More left on the Board shows the Board")
+
+        nav.back(from: .board)                                           // a link: a thread on the Board takes the list away
+        nav.shown(.today, more: more)
+        nav.shown(.board, more: more)
+        nav.opened([.thread(9921)])
+        XCTAssertFalse(nav.showsList(.board, more: more), "a thread opened there")
+        nav.back(from: .board)                                           // or another of More's tabs
+        nav.shown(.workflows, more: more)
+        XCTAssertFalse(nav.showsList(.workflows, more: more), "Workflows opened by a link")
+
+        var launched = MoreNav()                                         // launched on the Board: More goes back to it
+        launched.shown(.board, more: more)
+        launched.shown(.today, more: more)
+        XCTAssertEqual(launched.tapped(from: .today, more: more), .board)
+        launched.shown(.board, more: more)
+        XCTAssertFalse(launched.showsList(.board, more: more))
+    }
+
     /// The navigation bars on screen in `window`.
     private static func navigationBars(in window: UIWindow) -> Int {
         func shown(_ view: UIView) -> Bool {
