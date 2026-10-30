@@ -99,7 +99,9 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 
 When the board can't be reached, or core and the apps disagree, a person on the machine still reaches its agents
 (James, thread 4555 [25669]). Plain `pm`'s Chat screen lists this machine's sessions from `session.list`, asked of the
-node every 2 s. Enter opens the picked one live:
+node every 2 s, then its other agents, from the board as it last answered: most are woken on a mention for a run that
+ends with its turn, so they have no session to open, and the screen says so beside each (PT-13). Enter opens the
+picked session live:
 - **The screen** is the node's own vt100 copy (`session.screen`), drawn every 120 ms with only the rows that changed,
   as the apps' session terminals are (terminals.rs `repaint`). Rows are cut at the edge, and a terminal shorter than
   the session shows its bottom rows, where the prompt is.

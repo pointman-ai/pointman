@@ -11,6 +11,9 @@
 //! sessions, from the node's own socket, and Enter opens one live, its terminal drawn here and your keys typed into
 //! it, with no core in the path. Anyone with the view open may (James, [25674]: "TUI is a last resort and should
 //! be permissive").
+//!
+//! Agents and Chat list every agent in the registry, not only those with a session (PT-13): most are woken on a
+//! mention for a run that ends with its turn, so a node's sessions are only its resident agents'.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
@@ -28,7 +31,7 @@ use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs,
 use ratatui::Frame;
 use serde_json::{json, Value};
 
-use super::admin::{hhmm, local_hhmm};
+use super::admin::{epoch, hhmm, local_hhmm};
 use super::api;
 
 /// Set in every agent's session and run (sessions.rs, runs.rs): an agent's plain `pm` prints help, even in a
@@ -40,6 +43,9 @@ const LOW_DISK_GB: f64 = 20.0;
 
 /// How often the machines are asked for again.
 const EVERY: Duration = Duration::from_secs(5);
+
+/// How often the registry's agents are asked for again: they change seldom (PT-13).
+const AGENTS_EVERY: Duration = Duration::from_secs(60);
 
 /// How often this machine's sessions are asked of its node again (Chat).
 const LOCAL_EVERY: Duration = Duration::from_secs(2);
@@ -147,6 +153,136 @@ pub struct Session {
     pub since: Option<String>,
 }
 
+/// An agent in the registry (ListAgents): the machine it runs on, and how it's woken. Most have no session: their
+/// node wakes them on a mention for a run that ends with the turn, so ListNodes' sessions alone miss them (PT-13).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Agent {
+    pub handle: String,
+    /// Its machine's name; empty: none.
+    pub machine: String,
+    /// Its node wakes it when it's mentioned.
+    pub wakes: bool,
+}
+
+impl Agent {
+    /// One of ListAgents' agents.
+    pub fn from(a: &Value) -> Agent {
+        Agent { handle: text(&a["handle"]), machine: text(&a["machine"]["name"]), wakes: a["wakes"] == true }
+    }
+}
+
+/// What core says an agent is up to (ListAvailable): at work and on what, and when it was last active. It sees every
+/// run, a DM's too.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Seen {
+    /// At work now: in a run, or its session using the board.
+    pub working: bool,
+    pub activity: String,
+    pub last: Option<String>,
+    /// Its account is out of usage (its client's limit), till then if its node said.
+    pub out_of_usage: Option<Option<String>>,
+}
+
+impl Seen {
+    /// One of ListAvailable's, by its handle.
+    pub fn from(a: &Value) -> (String, Seen) {
+        let seen = Seen {
+            working: matches!(a["status"].as_str(), Some("STATUS_WORKING" | "STATUS_LIVE")),
+            activity: one_line(&text(&a["activity"])),
+            last: a["lastActiveAt"].as_str().map(str::to_string),
+            out_of_usage: (a["outOfUsage"] == true).then(|| a["outOfUsageUntil"].as_str().map(str::to_string)),
+        };
+        (text(&a["member"]["name"]), seen)
+    }
+}
+
+/// What an agent is doing, as the Agents tab says it, in the order it lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Doing {
+    /// In a run, or its session at work.
+    Running,
+    /// Its session open in its node, not at work now.
+    Resident,
+    /// Nothing open: its node wakes it on a mention.
+    Wakes,
+    /// Nothing open, and nothing wakes it.
+    Off,
+}
+
+/// A line of the Agents tab: an agent on its machine, and what it's doing.
+#[derive(Debug, Clone)]
+struct Row<'a> {
+    handle: String,
+    /// Its machine's name; empty: none.
+    machine: String,
+    doing: Doing,
+    session: Option<&'a Session>,
+    seen: Option<&'a Seen>,
+    /// The memory its sessions and runs use on its machine.
+    uses: Option<f64>,
+}
+
+impl Row<'_> {
+    /// The word its line says: a session's own state, else what it's doing.
+    fn word(&self) -> &str {
+        match (self.session, self.doing) {
+            (Some(s), _) => &s.state,
+            (None, Doing::Running) => "running",
+            (None, Doing::Resident) => "resident",
+            (None, Doing::Wakes) => "wakes",
+            (None, Doing::Off) => "off",
+        }
+    }
+
+    /// When it was last active: its session's state's start, else core's word.
+    fn when(&self, now: i64) -> String {
+        if let Some(s) = self.session {
+            return local_hhmm(s.since.as_deref());
+        }
+        self.last().map(|t| day_or_time(t, now)).unwrap_or_default()
+    }
+
+    fn last(&self) -> Option<i64> {
+        self.seen.and_then(|s| s.last.as_deref()).and_then(epoch)
+    }
+
+    /// What it's doing, in a sentence or two: the picked line's, beside the list.
+    fn about(&self, now: i64) -> Vec<String> {
+        let on = if self.machine.is_empty() { String::new() } else { format!(" on {}", self.machine) };
+        let activity = self.seen.map(|s| s.activity.as_str()).filter(|a| !a.is_empty());
+        let last = match self.last() {
+            Some(t) => format!("Last active {}.", day_or_time(t, now)),
+            None => "Not active lately.".into(),
+        };
+        let mut out = vec![];
+        match (self.session, self.doing) {
+            (Some(s), _) => {
+                out.push(format!("{} since {}, in its session{on}.", cap(&s.state), local_hhmm(s.since.as_deref())))
+            }
+            (None, Doing::Running) => out.push(format!("Running{on}, in a run: it ends with its turn.")),
+            (None, Doing::Wakes) => out.push(format!("Wakes on a mention{on}: each run ends with its turn.")),
+            (None, _) => out.push(format!("Registered{on}, but a mention doesn't wake it.")),
+        }
+        match activity {
+            Some(a) if self.doing == Doing::Running => out.push(format!("Now: {a}")),
+            _ if self.doing != Doing::Running => out.push(last),
+            _ => {}
+        }
+        if let Some(until) = self.seen.and_then(|s| s.out_of_usage.as_ref()) {
+            let till = until.as_deref().map(|u| format!(" till {}", local_hhmm(Some(u)))).unwrap_or_default();
+            out.push(format!("Its account is out of usage{till}: a mention gets no answer till then."));
+        }
+        out
+    }
+}
+
+/// A line of the Chat tab: a session on this machine to open, or one of its agents with none.
+#[derive(Debug, Clone)]
+enum Talk<'a> {
+    Session(&'a Local),
+    Without(Row<'a>),
+}
+
 /// An agent's session on this machine, as its node's socket lists it (`session.list`): what Chat opens.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Local {
@@ -247,6 +383,9 @@ pub struct View {
     here: String,
     /// What the last ask got: when it answered, or what went wrong.
     news: Result<String, String>,
+    /// Every agent in the registry, and what core says each is up to, by handle, from the last ask (PT-13).
+    agents: Vec<Agent>,
+    seen: std::collections::HashMap<String, Seen>,
     /// This machine's sessions, from its node, and what went wrong asking (Chat).
     local: Vec<Local>,
     local_news: Option<String>,
@@ -263,6 +402,8 @@ impl View {
             keys: false,
             here: here.to_string(),
             news: Ok("asking…".into()),
+            agents: vec![],
+            seen: Default::default(),
             local: vec![],
             local_news: None,
             open: None,
@@ -272,22 +413,18 @@ impl View {
     /// What the node said this machine's sessions are (`session.list`'s answer). A failed ask keeps the ones from
     /// before, and says why.
     pub fn took_local(&mut self, got: Result<Value, String>) {
+        // the pick stays on its line as the list is sorted again, so Enter opens the one it showed (pm-cli's review,
+        // [25757])
+        let picked = self.picked_key();
         match got {
             Ok(answer) => {
-                // the pick stays on its session as the list is sorted again, so Enter opens the one it showed
-                // (pm-cli's review, [25757])
-                let picked = (self.screen == Screen::Chat).then(|| self.local.get(self.picked)).flatten();
-                let picked = picked.map(|l| l.pane.clone());
                 self.local = list(&answer["sessions"]).iter().map(Local::from).collect();
                 self.local.sort_by_key(|l| (l.state != "working", l.handle.is_empty(), l.who()));
-                if let Some(at) = picked.and_then(|p| self.local.iter().position(|l| l.pane == p)) {
-                    self.picked = at;
-                }
                 self.local_news = None;
             }
             Err(e) => self.local_news = Some(e),
         }
-        self.picked = self.picked.min(self.lines().saturating_sub(1));
+        self.repick(picked);
     }
 
     /// The session Enter picked on Chat, once.
@@ -300,17 +437,27 @@ impl View {
         self.news = what;
     }
 
-    /// What the last ask for the machines got (ListNodes' answer), at `at` (HH:MM). A failed ask keeps the machines
+    /// What the last ask got ([`follow`]'s: ListNodes' answer, with the registry's `agents` and what core says each
+    /// is up to, `available`; or why those couldn't be read, `unread`), at `at` (HH:MM). A failed ask keeps everything
     /// from before.
     pub fn took(&mut self, got: Result<Value, String>, at: &str) {
+        let picked = self.picked_key();
         match got {
             Ok(answer) => {
                 self.machines = list(&answer["nodes"]).iter().map(|n| Machine::from(n, &answer["linked"])).collect();
-                self.news = Ok(format!("updated {at}"));
+                // the agents from before when they couldn't be read this time, and why
+                self.news = match answer["unread"].as_str() {
+                    Some(why) => Err(why.to_string()),
+                    None => {
+                        self.agents = list(&answer["agents"]).iter().map(Agent::from).collect();
+                        self.seen = list(&answer["available"]).iter().map(Seen::from).collect();
+                        Ok(format!("updated {at}"))
+                    }
+                };
             }
             Err(e) => self.news = Err(e),
         }
-        self.picked = self.picked.min(self.lines().saturating_sub(1));
+        self.repick(picked);
     }
 
     #[cfg(test)]
@@ -318,22 +465,96 @@ impl View {
         self.screen
     }
 
-    /// Every agent's session, with its machine, working ones first.
-    fn sessions(&self) -> Vec<(&Machine, &Session)> {
-        let mut all: Vec<(&Machine, &Session)> =
-            self.machines.iter().flat_map(|m| m.sessions.iter().map(move |s| (m, s))).collect();
-        all.sort_by_key(|(_, s)| (s.state != "working", s.handle.clone()));
+    /// The machine ListNodes says has this name.
+    fn machine(&self, name: &str) -> Option<&Machine> {
+        self.machines.iter().find(|m| m.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Every agent on every machine, at work first: each in the registry, with its session or without; and a
+    /// session whose agent isn't in it (PT-13: the sessions alone left out every agent a mention wakes).
+    fn rows(&self) -> Vec<Row<'_>> {
+        let mut all: Vec<Row> = self
+            .agents
+            .iter()
+            .map(|a| {
+                let m = self.machine(&a.machine);
+                let session = m.and_then(|m| m.sessions.iter().find(|s| s.handle == a.handle));
+                let seen = self.seen.get(&a.handle);
+                let doing = match session {
+                    Some(s) if s.state == "working" => Doing::Running,
+                    Some(_) => Doing::Resident,
+                    None if seen.is_some_and(|s| s.working) => Doing::Running,
+                    None if a.wakes => Doing::Wakes,
+                    None => Doing::Off,
+                };
+                let machine = m.map_or_else(|| a.machine.clone(), |m| m.name.clone());
+                let uses = m.and_then(|m| m.memory_of(&a.handle));
+                Row { handle: a.handle.clone(), machine, doing, session, seen, uses }
+            })
+            .collect();
+        for m in &self.machines {
+            for s in m.sessions.iter().filter(|s| !self.agents.iter().any(|a| a.handle == s.handle)) {
+                all.push(Row {
+                    handle: s.handle.clone(),
+                    machine: m.name.clone(),
+                    doing: if s.state == "working" { Doing::Running } else { Doing::Resident },
+                    session: Some(s),
+                    seen: self.seen.get(&s.handle),
+                    uses: m.memory_of(&s.handle),
+                });
+            }
+        }
+        all.sort_by(|a, b| (a.doing, &a.handle, &a.machine).cmp(&(b.doing, &b.handle, &b.machine)));
         all
+    }
+
+    /// Chat's lines: this machine's sessions, which Enter opens, then its other agents, which have none to open.
+    fn talks(&self) -> Vec<Talk<'_>> {
+        let mut out: Vec<Talk> = self.local.iter().map(Talk::Session).collect();
+        let here = self.machine(&self.here).map_or(self.here.as_str(), |m| m.name.as_str());
+        out.extend(
+            self.rows()
+                .into_iter()
+                .filter(|r| r.machine.eq_ignore_ascii_case(here))
+                .filter(|r| !self.local.iter().any(|l| l.handle == r.handle))
+                .map(Talk::Without),
+        );
+        out
     }
 
     /// How many lines the screen's list has.
     fn lines(&self) -> usize {
         match self.screen {
             Screen::Machines => self.machines.len(),
-            Screen::Agents => self.sessions().len(),
-            Screen::Chat => self.local.len(),
+            Screen::Agents => self.rows().len(),
+            Screen::Chat => self.talks().len(),
             _ => 0,
         }
+    }
+
+    /// What the picked line is, to find it again once its list is sorted again: a machine's name, an agent on its
+    /// machine, or a session's pane.
+    fn picked_key(&self) -> Option<String> {
+        match self.screen {
+            Screen::Machines => self.machines.get(self.picked).map(|m| m.name.clone()),
+            Screen::Agents => self.rows().get(self.picked).map(|r| format!("@{}@{}", r.handle, r.machine)),
+            Screen::Chat => self.talks().get(self.picked).map(talk_key),
+            _ => None,
+        }
+    }
+
+    /// The pick back on the line it was on ([`View::picked_key`]), else as near as the list allows.
+    fn repick(&mut self, key: Option<String>) {
+        let at = key.and_then(|k| match self.screen {
+            Screen::Machines => self.machines.iter().position(|m| m.name == k),
+            Screen::Agents => self.rows().iter().position(|r| format!("@{}@{}", r.handle, r.machine) == k),
+            Screen::Chat => self.talks().iter().position(|t| talk_key(t) == k),
+            _ => None,
+        });
+        if let Some(at) = at {
+            self.picked = at;
+        }
+        self.picked = self.picked.min(self.lines().saturating_sub(1));
     }
 
     /// A key: false when it quits the view.
@@ -350,8 +571,9 @@ impl View {
             KeyCode::BackTab => self.go(self.screen.step(-1)),
             KeyCode::Char('j') | KeyCode::Down => self.picked = (self.picked + 1).min(self.lines().saturating_sub(1)),
             KeyCode::Char('k') | KeyCode::Up => self.picked = self.picked.saturating_sub(1),
+            // only a session opens: an agent with none says so beside the list
             KeyCode::Enter if self.screen == Screen::Chat => {
-                if let Some(l) = self.local.get(self.picked) {
+                if let Some(Talk::Session(l)) = self.talks().get(self.picked) {
                     self.open = Some((l.pane.clone(), l.who()));
                 }
             }
@@ -432,8 +654,12 @@ impl View {
             Layout::vertical([Constraint::Ratio(1, 3), Constraint::Ratio(1, 3), Constraint::Ratio(1, 3)]).areas(right);
         let lines: Vec<Line> = self.machines.iter().map(machine_line).collect();
         f.render_widget(Paragraph::new(lines).block(boxed("Machines")), machines);
-        let lines: Vec<Line> = self.sessions().iter().map(|(m, s)| session_line(m, s)).collect();
-        f.render_widget(Paragraph::new(lines).block(boxed("Agents")), agents);
+        let rows = self.rows();
+        let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
+        let now = now();
+        let lines: Vec<Line> = rows.iter().map(|r| row_line(r, now)).collect();
+        let title = format!("Agents · {running} of {} running", rows.len());
+        f.render_widget(Paragraph::new(lines).block(boxed(&title)), agents);
         for (screen, area) in [(Screen::Needs, needs), (Screen::Runs, runs), (Screen::Activity, activity)] {
             let (_, waits) = screen.later().unwrap_or(("", ""));
             let text = Paragraph::new(Line::from(waits).style(Style::new().fg(Color::DarkGray)))
@@ -445,50 +671,81 @@ impl View {
 
     fn agents(&self, f: &mut Frame, area: Rect) {
         let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
-        let all = self.sessions();
-        let items: Vec<ListItem> = all.iter().map(|(m, s)| ListItem::new(session_line(m, s))).collect();
-        picked_list(f, left, "Agents", items, self.picked);
+        let rows = self.rows();
+        let now = now();
+        let items: Vec<ListItem> = rows.iter().map(|r| ListItem::new(row_line(r, now))).collect();
+        let running = rows.iter().filter(|r| r.doing == Doing::Running).count();
+        picked_list(f, left, &format!("Agents · {running} of {} running", rows.len()), items, self.picked);
+        let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
-        if let Some((m, s)) = all.get(self.picked) {
-            lines.push(Line::from(Span::styled(format!("@{}", s.handle), Style::new().add_modifier(Modifier::BOLD))));
-            lines.push(Line::from(format!("{} since {}", s.state, local_hhmm(s.since.as_deref()))));
-            lines.push(Line::from(format!("on {}", m.name)));
-            if let Some(mb) = m.memory_of(&s.handle) {
-                lines.push(Line::from(format!("uses {}", memory(mb))));
+        if let Some(r) = rows.get(self.picked) {
+            lines.push(Line::from(Span::styled(format!("@{}", r.handle), Style::new().add_modifier(Modifier::BOLD))));
+            lines.extend(r.about(now).into_iter().map(Line::from));
+            if let Some(mb) = r.uses {
+                lines.push(Line::from(format!("Uses {}.", memory(mb))));
             }
             lines.push(Line::from(""));
-            lines.push(Line::from("Its live steps come with its runs (PT-6).").style(Style::new().fg(Color::DarkGray)));
+            lines.push(Line::from("Its live steps come with its runs (PT-6).").style(dim));
         } else {
-            lines.push(Line::from("No agent has a session open.").style(Style::new().fg(Color::DarkGray)));
+            lines.push(Line::from("No agents yet.").style(dim));
         }
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
     }
 
-    /// This machine's sessions, from its node alone: Enter opens one.
+    /// This machine's agents: its sessions, from its node alone, which Enter opens; then the agents a mention wakes,
+    /// from the board, which have none to open.
     fn chat(&self, f: &mut Frame, area: Rect) {
         let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area);
-        let items: Vec<ListItem> = self.local.iter().map(|l| ListItem::new(local_line(l))).collect();
-        picked_list(f, left, &format!("Sessions on {}", self.here), items, self.picked);
+        let talks = self.talks();
+        let now = now();
+        let items: Vec<ListItem> = talks
+            .iter()
+            .map(|t| match t {
+                Talk::Session(l) => ListItem::new(local_line(l)),
+                Talk::Without(r) => ListItem::new(without_line(r, now)),
+            })
+            .collect();
+        picked_list(f, left, &format!("Agents on {}", self.here), items, self.picked);
         let dim = Style::new().fg(Color::DarkGray);
         let mut lines = vec![];
-        if let Some(l) = self.local.get(self.picked) {
-            lines.push(Line::from(Span::styled(l.who(), Style::new().add_modifier(Modifier::BOLD))));
-            lines.push(Line::from(format!("{} since {}", or_q(&l.state), since(l.since))));
-            lines.push(Line::from(""));
-            lines.push(Line::from(format!(
-                "Enter opens {}'s session here, live: you type into it as in its own terminal.",
-                l.who()
-            )));
-            lines.push(Line::from("Ctrl-] then . comes back here."));
-        } else if self.local_news.is_none() {
-            lines.push(Line::from("No agent has a session on this machine.").style(dim));
+        match talks.get(self.picked) {
+            Some(Talk::Session(l)) => {
+                lines.push(Line::from(Span::styled(l.who(), Style::new().add_modifier(Modifier::BOLD))));
+                lines.push(Line::from(format!("{} since {}", or_q(&l.state), since(l.since))));
+                lines.push(Line::from(""));
+                lines.push(Line::from(format!(
+                    "Enter opens {}'s session here, live: you type into it as in its own terminal.",
+                    l.who()
+                )));
+                lines.push(Line::from("Ctrl-] then . comes back here."));
+            }
+            Some(Talk::Without(r)) => {
+                let who = format!("@{}", r.handle);
+                lines.push(Line::from(Span::styled(who.clone(), Style::new().add_modifier(Modifier::BOLD))));
+                lines.extend(r.about(now).into_iter().map(Line::from));
+                lines.push(Line::from(""));
+                lines.push(Line::from(match (r.session, r.doing) {
+                    (Some(_), _) => "Its session is open, but this machine's node didn't list it to open.".to_string(),
+                    (None, Doing::Running) => {
+                        format!("No session to open: a run has nothing to type into. Mention {who} on the board to reach it.")
+                    }
+                    (None, Doing::Off) => "No session to open, and a mention doesn't wake it.".to_string(),
+                    (None, _) => format!("No session to open. Mention {who} on the board: it wakes for a run there."),
+                }));
+                lines.push(Line::from(""));
+                lines.push(Line::from("From the board, as it last answered.").style(dim));
+            }
+            None if self.local_news.is_none() => lines.push(Line::from("No agent is on this machine.").style(dim)),
+            None => {}
         }
         if let Some(e) = &self.local_news {
             lines.push(Line::from(""));
             lines.push(Line::from(one_line(e)).style(Style::new().fg(Color::Red)));
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from("From this machine's node alone: it works when the board doesn't.").style(dim));
+        if matches!(talks.get(self.picked), Some(Talk::Session(_)) | None) {
+            lines.push(Line::from(""));
+            lines.push(Line::from("From this machine's node alone: it works when the board doesn't.").style(dim));
+        }
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
     }
 
@@ -602,18 +859,65 @@ fn machine_name(m: &Machine) -> Line<'static> {
     line
 }
 
-/// @handle state since HH:MM, on its machine.
-fn session_line(m: &Machine, s: &Session) -> Line<'static> {
-    let style = match s.state.as_str() {
-        "working" => Style::new().fg(Color::Yellow),
-        "asking" | "waiting" => Style::new().fg(Color::Magenta),
-        _ => Style::new().fg(Color::Gray),
+/// @handle what it's doing, since when, on its machine.
+fn row_line(r: &Row, now: i64) -> Line<'static> {
+    let style = match (r.doing, r.word()) {
+        (Doing::Running, _) => Style::new().fg(Color::Yellow),
+        (_, "blocked" | "asking" | "waiting") => Style::new().fg(Color::Magenta),
+        (Doing::Resident, _) => Style::new().fg(Color::Gray),
+        _ => Style::new().fg(Color::DarkGray),
     };
     Line::from(vec![
-        Span::raw(format!("@{:<14} ", s.handle)),
-        Span::styled(format!("{:<8}", s.state), style),
-        Span::raw(format!(" {}  {}", local_hhmm(s.since.as_deref()), m.name)),
+        Span::raw(format!("@{:<14} ", r.handle)),
+        Span::styled(format!("{:<8}", r.word()), style),
+        Span::raw(format!(" {:<6} {}", r.when(now), or_q(&r.machine))),
     ])
+}
+
+/// @handle what it's doing, and that it has no session to open: an agent on this machine, on Chat.
+fn without_line(r: &Row, now: i64) -> Line<'static> {
+    let style =
+        if r.doing == Doing::Running { Style::new().fg(Color::Yellow) } else { Style::new().fg(Color::DarkGray) };
+    Line::from(vec![
+        Span::styled(format!("{:<16} ", format!("@{}", r.handle)), Style::new().fg(Color::Gray)),
+        Span::styled(format!("{:<8}", r.word()), style),
+        Span::styled(format!(" {:<6} no session", r.when(now)), Style::new().fg(Color::DarkGray)),
+    ])
+}
+
+/// A Chat line's key, to keep the pick on it: a session's pane, else the agent's handle.
+fn talk_key(t: &Talk) -> String {
+    match t {
+        Talk::Session(l) => l.pane.clone(),
+        Talk::Without(r) => format!("@{}", r.handle),
+    }
+}
+
+/// A time (unix seconds) as HH:MM when it's today here, else its day: "29 Oct".
+fn day_or_time(t: i64, now: i64) -> String {
+    match (local_day(t), local_day(now)) {
+        (Some(day), Some(today)) if day == today => hhmm(t),
+        (Some((_, month, d)), _) => {
+            const MONTHS: [&str; 12] =
+                ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            format!("{d} {}", MONTHS[month.clamp(0, 11) as usize])
+        }
+        _ => "?".into(),
+    }
+}
+
+/// A time's day here: its year, month (0 for January) and day of the month.
+fn local_day(t: i64) -> Option<(i32, i32, i32)> {
+    let t = t as libc::time_t;
+    // SAFETY: localtime_r writes only into `tm`, which lives for the call
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some((tm.tm_year, tm.tm_mon, tm.tm_mday))
+}
+
+/// A word with its first letter a capital, to start a sentence.
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 /// @handle state since HH:MM, a session on this machine.
@@ -679,6 +983,8 @@ fn one_line(s: &str) -> String {
 /// Asks for the machines every few seconds, as this machine's node, while the view is open.
 fn follow(tx: mpsc::Sender<Result<Value, String>>) {
     let mut ws: Option<String> = None;
+    // the registry changes seldom: asked again each minute
+    let mut agents: Option<(Instant, Vec<Value>)> = None;
     loop {
         let got = (|| -> Result<Value> {
             let board = super::board()?;
@@ -689,7 +995,22 @@ fn follow(tx: mpsc::Sender<Result<Value, String>>) {
             };
             // a page holds 200, more machines than a workspace has
             let req = json!({"workspace": {"id": ws}, "page": {"limit": 200}});
-            super::typed::call(&core, "NodeService.ListNodes", req)
+            let mut answer = super::typed::call(&core, "NodeService.ListNodes", req.clone())?;
+            // and every agent, with what core says each is up to (a run, a DM's too): a node's sessions are only its
+            // resident agents' (PT-13). Not reading them is said, and the machines still show.
+            let more = (|| -> Result<(Vec<Value>, Vec<Value>)> {
+                if agents.as_ref().is_none_or(|(at, _)| at.elapsed() >= AGENTS_EVERY) {
+                    let listed = super::typed::every(&core, "AgentService.ListAgents", req.clone(), "agents")?;
+                    agents = Some((Instant::now(), listed));
+                }
+                let seen = super::typed::every(&core, "AvailableService.ListAvailable", req, "available")?;
+                Ok((agents.as_ref().map(|(_, a)| a.clone()).unwrap_or_default(), seen))
+            })();
+            match more {
+                Ok((agents, seen)) => (answer["agents"], answer["available"]) = (json!(agents), json!(seen)),
+                Err(e) => answer["unread"] = json!(format!("the agents: {e:#}")),
+            }
+            Ok(answer)
         })();
         if tx.send(got.map_err(|e| format!("{e:#}"))).is_err() {
             return;
@@ -1064,7 +1385,7 @@ mod tests {
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap();
         assert!(at("@loupe") < at("@cairn"));
-        assert!(has(&lines, "uses 2.1 GB"), "the picked agent's memory");
+        assert!(has(&lines, "Uses 2.1 GB."), "the picked agent's memory");
     }
 
     #[test]
@@ -1111,7 +1432,7 @@ mod tests {
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
         assert!(at("@loupe") < at("@cairn") && at("@cairn") < at("w2V-p1"), "working first, nameless last");
-        assert!(has(&lines, "Sessions on mac-m4") && has(&lines, "Enter opens @loupe's session here"));
+        assert!(has(&lines, "Agents on mac-m4") && has(&lines, "Enter opens @loupe's session here"));
         assert!(lines[29].contains("enter open"), "{}", lines[29]);
         assert_eq!(v.take_open(), None);
         v.key(key(KeyCode::Enter));
@@ -1141,7 +1462,7 @@ mod tests {
         v.took_local(Ok(json!({"ok": true, "sessions": []})));
         v.key(key(KeyCode::Tab));
         v.key(key(KeyCode::Tab));
-        assert!(has(&drawn(&v), "No agent has a session on this machine."));
+        assert!(has(&drawn(&v), "No agent is on this machine."));
     }
 
     #[test]
@@ -1158,6 +1479,152 @@ mod tests {
         v.took_local(Ok(now));
         v.key(key(KeyCode::Enter));
         assert_eq!(v.take_open(), Some(("cairn-k2".to_string(), "@cairn".to_string())));
+    }
+
+    /// [`follow`]'s answer: [`nodes`], with every agent in the registry and what core says each is up to.
+    /// @macnet and @editor are woken on a mention and have no session: @macnet is in a run, @editor's ended.
+    fn board() -> Value {
+        let mut b = nodes();
+        let on = |m: &str| json!({"id": "machine_1", "name": m});
+        b["agents"] = json!([
+            {"id": "mem_7", "handle": "loupe", "machine": on("mac-m4"), "resident": true, "wakes": true},
+            {"id": "mem_9", "handle": "cairn", "machine": on("mac-m4"), "resident": true, "wakes": true},
+            {"id": "mem_11", "handle": "macnet", "machine": on("mac-m4"), "wakes": true},
+            {"id": "mem_12", "handle": "editor", "machine": on("mac-m4"), "wakes": true},
+            {"id": "mem_13", "handle": "airsetup", "machine": on("jamess-macbook-air"), "wakes": true},
+            {"id": "mem_14", "handle": "archive", "machine": on("mac-m4")},
+        ]);
+        let seen = |h: &str, status: &str, at: &str| json!({"member": {"id": "mem_1", "name": h}, "status": status, "registered": true, "lastActiveAt": at});
+        b["available"] = json!([
+            seen("loupe", "STATUS_LIVE", "2026-10-30T10:37:00Z"),
+            seen("macnet", "STATUS_WORKING", "2026-10-30T10:38:00Z"),
+            seen("editor", "STATUS_WAKES", "2026-10-30T09:12:00Z"),
+            seen("airsetup", "STATUS_WAKES", "2026-10-29T16:00:00Z"),
+            {"member": {"id": "mem_2", "name": "james"}, "status": "STATUS_LIVE"},
+        ]);
+        b["available"][1]["activity"] = json!("Building the Mac app\nstep 3");
+        b
+    }
+
+    /// PT-13 (James, 30 Oct: "only you and loupe are present there but there should be many other agents"): every
+    /// agent in the registry, on its machine, with what it's doing, not only those with a session.
+    #[test]
+    fn agents_list_every_registered_agent_and_what_each_is_doing() {
+        let mut v = View::new("mac-m4");
+        v.took(Ok(board()), "10:38");
+        assert!(has(&drawn(&v), "Agents · 2 of 6 running"), "the overview's box");
+        v.key(key(KeyCode::Tab));
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        // at work first (a session's or a run), then open sessions, then those a mention wakes, then the rest
+        assert!(at("@loupe") < at("@macnet") && at("@macnet") < at("@cairn"));
+        assert!(at("@cairn") < at("@airsetup") && at("@airsetup") < at("@editor") && at("@editor") < at("@archive"));
+        assert!(!has(&lines, "@james"), "people aren't agents");
+        // the list's half of the line: its handle, then the word
+        let word = |h: &str| {
+            lines[at(h)].chars().take(45).collect::<String>().split_whitespace().nth(1).unwrap_or("").to_string()
+        };
+        assert_eq!(
+            ["@loupe", "@macnet", "@cairn", "@airsetup", "@editor", "@archive"].map(word),
+            ["working", "running", "idle", "wakes", "wakes", "off"]
+        );
+        // the wake-on-mention agent mid-run: where, and what on
+        v.key(key(KeyCode::Char('j')));
+        let lines = drawn(&v);
+        assert!(has(&lines, "Running on mac-m4, in a run"), "{lines:#?}");
+        assert!(has(&lines, "Now: Building the Mac app") && !has(&lines, "step 3"), "{lines:#?}");
+        // and the idle one: a mention wakes it, and when it was last active
+        for _ in 0..3 {
+            v.key(key(KeyCode::Char('j')));
+        }
+        let lines = drawn(&v);
+        assert!(has(&lines, "Wakes on a mention on mac-m4") && has(&lines, "Last active "), "{lines:#?}");
+    }
+
+    #[test]
+    fn the_agents_pick_stays_on_its_agent_as_the_list_is_sorted_again() {
+        let mut v = View::new("mac-m4");
+        v.took(Ok(board()), "10:38");
+        v.key(key(KeyCode::Tab));
+        for _ in 0..4 {
+            v.key(key(KeyCode::Char('j')));
+        }
+        assert_eq!(v.rows()[v.picked].handle, "editor");
+        // @editor is woken: it goes up with the ones at work, and the pick goes with it; @macnet's run is over
+        let mut now = board();
+        now["available"][1]["status"] = json!("STATUS_WAKES");
+        now["available"][2]["status"] = json!("STATUS_WORKING");
+        v.took(Ok(now), "10:40");
+        let (picked, rows) = (v.picked, v.rows());
+        assert_eq!((rows[picked].handle.as_str(), rows[picked].doing), ("editor", Doing::Running));
+        assert_eq!(rows.iter().find(|r| r.handle == "macnet").unwrap().doing, Doing::Wakes);
+    }
+
+    #[test]
+    fn an_agent_out_of_usage_says_so() {
+        let mut b = board();
+        b["available"][2]["outOfUsage"] = json!(true);
+        let mut v = View::new("mac-m4");
+        v.took(Ok(b), "10:38");
+        let rows = v.rows();
+        let editor = rows.iter().find(|r| r.handle == "editor").unwrap();
+        assert!(
+            editor.about(now()).join(" ").contains("out of usage: a mention gets no answer"),
+            "{:?}",
+            editor.about(now())
+        );
+    }
+
+    /// PT-13: Chat lists this machine's agents with no session too, after the sessions, and says plainly there's
+    /// nothing to open for them.
+    #[test]
+    fn chat_says_which_agents_have_a_session_to_open() {
+        let mut v = View::new("mac-m4");
+        v.took(Ok(board()), "10:38");
+        v.took_local(Ok(local()));
+        v.key(key(KeyCode::Tab));
+        v.key(key(KeyCode::Tab));
+        let lines = drawn(&v);
+        let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+        assert!(at("w2V-p1") < at("@macnet") && at("@macnet") < at("@editor") && at("@editor") < at("@archive"));
+        assert!(!has(&lines, "@airsetup"), "the Air's agents are the Air's");
+        assert!(lines[at("@macnet")].contains("running") && lines[at("@macnet")].contains("no session"));
+        assert!(lines[at("@editor")].contains("wakes") && lines[at("@editor")].contains("no session"));
+        // past the three sessions: @macnet, in a run
+        for _ in 0..3 {
+            v.key(key(KeyCode::Char('j')));
+        }
+        assert!(has(&drawn(&v), "No session to open: a run has nothing to type into."));
+        v.key(key(KeyCode::Enter));
+        assert_eq!(v.take_open(), None, "nothing to open");
+        v.key(key(KeyCode::Char('j')));
+        let lines = drawn(&v);
+        assert!(has(&lines, "No session to open. Mention @editor"), "{lines:#?}");
+        // the node's sessions come and go: the pick stays on @editor
+        let mut fewer = local();
+        fewer["sessions"].as_array_mut().unwrap().remove(1);
+        v.took_local(Ok(fewer));
+        assert!(matches!(v.talks().get(v.picked), Some(Talk::Without(r)) if r.handle == "editor"));
+    }
+
+    #[test]
+    fn agents_that_cant_be_read_keep_those_from_before_and_the_machines_still_show() {
+        let mut v = View::new("mac-m4");
+        v.took(Ok(board()), "10:38");
+        let mut later = nodes();
+        later["unread"] = json!("the agents: server: forbidden");
+        v.took(Ok(later), "10:39");
+        let lines = drawn(&v);
+        assert!(has(&lines, "● mac-m4") && has(&lines, "@macnet"), "{lines:#?}");
+        assert!(lines[29].contains("the agents: server: forbidden"), "{}", lines[29]);
+    }
+
+    #[test]
+    fn times_read_as_today_or_their_day() {
+        let t = epoch("2026-10-28T12:00:00Z").unwrap();
+        assert_eq!(day_or_time(t, t + 60), hhmm(t));
+        let then = day_or_time(t, t + 3 * 86_400);
+        assert!(then.ends_with(" Oct") && !then.contains(':'), "{then}");
     }
 
     /// A node slower than the read timeout to answer `session.keys` gets them once, never again (pm-cli's review,
