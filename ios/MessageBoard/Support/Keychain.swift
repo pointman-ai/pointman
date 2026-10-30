@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 enum Keychain {
@@ -11,6 +12,7 @@ enum Keychain {
     /// on it (approveapps, thread 10562 [11425]: 18 min in SecItemCopyMatching, from Settings' Switch Workspace).
     nonisolated(unsafe) private static var memory: [String: String]?
     private static let lock = NSLock()
+    private static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "keychain")
 
     /// From here on, items live in this process's memory only (a harness calls it first thing).
     static func inMemory() { lock.withLock { memory = [:] } }
@@ -19,6 +21,11 @@ enum Keychain {
     /// the login password, and on the main thread the window waited on it (12 reads at every launch). The values are
     /// the ones the app keeps itself, so holding them is what it already did in its own model.
     nonisolated(unsafe) private static var seen: [String: String?] = [:]
+
+    #if DEBUG
+    /// Tests: forgets what was read, as at a fresh launch.
+    static func dropSeenForTests() { lock.withLock { seen = [:] } }
+    #endif
 
     /// Reads `keys` off the main thread, once, so `get` on the main thread answers from memory.
     static func preload(_ keys: [String]) async {
@@ -49,7 +56,11 @@ enum Keychain {
         if let known = lock.withLock({ seen[key] }) { return known }
         // Not read yet: never on the main thread, where a prompt would freeze the window. The app waits for `preload`
         // before it asks (AppModel.loadKeychain); tests have the Keychain to themselves.
-        if Thread.isMainThread && NSClassFromString("XCTestCase") == nil { return nil }
+        if Thread.isMainThread && NSClassFromString("XCTestCase") == nil {
+            log.fault("Keychain.get(\(key, privacy: .public)) on the main thread before it was preloaded: answered nil")
+            assertionFailure("Keychain key \(key) wasn't preloaded; add it to AppModel.loadKeychain")
+            return nil
+        }
         let value = read(key)
         lock.withLock { seen[key] = .some(value) }
         return value

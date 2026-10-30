@@ -17,6 +17,15 @@ final class KeychainPreloadTests: XCTestCase {
         XCTAssertNil(Keychain.get(key), "a delete is remembered, not read again")
     }
 
+    func testColdLaunchFindsTheItemAfterPreload() async {
+        let key = "mb739-cold-\(UUID().uuidString)"
+        Keychain.set("tok", for: key)
+        defer { Keychain.delete(key) }
+        Keychain.dropSeenForTests()                      // a fresh launch: nothing read yet
+        await Keychain.preload([key])
+        XCTAssertEqual(Keychain.get(key), "tok")
+    }
+
     func testPreloadOfMissingKeyIsRemembered() async {
         let key = "mb739-missing-\(UUID().uuidString)"
         await Keychain.preload([key])

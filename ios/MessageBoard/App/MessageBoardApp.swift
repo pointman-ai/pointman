@@ -89,6 +89,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .sound] }
 
+    /// the running app's board, else the one pairing saved (read off the main thread, MB-739)
+    private func boardAPI() async -> API? {
+        if let api = await MainActor.run(body: { model?.api }) { return api }
+        return await BackgroundRefresh.api()
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
@@ -101,7 +107,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 model.needs(picked.0, picked.1, undo: false)
                 return true
             }
-            if !done, let api = BackgroundRefresh.api() { await NeedsBanner.perform(picked.0, picked.1, api: api) }
+            if !done, let api = await BackgroundRefresh.api() { await NeedsBanner.perform(picked.0, picked.1, api: api) }
             return
         }
         if action != UNNotificationDefaultActionIdentifier, action != UNNotificationDismissActionIdentifier,
@@ -111,7 +117,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 await MainActor.run { model?.openFromPush(.thread(thread, focus: focus)) }
             } else if case .approve(let approval) = act {     // its card, approving: Face ID asks there
                 await MainActor.run { model?.approvalAsked = ApprovalAsked(id: approval, approving: true) }
-            } else if let api = await MainActor.run(body: { model?.api }) ?? BackgroundRefresh.api() {
+            } else if let api = await boardAPI() {
                 await NotificationActions.perform(act, api: api)
             }
             return
@@ -146,13 +152,14 @@ enum BackgroundRefresh {
     }
 
     /// The board, from what pairing saved (the app's model may not be running).
-    static func api() -> API? {
+    static func api() async -> API? {
         #if DEBUG
         if let server = UserDefaults.standard.string(forKey: "DailiesServer"), let url = URL(string: server),
            let token = UserDefaults.standard.string(forKey: "DailiesToken") {
             return API(baseURL: url, token: token)          // a test board, from the launch arguments
         }
         #endif
+        await Keychain.preload(["token"])                   // never a cold read on the main thread (MB-739)
         guard PairedBoard.usable, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") else { return nil }
         return API(baseURL: url, token: token)
     }
@@ -162,7 +169,7 @@ enum BackgroundRefresh {
     /// Needs you record that notifies you (a sign-in, a permission, a question, a failure).
     static func run() async {
         schedule()
-        guard let api = api() else { return }
+        guard let api = await api() else { return }
         async let inbox = try? api.inbox(limit: 20)
         async let waiting = try? api.needsYou()
         async let records = try? api.needsRecords()
