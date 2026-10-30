@@ -813,16 +813,69 @@ struct ExtensionIcon: View {
 
 // The client mark belongs to its extension, never inferred from a model or an agent's name.
 // Shared by Mac, iPad and iPhone avatars, including the compact side-thread faces (MB-706). It takes the star's place
-// (MB-742; James, thread 649 [28153]): its circle from the first frame, the logo in it once loaded, no star under it.
-struct ClientAvatarBadge: View {
+// (MB-742; James, thread 649 [28153]): its circle while the logo loads, then the logo in it, no star under it; `star`
+// once the logo can't be had (no card, no icon, offline, not an image), never an empty circle for good.
+struct ClientAvatarBadge<Star: View>: View {
     @Environment(AppModel.self) private var model: AppModel?
     let client: String
     let size: CGFloat
-    private var catalogue: ClientBadgeCatalogue { .shared }
+    @ViewBuilder let star: Star
     @State private var loaded: (url: URL, image: Image)?
-    /// logos drawn already, by their whole URL: a row that scrolls in draws its logo at once, not the empty circle first
-    @MainActor private static var drawn: [URL: Image] = [:]
+    /// the logo can't be had: the star in its place, until a later look finds it
+    @State private var failed = false
+    private var catalogue: ClientBadgeCatalogue { .shared }
+    private typealias Plain = ClientAvatarBadge<EmptyView>
 
+    var body: some View {
+        let url = Plain.url(catalogue.icon(for: client, in: model?.extensions))
+        let image = url.flatMap { url in loaded?.url == url ? loaded?.image : catalogue.drawn[url] }
+        // A ZStack, not a Group: SwiftUI never runs a task on an empty Group, which kept every logo from loading (MB-742).
+        ZStack {
+            if failed && image == nil {
+                star
+            } else {
+                Plain.mark(image, size: size).accessibilityHidden(true)
+            }
+        }
+        // One task a face (MB-716: a task on every row's face cost each post): the catalogue only while the logo's link
+        // isn't known, then the logo, done at once when it's been drawn before.
+        .task(id: ClientBadgeCatalogue.Key(client: client, extensions: model?.extensions)) {
+            guard let model else {
+                failed = true
+                return ClientBadgeLog.once("\(client): no app model around the avatar")
+            }
+            var url = Plain.url(catalogue.icon(for: client, in: model.extensions))
+            if url == nil {
+                await catalogue.load(model)
+                url = Plain.url(catalogue.icon(for: client, in: model.extensions))
+            }
+            guard !Task.isCancelled else { return }
+            guard let url else {
+                catalogue.check(client, in: model)
+                failed = true
+                return
+            }
+            guard loaded?.url != url, catalogue.drawn[url] == nil else { failed = false; return }
+            let data = await ClientBadgeImages.shared.data(url)
+            guard !Task.isCancelled else { return }
+            #if os(macOS)
+            let decoded = data.flatMap { NSImage(data: $0) }.map { Image(nsImage: $0) }
+            #else
+            let decoded = data.flatMap { UIImage(data: $0) }.map { Image(uiImage: $0) }
+            #endif
+            guard let decoded else {
+                if let data { ClientBadgeLog.once("\(client): \(url.absoluteString) isn't an image (\(data.count) bytes)") }
+                failed = true
+                return
+            }
+            catalogue.drawn[url] = decoded
+            loaded = (url, decoded)
+            failed = false
+        }
+    }
+}
+
+extension ClientAvatarBadge where Star == EmptyView {
     static func client(_ member: Member?) -> String? {
         guard let member, member.isAgent else { return nil }
         guard let client = member.client, !client.isEmpty else {
@@ -852,31 +905,6 @@ struct ClientAvatarBadge: View {
             .clipShape(Circle())
             .overlay(Circle().stroke(.gray.opacity(0.35), lineWidth: 1))
     }
-
-    var body: some View {
-        let url = Self.url(catalogue.icon(for: client, in: model?.extensions))
-        let image = url.flatMap { url in loaded?.url == url ? loaded?.image : Self.drawn[url] }
-        // The tasks sit on the circle, which is always drawn: a task on an empty Group never runs, so the logo was
-        // never asked for and the star stayed (MB-742).
-        Self.mark(image, size: size)
-            .accessibilityHidden(true)
-            .task(id: ClientBadgeCatalogue.Key(client: client, extensions: model?.extensions)) {
-                guard let model else { return ClientBadgeLog.once("\(client): no app model around the avatar") }
-                await catalogue.load(model)
-                catalogue.check(client, in: model)
-            }
-            .task(id: url) {
-                guard let url, image == nil, let data = await ClientBadgeImages.shared.data(url), !Task.isCancelled else { return }
-                #if os(macOS)
-                let decoded = NSImage(data: data).map { Image(nsImage: $0) }
-                #else
-                let decoded = UIImage(data: data).map { Image(uiImage: $0) }
-                #endif
-                guard let decoded else { return ClientBadgeLog.once("\(client): \(url.absoluteString) isn't an image (\(data.count) bytes)") }
-                Self.drawn[url] = decoded
-                loaded = (url, decoded)
-            }
-    }
 }
 
 /// Where the client logo's chain stops (member.client → the workspace's client extension → its publisher's cards →
@@ -904,6 +932,8 @@ enum ClientBadgeLog {
 
     private let cards: MarketplaceStore
     @ObservationIgnored private var sourceKey: Set<String> = []
+    /// logos drawn already, by their whole URL: a face that scrolls in draws its logo at once, not the empty circle
+    @ObservationIgnored var drawn: [URL: Image] = [:]
 
     init(cards: MarketplaceStore? = nil) { self.cards = cards ?? MarketplaceStore() }
     @ObservationIgnored private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]

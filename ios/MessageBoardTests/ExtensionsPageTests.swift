@@ -73,6 +73,34 @@ final class ExtensionsPageTests: XCTestCase {
         defer { shown.close() }
         let logo = "/v1/marketplace/icons/pointman-ai/codex.png?v=\(version)"
         try await waitFor({ ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.contains(logo) } }, seconds: 10)
+
+        // and once it has it, the logo stays: never the star
+        let star = StarSeen()
+        let badge = try host(ClientAvatarBadge(client: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
+        defer { badge.close() }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(star.seen, "a logo that loads takes the star's place for good")
+    }
+
+    /// A logo that can't be had shows the star, not an empty circle for good (loupe, thread 649 [28183]): a client the
+    /// marketplace has no card for, and a card whose logo isn't there (404).
+    func testAFaceWhoseLogoCantBeHadShowsTheStar() async throws {
+        let model = try await workspaceModel()
+        for (cards, why) in [(Self.clientsMarketplace([]), "no card"), (Self.clientsMarketplace(["codex"], type: "gif"), "the logo 404s")] {
+            ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: cards)
+            ClientBadgeImages.shared = Self.standInImages()
+            let star = StarSeen()
+            let shown = try host(ClientAvatarBadge(client: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
+            try await waitFor({ star.seen }, seconds: 10)
+            XCTAssertTrue(star.seen, why)
+            shown.close()
+        }
+    }
+
+    /// The badge's star, saying when it's drawn.
+    @MainActor private final class StarSeen {
+        var seen = false
+        var view: some View { Color.red.frame(width: 8, height: 8).onAppear { self.seen = true } }
     }
 
     // MARK: renders (TEST_RUNNER_CLIENTLOGO_RENDER_DIR=<dir>, and TEST_RUNNER_CLIENTLOGO_ICONS_DIR=<dir> with the
@@ -162,10 +190,12 @@ final class ExtensionsPageTests: XCTestCase {
 
     /// A marketplace whose pointman-ai publisher has `clients`' cards, each icon at the stand-in index (`version`: a
     /// logo URL of its own).
-    private static func clientsMarketplace(_ clients: [String], version: String = UUID().uuidString) -> MarketplaceStore {
+    /// (`type`: the icon's; the stand-in index answers 404 for any but png)
+    private static func clientsMarketplace(_ clients: [String], version: String = UUID().uuidString,
+                                           type: String = "png") -> MarketplaceStore {
         let cards = clients.map { id -> [String: Any] in
             ["id": id, "publisher": "pointman-ai", "name": id, "repo": "pointman-ai/pointman-\(id)", "kind": "client", "kinds": ["client"],
-             "icon": "\(ExtensionsPageIndex.base.absoluteString)/v1/marketplace/icons/pointman-ai/\(id).png?v=\(version)"]
+             "icon": "\(ExtensionsPageIndex.base.absoluteString)/v1/marketplace/icons/pointman-ai/\(id).\(type)?v=\(version)"]
         }
         let body = Typed.json(["publisher": "pointman-ai", "extensions": cards])
         return MarketplaceStore(client: Marketplace.Client(base: ExtensionsPageIndex.base) { request in

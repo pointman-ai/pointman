@@ -25,22 +25,26 @@ struct Avatar: View {
                             .foregroundStyle(.white)
                     }
                 }
-            // An agent's client logo in the star's place (MB-742), its circle while it loads; the star (a session's
-            // terminal) for an agent with no client. Only a face with a client loads the catalogue.
+            // An agent's client logo in the star's place (MB-742): its circle while it loads, the star if it can't be had;
+            // the star (a session's terminal) for an agent with no client. Only a face with a client loads the catalogue.
             if let client = ClientAvatarBadge.client(member) {
-                ClientAvatarBadge(client: client, size: max(9, size * 0.46))
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { star }
                     .offset(x: size * 0.08, y: size * 0.08)
             } else if member?.isAgent == true && member?.handle != "mac" {
-                Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
-                    .font(.system(size: size * 0.28, weight: .bold))
-                    .foregroundStyle(Tone.ink)
-                    .padding(size * 0.07)
-                    .background(Color.accentColor, in: Circle())
-                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
-                    .offset(x: size * 0.08, y: size * 0.08)
+                star.offset(x: size * 0.08, y: size * 0.08)
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
+    }
+
+    /// An agent's star (a session's terminal).
+    private var star: some View {
+        Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
+            .font(.system(size: size * 0.28, weight: .bold))
+            .foregroundStyle(Tone.ink)
+            .padding(size * 0.07)
+            .background(Color.accentColor, in: Circle())
+            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
     }
 }
 
