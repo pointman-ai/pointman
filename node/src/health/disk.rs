@@ -6,19 +6,27 @@
 //!   /System/Volumes/Data), kept for an hour, so the part says how fast it's going.
 //! - **Part `disk`:** "45 GB free, −12 GB in the last hour", and `failing` under 20 GB.
 //! - **A Needs you record,** `health/disk`, for the machine's person while it's under 50 GB: core's part states have
-//!   no warning, so the card is the warning. It clears 2 GB over the line, so a reading near it doesn't flap, and
-//!   its title changes only by a whole GB. 50 and 20 because one node test build takes 15–22 GB: at 50 there's
-//!   still room for two and a render (cairn, thread 25476 [28377]).
+//!   no warning, so the card is the warning. It clears 2 GB over the line, so a reading near it doesn't flap. Its
+//!   words change only by a whole GB or a new measure, never with the minute's readings: core keeps a new version
+//!   of a record whose words change, and Dismiss hides only the one it was pressed on (MB-616; cairn's review,
+//!   [28549]). 50 and 20 because one node test build takes 15–22 GB: at 50 there's still room for two and a render
+//!   (cairn, [28377]).
 //! - **The lines are node settings,** `node.disk_warn_gb` and `node.disk_fail_gb` (nodetoml.rs), read again at
 //!   each reading, so a small disk (the Air) sets its own, and a line set over the room left shows it working.
-//! - **What grew:** `du -skx` of each folder in home, ~/Library/Developer and the temp folders: the blocks each
-//!   holds, since a sparse file's length lies. Every [`MEASURE_EVERY`] under the warning, and every
+//! - **What grew:** `du -skx` of each folder in home, ~/Library/Developer, ~/Library/Caches (Go's build cache,
+//!   Playwright's browsers, Homebrew, pip) and the temp folders: the blocks each holds, since a sparse file's length
+//!   lies. At background priority (`taskpolicy -b` on a Mac, `ionice -c 3` on Linux), as du's work is metadata
+//!   reads, which `nice` alone doesn't slow. Every [`MEASURE_EVERY`] under the warning, and every
 //!   [`MEASURE_NEAR_EVERY`] in the 20 GB over it, so there's one to compare with when the warning comes. Under the
-//!   warning, the three that grew most since the measure before are named in the part and the record. Left out, as
-//!   reading them can ask the person at the screen or hang on sandboxd: the rest of ~/Library (other apps'
-//!   containers, iCloud), ~/Pictures, ~/Music, ~/Movies and the Trash; and ~/Documents, ~/Desktop and ~/Downloads
-//!   unless an agent works in one, since the node reads it already then. On mac-m4 on 30 Oct, du took 134 s over
-//!   ~/Documents (1.2 TB) and 31 s over the temp folders and ~/Library/Developer.
+//!   warning, the three that grew most since the measure before are named in the part and the record, and so is
+//!   how much of the drop isn't in the folders measured (simulator runtimes, swap, snapshots, the rest of ~/Library).
+//! - **Two measures are compared only where du ran the same way** both times: the same exit and the same number of
+//!   lines on stderr. A locked screen fails ~/Documents' reads with EPERM for minutes, and a total from then is low.
+//! - **Left out, as reading them can ask the person at the screen or hang on sandboxd:** the rest of ~/Library
+//!   (other apps' containers, iCloud, Mail), ~/Pictures, ~/Music, ~/Movies and the Trash; and ~/Documents,
+//!   ~/Desktop and ~/Downloads unless an agent works in one, since the node reads it already then. On mac-m4 on
+//!   30 Oct: du took 134 s over ~/Documents (1.2 TB), 31 s over the temp folders and ~/Library/Developer, and 37 s
+//!   over ~/Library/Caches (31 GB, 2,996 "not permitted" lines and no prompt).
 //! - A change (the record up or down, failing or not) sends the health report at once.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -64,8 +72,10 @@ pub struct Lines {
 }
 
 impl Lines {
+    /// A warning line under the failing one is taken as that one, so a failing disk always has its card.
     pub fn gb(warn: f64, fail: f64) -> Lines {
-        Lines { warn: (warn * GB as f64) as u64, fail: (fail * GB as f64) as u64 }
+        let (warn, fail) = ((warn * GB as f64) as u64, (fail * GB as f64) as u64);
+        Lines { warn: warn.max(fail), fail }
     }
 
     /// node.toml's `disk_warn_gb` and `disk_fail_gb`, each [`WARN_GB`] and [`FAIL_GB`] when unset.
@@ -129,11 +139,34 @@ fn over(took: Duration) -> String {
     }
 }
 
-/// The last two measures' times and what each folder held (KiB).
+/// One folder's du: what it holds (KiB), and how du ran: its exit, and how many lines it said on stderr (what it
+/// couldn't read).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Du {
+    pub kb: u64,
+    pub code: Option<i32>,
+    pub errors: usize,
+}
+
+impl Du {
+    /// A du that read everything: the tests' way to make one.
+    #[cfg(test)]
+    pub fn clean(kb: u64) -> Du {
+        Du { kb, code: Some(0), errors: 0 }
+    }
+
+    /// Whether two of a folder's measures can be compared: du ran the same way both times.
+    fn same_way(&self, other: &Du) -> bool {
+        (self.code, self.errors) == (other.code, other.errors)
+    }
+}
+
+/// A measure of the folders: when, the room left then (the reading before it ended), and each folder's du.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measure {
     pub at: Instant,
-    pub kb: BTreeMap<PathBuf, u64>,
+    pub free: Option<u64>,
+    pub du: BTreeMap<PathBuf, Du>,
 }
 
 /// `du -sk`'s total: the first word of its last line. du says what it couldn't read on stderr and exits 1, and its
@@ -142,17 +175,34 @@ fn parse_du(out: &str) -> Option<u64> {
     out.lines().rev().find(|l| !l.trim().is_empty())?.split_whitespace().next()?.parse().ok()
 }
 
-/// What each folder holds, in KiB, as `du -skx` counts its blocks (at a low priority); one du can't finish is
-/// left out.
-pub fn measure(runner: &dyn Runner, folders: &[PathBuf]) -> BTreeMap<PathBuf, u64> {
+/// What du runs under, so it slows nothing else: `taskpolicy -b` on a Mac (background I/O and CPU), `ionice -c 3`
+/// and `nice` on Linux where ionice is there, else `nice` alone.
+pub fn background() -> Vec<String> {
+    let on_path = |name: &str| {
+        std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+    };
+    let words: &[&str] = if cfg!(target_os = "macos") && Path::new("/usr/sbin/taskpolicy").is_file() {
+        &["/usr/sbin/taskpolicy", "-b"]
+    } else if on_path("ionice") {
+        &["ionice", "-c", "3", "nice", "-n", "15"]
+    } else {
+        &["nice", "-n", "15"]
+    };
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+/// Each folder's du, `du -skx` under `slow` ([`background`]): the blocks it holds and how du ran. One du can't
+/// finish, or that prints no total, is left out.
+pub fn measure(runner: &dyn Runner, slow: &[String], folders: &[PathBuf]) -> BTreeMap<PathBuf, Du> {
     let mut out = BTreeMap::new();
     for f in folders {
         let argv: Vec<String> =
-            ["nice", "-n", "15", "du", "-skx"].iter().map(|s| s.to_string()).chain([f.display().to_string()]).collect();
+            slow.iter().cloned().chain(["du".into(), "-skx".into(), f.display().to_string()]).collect();
         match runner.run(&argv, None, DU_FOR) {
             Ok(r) => match parse_du(&r.stdout) {
                 Some(kb) => {
-                    out.insert(f.clone(), kb);
+                    let errors = r.stderr.lines().filter(|l| !l.trim().is_empty()).count();
+                    out.insert(f.clone(), Du { kb, code: r.code, errors });
                 }
                 None => warn!("disk: du {} said {:?}", f.display(), r.tail(200)),
             },
@@ -162,8 +212,9 @@ pub fn measure(runner: &dyn Runner, folders: &[PathBuf]) -> BTreeMap<PathBuf, u6
     out
 }
 
-/// What's measured: each folder in `home` but those left out (see the module's notes), ~/Library/Developer, and the
-/// temp folders. A guarded folder (~/Documents) is measured only with an agent's folder in it.
+/// What's measured: each folder in `home` but those left out (see the module's notes), ~/Library/Developer and
+/// ~/Library/Caches, and the temp folders. A guarded folder (~/Documents) is measured only with an agent's folder
+/// in it.
 pub fn folders(home: &Path, agents: &[PathBuf], temp: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = vec![];
     for e in std::fs::read_dir(home).into_iter().flatten().flatten() {
@@ -177,9 +228,10 @@ pub fn folders(home: &Path, agents: &[PathBuf], temp: &[PathBuf]) -> Vec<PathBuf
         }
         out.push(p);
     }
-    let dev = home.join("Library/Developer");
-    if dev.is_dir() {
-        out.push(dev);
+    for lib in ["Library/Developer", "Library/Caches"].map(|l| home.join(l)) {
+        if lib.is_dir() {
+            out.push(lib);
+        }
     }
     for t in temp {
         if t.is_dir() && !out.iter().any(|o| t.starts_with(o) || o.starts_with(t)) {
@@ -200,13 +252,28 @@ pub fn temp_folders() -> Vec<PathBuf> {
     out
 }
 
-/// The folders that grew most from `before` to `now`, most first, with by how much (KiB): three at most, each
-/// measured both times, and none that grew by less than 100 MB.
-pub fn grew(before: &BTreeMap<PathBuf, u64>, now: &BTreeMap<PathBuf, u64>) -> Vec<(PathBuf, u64)> {
-    let mut g: Vec<(PathBuf, u64)> = now
+/// Each folder's change from `before` to `now` (KiB): only those measured both times, by a du that ran the same
+/// way. With `all`, whether every folder of both was.
+fn changes(before: &BTreeMap<PathBuf, Du>, now: &BTreeMap<PathBuf, Du>) -> (Vec<(PathBuf, i64)>, bool) {
+    let d: Vec<(PathBuf, i64)> = now
         .iter()
-        .filter_map(|(p, kb)| Some((p.clone(), kb.checked_sub(*before.get(p)?)?)))
-        .filter(|(_, d)| *d >= GREW_AT_LEAST_KB)
+        .filter_map(|(p, n)| {
+            let b = before.get(p).filter(|b| b.same_way(n))?;
+            Some((p.clone(), n.kb as i64 - b.kb as i64))
+        })
+        .collect();
+    let all = d.len() == now.len() && now.len() == before.len();
+    (d, all)
+}
+
+/// The folders that grew most from `before` to `now`, most first, with by how much (KiB): three at most, each
+/// measured both times by a du that ran the same way, and none that grew by less than 100 MB.
+pub fn grew(before: &BTreeMap<PathBuf, Du>, now: &BTreeMap<PathBuf, Du>) -> Vec<(PathBuf, u64)> {
+    let mut g: Vec<(PathBuf, u64)> = changes(before, now)
+        .0
+        .into_iter()
+        .filter(|(_, d)| *d >= GREW_AT_LEAST_KB as i64)
+        .map(|(p, d)| (p, d as u64))
         .collect();
     g.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     g.truncate(3);
@@ -254,15 +321,26 @@ impl Seen {
         (took >= Duration::from_secs(5 * 60)).then_some((f1 as i64 - f0 as i64, took))
     }
 
-    /// "grew most in the last 15 min: ~/Documents +14 GB, /private/tmp +3.1 GB", once there are two measures.
+    /// "grew most in the last 15 min: ~/Documents +14 GB, /private/tmp +3.1 GB; 9.0 GB of the drop isn't in the
+    /// folders measured", once there are two measures. The second half only when every folder was compared and at
+    /// least 1 GB of the drop is elsewhere.
     fn grew(&self, home: &Path) -> Option<String> {
         let (b, n) = (self.before.as_ref()?, self.latest.as_ref()?);
-        let g = grew(&b.kb, &n.kb);
-        if g.is_empty() {
-            return None;
+        let mut said = vec![];
+        let g = grew(&b.du, &n.du);
+        if !g.is_empty() {
+            let each: Vec<String> =
+                g.iter().map(|(p, kb)| format!("{} +{}", tilde(p, home), size(kb * 1024))).collect();
+            said.push(format!("grew most {}: {}", over(n.at.duration_since(b.at)), each.join(", ")));
         }
-        let each: Vec<String> = g.iter().map(|(p, kb)| format!("{} +{}", tilde(p, home), size(kb * 1024))).collect();
-        Some(format!("grew most {}: {}", over(n.at.duration_since(b.at)), each.join(", ")))
+        let (d, all) = changes(&b.du, &n.du);
+        if let (true, Some(was), Some(now)) = (all, b.free, n.free) {
+            let elsewhere = was as i64 - now as i64 - d.iter().map(|(_, kb)| kb * 1024).sum::<i64>();
+            if elsewhere >= GB as i64 {
+                said.push(format!("{} of the drop isn't in the folders measured", size(elsewhere as u64)));
+            }
+        }
+        (!said.is_empty()).then(|| said.join("; "))
     }
 }
 
@@ -318,8 +396,8 @@ impl Watch {
                     let m = me.clone();
                     tokio::task::spawn_blocking(move || {
                         let list = folders(&m.home, &(m.agents)(), &temp_folders());
-                        let kb = measure(&System, &list);
-                        m.measured(Measure { at: Instant::now(), kb });
+                        let du = measure(&System, &background(), &list);
+                        m.measured(Measure { at: Instant::now(), free: None, du });
                     });
                 }
                 tokio::time::sleep(EVERY).await;
@@ -392,8 +470,12 @@ impl Watch {
         if !matches!(seen.last, Some(Ok(free)) if free < self.lines().measure()) {
             return; // there's room again: kept for nothing
         }
-        info!("disk: measured {} folders", m.kb.len());
-        seen.before = seen.latest.replace(m);
+        info!("disk: measured {} folders", m.du.len());
+        let free = m.free.or(match &seen.last {
+            Some(Ok(f)) => Some(*f),
+            _ => None,
+        });
+        seen.before = seen.latest.replace(Measure { free, ..m });
         self.keep_record(&seen);
     }
 
@@ -404,7 +486,16 @@ impl Watch {
         }
     }
 
-    /// "45 GB free, −12 GB in the last hour", and while its record is up, what grew most.
+    /// Free space by the whole GB, "19 GB free" ("under 1 GB free"): what the record says, so a reading a few hundred
+    /// MB off leaves it as it was.
+    fn whole(free: u64) -> String {
+        match free / GB {
+            0 => "under 1 GB".to_string(),
+            g => format!("{g} GB"),
+        }
+    }
+
+    /// "45 GB free, −12 GB in the last hour", and while its record is up, what grew most: the part's words.
     fn words(&self, seen: &Seen, free: u64) -> String {
         let mut w = format!("{} free", size(free));
         if let Some((d, took)) = seen.trend() {
@@ -416,12 +507,14 @@ impl Watch {
         w
     }
 
+    /// The record: only what changes by a whole GB or with a new measure (see the module's notes).
     fn record(&self, seen: &Seen, free: u64) -> NeedRecord {
         let m = &self.machine;
-        let whole = match free / GB {
-            0 => "under 1 GB".to_string(),
-            g => format!("{g} GB"),
-        };
+        let whole = Watch::whole(free);
+        let mut has = format!("{whole} free");
+        if let Some(g) = seen.grew(&self.home) {
+            has += &format!("; {g}");
+        }
         let clears = size(self.lines().clear());
         NeedRecord {
             key: KEY.into(),
@@ -434,10 +527,9 @@ impl Watch {
             ),
             msg: Some(clean(
                 &format!(
-                    "{m}'s disk has {}. Builds, renders, uploads and test runs fail once it's full. Free some room: \
-                     build folders that are done with (`cargo clean`), worktrees no one uses, frame dumps, old \
-                     simulators. This clears itself at {clears} free.",
-                    self.words(seen, free)
+                    "{m}'s disk has {has}. Builds, renders, uploads and test runs fail once it's full. Free some \
+                     room: build folders that are done with (`cargo clean`), worktrees no one uses, frame dumps, old \
+                     simulators. This clears itself at {clears} free."
                 ),
                 2048,
             )),
@@ -459,7 +551,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::health::common::Fake;
+    use crate::health::common::{Fake, Ran};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// What the watch asked of the registry: (key, the record) for a set, (prefix, None) for a clear.
@@ -569,8 +661,8 @@ mod tests {
         let calls = Arc::new(Calls::default());
         let w = watch(calls.clone());
         let t = Instant::now();
-        let kb = |l: &[(&str, f64)]| -> BTreeMap<PathBuf, u64> {
-            l.iter().map(|(p, g)| (PathBuf::from(p), (g * 1024.0 * 1024.0) as u64)).collect()
+        let kb = |l: &[(&str, f64)]| -> BTreeMap<PathBuf, Du> {
+            l.iter().map(|(p, g)| (PathBuf::from(p), Du::clean((g * 1024.0 * 1024.0) as u64))).collect()
         };
         // over 40: no measure is wanted
         w.take(gb(45.0), t);
@@ -580,14 +672,16 @@ mod tests {
         assert!(!w.measure_due(t), "one at a time");
         w.measured(Measure {
             at: t,
-            kb: kb(&[("/Users/james/Documents", 1200.0), ("/private/tmp", 14.0), ("/Users/james/.cache", 30.0)]),
+            free: None,
+            du: kb(&[("/Users/james/Documents", 1200.0), ("/private/tmp", 14.0), ("/Users/james/.cache", 30.0)]),
         });
         assert!(!w.measure_due(t + MEASURE_EVERY), "near the warning: hourly");
         assert!(w.measure_due(t + MEASURE_NEAR_EVERY));
         let later = t + MEASURE_NEAR_EVERY;
         w.measured(Measure {
             at: later,
-            kb: kb(&[
+            free: None,
+            du: kb(&[
                 ("/Users/james/Documents", 1214.0),
                 ("/private/tmp", 17.1),
                 ("/Users/james/.cache", 30.05),
@@ -609,15 +703,16 @@ mod tests {
         // room again: the measures are dropped, and one that comes back then isn't kept
         w.take(gb(41.0), later);
         assert!(!w.measure_due(later));
-        w.measured(Measure { at: later, kb: BTreeMap::new() });
+        w.measured(Measure { at: later, free: None, du: BTreeMap::new() });
         w.take(gb(18.0), later);
         assert_eq!(w.part().unwrap().why.as_deref(), Some("18 GB free, −27 GB in the last hour"));
     }
 
     #[test]
     fn growth_is_three_folders_measured_both_times_by_100_mb_or_more() {
-        let m =
-            |l: &[(&str, u64)]| -> BTreeMap<PathBuf, u64> { l.iter().map(|(p, k)| (PathBuf::from(p), *k)).collect() };
+        let m = |l: &[(&str, u64)]| -> BTreeMap<PathBuf, Du> {
+            l.iter().map(|(p, k)| (PathBuf::from(p), Du::clean(*k))).collect()
+        };
         let before = m(&[("/a", 1_000_000), ("/b", 0), ("/c", 50), ("/d", 10), ("/e", 99_999_999)]);
         let now = m(&[
             ("/a", 3_000_000),
@@ -633,21 +728,123 @@ mod tests {
         );
     }
 
+    /// cairn's review [28549]: a du that couldn't read part of a folder (a locked screen's EPERM in ~/Documents) is
+    /// compared only with one that ran the same way, so its low total isn't a terabyte of growth next time.
+    #[test]
+    fn a_du_that_ran_another_way_isn_t_compared() {
+        let at = |kb, code, errors| Du { kb, code: Some(code), errors };
+        let before: BTreeMap<PathBuf, Du> = [
+            (PathBuf::from("/Users/james/Documents"), at(200_000_000, 1, 2)),
+            (PathBuf::from("/private/tmp"), at(1_000_000, 1, 3)),
+            (PathBuf::from("/Users/james/.cache"), at(1_000_000, 0, 0)),
+        ]
+        .into();
+        let now: BTreeMap<PathBuf, Du> = [
+            (PathBuf::from("/Users/james/Documents"), at(1_300_000_000, 0, 0)),
+            (PathBuf::from("/private/tmp"), at(4_000_000, 1, 3)),
+            (PathBuf::from("/Users/james/.cache"), at(1_500_000, 1, 1)),
+        ]
+        .into();
+        assert_eq!(grew(&before, &now), [(PathBuf::from("/private/tmp"), 3_000_000)]);
+        assert!(!changes(&before, &now).1, "not every folder was compared");
+    }
+
+    /// The drop that isn't in the folders measured (simulator runtimes, swap, snapshots) is said, once every folder
+    /// was compared and it's 1 GB or more.
+    #[test]
+    fn it_says_how_much_of_the_drop_is_elsewhere() {
+        let w = watch(Arc::new(Calls::default()));
+        let t = Instant::now();
+        let du = |a: u64, b: u64| -> BTreeMap<PathBuf, Du> {
+            [(PathBuf::from("/Users/james/a"), Du::clean(a)), (PathBuf::from("/Users/james/b"), Du::clean(b))].into()
+        };
+        let gb_kb = 1024 * 1024;
+        w.take(gb(39.0), t);
+        w.measured(Measure { at: t, free: Some(40 * GB), du: du(10 * gb_kb, 5 * gb_kb) });
+        w.measured(Measure { at: t + MEASURE_EVERY, free: Some(29 * GB), du: du(12 * gb_kb, 5 * gb_kb) });
+        w.take(gb(19.0), t + MEASURE_EVERY);
+        let why = w.part().unwrap().why.unwrap();
+        assert!(
+            why.ends_with(
+                "grew most in the last 15 min: ~/a +2.0 GB; 9.0 GB of the drop isn't in the folders measured"
+            ),
+            "{why}"
+        );
+        // all of it in the folders measured: nothing more said
+        w.measured(Measure { at: t + 2 * MEASURE_EVERY, free: Some(27 * GB), du: du(14 * gb_kb, 5 * gb_kb) });
+        let why = w.part().unwrap().why.unwrap();
+        assert!(why.ends_with("grew most in the last 15 min: ~/a +2.0 GB"), "{why}");
+    }
+
+    /// cairn's review [28549]: the record keeps the same words over readings a few hundred MB apart, so Dismiss sticks
+    /// (core versions a record whose words change); the part still says how fast it's going.
+    #[test]
+    fn the_record_doesn_t_change_with_the_minute_s_readings() {
+        let calls = Arc::new(Calls::default());
+        let w = watch(calls.clone());
+        let t = Instant::now();
+        w.take(gb(19.6), t);
+        w.take(gb(19.3), t + Duration::from_secs(10 * 60));
+        let got = calls.take();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], got[1], "the same record");
+        assert_eq!(w.part().unwrap().why.as_deref(), Some("19 GB free, −0.3 GB in the last 10 min"));
+        w.take(gb(18.9), t + Duration::from_secs(11 * 60));
+        assert_ne!(calls.take()[0].1, got[0].1, "a whole GB less: new words");
+    }
+
+    #[test]
+    fn a_warning_line_under_the_failing_one_is_the_failing_one() {
+        assert_eq!(Lines::gb(10.0, 20.0), Lines::gb(20.0, 20.0));
+        assert_eq!(Lines::gb(50.0, 20.0).warn, 50 * GB);
+    }
+
     #[test]
     fn du_s_total_counts_even_when_it_couldn_t_read_everything() {
-        let r = Fake::new(&[
-            ("nice -n 15 du -skx /Users/james/Documents", 1, "1294667292\t/Users/james/Documents\n"),
-            ("nice -n 15 du -skx /private/tmp", 0, "15454104\t/private/tmp\n"),
-            ("nice -n 15 du -skx /gone", 1, ""),
-        ]);
+        let ran = |code: i32, out: &str, err: &str| {
+            Ok(Ran { code: Some(code), stdout: out.to_string(), stderr: err.to_string() })
+        };
+        let r = Fake {
+            answers: vec![
+                (
+                    "du -skx /Users/james/Documents".into(),
+                    ran(
+                        1,
+                        "1294667292\t/Users/james/Documents\n",
+                        "du: /Users/james/Documents/x: Operation not permitted\ndu: /Users/james/Documents/y: Permission denied\n",
+                    ),
+                ),
+                ("du -skx /private/tmp".into(), ran(0, "15454104\t/private/tmp\n", "")),
+                ("du -skx /gone".into(), ran(1, "", "du: /gone: No such file or directory\n")),
+            ],
+            calls: Mutex::new(vec![]),
+        };
         let list: Vec<PathBuf> = ["/Users/james/Documents", "/private/tmp", "/gone", "/none"].map(PathBuf::from).into();
-        let got = measure(&r, &list);
+        let got = measure(&r, &[], &list);
         assert_eq!(
             got.into_iter().collect::<Vec<_>>(),
-            [(PathBuf::from("/Users/james/Documents"), 1294667292), (PathBuf::from("/private/tmp"), 15454104)]
+            [
+                (PathBuf::from("/Users/james/Documents"), Du { kb: 1294667292, code: Some(1), errors: 2 }),
+                (PathBuf::from("/private/tmp"), Du::clean(15454104))
+            ]
         );
         assert_eq!(r.calls().len(), 4);
         assert_eq!(parse_du("du: ./x: Permission denied\n12\t.\n\n"), Some(12));
+        // under what slows it: its words first
+        let r = Fake::new(&[("taskpolicy -b du -skx /x", 0, "5\t/x\n")]);
+        let slow = ["/usr/sbin/taskpolicy".to_string(), "-b".to_string()];
+        assert_eq!(measure(&r, &slow, &[PathBuf::from("/x")])[Path::new("/x")], Du::clean(5));
+    }
+
+    /// du runs at background priority: taskpolicy on a Mac, ionice where Linux has it.
+    #[test]
+    fn du_runs_in_the_background() {
+        let b = background();
+        if cfg!(target_os = "macos") {
+            assert_eq!(b, ["/usr/sbin/taskpolicy", "-b"]);
+        } else {
+            assert!(b.ends_with(&["nice".to_string(), "-n".to_string(), "15".to_string()]), "{b:?}");
+        }
     }
 
     #[test]
@@ -658,6 +855,7 @@ mod tests {
             "Documents/agents/scene",
             "Desktop",
             "Library/Developer",
+            "Library/Caches/go-build",
             "Library/Containers",
             ".cache",
             "Pictures",
@@ -673,7 +871,7 @@ mod tests {
             folders(&home, agents, &[tmp.clone(), home.join("code/inside")]).iter().map(|p| tilde(p, &home)).collect()
         };
         let guarded = cfg!(target_os = "macos");
-        let mut none = vec!["~/.cache", "~/Library/Developer", "~/code", "~/tmp-shared"];
+        let mut none = vec!["~/.cache", "~/Library/Caches", "~/Library/Developer", "~/code", "~/tmp-shared"];
         if !guarded {
             none.insert(1, "~/Documents");
             none.insert(1, "~/Desktop");
@@ -695,7 +893,8 @@ mod tests {
         let file = dir.join(crate::nodetoml::FILE);
         assert_eq!(Lines::read(&file), Lines::gb(50.0, 20.0));
         let calls = Arc::new(Calls::default());
-        let w = Watch::new("mac-m4".into(), dir.clone(), Some(file.clone()), calls.clone(), Arc::new(Vec::<PathBuf>::new));
+        let w =
+            Watch::new("mac-m4".into(), dir.clone(), Some(file.clone()), calls.clone(), Arc::new(Vec::<PathBuf>::new));
         let t = Instant::now();
         w.take(gb(300.0), t);
         assert!(calls.take().is_empty());

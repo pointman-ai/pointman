@@ -72,14 +72,25 @@ pub fn key(name: &str) -> Option<&'static Key> {
     KEYS.iter().find(|k| k.name == name)
 }
 
-/// What node.toml says: every key at its default with no file, why when it can't be read.
+/// A disk line a person may set: GB, from 0 up (a nan or a negative written by hand isn't one).
+fn valid_gb(g: f64) -> bool {
+    g.is_finite() && (0.0..=100_000.0).contains(&g)
+}
+
+/// What node.toml says: every key at its default with no file, why when it can't be read or a value is wrong.
 pub fn read(file: &Path) -> Result<NodeToml, String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(NodeToml::default()),
         Err(e) => return Err(format!("{}: {e}", tilde(file))),
     };
-    toml::from_str::<NodeToml>(&text).map_err(|e| format!("{}: {}", tilde(file), e.message()))
+    let t = toml::from_str::<NodeToml>(&text).map_err(|e| format!("{}: {}", tilde(file), e.message()))?;
+    for (name, v) in [("disk_warn_gb", t.disk_warn_gb), ("disk_fail_gb", t.disk_fail_gb)] {
+        if let Some(v) = v.filter(|g| !valid_gb(*g)) {
+            return Err(format!("{}: {name} = {v}: it takes GB, 0 or more", tilde(file)));
+        }
+    }
+    Ok(t)
 }
 
 /// A number as the file has it: `30`, `7.5`.
@@ -108,7 +119,7 @@ impl NodeToml {
             v.trim()
                 .parse::<f64>()
                 .ok()
-                .filter(|g| g.is_finite() && (0.0..=100_000.0).contains(g))
+                .filter(|g| valid_gb(*g))
                 .ok_or_else(|| format!("node.{name} takes GB, a number from 0 up, not {v:?}"))
         };
         match name {
@@ -213,5 +224,10 @@ mod tests {
         assert!(read(&f).unwrap_err().contains("unknown field `disk_warn`"));
         std::fs::write(&f, "disk_warn_gb = \"30\"\n").unwrap();
         assert!(read(&f).unwrap_err().contains("node.toml"));
+        // checked when read, as when set
+        std::fs::write(&f, "disk_warn_gb = nan\n").unwrap();
+        assert!(read(&f).unwrap_err().ends_with("disk_warn_gb = NaN: it takes GB, 0 or more"));
+        std::fs::write(&f, "disk_fail_gb = -5\n").unwrap();
+        assert!(read(&f).unwrap_err().ends_with("disk_fail_gb = -5: it takes GB, 0 or more"));
     }
 }
