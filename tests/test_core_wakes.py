@@ -115,7 +115,7 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         other = c.post(f"/api/channels/{ch}/messages", headers=james,
                        json={"body": "@scene and the barn", "title": "Barn"}).json()
         cmd = command(ws)
-        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text"}, queue(core, cmd)
+        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text", "person"}, queue(core, cmd)
         assert "get_post" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
         assert f"[{other['id']}] mention from @james in #general › “Barn” (thread {other['id']})" in cmd["params"]["text"]
         runs = c.get("/api/runs", headers=james).json()
@@ -1211,9 +1211,23 @@ def test_a_wake_goes_with_the_agents_settings_as_they_are_then(tmp_path, monkeyp
     assert params["permissions"] == ["Bash(gh pr merge:*)"] and job["machine"] == "studio"
 
 
+def next_command(core, ws, timeout=10):
+    """The next command, or a failure that says what core had queued: `command` waits for a message for ever."""
+    import threading
+
+    got = []
+    reader = threading.Thread(target=lambda: got.append(command(ws, timeout)), daemon=True)
+    reader.start()
+    reader.join(timeout + 2)
+    assert got, queue(core, "no command") + f"; pending {pending(core['data'])}"
+    return got[0]
+
+
 def test_a_run_knows_the_person_whose_post_started_it(core):
     """MB-727: agent.wake's `person` is the trigger post's author when that's a person (the node's MB_RUN_PERSON),
     and absent when an agent's post started the run."""
+    from tests.test_board import call
+
     c, mac, james = core["c"], core["mac"], core["james"]
     other = make_token(core["data"], "relay", "member", "agent")
     on_node(core["data"], "relay", "studio")
@@ -1222,22 +1236,22 @@ def test_a_run_knows_the_person_whose_post_started_it(core):
     with node(c, mac) as ws:
         c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})
         time.sleep(0.3)
-        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene relight the loft"})
-        cmd = command(ws)
+        loft = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene relight the loft"}).json()
+        cmd = next_command(core, ws)
         assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "scene", queue(core, cmd)
         assert cmd["params"]["person"] == "james", cmd["params"]
         c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
-        c.post(f"/api/channels/{ch}/messages", headers=core["scene"], json={"body": "@relay take over the loft lights"})
-        cmd = command(ws)
+        assert not call(c, core["scene"], "create_post", thread=loft["id"], blocks=["@relay take over the loft lights"])[1]
+        cmd = next_command(core, ws)
         assert cmd["kind"] == "agent.wake" and cmd["params"]["handle"] == "relay", queue(core, cmd)
         assert "person" not in cmd["params"] or cmd["params"]["person"] is None, cmd["params"]
         # the same for posts typed into a session that's going: its environment can't change, so each prompt says
         c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene and the stairs too"})
-        cmd = command(ws)
+        cmd = next_command(core, ws)
         assert cmd["kind"] == "agent.prompt" and cmd["params"]["handle"] == "scene", queue(core, cmd)
         assert cmd["params"]["person"] == "james", cmd["params"]
         c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "typed"})
-        c.post(f"/api/channels/{ch}/messages", headers=other, json={"body": "@scene relay here: the porch light"})
-        cmd = command(ws)
+        assert not call(c, other, "create_post", thread=loft["id"], blocks=["@scene relay here: the porch light"])[1]
+        cmd = next_command(core, ws)
         assert cmd["kind"] == "agent.prompt" and cmd["params"]["handle"] == "scene", queue(core, cmd)
         assert cmd["params"].get("person") is None, cmd["params"]
