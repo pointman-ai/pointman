@@ -307,6 +307,8 @@ async fn resident_sessions_in_their_own_terminals() {
     assert_eq!(s["agent"]["id"], "mem_101", "{listed}");
     assert_eq!((s["pane"].as_str(), s["state"].as_str()), (Some(pane.as_str()), Some("idle")));
     assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
+    // and when its state began, which a node started after the session saw first (PT-14: Chat says it, as core does)
+    assert!(sessions.iter().all(|s| s["state_since"].as_f64() >= s["since"].as_f64()), "{listed}");
     // its bracketed paste too, which the keeper's output no longer has: the screen starts from what it still held
     let screen = op(&sock, json!({"id": 3, "op": "session.screen", "pane": pane})).await;
     assert_eq!(screen["paste"], true, "after a restart: {screen}");

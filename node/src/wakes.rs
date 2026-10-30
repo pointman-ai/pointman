@@ -2827,7 +2827,6 @@ impl Waker {
     /// Watches the sessions: finishes runs, and tells core what its sessions are doing.
     pub async fn monitor(self: Arc<Self>) {
         let mut reported = Reported::default();
-        let mut state_since: HashMap<String, (State, f64)> = HashMap::new();
         let mut followed = std::time::Instant::now();
         loop {
             tokio::time::sleep(self.opts.poll).await;
@@ -2838,7 +2837,6 @@ impl Waker {
                     continue;
                 }
             };
-            let states: HashMap<String, State> = views.iter().map(|v| (v.handle.clone(), v.state)).collect();
             // a session that ended on its own (`/exit`) isn't brought back at start (resume_at_start)
             let ended: Vec<&str> = views
                 .iter()
@@ -2868,18 +2866,8 @@ impl Waker {
                     me.following.store(false, std::sync::atomic::Ordering::SeqCst);
                 });
             }
-            let t = now();
-            state_since.retain(|k, _| states.contains_key(k));
-            for (k, s) in &states {
-                match state_since.get(k) {
-                    Some((old, _)) if old == s => {}
-                    _ => {
-                        state_since.insert(k.clone(), (*s, t));
-                    }
-                }
-            }
             if self.stream.takes("agent.wake") {
-                self.report(&views, &state_since, &mut reported).await;
+                self.report(&views, &mut reported).await;
             }
         }
     }
@@ -2925,7 +2913,7 @@ impl Waker {
         }
     }
 
-    async fn report(&self, views: &[sessions::View], since: &HashMap<String, (State, f64)>, last: &mut Reported) {
+    async fn report(&self, views: &[sessions::View], last: &mut Reported) {
         let known = self.known.lock().unwrap().clone();
         let now_said: Vec<Said> = views
             .iter()
@@ -2946,7 +2934,7 @@ impl Waker {
             .zip(&now_said)
             .map(|(v, (_, state, id))| {
                 json!({"handle": v.handle, "state": state, "session_id": id, "since": v.since,
-                       "state_since": since.get(&v.handle).map(|(_, t)| t.floor())})
+                       "state_since": v.state_since.map(f64::floor)})
             })
             .collect();
         let body = serde_json::value::to_raw_value(&json!({"machine": self.opts.relay.machine, "sessions": sessions}))

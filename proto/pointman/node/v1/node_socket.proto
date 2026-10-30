@@ -180,6 +180,8 @@ message SocketSessionSummary {
   string state = 3;
   // When it began (unix seconds).
   optional double since = 4;
+  // When its state began (unix seconds), as the node first saw it in that state: what it tells core too.
+  optional double state_since = 5;
 }
 
 // session.start: a session for an agent, in a terminal of its own.

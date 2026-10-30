@@ -68,6 +68,8 @@ pub struct View {
     pub pane: String,
     pub state: State,
     pub since: Option<f64>,
+    /// When its state began (unix seconds), as the node first saw it in that state.
+    pub state_since: Option<f64>,
     /// Claude Code's session id, as its hooks reported it.
     pub session_id: Option<String>,
 }
@@ -307,6 +309,8 @@ struct Live {
     /// Its keeper's id: the pane, as the node's ops and its hooks (`POINTMAN_PANE`) name it.
     pane: String,
     since: f64,
+    /// Its state as the node last saw it, and when it first saw it so (unix seconds).
+    state_at: Mutex<Option<(State, f64)>>,
     keeper: tokio::sync::Mutex<termkeep::Writer>,
     screen: Mutex<vt100::Parser>,
     /// How far into its output (the keeper's count) the screen has taken it.
@@ -336,6 +340,7 @@ impl Live {
             handle: handle.to_string(),
             pane: pane.to_string(),
             since,
+            state_at: Mutex::new(None),
             keeper: tokio::sync::Mutex::new(keeper),
             screen: Mutex::new(screen),
             seen: AtomicU64::new(0),
@@ -398,6 +403,17 @@ impl Live {
             return State::Missing;
         }
         status.and_then(|s| s.state_of_pane(&self.pane)).map_or(State::Working, |(s, _)| s)
+    }
+
+    /// Its state, and since when: the first time the node saw it in that state. Core and `pm`'s Chat both say it,
+    /// so the two agree (cairn's clean-up, PT-14).
+    fn state_since(&self, status: Option<&crate::status::Status>) -> (State, f64) {
+        let state = self.state(status);
+        let mut at = self.state_at.lock().unwrap();
+        match *at {
+            Some((s, t)) if s == state => (s, t),
+            _ => *at.insert((state, now())),
+        }
     }
 
     /// Whether its program ended on its own, as `/exit` ends Claude Code (exit status 0).
@@ -711,6 +727,7 @@ impl Sessions {
                 pane: v.pane,
                 state: v.state.as_str().into(),
                 since: v.since,
+                state_since: v.state_since,
                 ..Default::default()
             })
             .collect();
@@ -723,13 +740,17 @@ impl Sessions {
         all.sort_by(|a, b| a.handle.cmp(&b.handle));
         Ok(all
             .into_iter()
-            .map(|l| View {
-                handle: l.handle.clone(),
-                pane: l.pane.clone(),
-                state: l.state(self.status()),
-                since: Some(l.since),
-                // the conversation's id as its hooks reported it
-                session_id: self.status().and_then(|s| s.state_of_pane(&l.pane)).map(|(_, id)| id),
+            .map(|l| {
+                let (state, state_since) = l.state_since(self.status());
+                View {
+                    handle: l.handle.clone(),
+                    pane: l.pane.clone(),
+                    state,
+                    since: Some(l.since),
+                    state_since: Some(state_since),
+                    // the conversation's id as its hooks reported it
+                    session_id: self.status().and_then(|s| s.state_of_pane(&l.pane)).map(|(_, id)| id),
+                }
             })
             .collect())
     }
