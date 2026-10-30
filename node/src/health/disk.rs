@@ -9,8 +9,9 @@
 //!   no warning, so the card is the warning. It clears 2 GB over the line, so a reading near it doesn't flap. Its
 //!   words change only by a whole GB or a new measure, never with the minute's readings: core keeps a new version
 //!   of a record whose words change, and Dismiss hides only the one it was pressed on (MB-616; cairn's review,
-//!   [28549]). 50 and 20 because one node test build takes 15–22 GB: at 50 there's still room for two and a render
-//!   (cairn, [28377]).
+//!   [28549]). The GB it says moves only once a reading is clear of it, so a disk at 19.0 GB with swap and temp
+//!   files coming and going doesn't say 19, 18, 19 ([`shown`]; cairn, [28597]). 50 and 20 because one node test
+//!   build takes 15–22 GB: at 50 there's still room for two and a render (cairn, [28377]).
 //! - **The lines are node settings,** `node.disk_warn_gb` and `node.disk_fail_gb` (nodetoml.rs), read again at
 //!   each reading, so a small disk (the Air) sets its own, and a line set over the room left shows it working.
 //! - **What grew:** `du -skx` of each folder in home, ~/Library/Developer, ~/Library/Caches (Go's build cache,
@@ -56,6 +57,8 @@ pub const WARN_GB: f64 = 50.0;
 pub const FAIL_GB: f64 = 20.0;
 /// Back over the warning by this much (GB), the record clears.
 const CLEAR_MARGIN_GB: f64 = 2.0;
+/// How far a reading must be past the whole GB the record says, either way, before it says another.
+const SHOWN_MARGIN: u64 = GB / 4;
 /// Growth under this (KiB) isn't worth naming.
 const GREW_AT_LEAST_KB: u64 = 100 * 1024;
 /// Its record, under the machine.
@@ -129,6 +132,15 @@ fn size(b: u64) -> String {
 /// A change in bytes, signed: "−12 GB", "+0.4 GB".
 fn change(d: i64) -> String {
     format!("{}{}", if d < 0 { "−" } else { "+" }, size(d.unsigned_abs()))
+}
+
+/// The whole GB free the record says, with `was` said before: it moves only once `free` is clear of it, under it by
+/// [`SHOWN_MARGIN`] or over the next GB by as much, so readings a few hundred MB either side of a GB leave it.
+fn shown(was: Option<u64>, free: u64) -> u64 {
+    match was {
+        Some(g) if free + SHOWN_MARGIN >= g * GB && free < (g + 1) * GB + SHOWN_MARGIN => g,
+        _ => free / GB,
+    }
 }
 
 /// "in the last hour", or "in the last 25 min" when the readings don't go back that far.
@@ -302,6 +314,8 @@ struct Seen {
     last: Option<Result<u64, String>>,
     /// Whether its record is up.
     raised: bool,
+    /// While it's up, the whole GB free it says ([`shown`]).
+    shown: Option<u64>,
     /// The newest measure, and the one before it.
     latest: Option<Measure>,
     before: Option<Measure>,
@@ -433,6 +447,7 @@ impl Watch {
                     seen.raised = false;
                     self.sink.clear(KEY);
                 }
+                seen.shown = seen.raised.then(|| shown(seen.shown, *free));
             }
             // said once, not at every reading
             Err(e) if !matches!(&seen.last, Some(Err(was)) if was == e) => warn!("disk: no reading: {e}"),
@@ -481,15 +496,14 @@ impl Watch {
 
     /// Its record, kept current while it's up.
     fn keep_record(&self, seen: &Seen) {
-        if let (true, Some(Ok(free))) = (seen.raised, &seen.last) {
-            self.sink.set(self.record(seen, *free));
+        if let (true, Some(Ok(_)), Some(g)) = (seen.raised, &seen.last, seen.shown) {
+            self.sink.set(self.record(seen, g));
         }
     }
 
-    /// Free space by the whole GB, "19 GB free" ("under 1 GB free"): what the record says, so a reading a few hundred
-    /// MB off leaves it as it was.
-    fn whole(free: u64) -> String {
-        match free / GB {
+    /// Whole GB as the record says them: "19 GB", "under 1 GB".
+    fn whole(g: u64) -> String {
+        match g {
             0 => "under 1 GB".to_string(),
             g => format!("{g} GB"),
         }
@@ -507,10 +521,11 @@ impl Watch {
         w
     }
 
-    /// The record: only what changes by a whole GB or with a new measure (see the module's notes).
-    fn record(&self, seen: &Seen, free: u64) -> NeedRecord {
+    /// The record, with `g` whole GB free ([`shown`]): only what changes by a whole GB or with a new measure (see the
+    /// module's notes).
+    fn record(&self, seen: &Seen, g: u64) -> NeedRecord {
         let m = &self.machine;
-        let whole = Watch::whole(free);
+        let whole = Watch::whole(g);
         let mut has = format!("{whole} free");
         if let Some(g) = seen.grew(&self.home) {
             has += &format!("; {g}");
@@ -789,8 +804,43 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0], got[1], "the same record");
         assert_eq!(w.part().unwrap().why.as_deref(), Some("19 GB free, −0.3 GB in the last 10 min"));
-        w.take(gb(18.9), t + Duration::from_secs(11 * 60));
+        w.take(gb(18.7), t + Duration::from_secs(11 * 60));
         assert_ne!(calls.take()[0].1, got[0].1, "a whole GB less: new words");
+    }
+
+    /// cairn's review [28597]: a disk sitting at a GB boundary, with swap and temp files coming and going, keeps one
+    /// record; the GB it says moves once a reading is a quarter GB clear of it, down or up.
+    #[test]
+    fn a_reading_at_a_gb_boundary_keeps_one_record() {
+        let calls = Arc::new(Calls::default());
+        let w = watch(calls.clone());
+        let t = Instant::now();
+        let said = |readings: &[f64]| -> Vec<String> {
+            for g in readings {
+                w.take(gb(*g), t);
+            }
+            let records = calls.take().into_iter().filter_map(|(_, r)| r);
+            records.map(|r| r.title.split(" of disk").next().unwrap().to_string()).collect()
+        };
+        w.take(gb(19.02), t);
+        let first = calls.take();
+        for g in [18.98, 19.03] {
+            w.take(gb(g), t);
+            assert_eq!(calls.take(), first, "one record at {g}");
+        }
+        assert_eq!(said(&[18.76]), ["mac-m4 has 19 GB"]);
+        // a quarter GB under it: 18; back up, 18 until a quarter GB over 19
+        assert_eq!(
+            said(&[18.74, 19.1, 19.24, 19.25, 19.0]),
+            ["mac-m4 has 18 GB", "mac-m4 has 18 GB", "mac-m4 has 18 GB", "mac-m4 has 19 GB", "mac-m4 has 19 GB"]
+        );
+        // a jump says where it is at once; under 1 GB until 1.25
+        assert_eq!(
+            said(&[12.4, 0.9, 1.2, 1.3]),
+            ["mac-m4 has 12 GB", "mac-m4 has under 1 GB", "mac-m4 has under 1 GB", "mac-m4 has 1 GB"]
+        );
+        // cleared, then raised again: the reading's GB, not the one said before
+        assert_eq!(said(&[30.0, 19.1]), ["mac-m4 has 19 GB"]);
     }
 
     #[test]
