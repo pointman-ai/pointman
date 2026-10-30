@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import os
 
 // The extensions manager, as VS Code's (James, thread 9921 [12540]): what the workspace has installed, each with its
 // icon, version, machines and any update; typing searches the marketplace, whose results take the list's place, each
@@ -811,14 +812,76 @@ struct ExtensionIcon: View {
 }
 
 // The client mark belongs to its extension, never inferred from a model or an agent's name.
-// Shared by Mac, iPad and iPhone avatars, including the compact side-thread faces (MB-706).
-struct ClientAvatarBadge: View {
-    let url: URL
+// Shared by Mac, iPad and iPhone avatars, including the compact side-thread faces (MB-706). It takes the star's place
+// (MB-742; James, thread 649 [28153]): its circle while the logo loads, then the logo in it, no star under it; `star`
+// once the logo can't be had (no card, no icon, offline, not an image), never an empty circle for good.
+struct ClientAvatarBadge<Star: View>: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    let client: String
     let size: CGFloat
+    @ViewBuilder let star: Star
     @State private var loaded: (url: URL, image: Image)?
+    /// the logo can't be had: the star in its place, until a later look finds it
+    @State private var failed = false
+    private var catalogue: ClientBadgeCatalogue { .shared }
+    private typealias Plain = ClientAvatarBadge<EmptyView>
 
+    var body: some View {
+        let url = Plain.url(catalogue.icon(for: client, in: model?.extensions))
+        let image = url.flatMap { url in loaded?.url == url ? loaded?.image : catalogue.drawn[url] }
+        // A ZStack, not a Group: SwiftUI never runs a task on an empty Group, which kept every logo from loading (MB-742).
+        ZStack {
+            if failed && image == nil {
+                star
+            } else {
+                Plain.mark(image, size: size).accessibilityHidden(true)
+            }
+        }
+        // One task a face (MB-716: a task on every row's face cost each post): the catalogue only while the logo's link
+        // isn't known, then the logo, done at once when it's been drawn before.
+        .task(id: ClientBadgeCatalogue.Key(client: client, extensions: model?.extensions)) {
+            guard let model else {
+                failed = true
+                return ClientBadgeLog.once("\(client): no app model around the avatar")
+            }
+            var url = Plain.url(catalogue.icon(for: client, in: model.extensions))
+            if url == nil {
+                await catalogue.load(model)
+                url = Plain.url(catalogue.icon(for: client, in: model.extensions))
+            }
+            guard !Task.isCancelled else { return }
+            guard let url else {
+                catalogue.check(client, in: model)
+                failed = true
+                return
+            }
+            guard loaded?.url != url, catalogue.drawn[url] == nil else { failed = false; return }
+            let data = await ClientBadgeImages.shared.data(url)
+            guard !Task.isCancelled else { return }
+            #if os(macOS)
+            let decoded = data.flatMap { NSImage(data: $0) }.map { Image(nsImage: $0) }
+            #else
+            let decoded = data.flatMap { UIImage(data: $0) }.map { Image(uiImage: $0) }
+            #endif
+            guard let decoded else {
+                if let data { ClientBadgeLog.once("\(client): \(url.absoluteString) isn't an image (\(data.count) bytes)") }
+                failed = true
+                return
+            }
+            catalogue.drawn[url] = decoded
+            loaded = (url, decoded)
+            failed = false
+        }
+    }
+}
+
+extension ClientAvatarBadge where Star == EmptyView {
     static func client(_ member: Member?) -> String? {
-        guard let member, member.isAgent, let client = member.client, !client.isEmpty else { return nil }
+        guard let member, member.isAgent else { return nil }
+        guard let client = member.client, !client.isEmpty else {
+            if member.handle != "mac" { ClientBadgeLog.once("@\(member.handle): an agent with no client from core, so the star") }
+            return nil
+        }
         return client
     }
 
@@ -828,38 +891,40 @@ struct ClientAvatarBadge: View {
         return url
     }
 
-    static func mark(_ image: Image, size: CGFloat) -> some View {
-        image.resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            .padding(size * 0.10)
+    /// The circle, with the logo in it once there is one.
+    static func mark(_ image: Image?, size: CGFloat) -> some View {
+        // A white backing preserves transparent black official marks in both appearances.
+        Circle().fill(.white)
+            .overlay {
+                if let image {
+                    image.resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        .padding(size * 0.10)
+                }
+            }
             .frame(width: size, height: size)
-            // A white backing preserves transparent black official marks in both appearances.
-            .background(.white, in: Circle())
             .clipShape(Circle())
             .overlay(Circle().stroke(.gray.opacity(0.35), lineWidth: 1))
     }
+}
 
-    var body: some View {
-        Group {
-            if let loaded, loaded.url == url {
-                Self.mark(loaded.image, size: size)
-            }
-        }
-        .accessibilityHidden(true)
-        .task(id: url) {
-            guard loaded?.url != url, let data = await ClientBadgeImages.shared.data(url), !Task.isCancelled else { return }
-            #if os(macOS)
-            if let image = NSImage(data: data) { loaded = (url, Image(nsImage: image)) }
-            #else
-            if let image = UIImage(data: data) { loaded = (url, Image(uiImage: image)) }
-            #endif
-        }
+/// Where the client logo's chain stops (member.client → the workspace's client extension → its publisher's cards →
+/// the card's icon → its image), in the log under category client-badge, each once a launch:
+/// `log show --last 1h --predicate 'category == "client-badge"'`.
+enum ClientBadgeLog {
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "client-badge")
+    private static let told = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    static func once(_ what: String) {
+        guard told.withLock({ $0.insert(what).inserted }) else { return }
+        log.notice("\(what, privacy: .public)")
     }
 }
 
 /// One catalogue request for all the avatars that arrive together. The model owns the answer and
 /// updates the views if a catalogue refresh changes an icon's content-versioned URL.
 @MainActor @Observable final class ClientBadgeCatalogue {
-    static let shared = ClientBadgeCatalogue()
+    /// the apps' one; a stand-in marketplace's in tests
+    static var shared = ClientBadgeCatalogue()
     struct Key: Hashable {
         let client: String?
         let extensions: [BoardV1.Extension]?
@@ -867,6 +932,8 @@ struct ClientAvatarBadge: View {
 
     private let cards: MarketplaceStore
     @ObservationIgnored private var sourceKey: Set<String> = []
+    /// logos drawn already, by their whole URL: a face that scrolls in draws its logo at once, not the empty circle
+    @ObservationIgnored var drawn: [URL: Image] = [:]
 
     init(cards: MarketplaceStore? = nil) { self.cards = cards ?? MarketplaceStore() }
     @ObservationIgnored private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -891,12 +958,33 @@ struct ClientAvatarBadge: View {
         await task.value
         loading[key] = nil
     }
+
+    /// After a load: where `client`'s logo stops, if it has none, in the log (ClientBadgeLog).
+    func check(_ client: String, in model: AppModel) {
+        guard let list = model.extensions else {
+            return ClientBadgeLog.once("\(client): the workspace's extensions didn't load (\(model.extensionsFailure?.message ?? "no answer"))")
+        }
+        guard let ext = list.first(where: { $0.id == client && $0.kind == "client" }) else {
+            let kinds = list.filter { $0.id == client }.map { $0.kind ?? "extension" }
+            return ClientBadgeLog.once("\(client): no client extension of that id among the workspace's \(list.count)"
+                                       + (kinds.isEmpty ? "" : " (one of kind \(kinds.joined(separator: ", ")))"))
+        }
+        guard Marketplace.isInstalled(ext) else {
+            return ClientBadgeLog.once("\(client): not on any node nor ready, so its publisher's cards aren't asked for")
+        }
+        guard let card = cards.card(for: ext) else {
+            return ClientBadgeLog.once("\(client): no card for it from \(Marketplace.publisher(of: ext) ?? "?") at \(Marketplace.base.absoluteString)")
+        }
+        guard let icon = card.icon else { return ClientBadgeLog.once("\(client): its card has no icon") }
+        if ClientAvatarBadge.url(icon) == nil { ClientBadgeLog.once("\(client): its icon isn't an http(s) link: \(icon)") }
+    }
 }
 
 /// Public catalogue images: no workspace credentials. Cache by the entire URL, including `?v=sha`,
 /// and coalesce simultaneous faces. URLCache keeps bytes on disk across app launches.
 actor ClientBadgeImages {
-    static let shared = ClientBadgeImages()
+    /// the apps' one; a stand-in's in tests
+    @MainActor static var shared = ClientBadgeImages()
     private let memory = NSCache<NSURL, NSData>()
     private var loading: [URL: Task<Data?, Never>] = [:]
     private let session: URLSession
@@ -919,10 +1007,16 @@ actor ClientBadgeImages {
         let task = Task<Data?, Never> {
             do {
                 let (data, response) = try await session.data(from: url)
-                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
-                      !data.isEmpty, data.count <= 2 * 1024 * 1024 else { return nil }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(status), !data.isEmpty, data.count <= 2 * 1024 * 1024 else {
+                    ClientBadgeLog.once("\(url.absoluteString): answered \(status) with \(data.count) bytes")
+                    return nil
+                }
                 return data
-            } catch { return nil }
+            } catch {
+                ClientBadgeLog.once("\(url.absoluteString): \(error.localizedDescription)")
+                return nil
+            }
         }
         loading[url] = task
         let data = await task.value

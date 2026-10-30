@@ -184,6 +184,7 @@ final class MarketplaceStore {
                 for card in try await client.publisher(publisher).extensions { owned[card.id] = card }
             } catch {
                 ownedFrom.remove(publisher)
+                ClientBadgeLog.once("publisher \(publisher)'s cards from \(client.routes.publisher(publisher).absoluteString): \(Self.words(error)) (\(String(describing: error)))")
             }
         }
     }
