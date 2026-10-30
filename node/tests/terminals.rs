@@ -1643,10 +1643,10 @@ async fn a_direct_path_attaches_and_carries_the_frames_both_ways() {
     assert!(closed["bytes_down"].as_u64().unwrap() > 16 * path.seqs.len() as u64, "{closed}");
     assert!(closes(&mut path.ws, 5.0).await, "the path closes with the terminal");
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "still listening");
+    // the local API keeps the listener up on the loopback (MB-730); a closed terminal's path attaches to nothing
     let log = node.log_text();
     assert!(log.contains("terminal term_d1: path 1 attached from 127.0.0.1"), "{log}");
-    assert!(log.contains("direct paths: no terminal open; not listening"), "{log}");
+    assert!(log.contains("direct paths: no terminal open; back to the loopback only"), "{log}");
     assert!(!log.contains("DIRECT_"), "{log}");
 }
 

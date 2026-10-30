@@ -19,6 +19,9 @@ use crate::wakes::Allow;
 pub const LINKS: usize = 8;
 /// How long a device that joined is trusted before core is asked again.
 pub const KEEP: Duration = Duration::from_secs(60);
+/// How long one already proven here stays trusted while core can't be asked (the stream is down, or the ask failed):
+/// a leave can't reach this node then, so it's short (MB-730; `local.trust_offline_minutes`).
+pub const OFFLINE_KEEP: Duration = Duration::from_secs(60 * 60);
 
 /// Checks the chain core sent for `fp` (`{"chain": [{device, key, name, join}, …]}`, X's own join first)
 /// against this machine's `roots`, and returns the device it proves. Each link's join is a `device.join`
@@ -98,17 +101,34 @@ pub fn check_chain(chain: &Value, fp: &str, roots: &[Device], ws: &str) -> Resul
 pub struct Joined {
     stream: Option<Arc<Stream>>,
     kept: Mutex<HashMap<String, (Device, Instant)>>,
+    offline: Mutex<Duration>,
 }
 
 impl Joined {
     pub fn new(stream: Arc<Stream>) -> Arc<Self> {
-        Arc::new(Joined { stream: Some(stream), kept: Mutex::default() })
+        Arc::new(Joined { stream: Some(stream), kept: Mutex::default(), offline: Mutex::new(OFFLINE_KEEP) })
     }
 
     /// One that never finds a device that joined: only pinned ones count (tests with no core).
     #[cfg(test)]
     pub fn none() -> Arc<Self> {
-        Arc::new(Joined { stream: None, kept: Mutex::default() })
+        Arc::new(Joined { stream: None, kept: Mutex::default(), offline: Mutex::new(OFFLINE_KEEP) })
+    }
+
+    /// How long a device already proven stays trusted while core can't be asked.
+    pub fn set_offline_keep(&self, keep: Duration) {
+        *self.offline.lock().unwrap() = keep;
+    }
+
+    /// Core said this device left: it's trusted no more, at once (the stream's `devices.changed`).
+    #[allow(dead_code)] // the stream's devices.changed will call it (MB-730, the vault and journal steps)
+    pub fn forget(&self, fp: &str) {
+        self.kept.lock().unwrap().remove(&signed::normalize(fp));
+    }
+
+    /// The device if it was proven here within `limit` ago.
+    fn kept_within(&self, fp: &str, limit: Duration) -> Option<Device> {
+        self.kept.lock().unwrap().get(fp).filter(|(_, at)| at.elapsed() < limit).map(|(d, _)| d.clone())
     }
 
     /// The devices a request signed as `signed` may be checked against: this machine's pinned ones, and the
@@ -140,21 +160,24 @@ impl Joined {
     }
 
     async fn joined(&self, fp: &str, roots: &[Device], ws: &str) -> Option<Device> {
-        if let Some((d, at)) = self.kept.lock().unwrap().get(fp) {
-            if at.elapsed() < KEEP {
-                return Some(d.clone());
-            }
+        if let Some(d) = self.kept_within(fp, KEEP) {
+            return Some(d);
         }
         let stream = self.stream.as_ref()?;
         if roots.is_empty() {
             return None;
+        }
+        let grace = *self.offline.lock().unwrap();
+        // core can't be asked: one proven within the grace still counts (a leave can't reach us either)
+        if !stream.is_up() {
+            return self.kept_within(fp, grace);
         }
         let path = format!("/v1/node/devices/{fp}/chain");
         let reply = match stream.call("GET", &path, &Map::new(), &BTreeMap::new(), None).await {
             Ok(r) => r,
             Err(e) => {
                 warn!("asking core whether {fp} joined: {e:?}");
-                return None;
+                return self.kept_within(fp, grace);
             }
         };
         if reply.status == 404 {

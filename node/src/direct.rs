@@ -250,6 +250,25 @@ pub fn bind(port: u16, only: Option<SocketAddr>) -> std::io::Result<(Vec<TcpList
     Ok((out, port))
 }
 
+/// The listener's sockets on this machine's loopback only (`127.0.0.1` and `::1`), for the local API while no pane
+/// needs the wider one (MB-730). An IPv6 loopback that can't be had is left out.
+pub fn bind_loopback(port: u16) -> std::io::Result<(Vec<TcpListener>, u16)> {
+    let listen = |addr: SocketAddr| -> std::io::Result<TcpListener> {
+        let s = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+        s.set_reuseaddr(true)?;
+        s.bind(addr)?;
+        s.listen(128)
+    };
+    let v4 = listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))?;
+    let port = v4.local_addr()?.port();
+    let mut out = vec![v4];
+    match listen(SocketAddr::from((Ipv6Addr::LOCALHOST, port))) {
+        Ok(v6) => out.push(v6),
+        Err(e) => debug!("local API: no IPv6 loopback listener on port {port}: {e}"),
+    }
+    Ok((out, port))
+}
+
 /// One connection to the listener, counted while it lasts.
 pub struct Conn(Arc<AtomicUsize>);
 
@@ -543,21 +562,37 @@ fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(MAX_CALL_FRAME)).max_frame_size(Some(MAX_CALL_FRAME))
 }
 
-/// The WebSocket at `/term`, `/video` or `/call` on a new connection, and which. None for any other path, or a
+/// What a connection to the listener is for: a pane's frames (terminal, video, call), or the local API (`/local`,
+/// MB-730; docs/dev/node-local.md), which only a connection from this machine reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Pane(Proto),
+    Local,
+}
+
+/// What a WebSocket path is for; `/local` only from this machine's own addresses.
+pub fn route(path: &str, loopback: bool) -> Option<Route> {
+    match path {
+        "/term" => Some(Route::Pane(Proto::Term)),
+        "/video" => Some(Route::Pane(Proto::Video)),
+        "/call" => Some(Route::Pane(Proto::Call)),
+        "/local" if loopback => Some(Route::Local),
+        _ => None,
+    }
+}
+
+/// The WebSocket at `/term`, `/video`, `/call` or (from this machine) `/local` on a new connection, and which. None for any other path, or a
 /// request with an `Origin` header: only a browser sends one, so no web page reaches it (a page at
 /// 127.0.0.1:7744 could try).
-pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Proto)> {
+pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Route)> {
     let _ = tcp.set_nodelay(true);
+    // `/local` is for this machine's own apps only (MB-730): never from another address
+    let loopback = tcp.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false);
     let asked = Mutex::new(None);
     // the callback's error is tungstenite's response, by value
     #[allow(clippy::result_large_err)]
     let only_ours = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-        let proto = match req.uri().path() {
-            "/term" => Some(Proto::Term),
-            "/video" => Some(Proto::Video),
-            "/call" => Some(Proto::Call),
-            _ => None,
-        };
+        let proto = route(req.uri().path(), loopback);
         let refused = match proto {
             _ if req.headers().contains_key("origin") => StatusCode::FORBIDDEN,
             None => StatusCode::NOT_FOUND,
