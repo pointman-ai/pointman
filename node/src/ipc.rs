@@ -4,20 +4,20 @@
 //! named pipe behind the same names.
 
 #[cfg(unix)]
-pub use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+pub use tokio::net::unix::OwnedWriteHalf;
 #[cfg(unix)]
 pub use tokio::net::{UnixListener, UnixStream};
 
 /// std's blocking Unix sockets, for the CLI.
 pub mod blocking {
     #[cfg(unix)]
-    pub use std::os::unix::net::{UnixListener, UnixStream};
+    pub use std::os::unix::net::UnixStream;
     #[cfg(windows)]
-    pub use super::windows::blocking::{UnixListener, UnixStream};
+    pub use super::windows::blocking::UnixStream;
 }
 
 #[cfg(windows)]
-pub use windows::{OwnedReadHalf, OwnedWriteHalf, UnixListener, UnixStream};
+pub use windows::{OwnedWriteHalf, UnixListener, UnixStream};
 
 #[cfg(windows)]
 mod windows {
@@ -139,17 +139,6 @@ mod windows {
                 match self.0 {}
             }
             fn flush(&mut self) -> io::Result<()> {
-                match self.0 {}
-            }
-        }
-
-        #[derive(Debug)]
-        pub struct UnixListener(Never);
-        impl UnixListener {
-            pub fn bind(path: impl AsRef<Path>) -> io::Result<UnixListener> {
-                Err(refused(path.as_ref()))
-            }
-            pub fn accept(&self) -> io::Result<(UnixStream, ())> {
                 match self.0 {}
             }
         }

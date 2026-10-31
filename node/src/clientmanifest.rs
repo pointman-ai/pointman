@@ -765,6 +765,7 @@ fn write_in(home: &Path, file: &str, _text: &str) -> Result<(), String> {
     Err(crate::compat::not_yet(&format!("writing {} owner-only", home.join(file).display())).to_string())
 }
 
+#[cfg(unix)]
 fn private_write(path: &Path, text: &str) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -775,6 +776,12 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn private_write(path: &Path, _text: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).to_string())
 }
 
 /// A group's words with its value in: `["--model", "{value}"]` and `opus`.

@@ -3,6 +3,9 @@
 //! as this machine, and the repo written (node/src/cli/profile.rs has the files' own tests, and core's
 //! tests/test_agent_profile_files.py checks what they hold).
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

@@ -3018,8 +3018,6 @@ impl crate::extensions::LiveCalls for Waker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    use crate::compat::fs::PermissionsExt;
 
     fn wake_params() -> Value {
         json!({"run_id": 512, "handle": "scene", "thread": 1229, "folder": "/tmp", "client": "claude",
