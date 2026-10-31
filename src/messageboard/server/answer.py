@@ -26,6 +26,7 @@ class Rows:
         self.here: set[tuple[int, int]] = set()   # (member, workspace): in it, as a read checked
         self.items: dict[int, object] = {}        # tasks, epics, projects, initiatives: their rows, any the answer read
         self.numbers: dict[tuple[str, int | None], dict[str, int]] = {}   # (kind, workspace): {name: its number}
+        self.attached: dict[int, list] = {}       # each post's files as conversations.attached gave them (VEL-9)
 
     def channel(self, n: int, workspace: int):
         """A channel of the workspace the reader may see."""
@@ -125,9 +126,13 @@ def forget(tables: set[str] | None = None) -> None:
             got.catalogues.clear()
         if tables & NAMED:
             got.numbers.clear()
+        if tables & ATTACHED:
+            got.attached.clear()
 
 
 NAMED = {"members", "machines", "vault_items"}     # the tables names.py looks a name's number up in (TYPES-20)
+# the tables a post's files are read from (conversations.attached, with each version's renditions and notes)
+ATTACHED = {"message_attachments", "assets", "versions", "files", "notes", "projects"}
 
 
 def numbers(kind: str, workspace: int | None) -> dict[str, int] | None:

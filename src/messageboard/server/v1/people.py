@@ -376,9 +376,10 @@ def members_by_id(c: sqlite3.Connection, x, workspace_id: int, ids: list[int]) -
     """These members as GET …/members lists them (the ones it leaves out, missing)."""
     if not ids:
         return {}
-    hidden = board.unlisted(c)
-    rows = c.execute(MEMBER_SELECT + f" AND m.id IN ({','.join('?' * len(ids))})", (workspace_id, *ids)).fetchall()
-    return {r["id"]: m for r, m in zip(rows, members_out(c, x, None, rows)) if r["id"] not in hidden}
+    hidden, args = board.unlisted_sql()
+    rows = c.execute(MEMBER_SELECT + f" AND m.id IN ({','.join('?' * len(ids))}) AND m.id NOT IN ({hidden})",
+                     (workspace_id, *ids, *args)).fetchall()
+    return {r["id"]: m for r, m in zip(rows, members_out(c, x, None, rows))}
 
 
 def member_row(c: sqlite3.Connection, x, w: Workspace, handle: str) -> MemberOut:
@@ -408,9 +409,11 @@ def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3
     """People, agents and robots in the workspace, in that order, each with their role, picture, description
     and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
     posted and that nothing would answer for now (board.unlisted)."""
-    hidden = board.unlisted(c)
-    rows = c.execute(MEMBER_SELECT + " ORDER BY m.kind = 'robot', m.kind = 'agent', m.handle", (w.id,)).fetchall()
-    return members_out(c, request.app.state.ctx, w, [r for r in rows if r["id"] not in hidden])
+    # (those left out, in the read: most members are benches' and tests' sessions; VEL-9)
+    hidden, args = board.unlisted_sql()
+    rows = c.execute(MEMBER_SELECT + f" AND m.id NOT IN ({hidden}) ORDER BY m.kind = 'robot', m.kind = 'agent', m.handle",
+                     (w.id, *args)).fetchall()
+    return members_out(c, request.app.state.ctx, w, rows)
 
 
 @router.get("/workspaces/{ws}/api-calls", response_model=list[ApiCallOut], tags=["workspaces"])

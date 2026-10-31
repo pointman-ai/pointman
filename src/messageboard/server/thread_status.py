@@ -116,7 +116,7 @@ def status(conn, thread_id: int) -> list[dict]:
                                                   'machine')} "
         f"FROM members "
         f"WHERE id IN ({marks})", list(lines))}
-    seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
+    seen = machines_seen(conn, {m["machine"] for m in members.values()})
     for aid, line in lines.items():
         m = members.get(aid)
         line["handle"] = m["handle"] if m else None
@@ -172,6 +172,14 @@ def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
                       "run": None, "thread": helpers[0]["thread_id"]}
 
 
+def machines_seen(conn, machines: set) -> dict[str, float]:
+    """When each of these machines' nodes was last seen, by name: only theirs, not every row of `agents`, whose
+    rows every heartbeat rewrites (VEL-9: reading them all took 34 ms in a Needs you read)."""
+    machines = [m for m in machines if m]
+    return dict(conn.execute("SELECT name, last_seen FROM agents WHERE name = ANY(?)", (machines,)).fetchall()
+                ) if machines else {}
+
+
 STUCK = 30 * 60            # a run with nothing for this long is in its waker's Needs you (MB-102)
 
 
@@ -180,12 +188,13 @@ def stuck_runs(conn) -> list[tuple[int, str]]:
     machine's node hasn't been seen for 2 min: for the person whose post woke it (decisions.needs_you).
     A run that moves again, or ends, drops out by itself."""
     now = db.now()
-    seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
+    runs = conn.execute(f"""SELECT r.trigger_message_id, r.started_at, r.activity_at,
+                                   {names.machine_named('COALESCE(m.wake_machine_id, m.spawned_machine_id, m.machine_id)', 'machine')}
+                           FROM agent_runs r JOIN members m ON m.id = r.member_id
+                           WHERE r.status = 'running' AND r.trigger_message_id IS NOT NULL""").fetchall()
+    seen = machines_seen(conn, {r["machine"] for r in runs})
     out = []
-    for r in conn.execute(f"""SELECT r.trigger_message_id, r.started_at, r.activity_at,
-                                     {names.machine_named('COALESCE(m.wake_machine_id, m.spawned_machine_id, m.machine_id)', 'machine')}
-                             FROM agent_runs r JOIN members m ON m.id = r.member_id
-                             WHERE r.status = 'running' AND r.trigger_message_id IS NOT NULL"""):
+    for r in runs:
         mach = r["machine"]
         if mach and mach in seen and now - seen[mach] > OFFLINE:
             out.append((r["trigger_message_id"], "offline"))

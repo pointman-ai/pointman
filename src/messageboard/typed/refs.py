@@ -156,17 +156,8 @@ def _ids(x, kind: str, given: set[str]) -> dict[str, tuple[int, str]]:
     """{name as given: (number, the id's prefix)} for those there are: a past name finds it too."""
     from ..server import names
     if kind in ("member", "machine", "secret"):
-        lookup = {"member": lambda: names.member_ids(x.c, given), "machine": lambda: names.machine_ids(x.c, given),
-                  "secret": lambda: names.secret_ids(x.c, _ws(x), given)}[kind]
-        try:
-            found = lookup()
-        except names.NotFound:
-            found = {}
-            for g in given:   # the batch stops at the first it doesn't know: the others one by one
-                try:
-                    found[g] = getattr(names, kind)(x.c, *(() if kind != "secret" else (_ws(x),)), name=g)
-                except names.NotFound:
-                    pass
+        # those there are, in one statement: not one each once any is missing (VEL-9: 11 of GET …/nodes' 31)
+        found = names.found_ids(x.c, kind, given, _ws(x) if kind == "secret" else None)
         return {g: (n, prefix(kind)) for g, n in found.items()}
     if kind == "workspace":
         return {r["slug"]: (r["id"], "ws") for r in _rows(x, "SELECT id, slug FROM workspaces WHERE slug IN ({marks})",
