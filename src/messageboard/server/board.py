@@ -59,15 +59,18 @@ def member_by_handle(conn, handle: str) -> sqlite3.Row | None:
                         (handle.lstrip("@").lower(),)).fetchone()
 
 
-def members(conn) -> list[sqlite3.Row]:
+def members(conn, listed: bool = False) -> list[sqlite3.Row]:
     """Everyone on the board, less agents that were despawned (their posts still show them): people, agents, then
-    robots."""
+    robots. `listed`: less the `unlisted` agents too, left out in the read rather than after it: most members are
+    benches' and tests' sessions (VEL-9)."""
     from . import agent_registry
+    hidden, args = unlisted_sql() if listed else ("", ())
     return conn.execute(f"""SELECT m.*, {names.member_machines('m')}, p.handle AS parent_handle,
                                    {agent_registry.member_client_columns()} FROM members m
                             {agent_registry.member_client_joins()}
                             LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
-                           ORDER BY m.kind = 'robot', m.kind DESC, m.handle""").fetchall()
+                            {f"AND m.id NOT IN ({hidden})" if listed else ""}
+                           ORDER BY m.kind = 'robot', m.kind DESC, m.handle""", args).fetchall()
 
 
 LIVE_SECONDS = 600       # seen this recently: a session is using the board now
@@ -96,16 +99,21 @@ def unlisted(conn) -> set[int]:
     tests leave many), or an agent added more than a day ago that the Mac doesn't wake and that has never
     used the board. Agents spawned with /spawn are always listed until /despawn. Their rows stay (a
     mention or a profile still finds them), and one is listed again once it posts or its session opens."""
+    sql, args = unlisted_sql()
+    return {r[0] for r in conn.execute(sql, args)}
+
+
+def unlisted_sql() -> tuple[str, tuple]:
+    """`unlisted`'s read, (SQL, its arguments), for a list to leave them out in its own: `m.id NOT IN (…)`."""
     open_ = ",".join("?" * len(sessions.OPEN))
-    return {r[0] for r in conn.execute(f"""
-        SELECT m.id FROM members m
-        WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND m.spawned_by IS NULL
-          AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.author_id = m.id)
-          AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.member_id = m.id
+    return (f"""SELECT u.id FROM members u
+        WHERE u.kind = 'agent' AND u.despawned_at IS NULL AND u.spawned_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.author_id = u.id)
+          AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.member_id = u.id
                           AND r.status IN ('running', 'cancelling'))
-          AND CASE WHEN m.session_id IS NOT NULL THEN COALESCE(m.session_status, '') NOT IN ({open_})
-                   ELSE m.wake = 0 AND m.last_seen IS NULL AND m.created_at < ? END""",
-        (*sessions.OPEN, db.now() - UNUSED_DAYS * 86400))}
+          AND CASE WHEN u.session_id IS NOT NULL THEN COALESCE(u.session_status, '') NOT IN ({open_})
+                   ELSE u.wake = 0 AND u.last_seen IS NULL AND u.created_at < ? END""",
+            (*sessions.OPEN, db.now() - UNUSED_DAYS * 86400))
 
 
 def available_members(conn, viewer_id: int, thread_id: int | None = None,
@@ -149,10 +157,9 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
     anywhere = last_posts("1 = 1", ())
-    hidden = unlisted(conn)
     out = []
-    for m in members(conn):
-        if m["id"] == viewer_id or m["id"] in daemons or m["id"] in hidden or m["kind"] == "robot":
+    for m in members(conn, listed=True):
+        if m["id"] == viewer_id or m["id"] in daemons or m["kind"] == "robot":
             continue
         if m["id"] in working:
             status = "working"

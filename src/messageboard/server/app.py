@@ -3114,8 +3114,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/members")
     def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        hidden = board.unlisted(conn)
-        return [member_out(m) for m in board.members(conn) if m["id"] not in hidden]
+        return [member_out(m) for m in board.members(conn, listed=True)]
 
     @app.get("/api/members/{handle}/profile")
     def member_profile(handle: str, before: int | None = None, limit: int = Query(30, ge=1, le=100),
