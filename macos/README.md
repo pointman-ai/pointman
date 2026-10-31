@@ -162,8 +162,9 @@ Mac, and whenever Pointman › Check for Updates… (⌃⌘U) asks.
 4. One prompt, once no key has been pressed for 30 s and no reply is half typed: Return restarts into it, Esc (Later)
    swaps it in when Pointman quits. The swap is one rename (`renamex_np`'s RENAME_SWAP) with the running app's bundle,
    if that's still the build running. The prompt closes before the app quits (AppKit ignores terminate while a sheet
-   is up, MB-775); one still running 10 s after says so. The new one opens once the old has quit, and its launch
-   registers This Mac's node again for the new build (`ThisMacNode.heal`, MB-557).
+   is up, MB-775); one still running 10 s after says the new build is installed (read from disk) and to press ⌘Q and
+   open it again. The new one opens once the old has quit, and its launch registers This Mac's node again for the new
+   build (`ThisMacNode.heal`, MB-557).
 
 A step that fails leaves the running app as it is, and says why. Only the download's build updates itself: one made
 on a Mac (Xcode's, keys-smoke, an install script's) is signed by another team or ad hoc, and the download's in its

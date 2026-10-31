@@ -21,7 +21,7 @@ final class MacUpdater {
         case restarting(MacRelease)
         /// the newest build is the one running (or older), as at `checked`
         case upToDate
-        /// a step didn't work, and why: the running app stays as it is
+        /// a step didn't work, and why: the running app stays as it is, or after the swap the new build is `installed`
         case failed(String)
         /// this build doesn't update itself, and why
         case notTheDownload(String)
@@ -38,9 +38,9 @@ final class MacUpdater {
     /// `app.mac.updates` as this Mac reads it (UpdatePrompt keeps it current)
     var automatic = true
 
-    /// this app's build (CFBundleVersion) and where it is
+    /// this app's build (CFBundleVersion) and where it is (keys-smoke's swap stand-in puts a build somewhere else)
     let running: String?
-    let bundle: URL
+    var bundle: URL
     /// why this build doesn't update itself, or nil when it does (only the download's does: whyNot)
     let whyNot: String?
     /// where releases are listed, where builds are fetched to, and what they're checked for: the real ones, but in
@@ -192,7 +192,7 @@ final class MacUpdater {
                 await closePrompt()
                 if let quit { try quit(release) } else { try reopenAndQuit(release) }
                 try? await Task.sleep(for: quitFor)
-                throw MacUpdates.Problem("Pointman \(release.build) is in place, but this one didn't quit: quit Pointman and open it again.")
+                throw MacUpdates.Problem("It didn't restart by itself. Press ⌘Q, then open Pointman again.")
             } catch {
                 state = .failed(LoadFailure(error).message)
                 MacUpdates.log.error("UPDATE didn't go in: \(LoadFailure(error).message, privacy: .public)")
@@ -200,6 +200,13 @@ final class MacUpdater {
                 prompting = true
             }
         }
+    }
+
+    /// The build where this app was put, when it isn't the one running: a step after the swap that failed (it didn't
+    /// quit, or couldn't open the new one) leaves the new build installed. Read from disk, not kept (MB-775).
+    var installed: String? {
+        guard let there = MacUpdates.bundleVersion(bundle), there != running else { return nil }
+        return there
     }
 
     /// Later (or Esc): a build that's ready goes in when Pointman quits. Any other end of the prompt just closes it.
@@ -237,7 +244,7 @@ final class MacUpdater {
         do {
             try MacUpdates.reopen(bundle, after: getpid())
         } catch {
-            throw MacUpdates.Problem("Pointman \(release.build) is in place, but couldn't be opened (\(LoadFailure(error).message)): quit Pointman and open it again.")
+            throw MacUpdates.Problem("It couldn't open itself (\(LoadFailure(error).message)). Press ⌘Q, then open Pointman again.")
         }
         MacUpdates.log.notice("UPDATE quitting into \(release.build, privacy: .public)")
         NSApp.terminate(nil)

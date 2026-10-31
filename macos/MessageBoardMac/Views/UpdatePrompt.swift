@@ -86,19 +86,19 @@ struct UpdatePrompt: View {
         }
     }
 
-    private var title: String {
+    var title: String {
         switch updater.state {
         case .idle, .checking: "Checking for updates…"
         case .fetching(let r): "Fetching Pointman \(r.build)…"
         case .ready(let r, _): "Pointman \(r.build) is ready"
         case .restarting(let r): "Restarting into Pointman \(r.build)…"
         case .upToDate: "Pointman is up to date"
-        case .failed: "Pointman couldn't update"
+        case .failed: updater.installed.map { "Pointman \($0) is installed" } ?? "Pointman couldn't update"
         case .notTheDownload: "This Pointman doesn't update itself"
         }
     }
 
-    private var detail: String {
+    var detail: String {
         let have = updater.running.map { "You have \($0). " } ?? ""
         switch updater.state {
         case .idle, .checking:
@@ -113,7 +113,7 @@ struct UpdatePrompt: View {
         case .upToDate:
             return "\(have)That's the newest build of the download."
         case .failed(let why):
-            return "\(why) The Pointman you have stays as it is."
+            return updater.installed == nil ? "\(why) The Pointman you have stays as it is." : why     // after the swap (MB-775)
         case .notTheDownload(let why):
             return why
         }
@@ -179,7 +179,7 @@ struct UpdatesSection: View {
         case .ready(let r, _): return updater.atQuit ? "\(r.build) goes in when you quit" : "\(r.build) is ready"
         case .restarting(let r): return "Restarting into \(r.build)…"
         case .upToDate: return "Up to date\(when)"
-        case .failed(let why): return "Last check didn't work\(when): \(why)"
+        case .failed(let why): return updater.installed.map { "\($0) is installed: \(why)" } ?? "Last check didn't work\(when): \(why)"
         case .notTheDownload: return "Not the download"
         }
     }

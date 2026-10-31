@@ -84,16 +84,28 @@ import SwiftUI
           installed.builds == ["202610210530"] && said == "The stand-in didn't swap anything." && failed != nil && window.attachedSheet == nil,
           "installs \(installed.builds), said \(said ?? "nothing"), shown \(failed != nil), closed \(window.attachedSheet == nil)")
 
-    // one that goes in: the prompt closes before the quit (AppKit ignores terminate while a sheet is up, MB-775), and
-    // one still running after it says so, rather than sitting at "Restarting…" for good
+    // one that goes in (a stand-in swap: the new build's Info.plist where this app is said to be): the prompt closes
+    // before the quit (AppKit ignores terminate while a sheet is up, MB-775), and one still running after says the new
+    // build is installed and how to open it, rather than sitting at "Restarting…" for good
     final class Quits { var sheets: [Bool] = [] }
-    let quits = Quits(), quitForWas = updater.quitFor
-    updater.install = { release, _ in installed.builds.append(release.build) }
+    let quits = Quits(), quitForWas = updater.quitFor, bundleWas = updater.bundle
+    let swappedIn = URL(filePath: NSTemporaryDirectory()).appending(path: "keys-smoke-updates/swapped/Pointman.app")
+    try? FileManager.default.removeItem(at: swappedIn)
+    updater.bundle = swappedIn
+    updater.install = { release, _ in
+        installed.builds.append(release.build)
+        let contents = swappedIn.appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": release.build], format: .xml, options: 0)
+            .write(to: contents.appending(path: "Info.plist"))
+    }
     updater.quit = { _ in quits.sheets.append(window.attachedSheet != nil) }
     updater.quitFor = .seconds(2)
     defer {
         updater.quit = nil
         updater.quitFor = quitForWas
+        updater.bundle = bundleWas
+        try? FileManager.default.removeItem(at: swappedIn)
     }
     updater.offer(release, app: staged)
     let third = await sheet()
@@ -103,13 +115,16 @@ import SwiftUI
     let closed = window.attachedSheet == nil
     let stuck = await sheet()
     let didntQuit: String? = if case .failed(let why) = updater.state { why } else { nil }
+    let words = UpdatePrompt(updater: updater)
+    let title = words.title, detail = words.detail
     await updateShot("update-didnt-quit", stuck)
     if let stuck { await press("enter", window: stuck, gap: 1.0) }
-    check("Restart Now closes the prompt before it quits (a sheet up keeps the app from quitting); one that didn't quit says so, and Return closes it",
+    check("Restart Now closes the prompt before it quits (a sheet up keeps the app from quitting); one that didn't quit says the new build is installed and how to open it; Return closes it",
           closed && quits.sheets == [false] && installed.builds == ["202610210530", "202610210530"]
-          && didntQuit == "Pointman 202610210530 is in place, but this one didn't quit: quit Pointman and open it again."
+          && didntQuit == "It didn't restart by itself. Press ⌘Q, then open Pointman again."
+          && title == "Pointman 202610210530 is installed" && detail == didntQuit
           && stuck != nil && window.attachedSheet == nil,
-          "closed \(closed), sheet up at quit \(quits.sheets), installs \(installed.builds), said \(didntQuit ?? "nothing"), shown again \(stuck != nil), closed after \(window.attachedSheet == nil)")
+          "closed \(closed), sheet up at quit \(quits.sheets), installs \(installed.builds), said \(title.debugDescription) / \(detail.debugDescription), shown again \(stuck != nil), closed after \(window.attachedSheet == nil)")
 
     // ⌃⌘U, Check for Updates…: asked, the prompt shows at once, here why this build doesn't update itself
     window.makeFirstResponder(nil)

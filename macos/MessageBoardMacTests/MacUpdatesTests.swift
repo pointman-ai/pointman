@@ -201,15 +201,20 @@ final class MacUpdatesTests: XCTestCase {
     // MARK: restarting into it
 
     /// Restart Now closes the prompt before it quits: AppKit ignores terminate while a sheet is up, and the Air sat at
-    /// "Restarting into Pointman 202610310503" with its new build in place (MB-775). Still running after the quit, it
-    /// says so.
+    /// "Restarting into Pointman 202610310503" with its new build in place (MB-775). Still running after the quit, the
+    /// prompt says the new build is installed and how to open it, read from the build on disk.
     @MainActor
     func testRestartNowClosesThePromptThenQuitsAndSaysWhenItDidnt() async throws {
-        let updater = MacUpdater(running: "202610210520", bundle: root.appending(path: "Pointman.app"), team: MacUpdates.team)
+        let applications = root.appending(path: "Applications")
+        let bundle = try standInApp(build: "202610210520", in: applications)
+        let updater = MacUpdater(running: "202610210520", bundle: bundle, team: MacUpdates.team)
         final class Quits { var prompting: [Bool] = [] }
         let quits = Quits(), release = standInListed(build: "202610210530")
-        updater.install = { _, _ in }
-        updater.quit = { _ in quits.prompting.append(updater.prompting) }
+        updater.install = { [self] _, _ in                       // the swap, as far as the disk shows it
+            try FileManager.default.removeItem(at: bundle)
+            try standInApp(build: "202610210530", in: applications)
+        }
+        updater.quit = { [unowned updater] _ in quits.prompting.append(updater.prompting) }
         updater.quitFor = .milliseconds(300)
         updater.offer(release, app: root.appending(path: "202610210530/Pointman.app"))
         updater.prompting = true
@@ -217,14 +222,19 @@ final class MacUpdatesTests: XCTestCase {
         XCTAssertEqual(updater.state, .restarting(release))
         for _ in 0..<50 where updater.state == .restarting(release) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(quits.prompting, [false], "the prompt closed before the quit")
-        XCTAssertEqual(updater.state, .failed("Pointman 202610210530 is in place, but this one didn't quit: quit Pointman and open it again."))
+        XCTAssertEqual(updater.state, .failed("It didn't restart by itself. Press ⌘Q, then open Pointman again."))
         XCTAssertTrue(updater.prompting, "it says so, rather than sitting at Restarting… for good")
+        XCTAssertEqual(updater.installed, "202610210530")
+        let prompt = UpdatePrompt(updater: updater)
+        XCTAssertEqual(prompt.title, "Pointman 202610210530 is installed")
+        XCTAssertEqual(prompt.detail, "It didn't restart by itself. Press ⌘Q, then open Pointman again.")
     }
 
-    /// An install that fails never gets to the quit, and says why.
+    /// An install that fails never gets to the quit, says why, and the build on disk is still the one running.
     @MainActor
     func testAFailedInstallDoesntQuit() async throws {
-        let updater = MacUpdater(running: "202610210520", bundle: root.appending(path: "Pointman.app"), team: MacUpdates.team)
+        let bundle = try standInApp(build: "202610210520", in: root.appending(path: "Applications"))
+        let updater = MacUpdater(running: "202610210520", bundle: bundle, team: MacUpdates.team)
         final class Quits { var count = 0 }
         let quits = Quits(), release = standInListed(build: "202610210530")
         updater.install = { _, _ in throw MacUpdates.Problem("The stand-in didn't swap anything.") }
@@ -236,6 +246,19 @@ final class MacUpdatesTests: XCTestCase {
         XCTAssertEqual(updater.state, .failed("The stand-in didn't swap anything."))
         XCTAssertEqual(quits.count, 0)
         XCTAssertTrue(updater.prompting)
+        XCTAssertNil(updater.installed)
+        let prompt = UpdatePrompt(updater: updater)
+        XCTAssertEqual(prompt.title, "Pointman couldn't update")
+        XCTAssertEqual(prompt.detail, "The stand-in didn't swap anything. The Pointman you have stays as it is.")
+    }
+
+    /// What's installed is read from disk: nothing when the bundle there is the build running, or can't be read.
+    @MainActor
+    func testInstalledIsTheBuildOnDiskWhenItIsntTheOneRunning() throws {
+        let bundle = try standInApp(build: "202610210530", in: root.appending(path: "Applications"))
+        XCTAssertEqual(MacUpdater(running: "202610210520", bundle: bundle, team: MacUpdates.team).installed, "202610210530")
+        XCTAssertNil(MacUpdater(running: "202610210530", bundle: bundle, team: MacUpdates.team).installed)
+        XCTAssertNil(MacUpdater(running: "202610210520", bundle: root.appending(path: "Gone.app"), team: MacUpdates.team).installed)
     }
 
     // MARK: stand-ins
