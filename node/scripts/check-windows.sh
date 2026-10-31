@@ -11,5 +11,8 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="${CARGO_TARGET_X86_64_PC_WINDO
 [ $# -gt 0 ] || set -- check
 cmd=$1
 shift
+# the node itself first (what a Windows install runs), then its tests and crates/'s
+cargo "$cmd" --target x86_64-pc-windows-gnu --bins --locked "$@"
 cargo "$cmd" --target x86_64-pc-windows-gnu --all-targets --keep-going --locked "$@"
-cargo "$cmd" --manifest-path ../crates/pointman-vault/Cargo.toml --target x86_64-pc-windows-gnu --all-targets --keep-going --locked "$@"
+cargo "$cmd" --manifest-path ../crates/pointman-vault/Cargo.toml --target x86_64-pc-windows-gnu --all-targets --keep-going \
+    --locked "$@"

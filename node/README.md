@@ -36,6 +36,16 @@ cargo test                     # unit tests, end to end against a mock core, the
 cargo clippy --all-targets -- -D warnings
 ```
 
+### Windows (MB-358)
+
+The node compiles for Windows (`x86_64-pc-windows-gnu`): `scripts/check-windows.sh` checks it from Linux, and
+`.github/workflows/node-windows.yml` runs that on every push to node/ or crates/. It doesn't run there yet. What
+differs is in `src/compat.rs` and `src/ipc.rs`, and in the `#[cfg(windows)]` twin beside each Unix-only function.
+Terminals and their keepers (`termkeep_windows.rs`), `pointman attach`, a workflow's run steps
+(`workflow_run_windows.rs`), the local socket (MB-360's named pipe to come) and owner-only files (MB-361) all say
+"not on Windows yet". A mode that keeps others out is refused there, never skipped. The tests that drive the node
+through its Unix socket, signals or sh stand-ins are Unix only.
+
 ## The command line
 
 ```text
