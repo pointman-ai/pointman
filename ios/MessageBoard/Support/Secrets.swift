@@ -273,7 +273,7 @@ struct SecretSheet: View {
 
     private var canStore: Bool {
         if let form = draft.form?.form {
-            return !storing && form.accepts(draft.value) && (!form.asksLabel || CredentialForm.validLabel(draft.label))
+            return !storing && form.accepts(draft.value) && form.labelOK(draft.label)
         }
         return !storing && !draft.value.isEmpty && draft.name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_.\-]*/) != nil
     }
@@ -410,7 +410,7 @@ struct SecretSheet: View {
                     Text("That doesn't look like a \(f.form.title)\(f.form.placeholder.map { " (\($0))" } ?? "").")
                         .foregroundStyle(Tone.needsYou)
                 }
-                if !signs { labelProblem(f) }
+                if !signs || !f.form.asksLabel { labelProblem(f) }   // a fixed item's label came with the command
                 // the extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words
                 Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
                      + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
@@ -434,14 +434,14 @@ struct SecretSheet: View {
     }
 
     @ViewBuilder private func labelProblem(_ f: ExtensionForm) -> some View {
-        if f.form.asksLabel && !draft.label.isEmpty && !CredentialForm.validLabel(draft.label) {
-            Text("A label is lowercase letters, digits, - and _.").foregroundStyle(Tone.needsYou)
+        if !draft.label.isEmpty && !f.form.labelOK(draft.label) {
+            Text(f.form.labelRule).foregroundStyle(Tone.needsYou)
         }
     }
 
     /// The vault item the form stores, with the label typed so far.
     private func item(_ f: ExtensionForm) -> String {
-        f.form.asksLabel && !draft.label.isEmpty ? f.form.name(label: draft.label) : f.form.item
+        draft.label.isEmpty ? f.form.item : f.form.name(label: draft.label)
     }
 
     private func signedIn(_ s: ExtensionSignIn.State, _ f: ExtensionForm) {
@@ -525,7 +525,7 @@ struct SecretSheet: View {
         problem = nil
         defer { storing = false }
         var d = draft
-        if let form = d.form?.form { d.name = form.asksLabel ? form.name(label: d.label) : form.item }
+        if let form = d.form?.form { d.name = form.name(label: d.label) }
         d.access = HandleList.handles(in: others)
         do {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
@@ -576,7 +576,7 @@ struct SignInSection: View {
         _code = State(initialValue: kept?.code ?? "")
     }
 
-    private var labelOK: Bool { !form.form.asksLabel || CredentialForm.validLabel(label) }
+    private var labelOK: Bool { form.form.labelOK(label) }
     /// the extension by its own name ("GitHub"), as its manifest has it
     private var site: String { model.extensions?.first { $0.id == form.ext }?.name ?? form.ext.capitalized }
 

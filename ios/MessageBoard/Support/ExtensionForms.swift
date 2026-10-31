@@ -29,8 +29,23 @@ struct CredentialForm: Codable, Hashable {
     var asksLabel: Bool { item.contains("{label}") }
     var missing: Bool { (have ?? 0) < (needed ?? 0) }
 
-    /// The vault name for this label: "rota.work".
-    func name(label: String) -> String { item.replacingOccurrences(of: "{label}", with: label) }
+    /// The vault name for this label: "rota.work". A fixed item takes one for another beside it: `/grok add work` is
+    /// "grok.key.work", the item `/secrets add grok.key.work` makes (EXT-115; James, thread 8028 [28661]).
+    func name(label: String) -> String {
+        if asksLabel { return item.replacingOccurrences(of: "{label}", with: label) }
+        return label.isEmpty ? item : "\(item).\(label)"
+    }
+
+    /// Whether the label will do: one a form asks for must be there; a fixed item's may be left out, and is one a
+    /// session hook can name (`validKeyLabel`), so no key is sealed that a run can't use.
+    func labelOK(_ label: String) -> Bool {
+        asksLabel ? Self.validLabel(label) : label.isEmpty || Self.validKeyLabel(label)
+    }
+
+    /// What a label here may be, for when it won't do.
+    var labelRule: String {
+        asksLabel ? "A label is lowercase letters, digits, - and _." : "A label here is lowercase letters, digits and -."
+    }
 
     /// Whether a pasted value fits the form's pattern (all of it); no pattern takes anything.
     func accepts(_ v: String) -> Bool {
@@ -41,6 +56,10 @@ struct CredentialForm: Codable, Hashable {
 
     /// A label as a vault name's part: lowercase letters, digits, - and _.
     static func validLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9_\-]{0,31}/) != nil }
+
+    /// A fixed item's label, after its "." (grok.key.work): the one a session hook names a client's key by
+    /// (SessionPrepareResponse.key_label), so no _ or ".".
+    static func validKeyLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9\-]{0,31}/) != nil }
 }
 
 /// An extension a node runs, as `NodeOut.extensions` has it.
@@ -107,12 +126,13 @@ enum ExtensionForms {
     }
 
     /// "/rota add work": with a verb that names its form, the word after it is the new item's label
-    /// (patchbay, 1018 [4486]), put in the sheet for you.
+    /// (patchbay, 1018 [4486]), put in the sheet for you; a fixed item's too ("/grok add work", EXT-115), lowercased
+    /// as the label field would, since that form has no field to fix it in.
     static func label(_ text: String, commands: [BoardCommand]) -> String? {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
         guard words.count == 3, words[0].hasPrefix("/"),
               formVerb(String(words[0].dropFirst()), words[1], commands) != nil else { return nil }
-        return words[2]
+        return words[2].lowercased()
     }
 
     /// The command as you type it: the box hands over once it names a form (an only one counts) and

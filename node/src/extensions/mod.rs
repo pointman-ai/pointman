@@ -2386,15 +2386,7 @@ impl Extensions {
                 .manifest
                 .credentials
                 .iter()
-                .map(|c| {
-                    let n = match c.item.strip_suffix("{label}") {
-                        Some(prefix) => {
-                            names.iter().filter(|n| n.starts_with(prefix) && n.len() > prefix.len()).count()
-                        }
-                        None => names.iter().filter(|n| **n == c.item).count(),
-                    };
-                    (c.id.clone(), n as u32)
-                })
+                .map(|c| (c.id.clone(), names.iter().filter(|n| c.counts(n)).count() as u32))
                 .collect();
             self.have.lock().unwrap().insert(host.id.clone(), counts);
         }
@@ -2419,17 +2411,7 @@ impl Extensions {
                     if form_id.is_empty() { "that" } else { form_id }
                 )
             })?;
-        let label = label.unwrap_or("").trim().to_lowercase();
-        let labelled = form.item.contains("{label}");
-        let label_ok = |l: &str| {
-            (1..=32).contains(&l.len())
-                && l.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-                && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
-        };
-        if labelled && !label_ok(&label) {
-            return Err("a label: lowercase letters, digits, . _ -".into());
-        }
-        let item = if labelled { form.item.replace("{label}", &label) } else { form.item.clone() };
+        let item = form.name(label.unwrap_or(""))?;
         Ok((host, form, item))
     }
 
@@ -2616,7 +2598,8 @@ fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Re
     Ok(())
 }
 
-/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault.
+/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault, and so the only labels a
+/// fixed credential item takes (`/grok add work`, EXT-115).
 fn valid_key_label(l: &str) -> bool {
     (1..=32).contains(&l.len())
         && l.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
