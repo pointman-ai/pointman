@@ -9,8 +9,9 @@
 //!   then `run-N.json`) are one run, oldest first, so its events are a function of its files alone.
 //! - **Masked first** ([`Masker`]): the secrets the run was given (the run's env by name, `pointman secrets run`'s
 //!   values, as salted hashes in `run-N.masks`, never the values), and known key shapes. Each becomes «secret».
-//! - **Sent** in batches (100 events, or a second's worth) with AppendRunEvents. Core keeps the first of a seq sent
-//!   twice, so a node started later sends the run's first event again, hears core's last, and goes on from there.
+//! - **Sent** in batches (100 events, or once the first has waited 2 s: VEL-9) with AppendRunEvents. Core keeps the
+//!   first of a seq sent twice, so a node started later sends the run's first event again, hears core's last, and
+//!   goes on from there.
 //! - **At its end** the run's whole log, masked and gzipped, goes to the workspace (CreateUpload) and is attached
 //!   (AttachRunLog). `run-N.trace` marks a trace that isn't finished in core; a node started later finishes it.
 //! - **Backfill** (`pointman traces backfill`): the logs already on disk, oldest first, paced, the same way.
@@ -47,8 +48,9 @@ const MAX_TEXT: usize = 16384;
 /// frame escapes the body's quotes again).
 const BATCH: usize = 100;
 const BATCH_BYTES: usize = 256 << 10;
-/// How long new events wait for more before they go.
-const SEND_EVERY: Duration = Duration::from_secs(1);
+/// How long new events wait for more before they go: a tool's call and its result, and what's said around them, go in
+/// one call, not one each (VEL-9: 1 s since the last send let a lone event go alone, ~2 calls a tool call).
+const SEND_EVERY: Duration = Duration::from_secs(2);
 /// How often a run's log is read.
 const TICK: Duration = Duration::from_millis(250);
 /// Waits before trying again: doubling from the first, at most the last.
@@ -878,13 +880,17 @@ pub struct Outbox {
     pub pending: VecDeque<pb::RunEvent>,
     /// Unknown until core answers once: then the first send is the run's first event alone, whose answer says.
     pub acked: Option<i64>,
-    last_sent: Option<Instant>,
+    /// Since when the first event not yet sent has waited.
+    waiting: Option<Instant>,
     /// A wait between one batch and the next (backfill's pace).
     pub pause: Duration,
 }
 
 impl Outbox {
     pub fn push(&mut self, events: Vec<pb::RunEvent>) {
+        if self.pending.is_empty() && !events.is_empty() {
+            self.waiting = Some(Instant::now());
+        }
         self.pending.extend(events);
     }
 
@@ -894,15 +900,23 @@ impl Outbox {
                 self.pending.pop_front();
             }
         }
+        if self.pending.is_empty() {
+            self.waiting = None;
+        }
     }
 
-    /// Whether what's waiting should go now: a batch's worth, a second's wait, or all of it at the end.
+    /// Whether what's waiting should go now: a batch's worth, the first of it waited SEND_EVERY, or all of it at the
+    /// end.
     pub fn due(&self, all: bool) -> bool {
+        self.due_at(all, Instant::now())
+    }
+
+    fn due_at(&self, all: bool, now: Instant) -> bool {
         !self.pending.is_empty()
             && (all
                 || self.acked.is_none()
                 || self.pending.len() >= BATCH
-                || self.last_sent.is_none_or(|t| t.elapsed() >= SEND_EVERY))
+                || self.waiting.is_none_or(|t| now.duration_since(t) >= SEND_EVERY))
     }
 
     /// The next batch: the first event alone while core's last isn't known, else up to BATCH events in BATCH_BYTES.
@@ -933,7 +947,6 @@ impl Outbox {
             let want = batch.last().map_or(0, |e| e.seq);
             let last = core.append(ws, run, batch).await?;
             self.acked = Some(self.acked.map_or(last, |a| a.max(last)));
-            self.last_sent = Some(Instant::now());
             self.drop_acked();
             if last < want {
                 return Err(Failed::Again(format!("core's last for run {run} is {last}, not {want}: no progress")));
@@ -1865,6 +1878,34 @@ mod tests {
         }
         let n = big.batch().len();
         assert!(n > 1 && n < 40, "{n}");
+    }
+
+    #[test]
+    fn new_events_wait_2_s_for_more_from_the_first_of_them() {
+        let mut mapper = Mapper::new(5, 0, None, HashMap::new());
+        let mut said = |t: &str| {
+            let line = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}});
+            mapper.line(&line.to_string(), &m())
+        };
+        let mut first = Outbox::default();
+        first.push(said("a"));
+        assert!(first.due(false), "the run's first event goes at once: core's answer says its last");
+
+        let mut out = Outbox { acked: Some(0), ..Default::default() };
+        assert!(!out.due(false), "nothing waiting");
+        out.push(said("b"));
+        let t0 = out.waiting.expect("waiting from now");
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        assert!(!out.due_at(false, at(250)) && !out.due_at(false, at(1999)), "a lone event waits for more");
+        out.push(said("c"));
+        assert_eq!(out.waiting, Some(t0), "from the first of them");
+        assert!(out.due_at(false, at(2000)), "then they go together");
+        assert!(out.due_at(true, at(0)), "all of it at the run's end");
+        out.acked = Some(2);
+        out.drop_acked();
+        assert!(out.pending.is_empty() && out.waiting.is_none(), "all in core");
+        out.push(said("d"));
+        assert!(out.waiting.is_some(), "the next waits from its own");
     }
 
     #[test]
