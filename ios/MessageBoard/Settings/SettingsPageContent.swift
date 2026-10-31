@@ -83,7 +83,7 @@ struct BoardSection: View {
                 }
             }
             .settingStop(SettingsItem.board.id)
-            SwitchWorkspaceRow()
+            if model.keychainLoaded { SwitchWorkspaceRow() }   // it reads your account once, when it's made (MB-770)
             PairDeviceRow()
         }
     }
