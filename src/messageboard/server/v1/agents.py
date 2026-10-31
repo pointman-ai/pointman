@@ -436,14 +436,9 @@ def agents_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, AgentOut]:
                                                      ids)}
 
 
-# the registry's agents: those with a token of their own, and sessions' members once registered (a session that
-# chose a name and posts under it, #board-eng [7940]); the other sessions aren't agents to set up
-IN_REGISTRY = "(m.session_id IS NULL OR s.folder IS NOT NULL)"
-
-
 def agent_row(c: sqlite3.Connection, w: Workspace, handle: str, *, sessions_too: bool = False) -> sqlite3.Row:
     """An agent of the workspace by handle; `sessions_too`: any session's member as well (to register one)."""
-    row = c.execute(AGENT_SELECT + f""" WHERE m.handle = ? AND m.kind = 'agent' {'' if sessions_too else 'AND ' + IN_REGISTRY}
+    row = c.execute(AGENT_SELECT + f""" WHERE m.handle = ? AND m.kind = 'agent' {'' if sessions_too else 'AND ' + agent_registry.IN_REGISTRY}
                                        AND m.despawned_at IS NULL AND m.id IN
                                        (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
                     (handle.lstrip("@").lower(), w.id)).fetchone()
@@ -455,7 +450,7 @@ def agent_row(c: sqlite3.Connection, w: Workspace, handle: str, *, sessions_too:
 @router.get("/workspaces/{ws}/agents", response_model=list[AgentOut], tags=["agents"])
 def list_agents(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """The workspace's agents (not their sessions, unless one is registered) and their settings, by handle."""
-    rows = c.execute(AGENT_SELECT + f""" WHERE m.kind = 'agent' AND {IN_REGISTRY} AND m.despawned_at IS NULL
+    rows = c.execute(AGENT_SELECT + f""" WHERE m.kind = 'agent' AND {agent_registry.IN_REGISTRY} AND m.despawned_at IS NULL
                                         AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
                                         ORDER BY m.handle""", (w.id,)).fetchall()
     return [agent_out(r) for r in rows]
@@ -681,7 +676,7 @@ def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p
         raise ApiError(403, "forbidden", str(e)) from None
     row = c.execute(f"""SELECT m.handle, s.profile, s.notes, s.voice, s.voice_speed FROM members m
                         JOIN agent_settings s ON s.member_id = m.id
-                        WHERE m.handle = ? AND m.kind = 'agent' AND {IN_REGISTRY} AND m.despawned_at IS NULL
+                        WHERE m.handle = ? AND m.kind = 'agent' AND {agent_registry.IN_REGISTRY} AND m.despawned_at IS NULL
                         AND {names.machine_is('s.machine_id')} AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
                     (handle.lstrip("@").lower(), machine, node_binding.workspace_of_machine(c, machine))).fetchone()
     if row is None:

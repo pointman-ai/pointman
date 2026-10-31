@@ -39,6 +39,12 @@ import re
 from ..typed import jobparams
 from . import board, db, names, sessions, extension_releases
 
+# the registry's agents: those with a token of their own, and sessions' members once registered (a session that
+# chose a name and posts under it, #board-eng [7940]); the other sessions aren't agents to set up. For a read with
+# members as `m` and agent_settings as `s`, so every list of agents has the same ones (MB-777: /agent left out
+# shipwright, a registered session's agent, that GET …/agents lists)
+IN_REGISTRY = "(m.session_id IS NULL OR s.folder IS NOT NULL)"
+
 MCP_MODES = ("board", "all")
 # each limit is 0 to its top (iobugs, thread 7376): a run of a week, a budget no run comes near, a run a second
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}

@@ -75,7 +75,7 @@ def clean_into(into: str | None) -> str | None:
 
 def resolve_to(conn, to: str, workspace_id: int) -> tuple[str, str | None]:
     """`to` as (D, the agent): `@editor` is the machine the agent is registered on, anything else a machine."""
-    from .v1.agents import IN_REGISTRY      # (v1's routers import this module)
+    from .agent_registry import IN_REGISTRY
 
     to = (to or "").strip()
     if to.startswith("@"):
