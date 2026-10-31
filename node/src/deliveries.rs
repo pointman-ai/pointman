@@ -17,7 +17,6 @@
 //! can't take it (no room, a name or folder it won't write), and core sends it no other way.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,6 +30,7 @@ use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
 use tracing::{info, warn};
 
+use crate::compat::fs::FileExt;
 use crate::config;
 use crate::fileoffer::{self, Offered, Offers, RangeError, IDLE};
 use crate::files::{self, Files};
@@ -976,6 +976,7 @@ fn land(part: &Path, folder: &Path, name: &str) -> Result<PathBuf, Failure> {
 }
 
 /// Room for `more` bytes in `dir`, leaving `min_free_gb`.
+#[cfg(unix)]
 fn room(dir: &Path, more: u64, min_free_gb: f64) -> Result<(), Failure> {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return Ok(()) };
@@ -994,6 +995,12 @@ fn room(dir: &Path, more: u64, min_free_gb: f64) -> Result<(), Failure> {
             gb(free)
         )));
     }
+    Ok(())
+}
+
+/// Windows: free space isn't read yet (MB-358), so no check, as when it can't be read.
+#[cfg(windows)]
+fn room(_dir: &Path, _more: u64, _min_free_gb: f64) -> Result<(), Failure> {
     Ok(())
 }
 

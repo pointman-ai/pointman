@@ -29,6 +29,7 @@
 //! - **The node stopping** closes the endpoint, so apps see the drop at once.
 
 use std::net::SocketAddr;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -89,6 +90,7 @@ pub fn key_file() -> PathBuf {
 /// owner-only folder), so its ID is the same from one start to the next.
 /// One that others can read is made owner-only again, and said so. A new one is written whole to a file of
 /// its own, then renamed, so a crash never leaves half a key.
+#[cfg(unix)]
 pub fn key(path: &Path) -> Result<SecretKey, String> {
     let shown = path.display();
     match std::fs::read(path) {
@@ -97,7 +99,7 @@ pub fn key(path: &Path) -> Result<SecretKey, String> {
             let mode = std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600);
             if mode & 0o077 != 0 {
                 warn!("iroh: {shown} was readable by others ({mode:o}); owner-only now");
-                crate::compat::set_mode(path, 0o600)
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
                     .map_err(|e| format!("{shown}: {e}"))?;
             }
             return Ok(SecretKey::from_bytes(&raw));
@@ -125,6 +127,12 @@ pub fn key(path: &Path) -> Result<SecretKey, String> {
         .map_err(|e| format!("{shown}: {e}"))?;
     info!("iroh: a new key in {shown}");
     Ok(key)
+}
+
+/// Windows: the key is owner-only, which isn't there yet (MB-361), so no iroh paths there.
+#[cfg(windows)]
+pub fn key(path: &Path) -> Result<SecretKey, String> {
+    Err(crate::compat::not_yet(&format!("keeping {} owner-only", path.display())).to_string())
 }
 
 /// QUIC as a terminal's paths need it: no unidirectional streams, no datagrams, a few bidirectional ones,

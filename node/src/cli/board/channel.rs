@@ -751,10 +751,12 @@ fn detach(url: &str, token: &str, session_id: &str) {
 /// The signals that end it as closing stdin does: SIGTERM, and SIGINT and SIGHUP, which a session's
 /// end sends too (Ctrl-C, a closed terminal). Each used to kill it on the spot without detaching, so the
 /// session's lease ran on for up to 80 s with nobody taking its posts (#board-eng [7940]).
+#[cfg(unix)]
 pub const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
 /// A stop signal ends it as closing stdin does (detached, exit 0): the signals are blocked here, before any
 /// other thread starts, and one thread waits for them.
+#[cfg(unix)]
 fn on_stop_signals(channel: Arc<Channel>) {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -774,6 +776,10 @@ fn on_stop_signals(channel: Arc<Channel>) {
         });
     }
 }
+
+/// Windows: no signals; it ends as stdin closes (a console's Ctrl-C ends it as before).
+#[cfg(windows)]
+fn on_stop_signals(_channel: Arc<Channel>) {}
 
 /// `pointman channel`: what Claude Code starts. Stdout is the protocol, so logs go to stderr.
 pub fn run(name: &str) -> Result<()> {

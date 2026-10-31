@@ -19,7 +19,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -35,6 +34,7 @@ use super::nodes::{self, NodesArg, Pick, Sent};
 use super::setup::{RUST_LABEL, RUST_UNIT};
 use super::typed;
 use super::Board;
+use crate::compat::fs::PermissionsExt;
 use crate::config;
 use crate::extensions::manifest::Manifest;
 use crate::extensions::version;
@@ -836,11 +836,20 @@ fn sha256_of(path: &Path) -> Option<String> {
 }
 
 /// Whether this process may run it (os.access(X_OK)).
+#[cfg(unix)]
 fn executable(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
     // SAFETY: a NUL-terminated path; access only reads it
     p.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
+}
+
+/// Windows: a file with an extension PATHEXT runs.
+#[cfg(windows)]
+fn executable(p: &Path) -> bool {
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let Some(ext) = p.extension().and_then(|e| e.to_str()) else { return false };
+    p.is_file() && exts.split(';').any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(ext))
 }
 
 /// The first `name` on PATH that runs (shutil.which).
@@ -1813,7 +1822,7 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     // the node last: installing it replaces the program this command runs from
     if a.names.is_empty() {
         // a node running now has sessions an earlier build may have started; with none, nothing's asked of it
-        let node_runs = std::os::unix::net::UnixStream::connect(config::default_socket()).is_ok();
+        let node_runs = crate::ipc::blocking::UnixStream::connect(config::default_socket()).is_ok();
         // the node's own uv, which comes with it (uv.rs): this build's pin. The app's node has the app's
         let (p, exe) = (super::setup::Places::here(), std::env::current_exe().ok());
         if !super::setup::app_runs_node(&p, &mut super::setup::Real) {
@@ -2383,7 +2392,7 @@ fn install_pm(bin_dir: &Path) -> std::io::Result<()> {
     if which("pm").is_some() || link.symlink_metadata().is_ok() || !target.exists() {
         return Ok(());
     }
-    std::os::unix::fs::symlink("pointman", &link)
+    crate::compat::fs::symlink("pointman", &link)
 }
 
 /// This machine's node service: the command that restarts it, and the program it runs where that can be
@@ -2394,6 +2403,7 @@ struct Service {
 }
 
 /// This machine's node service, where its file is: launchd's job on a Mac, the systemd user unit elsewhere.
+#[cfg(unix)]
 fn node_service(home: &Path) -> Option<Service> {
     if cfg!(target_os = "macos") {
         let plist = home.join("Library/LaunchAgents").join(format!("{RUST_LABEL}.plist"));
@@ -2411,6 +2421,12 @@ fn node_service(home: &Path) -> Option<Service> {
         .find_map(|l| l.strip_prefix("ExecStart=").and_then(|v| v.split_whitespace().next()))
         .map(|p| PathBuf::from(p.replace("%h", &home.display().to_string())));
     Some(Service { restart: vec!["systemctl".into(), "--user".into(), "restart".into(), RUST_UNIT.into()], runs })
+}
+
+/// Windows: no node service yet (MB-362's logon task).
+#[cfg(windows)]
+fn node_service(_home: &Path) -> Option<Service> {
+    None
 }
 
 /// The first of a launchd job's ProgramArguments (plutil reads any plist).
@@ -2525,7 +2541,7 @@ pub(crate) fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
     // a new link, then a rename over what was there: `pointman` is never missing
     let new = bin_dir.join(".pointman.new");
     std::fs::remove_file(&new).ok();
-    std::os::unix::fs::symlink("pointman-node", &new)?;
+    crate::compat::fs::symlink("pointman-node", &new)?;
     std::fs::rename(&new, &link)?;
     Ok(true)
 }

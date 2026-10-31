@@ -867,6 +867,7 @@ fn backup_path(agent_toml: &Path, today: &str) -> PathBuf {
 }
 
 /// Written whole and renamed over, with the file's own permissions (agent.toml holds the node's token).
+#[cfg(unix)]
 fn write_keeping_mode(path: &Path, text: &str) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     // through a symlink, to where it points (a read-only one fails, and nothing's lost)
@@ -879,9 +880,15 @@ fn write_keeping_mode(path: &Path, text: &str) -> Result<(), String> {
         std::process::id()
     ));
     std::fs::write(&tmp, text)
-        .and_then(|_| crate::compat::set_mode(&tmp, mode))
+        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
         .and_then(|_| std::fs::rename(&tmp, path))
         .map_err(|e| format!("writing {}: {e}", tilde(path)))
+}
+
+/// Windows: the file keeps its mode (agent.toml's is 0600), and owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_keeping_mode(path: &Path, _text: &str) -> Result<(), String> {
+    Err(format!("writing {}: {}", tilde(path), crate::compat::not_yet("owner-only files")))
 }
 
 /// Today's date in UTC, `2026-10-09`.
@@ -900,6 +907,7 @@ pub fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1185,7 +1193,6 @@ description = "A built checkout."
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    #[cfg(unix)]
     #[test]
     fn agent_toml_tables_move_once() {
         use std::os::unix::fs::PermissionsExt;
@@ -1269,7 +1276,6 @@ description = "A built checkout."
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_read_only_agent_toml_moves_its_tables_once_and_keeps_no_copies() {
         use std::os::unix::fs::PermissionsExt;

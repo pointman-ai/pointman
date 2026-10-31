@@ -6,6 +6,7 @@
 //! hook says it's doing (hooks.rs, status.rs), and `ext.call` and `ext.wait`, an extension's commands and
 //! events from this machine (extensions/local.rs).
 
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,10 +15,10 @@ use anyhow::{bail, Context, Result};
 use serde_json::value::RawValue;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
+use crate::ipc::{UnixListener, UnixStream};
 use crate::proto::{allowed_headers, Offer, OfferChange};
 use crate::secret_posts::Plan;
 use crate::secrets::{is_secret_kind, Vault};
@@ -57,6 +58,7 @@ pub struct Ctx {
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
 /// and the socket itself 0600, so only this user can open it.
+#[cfg(unix)]
 pub fn bind(path: &Path) -> Result<UnixListener> {
     if let Some(dir) = path.parent() {
         if !dir.exists() {
@@ -86,12 +88,18 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
     let staged = private.join("s");
     let placed = (|| -> Result<UnixListener> {
         let listener = UnixListener::bind(&staged).with_context(|| format!("listening on {}", path.display()))?;
-        crate::compat::set_mode(&staged, 0o600)?;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
         std::fs::rename(&staged, path).with_context(|| format!("placing {}", path.display()))?;
         Ok(listener)
     })();
     let _ = std::fs::remove_dir_all(&private);
     placed
+}
+
+/// Windows: the local socket isn't there yet (MB-360 makes it a named pipe).
+#[cfg(windows)]
+pub fn bind(path: &Path) -> Result<UnixListener> {
+    Ok(UnixListener::bind(path)?)
 }
 
 pub async fn serve(listener: UnixListener, path: PathBuf, ctx: Arc<Ctx>) {

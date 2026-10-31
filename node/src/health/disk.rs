@@ -108,6 +108,7 @@ impl Default for Lines {
 }
 
 /// The room this user has left on the volume `path` is on, in bytes.
+#[cfg(unix)]
 pub fn free(path: &Path) -> Result<u64, String> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| "a path with a NUL in it".to_string())?;
@@ -117,6 +118,11 @@ pub fn free(path: &Path) -> Result<u64, String> {
         return Err(format!("statvfs {}: {}", path.display(), std::io::Error::last_os_error()));
     }
     Ok(s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+#[cfg(windows)]
+pub fn free(path: &Path) -> Result<u64, String> {
+    crate::compat::free_bytes(path).map_err(|e| format!("free space on {}: {e}", path.display()))
 }
 
 /// Bytes as people read them: whole GB from 10 GB, else to a tenth.

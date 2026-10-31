@@ -84,7 +84,11 @@ mod spawns;
 mod status;
 mod stream;
 mod terminals;
+#[cfg(unix)]
 mod termkeep;
+#[cfg(windows)]
+#[path = "termkeep_windows.rs"]
+mod termkeep; // MB-359: terminals aren't on Windows yet
 mod themes;
 mod traces; // MB-669: each run's events to core as it works, its log at its end, and backfill
 mod types; // TYPES-4: core's API as Rust types, from proto/
@@ -92,7 +96,11 @@ mod usage;
 mod uv;
 mod video;
 mod wakes;
+#[cfg(unix)]
 mod workflow_run; // FLOW-37: a workflow's `run` step
+#[cfg(windows)]
+#[path = "workflow_run_windows.rs"]
+mod workflow_run; // MB-359: a step's process group isn't on Windows yet
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -1682,7 +1690,7 @@ async fn run(a: RunArgs) -> Result<()> {
 async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     use anyhow::Context;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let s = tokio::net::UnixStream::connect(&socket)
+    let s = ipc::UnixStream::connect(&socket)
         .await
         .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
@@ -1705,12 +1713,24 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 type StopSignals = (std::io::Result<tokio::signal::unix::Signal>, std::io::Result<tokio::signal::unix::Signal>);
 
+/// Windows: Ctrl-C, or the console closing (Ctrl-Break), taken from now on.
+#[cfg(windows)]
+type StopSignals =
+    (std::io::Result<tokio::signal::windows::CtrlC>, std::io::Result<tokio::signal::windows::CtrlBreak>);
+
 /// SIGINT and SIGTERM, taken from now on (their default action no longer stops the process).
+#[cfg(unix)]
 fn stop_signals() -> StopSignals {
     use tokio::signal::unix::{signal, SignalKind};
     (signal(SignalKind::interrupt()), signal(SignalKind::terminate()))
+}
+
+#[cfg(windows)]
+fn stop_signals() -> StopSignals {
+    (tokio::signal::windows::ctrl_c(), tokio::signal::windows::ctrl_break())
 }
 
 /// SIGINT or SIGTERM.

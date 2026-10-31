@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -595,11 +596,19 @@ impl ManifestClient {
     }
 
     /// Its own home for an agent: `homes/<client>/<agent>` in the node's state folder, made owner-only.
+    #[cfg(unix)]
     fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
         let home = state.join("homes").join(self.client.name).join(handle);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
-        crate::compat::set_mode(&home, 0o700).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(home)
+    }
+
+    /// Windows: an agent's home is owner-only, which isn't there yet (MB-361).
+    #[cfg(windows)]
+    fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
+        let home = state.join("homes").join(self.client.name).join(handle);
+        Err(crate::compat::not_yet(&format!("making {} owner-only", home.display())).to_string())
     }
 
     fn command_in(&self, s: &Session<'_>, _machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
@@ -741,12 +750,19 @@ fn merge_settings(into: &mut Value, settings: &Value) {
 }
 
 /// A file in a client's home, its folders made owner-only.
+#[cfg(unix)]
 fn write_in(home: &Path, file: &str, text: &str) -> Result<(), String> {
     let path = home.join(file);
     if let Some(parent) = path.parent() {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| e.to_string())?;
     }
     private_write(&path, text)
+}
+
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_in(home: &Path, file: &str, _text: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", home.join(file).display())).to_string())
 }
 
 fn private_write(path: &Path, text: &str) -> Result<(), String> {
@@ -757,7 +773,7 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
         .mode(0o600)
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    crate::compat::set_file_mode(&f, 0o600).map_err(|e| e.to_string())?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -949,6 +965,7 @@ fn text_events(line: &str) -> Vec<Event> {
 /// A text run's keeper (`run-keep`): starts the command after `--` with its prompt on its input or none, keeps each
 /// line it prints in `run-<id>.json` (`{"type": "text"}`) and its errors in `run-<id>.log`, then its result: all it
 /// printed when it exits 0, else why (its last errors). Its exit code goes in `run-<id>.exit`.
+#[cfg(unix)]
 pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
     let p = |ext: &str| logs.join(format!("run-{run}.{ext}"));
     let fail = |why: String| crate::runs::keep_failed(logs, run, &why);
@@ -1009,6 +1026,13 @@ pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
     let _ = writeln!(out, "{result}");
     let _ = std::fs::write(p("exit"), code.to_string());
     code
+}
+
+/// Windows: a run's output is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn keep_text(_logs: &Path, run: i64, _argv: &[String], _stdin: bool) -> i32 {
+    eprintln!("run {run}: {}", crate::compat::not_yet("keeping a run"));
+    1
 }
 
 /// What's installed in the extensions folder, as last read.
@@ -1118,6 +1142,7 @@ pub fn installed() -> Vec<&'static dyn ClientSpec> {
     k.clients.iter().map(|c| *c as &'static dyn ClientSpec).collect()
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1260,7 +1285,6 @@ settings = { compat = { claude = { mcps = false } } }
         let _ = std::fs::remove_dir_all(home);
     }
 
-    #[cfg(unix)]
     #[test]
     fn managed_client_keys_are_private_isolated_rotated_and_removed() {
         let text = TOY.to_string()
@@ -1372,7 +1396,6 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         assert!(ManifestClient::new(dir, &native).err().unwrap().contains("own installer"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn its_command_line_is_its_args_with_the_wakes_words_in() {
         let isolated = TOY.replace("[client.run]", "[client.run]\nenv = { VENDOR_HOME = \"{home}/.vendor\" }");
@@ -1468,7 +1491,6 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
     }
 
     /// A text run's keeper reads every line it prints, bytes that aren't UTF-8 and all, to its end.
-    #[cfg(unix)]
     #[test]
     fn a_text_runs_keeper_reads_past_a_line_that_isnt_utf8() {
         let logs = std::env::temp_dir().join(format!("mb-keep-text-{}", std::process::id()));

@@ -20,9 +20,10 @@ use std::time::Duration;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tracing::warn;
+
+use crate::ipc::UnixStream;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 

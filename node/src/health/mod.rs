@@ -80,6 +80,7 @@ pub fn supervised() -> bool {
 
 /// Stops this node in a moment, after the answer is out: the same way out as SIGTERM, then launchd or
 /// systemd starts it again.
+#[cfg(unix)]
 pub fn restart_soon() {
     tokio::spawn(async {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -88,6 +89,12 @@ pub fn restart_soon() {
             libc::kill(libc::getpid(), libc::SIGTERM);
         }
     });
+}
+
+/// Windows: nothing starts the node again yet (MB-362's logon task), so it isn't stopped.
+#[cfg(windows)]
+pub fn restart_soon() {
+    tracing::warn!("restarting: {}", crate::compat::not_yet("starting the node again"));
 }
 
 /// `node.fix {part, action}`: done (with what to say), or why not.

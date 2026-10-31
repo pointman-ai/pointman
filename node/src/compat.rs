@@ -55,7 +55,7 @@ fn windows_mode(path: &Path, mode: u32) -> io::Result<()> {
 /// `DirBuilderExt::mode` have no stand-in: what makes a private file or folder is off on Windows until MB-361.
 pub mod fs {
     #[cfg(unix)]
-    pub use std::os::unix::fs::{symlink, FileExt, PermissionsExt};
+    pub use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
 
     /// A symlink. Windows: not yet (it needs Developer Mode or an admin there).
     #[cfg(windows)]
@@ -76,6 +76,19 @@ pub mod fs {
             } else {
                 0o600
             }
+        }
+    }
+
+    /// `Metadata::ino`, for telling a file from another put in its place. Windows: its creation time (stable Rust
+    /// has no file index there), which a file renamed over the old one doesn't share.
+    #[cfg(windows)]
+    pub trait MetadataExt {
+        fn ino(&self) -> u64;
+    }
+    #[cfg(windows)]
+    impl MetadataExt for std::fs::Metadata {
+        fn ino(&self) -> u64 {
+            std::os::windows::fs::MetadataExt::creation_time(self)
         }
     }
 
@@ -219,17 +232,5 @@ pub fn free_bytes(dir: &Path) -> io::Result<u64> {
             return Err(io::Error::last_os_error());
         }
         Ok(free)
-    }
-}
-
-/// The node's own parent process (`std::os::unix::process::parent_id`). Windows: not yet, so None.
-pub fn parent_id() -> Option<u32> {
-    #[cfg(unix)]
-    {
-        Some(std::os::unix::process::parent_id())
-    }
-    #[cfg(windows)]
-    {
-        None
     }
 }

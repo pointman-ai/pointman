@@ -5,7 +5,11 @@
 pub mod admin;
 pub mod agents; // #board-eng [7940]: `agents register`
 pub mod api;
+#[cfg(unix)]
 pub mod attach; // P9 (MB-346)
+#[cfg(windows)]
+#[path = "attach_windows.rs"]
+pub mod attach; // MB-359: not on Windows yet
 pub mod board;
 pub mod core; // MB-379
 pub mod devices; // James, 4551 [5364]

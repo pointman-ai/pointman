@@ -20,7 +20,6 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
@@ -35,6 +34,7 @@ use tokio::io::AsyncBufReadExt;
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
+use crate::compat::fs::FileExt;
 use crate::direct::Conn;
 use crate::irohpaths;
 

@@ -20,7 +20,6 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -37,6 +36,8 @@ use serde_json::{json, Value};
 
 use super::admin::{epoch, hhmm, local_hhmm};
 use super::api;
+
+use crate::ipc::blocking::UnixStream;
 
 /// Set in every agent's session and run (sessions.rs, runs.rs): an agent's plain `pm` prints help, even in a
 /// terminal of its own, as some clients' shell tools are (cairn, thread 2800 [16840]).
@@ -1497,11 +1498,18 @@ fn day_or_time(t: i64, now: i64) -> String {
 }
 
 /// A time's day here: its year, month (0 for January) and day of the month.
+#[cfg(unix)]
 fn local_day(t: i64) -> Option<(i32, i32, i32)> {
     let t = t as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which lives for the call
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some((tm.tm_year, tm.tm_mon, tm.tm_mday))
+}
+
+/// Windows: the local clock isn't read yet (MB-358), as when it can't be.
+#[cfg(windows)]
+fn local_day(_t: i64) -> Option<(i32, i32, i32)> {
+    None
 }
 
 /// A word with its first letter a capital, to start a sentence.
@@ -1827,11 +1835,18 @@ fn for_session(keys: String, paste: bool) -> String {
 }
 
 /// Whether a key is waiting on this terminal, within `wait`.
+#[cfg(unix)]
 fn readable(wait: Duration) -> bool {
     let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
     // SAFETY: poll reads and writes only the one pollfd it's given, for at most `wait`
     let n = unsafe { libc::poll(&mut fd, 1, wait.as_millis().min(i32::MAX as u128) as libc::c_int) };
     n > 0 && fd.revents & (libc::POLLIN | libc::POLLHUP) != 0
+}
+
+/// Windows: keys aren't read this way yet (MB-358), so none is waiting.
+#[cfg(windows)]
+fn readable(_wait: Duration) -> bool {
+    false
 }
 
 /// The rows a terminal `height` high shows of a session's screen: all of it, or its bottom (where its prompt is).
@@ -1847,6 +1862,7 @@ fn window(rows: Vec<String>, height: u16) -> Vec<String> {
 /// A session on this machine open here, live, till Ctrl-] then . or its end: its screen drawn as the node keeps it,
 /// and every key typed into it as it is, as the apps' session terminals do (terminals.rs), with nothing going to
 /// core (PT-12). What to say back in the view: why it closed.
+#[cfg(unix)]
 fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
     use super::attach::{Escapes, Typed};
     use crate::terminals::{repaint, rows_of, take_utf8};
@@ -1942,6 +1958,12 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
     why
 }
 
+/// Windows: a session's screen comes through its terminal, and terminals aren't there yet (MB-358).
+#[cfg(windows)]
+fn live(_node: &Path, _pane: &str, who: &str) -> Result<String, String> {
+    Err(format!("{who}: {}", crate::compat::not_yet("terminals")))
+}
+
 /// The line an open session's last row shows for a moment: how to get back, and that it's cut to fit when this
 /// terminal is smaller than the session's (`theirs`: its columns and rows; `size`: this one's).
 fn hint_for(who: &str, theirs: (u64, u64), size: (u16, u16)) -> String {
@@ -2000,6 +2022,7 @@ pub fn run() -> Result<()> {
     ran
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2646,7 +2669,6 @@ mod tests {
 
     /// A node slower than the read timeout to answer `session.keys` gets them once, never again (pm-cli's review,
     /// thread 4555 [25757]: on fa96129b it got Enter twice).
-    #[cfg(unix)]
     #[test]
     fn a_slow_node_gets_keys_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};

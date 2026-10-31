@@ -17,6 +17,7 @@
 
 use std::collections::HashSet;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -613,6 +614,7 @@ fn repin_gemini(s: &Server, server: &Value) -> Result<(), String> {
 
 /// Replace a config file in one step, keeping its mode (health.py's `_write`). A symlink (dotfiles)
 /// stays one: the file it points to is the one replaced.
+#[cfg(unix)]
 fn write(path: &Path, text: &str) -> Result<(), String> {
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -628,13 +630,19 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
             f.write_all(text.as_bytes())?;
             f.sync_all()
         })
-        .and_then(|_| crate::compat::set_mode(&tmp, mode))
+        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
         .and_then(|_| std::fs::rename(&tmp, &real));
     if let Err(e) = wrote {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("writing {}: {e}", real.display()));
     }
     Ok(())
+}
+
+/// Windows: the file keeps its mode, and owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write(path: &Path, _text: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).to_string())
 }
 
 #[cfg(test)]

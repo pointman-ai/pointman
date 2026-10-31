@@ -41,7 +41,7 @@ impl Socket {
     /// One line asked, its answer waited for at most `wait`.
     pub fn ask_within(&self, line: &Value, wait: Duration) -> Result<Value> {
         use std::io::{BufRead, BufReader};
-        let mut s = std::os::unix::net::UnixStream::connect(&self.0)
+        let mut s = crate::ipc::blocking::UnixStream::connect(&self.0)
             .with_context(|| format!("this machine's node isn't running (nothing on {})", self.0.display()))?;
         s.set_read_timeout(Some(wait))?;
         let mut l = line.clone();
