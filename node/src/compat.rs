@@ -11,6 +11,7 @@ use std::io;
 use std::path::Path;
 
 /// What a Windows node can't do yet, as an error.
+#[cfg(windows)]
 pub fn not_yet(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, format!("{what}: not on Windows yet"))
 }
@@ -134,35 +135,25 @@ pub mod fs {
     }
 }
 
-/// Whether a process with this id is running (`kill(pid, 0)`, which a process of another user's answers with EPERM).
+/// Whether a process with this id is running (as `kill(pid, 0)` says, where one of another user's answers EPERM).
+#[cfg(windows)]
 pub fn alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
-    #[cfg(unix)]
-    {
-        // SAFETY: signal 0 only checks the process is there
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-            || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, STILL_ACTIVE};
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        // SAFETY: the handle is checked, used once and closed
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                // there, but not ours to ask about
-                return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code) != 0;
-            CloseHandle(h);
-            ok && code == STILL_ACTIVE as u32
+    // SAFETY: the handle is checked, used once and closed
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            // there, but not ours to ask about
+            return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
         }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        ok && code == STILL_ACTIVE as u32
     }
 }
 
@@ -206,31 +197,16 @@ pub fn end(pid: u32, hard: bool) -> io::Result<()> {
     }
 }
 
-/// Bytes free to this user on the volume `dir` is on (statvfs's f_bavail × f_frsize). Windows: GetDiskFreeSpaceExW.
+/// Bytes free to this user on the volume `dir` is on (statvfs's f_bavail × f_frsize, on Unix).
+#[cfg(windows)]
 pub fn free_bytes(dir: &Path) -> io::Result<u64> {
-    #[cfg(unix)]
-    {
-        let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a path with a NUL in it"))?;
-        // SAFETY: a NUL-terminated path and a statvfs to fill
-        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // f_bavail and f_frsize are u32 on macOS and u64 on Linux
-        #[allow(clippy::unnecessary_cast)]
-        Ok(s.f_bavail as u64 * s.f_frsize as u64)
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: a NUL-terminated wide path and a u64 to fill; the other outputs may be null
+    if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-        let mut free = 0u64;
-        // SAFETY: a NUL-terminated wide path and a u64 to fill; the other outputs may be null
-        if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(free)
-    }
+    Ok(free)
 }
