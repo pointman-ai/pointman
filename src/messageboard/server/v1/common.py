@@ -210,7 +210,8 @@ def reads_as_owner(request: Request, c: sqlite3.Connection, p, said: str):
     """A node's GET of one of OWNER_READS, as the owner of the machine its token is bound to (approvals.person_for's:
     one of the workspace's owners), in that machine's workspace. Kind `read`, as a read card's token is, so it only
     reads and never reaches MCP; the node's token_id, so the rate limit stays the node's. The owner isn't stamped seen
-    (principal_for_token stamped the node) and no call is audited. Anything else with the header is refused."""
+    (principal_for_token stamped the node); the audit keeps the machine's first read of each hour (owner_read_kept).
+    Anything else with the header is refused."""
     from .. import approvals, node_binding
 
     def no(why: str) -> ApiError:
@@ -234,8 +235,28 @@ def reads_as_owner(request: Request, c: sqlite3.Connection, p, said: str):
     except approvals.Refused:
         raise no(f"{machine} has no owner core knows") from None
     m = board.member(c, owner)
+    owner_read_kept(c, p, ws, machine, m["handle"], request.scope["route"].name)
     return replace(p, name=f"{machine}'s node, reading as its owner", role="member", member_id=owner,
                    handle=m["handle"], kind=m["kind"], member_name=m["name"], token_kind="read", reads_for=machine)
+
+
+# what each of OWNER_READS reads, in the audit's words
+OWNER_READ = {"list_needs_you": "Needs you", "NeedsYouService.ListNeedsYou": "Needs you", "my_records": "records",
+              "NeedsYouService.ListNeedRecords": "records", "list_events": "events", "EventService.ListEvents": "events"}
+
+
+def owner_read_kept(c: sqlite3.Connection, p, ws: int, machine: str, owner: str, route: str) -> None:
+    """A node's reads as its owner in the audit (PT-16; shipwright, thread 4555 [28684]): so the owner sees when, and
+    from which machine, their Needs you and DMs were read. One row a clock hour for each machine's node, at its first
+    read, as `pm` reads every few seconds: by the node, `node.read_as_owner` on the owner, with the machine and what
+    that read was."""
+    from .. import audit
+
+    hour = core_db.now() // 3600 * 3600
+    if c.execute("""SELECT 1 FROM audit WHERE target = ? AND action = 'node.read_as_owner' AND token_id = ?
+                    AND at >= ? LIMIT 1""", (f"@{owner}", p.token_id, hour)).fetchone() is None:
+        audit.by(c, p, "node.read_as_owner", f"@{owner}", {"machine": machine, "read": OWNER_READ[route]},
+                 workspace_id=ws)
 
 
 def route_workspace(c: sqlite3.Connection, request: Request) -> int | None:

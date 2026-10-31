@@ -1,7 +1,10 @@
 """A node reads as its machine's owner (PT-6; James, thread 4555 [28663]): with `Pointman-Reads-As: owner`, a node's
 token reads its owner's Needs you, records and events, DMs among them, for `pm`'s view, with no read card. Only those
 three GETs, only from a node's token bound to a machine, in that machine's workspace; the owner isn't stamped seen and
-nothing is written. Without the header a node reads as it did (test_node_reads)."""
+nothing is written but the audit's row for the hour (PT-16). Without the header a node reads as it did
+(test_node_reads)."""
+
+import json
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
@@ -20,6 +23,16 @@ def last_seen(env, handle: str):
     conn = db.connect(env["data"] / "board.db")
     try:
         return conn.execute("SELECT last_seen FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def kept(env) -> list[tuple[str, dict]]:
+    """The audit's rows of a node reading as its owner, oldest first: on whom, and the machine and what it read."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return [(r[0], json.loads(r[1])) for r in conn.execute(
+            "SELECT target, detail FROM audit WHERE action = 'node.read_as_owner' ORDER BY id")]
     finally:
         conn.close()
 
@@ -52,9 +65,9 @@ def test_a_node_reads_its_owners_needs_you_records_and_events(env, written):  # 
     # by the workspace's slug too, as a typed path takes it
     assert [x["post"]["id"] for x in ok(c.get("/v1/workspaces/james/needsYou", headers=as_owner(mac)))["items"]] \
         == [s["asked"]]
-    # James isn't stamped seen, and none of it writes
+    # James isn't stamped seen, and nothing is written but the audit's row for the hour (PT-16)
     assert last_seen(env, "james") == 1000
-    assert written == []
+    assert len(written) == 1 and written[0].startswith("INSERT INTO audit"), written
 
     # without the header, the node reads as itself: none of it is its own
     assert ok(c.get(f"{W}/needsYou", headers=mac)).get("items", []) == []
@@ -88,3 +101,26 @@ def test_reading_as_the_owner_is_refused_anywhere_else(env):  # noqa: F811
     # a machine with no owner core knows: its workspace has none
     sql(env, "UPDATE workspace_members SET role = 'member' WHERE role = 'owner'")
     refused(c.get(f"{W}/needsYou", headers=as_owner(mac)), "studio has no owner core knows")
+    assert kept(env) == [], "a refused read keeps nothing"
+
+
+def test_the_audit_keeps_a_machines_first_read_as_its_owner_each_hour(env):  # noqa: F811
+    """PT-16 (shipwright, thread 4555 [28684]): James sees when, and from which machine, his Needs you and DMs were
+    read: one row a clock hour for each machine's node, at its first read, not one for each of pm's reads."""
+    c, mac = env["client"], env["mac"]
+    bind(env)
+    board(env)
+    for route in ("needsYou", "events", "needRecords", "needsYou", "events"):
+        ok(c.get(f"{W}/{route}", headers=as_owner(mac)))
+    ok(c.get(f"{W}/events", headers=mac))                   # the node reading as itself keeps nothing
+    assert kept(env) == [("@james", {"machine": "studio", "read": "Needs you"})]
+    # the hour after, its first read is kept again
+    sql(env, "UPDATE audit SET at = at - 3600 WHERE action = 'node.read_as_owner'")
+    ok(c.get(f"{W}/events", headers=as_owner(mac)))
+    ok(c.get(f"{W}/needsYou", headers=as_owner(mac)))
+    assert [d["read"] for _, d in kept(env)] == ["Needs you", "events"]
+    # in James's audit, newest first: on him, with the machine
+    got = ok(c.get(f"{W}/auditEvents", params={"limit": 200}, headers=env["james"]))["auditEvents"]
+    read = [a for a in got if a["action"] == "node.read_as_owner"]
+    assert [(a["target"]["member"]["name"], a["detail"]) for a in read] == \
+        [("james", {"machine": "studio", "read": "events"}), ("james", {"machine": "studio", "read": "Needs you"})]
