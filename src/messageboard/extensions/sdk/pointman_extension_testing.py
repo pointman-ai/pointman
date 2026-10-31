@@ -359,8 +359,7 @@ class StandInNode:
 
     def call(self, method: str | Message, params: Any = None, *, timeout: float = 30) -> Any:
         """Ask it one of the node's requests (a request message: types.HealthCheckRequest(), answered with
-        its response message), or one of its own methods by name, free-form: call("dailies.syncs_changed",
-        {})."""
+        its response message), or one of its own methods by name, free-form: call("demo.refresh", {})."""
         if isinstance(method, Message):
             return self._request(method, timeout)
         m = METHODS.get(method)
