@@ -16,7 +16,9 @@
 //!   stale once it ends, so Grafana's count of active series stays at about 20 a session at work.
 //! - Sessions are answered at once, and their exports are gathered ([`Batches`]): every session's go to core
 //!   together, one call a signal each [`GATHER`] (VEL-9: one call each, every few seconds a session, was
-//!   ~2,000 calls an hour to core on a busy machine). What core can't take yet is kept and sent again.
+//!   ~2,000 calls an hour to core on a busy machine). What core can't take yet is kept and sent again; a batch
+//!   core refuses goes again in halves, so only an entry it refuses alone is dropped. When the node stops, what's
+//!   gathered goes to core first ([`drain`]): sessions were told 200 for it, so nothing else would send it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read as _, Write as _};
@@ -70,6 +72,8 @@ struct On {
 }
 
 static ON: OnceLock<On> = OnceLock::new();
+/// The relay's batches and the stream they go on, once it's listening ([`drain`]).
+static GATHERED: OnceLock<(Arc<Stream>, Arc<Batches>)> = OnceLock::new();
 
 /// Whether the relay has settled at start: listening, or not (core doesn't pass telemetry on, the port's taken).
 fn decided() -> &'static watch::Sender<bool> {
@@ -186,8 +190,17 @@ pub fn start(stream: Arc<Stream>, machine: String, state_dir: PathBuf) {
         let _ = ON.set(On { key: key.clone(), machine, port: PORT });
         decide();
         info!("Claude Code's telemetry: sessions send it to 127.0.0.1:{PORT}, and it goes on to core");
-        serve(listener, stream, Arc::from(key), Batches::new(GATHER, HELD)).await;
+        let batches = Batches::new(GATHER, HELD);
+        let _ = GATHERED.set((stream.clone(), batches.clone()));
+        serve(listener, stream, Arc::from(key), batches).await;
     });
+}
+
+/// The node is stopping: what the relay has gathered goes to core now, for at most `within`, while the stream's up.
+pub async fn drain(within: Duration) {
+    if let Some((stream, batches)) = GATHERED.get() {
+        batches.drain(stream, within).await;
+    }
 }
 
 async fn serve(listener: TcpListener, stream: Arc<Stream>, key: Arc<str>, batches: Arc<Batches>) {
@@ -477,7 +490,8 @@ impl Batches {
     }
 
     /// Everything gathered, to core, a batch at a time: false when core couldn't take one, which is kept for the
-    /// next try.
+    /// next try. A batch core refuses (400, 413) goes again in halves, so one bad entry doesn't take every
+    /// session's with it: only an entry refused on its own is dropped.
     async fn send(&self, stream: &Stream) -> bool {
         for signal in SIGNALS {
             loop {
@@ -485,24 +499,52 @@ impl Batches {
                 if entries.is_empty() {
                     break;
                 }
-                let body = {
-                    let all: Vec<&str> = entries.iter().map(|e| e.get()).collect();
-                    RawValue::from_string(format!("{{\"{}\":[{}]}}", field(signal), all.join(",")))
-                };
-                let Ok(body) = body else { break };
-                match send_on(stream, signal, &body).await {
-                    200 => {}
-                    s @ (400 | 413) => {
-                        warn!("Claude Code's telemetry: core refused {} of its {signal} ({s}); dropped", entries.len())
-                    }
-                    _ => {
-                        self.keep(signal, entries);
-                        return false;
+                let mut parts = vec![entries]; // the next to send on top
+                while let Some(mut part) = parts.pop() {
+                    match send_batch(stream, signal, &part).await {
+                        200 => {}
+                        400 | 413 if part.len() > 1 => {
+                            let second = part.split_off(part.len() / 2);
+                            parts.extend([second, part]);
+                        }
+                        s @ (400 | 413) => {
+                            warn!("Claude Code's telemetry: core refused one of its {signal} ({s}); dropped")
+                        }
+                        _ => {
+                            let rest: Vec<_> = std::iter::once(part).chain(parts.into_iter().rev()).flatten().collect();
+                            self.keep(signal, rest);
+                            return false;
+                        }
                     }
                 }
             }
         }
         true
+    }
+
+    /// Everything gathered, to core, for at most `within`: whether it all went.
+    async fn drain(&self, stream: &Stream, within: Duration) -> bool {
+        let bytes: usize = self.signals.lock().unwrap().values().map(|b| b.bytes).sum();
+        if bytes == 0 {
+            return true;
+        }
+        let sent = matches!(tokio::time::timeout(within, self.send(stream)).await, Ok(true));
+        let kb = bytes >> 10;
+        if sent {
+            info!("Claude Code's telemetry: what was gathered ({kb} KB) went to core before the node stopped");
+        } else {
+            warn!("Claude Code's telemetry: not all that was gathered ({kb} KB) reached core before the node stopped");
+        }
+        sent
+    }
+}
+
+/// Entries of a signal to core as one export: the status, as [`send_on`] gives it.
+async fn send_batch(stream: &Stream, signal: &str, entries: &[Box<RawValue>]) -> u16 {
+    let all: Vec<&str> = entries.iter().map(|e| e.get()).collect();
+    match RawValue::from_string(format!("{{\"{}\":[{}]}}", field(signal), all.join(","))) {
+        Ok(body) => send_on(stream, signal, &body).await,
+        Err(_) => 400,
     }
 }
 
@@ -619,11 +661,16 @@ mod tests {
 
     /// Core over the stream: each call's path and body, answered with `status`.
     fn fake_core(stream: &Arc<Stream>, status: u16) -> Calls {
-        fake_core_answering(stream, vec![status])
+        fake_core_with(stream, move |_, _| status)
     }
 
     /// Core over the stream, answering its calls with `statuses` in turn, the last one from then on.
     fn fake_core_answering(stream: &Arc<Stream>, statuses: Vec<u16>) -> Calls {
+        fake_core_with(stream, move |n, _| statuses[(n - 1).min(statuses.len() - 1)])
+    }
+
+    /// Core over the stream, answering each call with `answer(its number from 1, its body)`.
+    fn fake_core_with(stream: &Arc<Stream>, answer: impl Fn(usize, &Value) -> u16 + Send + 'static) -> Calls {
         let mut frames = stream.connect_for_test();
         let calls: Calls = Arc::default();
         let (s, seen) = (stream.clone(), calls.clone());
@@ -639,8 +686,7 @@ mod tests {
                     seen.push((f["path"].as_str().unwrap().to_string(), f["body"].clone()));
                     seen.len()
                 };
-                let status = statuses[(n - 1).min(statuses.len() - 1)];
-                s.answer_for_test(f["id"].as_u64().unwrap(), status, &json!({}));
+                s.answer_for_test(f["id"].as_u64().unwrap(), answer(n, &f["body"]), &json!({}));
             }
         });
         calls
@@ -661,9 +707,14 @@ mod tests {
 
     /// The relay on a port of its own, with `key`, sending what it gathers every `every`.
     async fn relay(stream: &Arc<Stream>, key: &str, every: Duration) -> u16 {
+        relay_with(stream, key, Batches::new(every, HELD)).await
+    }
+
+    /// The relay on a port of its own, with `key`, gathering into `batches`.
+    async fn relay_with(stream: &Arc<Stream>, key: &str, batches: Arc<Batches>) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(serve(listener, stream.clone(), Arc::from(key), Batches::new(every, HELD)));
+        tokio::spawn(serve(listener, stream.clone(), Arc::from(key), batches));
         port
     }
 
@@ -813,6 +864,59 @@ mod tests {
         let calls = fake_core(&stream, 200);
         let got = until(&calls, 1).await;
         assert_eq!(tags(&got[0].1, "resourceMetrics"), ["m"]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_batch_goes_again_in_halves_and_only_the_bad_entry_is_dropped() {
+        let stream = Stream::with_wait(Duration::from_millis(500), Offer::default());
+        let calls = fake_core_with(&stream, |_, body| if body.to_string().contains("\"bad\"") { 400 } else { 200 });
+        let port = relay(&stream, "good", Duration::from_secs(1)).await;
+        let exports: Vec<String> =
+            ["g1", "g2", "bad", "g3", "g4"].iter().map(|t| post("/v1/logs", "good", &logs(t, 10))).collect();
+        assert_eq!(send(port, &exports).await, [200; 5]);
+        // [g1 g2 bad g3 g4] refused, [g1 g2] taken, [bad g3 g4] refused, [bad] refused and dropped, [g3 g4] taken
+        let got = until(&calls, 5).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(calls.lock().unwrap().len(), 5, "the bad one isn't sent again");
+        let taken: Vec<String> = got
+            .iter()
+            .map(|c| tags(&c.1, "resourceLogs"))
+            .filter(|t| !t.iter().any(|x| x == "bad"))
+            .flatten()
+            .collect();
+        assert_eq!(taken, ["g1", "g2", "g3", "g4"], "every good entry reached core, in order");
+        assert_eq!(tags(&got[3].1, "resourceLogs"), ["bad"], "dropped only once refused on its own");
+    }
+
+    #[tokio::test]
+    async fn what_was_gathered_goes_to_core_when_the_node_stops() {
+        let stream = Stream::with_wait(Duration::from_millis(500), Offer::default());
+        let calls = fake_core(&stream, 200);
+        let batches = Batches::new(Duration::from_secs(600), HELD);
+        let port = relay_with(&stream, "good", batches.clone()).await;
+        let exports = [
+            post("/v1/logs", "good", &logs("l", 10)),
+            post("/v1/metrics", "good", r#"{"resourceMetrics":[{"tag":"m"}]}"#),
+        ];
+        assert_eq!(send(port, &exports).await, [200, 200]);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(calls.lock().unwrap().is_empty(), "gathered, and the minute isn't up");
+        assert!(batches.drain(&stream, Duration::from_secs(3)).await, "all of it went");
+        let got = calls.lock().unwrap().clone();
+        assert_eq!(got.len(), 2);
+        assert_eq!(tags(&got[0].1, "resourceMetrics"), ["m"]);
+        assert_eq!(tags(&got[1].1, "resourceLogs"), ["l"]);
+        assert!(batches.drain(&stream, Duration::from_secs(3)).await, "nothing left: nothing to send");
+    }
+
+    #[tokio::test]
+    async fn stopping_waits_for_core_only_so_long() {
+        let stream = Stream::with_wait(Duration::from_secs(30), Offer::default()); // no core: a call would wait 30 s
+        let batches = Batches::new(Duration::from_secs(600), HELD);
+        batches.add("logs", vec![RawValue::from_string(r#"{"tag":"l"}"#.to_string()).unwrap()]);
+        let started = std::time::Instant::now();
+        assert!(!batches.drain(&stream, Duration::from_millis(300)).await, "core never had it");
+        assert!(started.elapsed() < Duration::from_secs(2), "bounded: {:?}", started.elapsed());
     }
 
     #[test]

@@ -1682,6 +1682,8 @@ async fn run(a: RunArgs) -> Result<()> {
         // core hears its calls end while the stream's still up (VOICE-16)
         x.end_calls(Duration::from_secs(2)).await;
     }
+    // the Claude Code telemetry the relay gathered goes to core while the stream's up (otlp.rs)
+    otlp::drain(Duration::from_secs(3)).await;
     terminals_stop.stop().await;
     let _ = tokio::time::timeout(Duration::from_secs(2), terminals_stop.close_iroh()).await;
     if let Some(x) = &extensions {
