@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Link to Task… on a post, on the Mac (MB-536; James, thread 2141 [15655]): on a selected post ⇧T asks which task (core's
-// suggestions with why; Esc backs out and links nothing); typing "rel" searches the board's tasks under the suggestions
+// suggestions with why; Esc backs out and links nothing); typing "rel" searches the board's tasks (debounced) under the suggestions
 // that match, and Return links the first: one LinkPost, the post's chip shows at once and the notice says so. The post's
 // menu then has Link to Task… and Unlink MB-1, and Unlink takes it off (one UnlinkPost); a post whose words name a task has
 // no Unlink for it. A stand-in core of its own: thread 7800 of 4 posts. `KEYS_SMOKE_ONLY=linktask` runs just these; with
@@ -134,13 +134,14 @@ enum LinkTaskCore {
 
     // ⇧T, "rel": the task search (debounced, one call), then Return links the first row, MB-1
     await press("shift+t", window: window, gap: 0.9)
-    await send("r", "e", "l", gap: 0.15)
+    await send("r", "e", "l", gap: 0.04)
     await until(3) { acts().contains { $0.contains("/posts:search") } }
     await settle(0.6)
     await projectShoot("linktask-search", window)
     if let sheet = window.attachedSheet { await projectShoot("linktask-search-sheet", sheet) }
     let searches = acts().filter { $0.contains("/posts:search") }
-    check("typing rel searches the board's tasks once, for rel", searches.count == 1 && searches[0].contains(#""query":"rel""#), said())
+    // the pause before a search is the unit tests' (LinkTaskTests): a slow press may let "r" through, so the last call is what counts
+    check("typing rel searches the board's tasks, the last call for rel", searches.last?.contains(#""query":"rel""#) == true && searches.count <= 2, said())
     await send("enter", gap: 0.8)
     await until(3) { tasks(7801) == ["MB-1"] }
     await settle(0.6)
