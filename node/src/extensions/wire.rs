@@ -100,6 +100,8 @@ notifications! {
     AgentsToolRequest => "agents.tool";
     AgentsTurnRequest => "agents.turn";
     AgentsLeftRequest => "agents.left";
+    NotesChangedRequest => "notes.changed";
+    SyncsChangedRequest => "syncs.changed";
     ProgressRequest => "progress";
     OutputRequest => "output";
     DoneRequest => "done";
@@ -406,7 +408,7 @@ mod tests {
         assert_eq!(&serde_json::to_value(&msg).unwrap(), wire, "{what}: written back as it was read");
     }
 
-    /// Which messages a method's params and result are: every one of the 58, from the same table the node speaks.
+    /// Which messages a method's params and result are: every one of the 60, from the same table the node speaks.
     fn check(method: &str, params: &Value, result: Option<&Value>) -> bool {
         let r = |what: &str| format!("{method} {what}");
         match method {
@@ -498,6 +500,8 @@ mod tests {
             "agents.tool" => same::<AgentsToolRequest>(&r("params"), params),
             "agents.turn" => same::<AgentsTurnRequest>(&r("params"), params),
             "agents.left" => same::<AgentsLeftRequest>(&r("params"), params),
+            "notes.changed" => same::<NotesChangedRequest>(&r("params"), params),
+            "syncs.changed" => same::<SyncsChangedRequest>(&r("params"), params),
             "progress" => same::<ProgressRequest>(&r("params"), params),
             "output" => same::<OutputRequest>(&r("params"), params),
             "done" => same::<DoneRequest>(&r("params"), params),
@@ -595,7 +599,7 @@ mod tests {
         }
         let known: BTreeSet<String> = REQUESTS.iter().chain(NOTIFICATIONS).map(|m| m.to_string()).collect();
         assert_eq!(seen, known, "one fixture for each method");
-        assert_eq!(known.len(), 58);
+        assert_eq!(known.len(), 60);
     }
 
     #[test]

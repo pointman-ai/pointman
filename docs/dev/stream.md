@@ -41,6 +41,8 @@ it, rides on it.
 | `panes_held` | app → core | The panes it shows now, once per connection: core closes the others its token opened. |
 | `config` | core → node | A person's settings changed (their new `version`): the node reads them again and writes its files. |
 | `themes` | core → node | The same for their themes. |
+| `notes` | core → node | Notes on files in its workspaces were added, changed, resolved or deleted: the node tells its running extensions (`notes.changed`), which read them again. A note marked synced isn't a change (VEL-9). |
+| `syncs` | core → node | The syncs were added, changed, paused or removed (`syncs.changed`). A sync backfilled or published into isn't a change. |
 
 Every frame on the stream is a `Frame` of [proto/pointman/v1/stream.proto](../../proto/pointman/v1/stream.proto), in
 protobuf's standard JSON (protocol 2, TYPES-12): its one key is its kind (`nodeHello`, `termCtl`), an op is its own

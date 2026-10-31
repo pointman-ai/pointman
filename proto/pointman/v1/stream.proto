@@ -64,6 +64,10 @@ message Frame {
     TracesHeldFrame traces_held = 21;
     // core → node: its workspace's vault changed; it checks the items it keeps (MB-730).
     VaultFrame vault = 22;
+    // core → node: notes on files in its workspaces changed; its extensions read them again.
+    NotesFrame notes = 23;
+    // core → node: the syncs changed; its extensions read them again.
+    SyncsFrame syncs = 24;
   }
 }
 
@@ -243,6 +247,15 @@ message VaultFrame {
   // How many such changes core has seen in the workspace since it started: only ever larger.
   int32 version = 1;
 }
+
+// Notes on files in the node's workspaces were added, changed, resolved or deleted (GET /v1/node/notes): sent when they
+// change, and once after its welcome for what changed while it was away, so no extension polls them (VEL-9). A note
+// marked synced isn't a change.
+message NotesFrame {}
+
+// The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, and once after its
+// welcome. A sync backfilled or published into isn't a change.
+message SyncsFrame {}
 
 // An event, as GET /v1/workspaces/{ws}/events gives them, as its person may see it.
 message EventFrame {

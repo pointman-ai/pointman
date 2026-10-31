@@ -142,12 +142,24 @@ struct State {
     vault: Option<VaultChanged>,
     /// Called when core refuses this node's token ([`Stream::on_refused`]).
     refused: Option<Refused>,
+    /// Where `notes` and `syncs` frames go: what the extensions read from core changed (extensions, VEL-9).
+    changes: Option<mpsc::UnboundedSender<Changed>>,
 }
 
 /// What a `vault` frame does ([`Stream::on_vault_frames`]).
 pub type VaultChanged = Arc<dyn Fn() + Send + Sync>;
 /// What core refusing this node's token does ([`Stream::on_refused`]).
 pub type Refused = Arc<dyn Fn() + Send + Sync>;
+
+/// What core says changed of what the extensions read from it (`notes` and `syncs` frames, VEL-9), so they read it again
+/// then rather than polling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changed {
+    /// Notes on files in the node's workspaces: `GET /v1/node/notes`.
+    Notes,
+    /// The syncs: `GET /v1/node/syncs`.
+    Syncs,
+}
 
 /// Whether a close code is core refusing this node's token: 4401 (not a node's, or not known) and 4403 (it speaks for
 /// another machine), as core's stream.py closes them.
@@ -360,6 +372,11 @@ impl Stream {
         if let Some(f) = f {
             f();
         }
+    }
+
+    /// From now on `notes` and `syncs` frames from core go to `sink` (VEL-9).
+    pub fn take_changes(&self, sink: mpsc::UnboundedSender<Changed>) {
+        self.state.lock().unwrap().changes = Some(sink);
     }
 
     /// One frame that isn't a call (a terminal's or a pane's), given as today's object: it goes as its Frame when the
@@ -834,6 +851,15 @@ impl Stream {
                         let _ = sink.send(pb::CallRelayFrame::clone(r));
                     }
                     None => debug!("a call_relay frame, but nobody here takes them"),
+                }
+            }
+            K::Notes(_) | K::Syncs(_) => {
+                let what = if matches!(kind, K::Notes(_)) { Changed::Notes } else { Changed::Syncs };
+                match self.state.lock().unwrap().changes.as_ref() {
+                    Some(sink) => {
+                        let _ = sink.send(what);
+                    }
+                    None => debug!("a {what:?} frame, but nobody here takes them"),
                 }
             }
             K::Error(e) => warn!("core: {}", e.message),

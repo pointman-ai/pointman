@@ -840,6 +840,14 @@ class AgentsLeftRequest(_message.Message):
     error: str
     def __init__(self, live: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., reason: _Optional[_Union[AgentsLeftRequest.Reason, str]] = ..., error: _Optional[str] = ...) -> None: ...
 
+class NotesChangedRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class SyncsChangedRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class SecretGetRequest(_message.Message):
     __slots__ = ("secret",)
     SECRET_FIELD_NUMBER: _ClassVar[int]

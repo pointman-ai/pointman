@@ -1973,6 +1973,18 @@ class AgentsLeftRequest(Message):
 
 
 @dataclass(kw_only=True)
+class NotesChangedRequest(Message):
+    """Core's notes changed: read them again (core.call GET /v1/node/notes)."""
+    pass
+
+
+@dataclass(kw_only=True)
+class SyncsChangedRequest(Message):
+    """Core's syncs changed: read them again (core.call GET /v1/node/syncs)."""
+    pass
+
+
+@dataclass(kw_only=True)
 class SecretGetRequest(Message):
 
     # A vault item its permissions.secrets name or cover.
@@ -2313,6 +2325,8 @@ AgentsTextRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('s
 AgentsToolRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('name', 'name', 'string', None, 'one', None), ('state', 'state', 'enum', AgentsToolRequest.State, 'one', None))
 AgentsTurnRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('interrupted', 'interrupted', 'bool', None, 'one', None))
 AgentsLeftRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('reason', 'reason', 'enum', AgentsLeftRequest.Reason, 'one', None), ('error', 'error', 'string', None, 'opt', None))
+NotesChangedRequest._SPEC = ()
+SyncsChangedRequest._SPEC = ()
 SecretGetRequest._SPEC = (('secret', 'secret', 'message', SecretRef, 'opt', None),)
 SecretGetResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 SecretListRequest._SPEC = (('prefix', 'prefix', 'string', None, 'one', None),)
@@ -2375,6 +2389,8 @@ METHODS: dict[str, Method] = {
     'agents.tool': Method('agents.tool', 'AgentsTool', 'extension', AgentsToolRequest, None),
     'agents.turn': Method('agents.turn', 'AgentsTurn', 'extension', AgentsTurnRequest, None),
     'agents.left': Method('agents.left', 'AgentsLeft', 'extension', AgentsLeftRequest, None),
+    'notes.changed': Method('notes.changed', 'NotesChanged', 'extension', NotesChangedRequest, None),
+    'syncs.changed': Method('syncs.changed', 'SyncsChanged', 'extension', SyncsChangedRequest, None),
     'progress': Method('progress', 'Progress', 'node', ProgressRequest, None),
     'output': Method('output', 'Output', 'node', OutputRequest, None),
     'done': Method('done', 'Done', 'node', DoneRequest, None),

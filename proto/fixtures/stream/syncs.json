@@ -1,0 +1,15 @@
+{
+ "kind": "syncs",
+ "frames": [
+  {
+   "name": "syncs",
+   "from": "core",
+   "today": {
+    "t": "syncs"
+   },
+   "typed": {
+    "syncs": {}
+   }
+  }
+ ]
+}

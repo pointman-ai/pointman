@@ -114,9 +114,15 @@ for line in sys.stdin:
                                                      "account": "work"}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
+    elif meth in ("notes.changed", "syncs.changed"):
+        # core's notes or syncs changed: read them again, as the dailies do (its answer is skipped below)
+        send({"jsonrpc": "2.0", "id": 950, "method": "core.call",
+              "params": {"method": "GET", "path": "/v1/node/" + meth.split(".")[0]}})
     elif meth == "shutdown":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
         break
+    elif meth is None:
+        pass
     elif i is not None:
         send({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "no " + str(meth)}})
 "#;
@@ -268,6 +274,35 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
 }
 
 /// `demo.posts`, done: each answer the extension got, in order.
+/// Core's notes and syncs are pushed, not polled (VEL-9): a `notes` or `syncs` frame reaches each running extension as
+/// `notes.changed` or `syncs.changed`, and the stream coming back up tells it both, for what changed while it was down.
+#[tokio::test]
+async fn an_extension_is_told_when_cores_notes_and_syncs_change() {
+    let dir = Scratch::new("extchg");
+    setup(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let read = |f: &Value, what: &str| f["method"] == "GET" && f["path"] == format!("/v1/node/{what}");
+    for what in ["notes", "syncs"] {
+        ctl.send(Ctl::Send(json!({"t": what}))).unwrap();
+        let got = core.call(10.0, |f| read(f, what)).await;
+        assert!(got.is_some(), "a {what} frame, and the extension didn't read them:\n{}", node.log_text());
+    }
+    ctl.send(Ctl::Close).unwrap();
+    let (_, _, _, _ctl) = core.hello(10.0).await.expect("the node comes back");
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let Some(f) = core.call(10.0, |f| read(f, "notes") || read(f, "syncs")).await else { break };
+        seen.push(f["path"].as_str().unwrap().to_string());
+    }
+    seen.sort();
+    assert_eq!(seen, ["/v1/node/notes", "/v1/node/syncs"], "back up:\n{}", node.log_text());
+}
+
 async fn posts_job(
     core: &mut Mock,
     ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,

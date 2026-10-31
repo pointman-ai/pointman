@@ -38,6 +38,8 @@ EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: ap
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
 INBOX = "mb_inbox"         # a post, a mention or a DM's members changed: what an inbox can gain from
 VAULT = "mb_vault"         # a vault item, version, grant or seal changed, with its workspace's id (MB-730)
+NOTES = "mb_notes"         # a note on a file changed, with its workspace's id: nodes are sent `notes` (VEL-9)
+SYNCS = "mb_syncs"         # the syncs changed: nodes are sent `syncs` (VEL-9)
 BOOKKEEPING = ("events_head", "words_docs", "words_terms")      # tables of its own, filled by Postgres itself
 # a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
 # MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy
@@ -389,7 +391,8 @@ async def changes(url: str) -> AsyncIterator[None]:
         yield
 
 
-async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX, VAULT)) -> AsyncIterator[dict[str, set[str]]]:
+async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX, VAULT, NOTES, SYNCS)
+               ) -> AsyncIterator[dict[str, set[str]]]:
     """Yields what each burst of commits changed: each channel notified, with its payloads (mb_events
     carries the workspace an event is in, so streams wake only for their own: MB-164). A burst yields
     once, when it's over (QUIET, BURST_MAX). Reconnects if the server goes away."""
@@ -3712,6 +3715,39 @@ CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON secret_seal
     FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
 CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON vault_access
     FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
+-- what a node's extensions read (VEL-9): a note on a file, with its workspace, and the syncs, so core pushes `notes`
+-- and `syncs` frames and no node polls. What an extension writes back itself (a note marked synced, a sync backfilled
+-- or published into) isn't a change to it, so it never wakes the extension that wrote it
+CREATE OR REPLACE FUNCTION mb_notes_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    n notes;
+BEGIN
+    IF tg_op = 'DELETE' THEN
+        n := old;
+    ELSE
+        n := new;
+    END IF;
+    IF tg_op = 'UPDATE' AND to_jsonb(old) - 'synced_at' - 'sync_info' - 'message_id'
+                             = to_jsonb(new) - 'synced_at' - 'sync_info' - 'message_id' THEN
+        RETURN NULL;
+    END IF;
+    PERFORM pg_notify('mb_notes', coalesce((SELECT p.workspace_id::text FROM assets a JOIN projects p ON p.id = a.project_id
+                                            WHERE a.id = n.asset_id), ''));
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER mb_notes_changed AFTER INSERT OR UPDATE OR DELETE ON notes
+    FOR EACH ROW EXECUTE FUNCTION mb_notes_changed();
+CREATE OR REPLACE FUNCTION mb_syncs_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF tg_op = 'UPDATE' AND to_jsonb(old) - 'backfilled_at' - 'last_synced_at'
+                             = to_jsonb(new) - 'backfilled_at' - 'last_synced_at' THEN
+        RETURN NULL;
+    END IF;
+    PERFORM pg_notify('mb_syncs', '');
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER mb_syncs_changed AFTER INSERT OR UPDATE OR DELETE ON syncs
+    FOR EACH ROW EXECUTE FUNCTION mb_syncs_changed();
 -- machines a person added from one of their devices (machines.py, POST /v1/me/nodes; thread 9927 [11657]): each
 -- one's node member and token, bound to it from the start, and the device's token that asked. Removing one
 -- revokes its token (token_id goes NULL) and keeps the row, so its name stays its owner's

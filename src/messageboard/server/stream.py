@@ -707,8 +707,39 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     seen = now
                     await send({"t": "vault", "version": now})
 
+        async def push_changes() -> None:
+            """What its extensions read from core, pushed (VEL-9): a `notes` frame when a note on a file in one of its
+            workspaces changes, a `syncs` frame when the syncs do (pg.NOTES, pg.SYNCS), so they read them then and
+            never poll. Both once first, for what changed while it was away."""
+
+            def workspaces() -> list[int]:
+                conn = db.connect(db_path)
+                try:
+                    return [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?",
+                                                       (p.member_id,))]
+                finally:
+                    conn.close()
+
+            mine = [0, *await asyncio.to_thread(workspaces)]       # 0: a note whose file's workspace is gone
+
+            def notes() -> int:
+                return sum(changes.notes.get(w, 0) for w in mine)
+
+            seen_notes, seen_syncs = notes(), changes.syncs
+            await send(wire.Frame(notes=wire.S.NotesFrame()))
+            await send(wire.Frame(syncs=wire.S.SyncsFrame()))
+            while not changes.closing:
+                await changes.until(lambda: notes() > seen_notes or changes.syncs > seen_syncs, 300)
+                if notes() > seen_notes:
+                    seen_notes = notes()
+                    await send(wire.Frame(notes=wire.S.NotesFrame()))
+                if changes.syncs > seen_syncs:
+                    seen_syncs = changes.syncs
+                    await send(wire.Frame(syncs=wire.S.SyncsFrame()))
+
         pusher = asyncio.create_task(push_commands())
         vault_pusher = asyncio.create_task(push_vault())
+        pushed = asyncio.create_task(push_changes())
         try:
             while True:
                 message = await ws.receive()
@@ -775,6 +806,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             gone.closed = True
             pusher.cancel()
             vault_pusher.cancel()
+            pushed.cancel()
             # calls in flight finish, as they would over HTTPS, and their answers are dropped: cancelling
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)

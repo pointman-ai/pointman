@@ -68,7 +68,7 @@ use crate::jobs::Outcome;
 use crate::proto::{Command, Extension, Offer, OfferChange};
 use crate::journal::Journal;
 use crate::secrets::Vault;
-use crate::stream::Stream;
+use crate::stream::{Changed, Stream};
 use crate::vault_cache::{Kept, Lookup, VaultCache};
 use crate::types::pointman::v1::{
     CredentialCodeParams, CredentialCodeResult, CredentialSignInParams, CredentialSignInResult, CredentialWaitParams,
@@ -95,8 +95,8 @@ use wire::{
     agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
     CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
     FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
-    FilesPutResponse, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest,
-    SessionPrepareRequest,
+    FilesPutResponse, NotesChangedRequest, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse,
+    SessionEndedRequest, SessionPrepareRequest, SyncsChangedRequest,
 };
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -1137,6 +1137,30 @@ impl Extensions {
                 if !again.is_empty() {
                     info!("extensions: settings changed: {}", again.join(", "));
                     me.changed.notify_one();
+                }
+            }
+        });
+        // core's notes and syncs (VEL-9): the running extensions told when they change, and each time the stream comes
+        // up for what changed while it was down, so none polls them
+        let (tx, mut changes) = mpsc::unbounded_channel::<Changed>();
+        self.stream.take_changes(tx);
+        let mut up = self.stream.watch_up();
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    c = changes.recv() => match c {
+                        Some(c) => me.tell_changed(&[c]),
+                        None => return,
+                    },
+                    r = up.changed() => {
+                        if r.is_err() {
+                            return;
+                        }
+                        if *up.borrow_and_update() {
+                            me.tell_changed(&[Changed::Notes, Changed::Syncs]);
+                        }
+                    }
                 }
             }
         });
@@ -2336,6 +2360,22 @@ impl Extensions {
         spec.apply_client_key(&home_root, handle, value.as_deref())
             // Never return an adapter error that could include the value it was handed.
             .map_err(|_| "the client's vault key could not be delivered".to_string())
+    }
+
+    /// Core's notes or syncs changed (VEL-9): every running extension is told, and reads them again if it reads them
+    /// (one that doesn't skips the notification). One that starts later reads them as it starts.
+    fn tell_changed(&self, what: &[Changed]) {
+        for host in self.running() {
+            for c in what {
+                let sent = match c {
+                    Changed::Notes => host.notify(&NotesChangedRequest::default()),
+                    Changed::Syncs => host.notify(&SyncsChangedRequest::default()),
+                };
+                if let Err(e) = sent {
+                    debug!("{} wasn't told core's {c:?} changed: {e}", host.id);
+                }
+            }
+        }
     }
 
     /// Tells them how a run ended, with its account's limits as Claude Code last reported them.

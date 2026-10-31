@@ -1,0 +1,15 @@
+{
+ "kind": "notes",
+ "frames": [
+  {
+   "name": "notes",
+   "from": "core",
+   "today": {
+    "t": "notes"
+   },
+   "typed": {
+    "notes": {}
+   }
+  }
+ ]
+}
