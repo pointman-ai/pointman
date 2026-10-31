@@ -46,6 +46,7 @@ MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 41
 MAX_IN_FLIGHT = 512                # calls one stream may have running at once, so one node can't exhaust core
 APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
 EVENT_BATCH = 200                  # events read at once for an app
+WORKSPACES_RECHECK = 300           # a node's workspaces read again at least this often, for its `notes` frames (VEL-9)
 TRACES_HELD = 50                   # runs, and threads, an app's traces_held names at most (stream.proto)
 FILE_PATHS = ("/media/", "/p/", "/api/blobs/")   # files are fetched over HTTPS, never through the stream
 STREAMS_PER_TOKEN = 8              # one node or app needs one or two; more is a runaway or an attack
@@ -711,26 +712,31 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             """What its extensions read from core, pushed (VEL-9): a `notes` frame when a note on a file in one of its
             workspaces changes, a `syncs` frame when the syncs do (pg.NOTES, pg.SYNCS), so they read them then and
             never poll. Nothing at the welcome: the node tells its extensions itself each time its stream comes up,
-            for what changed while it was away."""
+            for what changed while it was away. Its workspaces are read again at each wake (WORKSPACES_RECHECK at the
+            latest), and one it has joined since is a `notes` frame too: its notes are new to the node."""
 
-            def workspaces() -> list[int]:
+            def workspaces() -> set[int]:
                 conn = db.connect(db_path)
                 try:
-                    return [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?",
-                                                       (p.member_id,))]
+                    rows = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?", (p.member_id,))
+                    return {0, *(r[0] for r in rows)}          # 0: a note whose file's workspace is gone
                 finally:
                     conn.close()
 
-            mine = [0, *await asyncio.to_thread(workspaces)]       # 0: a note whose file's workspace is gone
+            mine = await asyncio.to_thread(workspaces)
 
-            def notes() -> int:
-                return sum(changes.notes.get(w, 0) for w in mine)
+            def noted() -> bool:
+                return any(changes.notes.get(w, 0) > seen_notes.get(w, 0) for w in mine)
 
-            seen_notes, seen_syncs = notes(), changes.syncs
+            seen_notes, seen_syncs = dict(changes.notes), changes.syncs
             while not changes.closing:
-                await changes.until(lambda: notes() > seen_notes or changes.syncs > seen_syncs, 300)
-                if notes() > seen_notes:
-                    seen_notes = notes()
+                await changes.until(lambda: noted() or changes.syncs > seen_syncs, WORKSPACES_RECHECK)
+                if changes.closing:
+                    return
+                now = await asyncio.to_thread(workspaces)
+                joined, mine = now - mine, now
+                if joined or noted():
+                    seen_notes = dict(changes.notes)
                     await send(wire.Frame(notes=wire.S.NotesFrame()))
                 if changes.syncs > seen_syncs:
                     seen_syncs = changes.syncs

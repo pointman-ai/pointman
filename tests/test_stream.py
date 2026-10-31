@@ -558,3 +558,40 @@ def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
         assert c.delete(f"/api/notes/{nid}", headers=james).status_code == 200
         assert c.delete(f"/api/syncs/{sid}", headers=james).status_code == 200
         assert frames_up_to_a_reply(ws, 8) == [{"t": "notes"}, {"t": "syncs"}]
+
+
+def test_a_workspace_a_node_joins_while_connected_is_a_notes_frame_and_then_its_own(core, monkeypatch):
+    """VEL-9: a node's workspaces are read again at each wake, at least every WORKSPACES_RECHECK, so one it joins
+    while its stream is up is a `notes` frame (its notes are new to the node), and its notes' changes are frames after,
+    with no reconnect."""
+    from messageboard.server import db, stream
+
+    monkeypatch.setattr(stream, "WORKSPACES_RECHECK", 0.2)
+    c, mac = core["c"], core["mac"]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        pid = conn.execute("INSERT INTO projects (slug, name, created_at, updated_at, workspace_id) "
+                           "VALUES ('acme-cut', 'Cut', 0, 0, 2) RETURNING id").fetchone()[0]
+        aid = conn.execute("INSERT INTO assets (project_id, path, title, kind, created_at, updated_at) "
+                           "VALUES (?, 'cut.mov', 'Cut', 'video', 0, 0) RETURNING id", (pid,)).fetchone()[0]
+        mid = conn.execute("SELECT id FROM members WHERE handle = 'mac'").fetchone()[0]
+    finally:
+        conn.close()
+
+    def write(sql: str, *args) -> None:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            conn.execute(sql, args)
+        finally:
+            conn.close()
+
+    with connect(c, mac) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        write("INSERT INTO notes (asset_id, body, created_at, updated_at) VALUES (?, 'before', 0, 0)", aid)
+        assert frames_up_to_a_reply(ws, 1) == []                           # not one of its workspaces yet
+        write("INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (2, ?, 'member', 0)", mid)
+        assert frames_up_to_a_reply(ws, 2) == [{"t": "notes"}]             # joined: its notes are new to the node
+        assert frames_up_to_a_reply(ws, 3) == []                           # once, not at every recheck
+        write("INSERT INTO notes (asset_id, body, created_at, updated_at) VALUES (?, 'after', 0, 0)", aid)
+        assert frames_up_to_a_reply(ws, 4) == [{"t": "notes"}]
