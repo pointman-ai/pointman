@@ -210,7 +210,8 @@ def reads_as_owner(request: Request, c: sqlite3.Connection, p, said: str):
     """A node's GET of one of OWNER_READS, as the owner of the machine its token is bound to (approvals.person_for's:
     one of the workspace's owners), in that machine's workspace. Kind `read`, as a read card's token is, so it only
     reads and never reaches MCP; the node's token_id, so the rate limit stays the node's. The owner isn't stamped seen
-    (principal_for_token stamped the node); the audit keeps the machine's first read of each hour (owner_read_kept).
+    (principal_for_token stamped the node); the audit keeps the machine's first read of each kind an hour
+    (owner_read_kept).
     Anything else with the header is refused."""
     from .. import approvals, node_binding
 
@@ -247,16 +248,18 @@ OWNER_READ = {"list_needs_you": "Needs you", "NeedsYouService.ListNeedsYou": "Ne
 
 def owner_read_kept(c: sqlite3.Connection, p, ws: int, machine: str, owner: str, route: str) -> None:
     """A node's reads as its owner in the audit (PT-16; shipwright, thread 4555 [28684]): so the owner sees when, and
-    from which machine, their Needs you and DMs were read. One row a clock hour for each machine's node, at its first
-    read, as `pm` reads every few seconds: by the node, `node.read_as_owner` on the owner, with the machine and what
-    that read was."""
+    from which machine, their Needs you and DMs were read. One row a clock hour for each machine's node and each of
+    what it reads (Needs you, records, events: at most 3, so the hour's DMs are never hidden behind its Needs you), at
+    its first such read, as `pm` reads every few seconds: by the node, `node.read_as_owner` on the owner, with the
+    machine and what it read (its `detail`, the same text each time, so the hour's row is found by it)."""
     from .. import audit
 
+    detail = {"machine": machine, "read": OWNER_READ[route]}
     hour = core_db.now() // 3600 * 3600
     if c.execute("""SELECT 1 FROM audit WHERE target = ? AND action = 'node.read_as_owner' AND token_id = ?
-                    AND at >= ? LIMIT 1""", (f"@{owner}", p.token_id, hour)).fetchone() is None:
-        audit.by(c, p, "node.read_as_owner", f"@{owner}", {"machine": machine, "read": OWNER_READ[route]},
-                 workspace_id=ws)
+                    AND detail = ? AND at >= ? LIMIT 1""",
+                 (f"@{owner}", p.token_id, core_db.dumps(detail), hour)).fetchone() is None:
+        audit.by(c, p, "node.read_as_owner", f"@{owner}", detail, workspace_id=ws)
 
 
 def route_workspace(c: sqlite3.Connection, request: Request) -> int | None:

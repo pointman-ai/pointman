@@ -5,6 +5,7 @@ nothing is written but the audit's row for the hour (PT-16). Without the header 
 (test_node_reads)."""
 
 import json
+import time
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
@@ -37,6 +38,14 @@ def kept(env) -> list[tuple[str, dict]]:
         conn.close()
 
 
+def frozen(monkeypatch) -> list[float]:
+    """Core's clock held where it is, so a test's reads fall in one hour (none crosses into the next); `[0] += 3600`
+    moves it on an hour."""
+    at = [time.time()]
+    monkeypatch.setattr(db, "now", lambda: at[0])
+    return at
+
+
 def refused(r, words: str) -> None:
     assert r.status_code == 403, r.text
     error = r.json()["error"]
@@ -44,7 +53,7 @@ def refused(r, words: str) -> None:
         and words in error["message"], error
 
 
-def test_a_node_reads_its_owners_needs_you_records_and_events(env, written):  # noqa: F811
+def test_a_node_reads_its_owners_needs_you_records_and_events(env, written, monkeypatch):  # noqa: F811
     c, mac = env["client"], env["mac"]
     bind(env)                                                # mac's token speaks for studio, whose owner is James
     start = ok(c.get(f"{W}/events", headers=mac))["next"]["id"]
@@ -53,6 +62,7 @@ def test_a_node_reads_its_owners_needs_you_records_and_events(env, written):  # 
     sql(env, "UPDATE members SET last_seen = 1000 WHERE handle = 'james'")
     assert c.get(f"{W}/channels", headers=mac).status_code == 200    # the node's token's last use, stamped now
     written.clear()
+    frozen(monkeypatch)
 
     needs = ok(c.get(f"{W}/needsYou", headers=as_owner(mac)))
     assert [x["post"]["id"] for x in needs["items"]] == [s["asked"]]
@@ -65,9 +75,9 @@ def test_a_node_reads_its_owners_needs_you_records_and_events(env, written):  # 
     # by the workspace's slug too, as a typed path takes it
     assert [x["post"]["id"] for x in ok(c.get("/v1/workspaces/james/needsYou", headers=as_owner(mac)))["items"]] \
         == [s["asked"]]
-    # James isn't stamped seen, and nothing is written but the audit's row for the hour (PT-16)
+    # James isn't stamped seen, and nothing is written but the audit's row for each read's first this hour (PT-16)
     assert last_seen(env, "james") == 1000
-    assert len(written) == 1 and written[0].startswith("INSERT INTO audit"), written
+    assert len(written) == 3 and all(w.startswith("INSERT INTO audit") for w in written), written
 
     # without the header, the node reads as itself: none of it is its own
     assert ok(c.get(f"{W}/needsYou", headers=mac)).get("items", []) == []
@@ -104,23 +114,24 @@ def test_reading_as_the_owner_is_refused_anywhere_else(env):  # noqa: F811
     assert kept(env) == [], "a refused read keeps nothing"
 
 
-def test_the_audit_keeps_a_machines_first_read_as_its_owner_each_hour(env):  # noqa: F811
-    """PT-16 (shipwright, thread 4555 [28684]): James sees when, and from which machine, his Needs you and DMs were
-    read: one row a clock hour for each machine's node, at its first read, not one for each of pm's reads."""
+def test_the_audit_keeps_a_machines_first_read_as_its_owner_each_hour(env, monkeypatch):  # noqa: F811
+    """PT-16 (shipwright, thread 4555 [28684], [28723]): James sees when, and from which machine, his Needs you and
+    DMs were read: one row a clock hour for each machine's node and each of what it reads, at its first such read,
+    not one for each of pm's reads, and an hour's DMs never hidden behind its Needs you."""
     c, mac = env["client"], env["mac"]
     bind(env)
     board(env)
+    at = frozen(monkeypatch)
     for route in ("needsYou", "events", "needRecords", "needsYou", "events"):
         ok(c.get(f"{W}/{route}", headers=as_owner(mac)))
     ok(c.get(f"{W}/events", headers=mac))                   # the node reading as itself keeps nothing
-    assert kept(env) == [("@james", {"machine": "studio", "read": "Needs you"})]
-    # the hour after, its first read is kept again
-    sql(env, "UPDATE audit SET at = at - 3600 WHERE action = 'node.read_as_owner'")
+    assert kept(env) == [("@james", {"machine": "studio", "read": r}) for r in ("Needs you", "events", "records")]
+    # the hour after, each is kept again at its first read
+    at[0] += 3600
     ok(c.get(f"{W}/events", headers=as_owner(mac)))
-    ok(c.get(f"{W}/needsYou", headers=as_owner(mac)))
-    assert [d["read"] for _, d in kept(env)] == ["Needs you", "events"]
+    ok(c.get(f"{W}/events", headers=as_owner(mac)))
+    assert [d["read"] for _, d in kept(env)] == ["Needs you", "events", "records", "events"]
     # in James's audit, newest first: on him, with the machine
     got = ok(c.get(f"{W}/auditEvents", params={"limit": 200}, headers=env["james"]))["auditEvents"]
-    read = [a for a in got if a["action"] == "node.read_as_owner"]
-    assert [(a["target"]["member"]["name"], a["detail"]) for a in read] == \
-        [("james", {"machine": "studio", "read": "events"}), ("james", {"machine": "studio", "read": "Needs you"})]
+    read = [(a["target"]["member"]["name"], a["detail"]) for a in got if a["action"] == "node.read_as_owner"]
+    assert read == [("james", {"machine": "studio", "read": r}) for r in ("events", "records", "events", "Needs you")]

@@ -138,8 +138,9 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
   only, every query as before, in that machine's workspace. Their DMs are among the events, as they are for them.
   `common.caller` makes it a read card's kind of principal (`read`: GETs only, never MCP) on the node's token, so
   the rate limit stays the node's; the owner isn't stamped seen, and nothing is written but the audit's row
-  (PT-16): `node.read_as_owner` on the owner, by the node, with `{machine, read}`, at a machine's first such read
-  in each clock hour, so the owner sees when and from where (one a read would be one every few seconds). Any
+  (PT-16): `node.read_as_owner` on the owner, by the node, with `{machine, read}`, at a machine's first read of
+  each kind (Needs you, records, events) in each clock hour, so the owner sees when and from where, DMs included
+  (one a read would be one every few seconds). Any
   other route or method, a token that isn't a node's, one bound to no machine, another workspace, or a machine
   with no owner: 403 `forbidden`, saying which. Without the header a node reads as itself
   (tests/test_node_owner_reads.py).
