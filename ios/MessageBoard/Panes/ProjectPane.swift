@@ -572,6 +572,7 @@ struct CardSheet: ViewModifier {
                 ProjectItemView(id: pick.id)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { card = nil } } }
             }
+            .modifier(LinkTaskAsks(sheet: true))            // its posts' Link to Task…
             .modifier(TaskCloseAsks(sheet: true))           // its Duplicate of… and Delete…, over the sheet
             .environment(\.closeCardSheet) { card = nil }
         }

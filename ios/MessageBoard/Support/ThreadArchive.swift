@@ -164,7 +164,7 @@ extension AppModel {
 /// The keys an archived thread doesn't take, and what's said instead.
 @MainActor enum ThreadArchiveKeys {
     /// a selected post's keys that change a thread: react, edit, delete, reply, quote
-    static let changes: Set<String> = ["post.react", "post.edit", "post.delete", "post.reply", "post.quote"]
+    static let changes: Set<String> = ["post.react", "post.edit", "post.delete", "post.reply", "post.quote", "post.link_task"]
 
     /// "Archived by James: unarchive it first"
     static func refused(_ archive: ThreadArchive, _ model: AppModel) -> String {

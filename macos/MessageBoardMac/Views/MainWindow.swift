@@ -64,6 +64,7 @@ private struct MainWindowContent: View {
         }
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from a project's menus or ⇧⌘A (MB-537)
+        .modifier(LinkTaskAsks())                         // Link to Task…'s picker on a post (MB-536)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
         .sheet(item: Binding(get: { RefSelection.shared.asked }, set: { RefSelection.shared.asked = $0 })) {
             SelectionRefPicker(entry: $0)                 // Open a Reference… on what has the keys, ⌥⌘L (MB-660)

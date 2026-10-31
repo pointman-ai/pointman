@@ -108,6 +108,10 @@ struct KeyPicker: View {
     var numbersIn: UUID? = nil
     /// opens a row's link from its menu (its sheet put away first: KeyPicks.open); nil: its menu only copies the link
     var open: ((URL) -> Void)? = nil
+    /// told what's typed as it changes, for a picker that searches elsewhere (`typed` shows what it found)
+    var onQuery: ((String) -> Void)? = nil
+    /// what's typed when it shows (the renders'), as if it were typed
+    var startWith = ""
 
     @State private var query = ""
     @State private var highlighted: String?
@@ -160,7 +164,10 @@ struct KeyPicker: View {
             } }
             .frame(maxWidth: 320)
         }
-        .onAppear { if focusWhen { focused = true } }
+        .onAppear {
+            if focusWhen { focused = true }
+            if !startWith.isEmpty, query.isEmpty { query = startWith }
+        }
         // and again once it's in the window: shown in place of another picker in its panel (What goes here? →
         // Terminal), it appeared while the old one's field still had the keys, and with the panel focused all along
         // nothing else asked again, so ↑/↓ and Return went nowhere (James, thread 1018 [16781])
@@ -169,7 +176,7 @@ struct KeyPicker: View {
             if focusWhen, !focused { focused = true }
         }
         .onChange(of: focusWhen) { _, now in if now { focused = true } }
-        .onChange(of: query) { _, _ in highlighted = nil }
+        .onChange(of: query) { _, now in highlighted = nil; onQuery?(now) }
         // again as its rows change (a terminal's machines come in later): what's kept is this picker as it was then
         .onChange(of: rows.map { "\($0.id) \($0.unavailable ?? "")" }, initial: true) { _, _ in
             if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = (token, pickNumber) }

@@ -111,6 +111,7 @@ struct RootView: View {
         .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) { LetInSheet(id: $0.id) }
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from Projects' long-press (MB-537)
+        .modifier(LinkTaskAsks())                         // Link to Task…'s picker on a post (MB-536)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
         .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
     }

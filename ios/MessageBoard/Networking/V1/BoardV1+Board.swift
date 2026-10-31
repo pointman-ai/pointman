@@ -268,6 +268,42 @@ extension BoardV1 {
         }
     }
 
+    /// A post given a task it's about (MB-536), `own` making it the post's own task: the post, with its tasks.
+    func linkPost(_ post: String, to task: String, own: Bool? = nil, in ws: String) async throws -> Message {
+        let body = Components.Schemas.LinkPostRequest(own: own, post: .init(id: post), task: .init(name: task))
+        switch try await client.linkPost(path: .init(workspace_id: ws, post_id: post), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try Self.message(got.post, nil, got.linked)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A task taken off a post it was given: the post, with its tasks. A task its words name is a 409 (edit the post instead).
+    func unlinkPost(_ post: String, from task: String, in ws: String) async throws -> Message {
+        let body = Components.Schemas.UnlinkPostRequest(post: .init(id: post), task: .init(name: task))
+        switch try await client.unlinkPost(path: .init(workspace_id: ws, post_id: post), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try Self.message(got.post, nil, got.linked)
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The tasks a post most likely belongs to, best first, each with core's reason (MB-536).
+    func suggestTasks(_ post: String, limit: Int? = nil, in ws: String) async throws -> [TaskSuggestion] {
+        let body = Components.Schemas.SuggestTasksRequest(limit: limit.map(Int32.init), post: .init(id: post))
+        switch try await client.suggestTasks(path: .init(workspace_id: ws), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            return (got.suggestions ?? []).compactMap { s in
+                linked.task(s.task).map { TaskSuggestion(task: V1Models.task($0), score: s.score ?? 0, why: s.why ?? "") }
+            }
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     func delete(_ post: String, in ws: String) async throws {
         switch try await client.deletePost(path: .init(workspace_id: ws, post_id: post)) {
         case .ok: return
