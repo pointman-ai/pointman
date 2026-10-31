@@ -41,7 +41,9 @@ def put(conn, workspace_id: int, extension: str, nodes, want: str | None, by: in
     conn.execute("""INSERT INTO extension_scopes (workspace_id, extension, nodes, want, updated_by, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, extension) DO UPDATE SET
                     nodes = excluded.nodes, want = excluded.want, updated_by = excluded.updated_by,
-                    updated_at = excluded.updated_at""",
+                    updated_at = CASE WHEN extension_scopes.nodes = excluded.nodes
+                                       AND extension_scopes.want IS NOT DISTINCT FROM excluded.want
+                                      THEN extension_scopes.updated_at ELSE excluded.updated_at END""",
                  (workspace_id, extension, db.dumps(nodes), want, by, db.now()))
 
 

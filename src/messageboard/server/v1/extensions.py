@@ -502,7 +502,11 @@ def _install(c: sqlite3.Connection, w: Workspace, p, ext: str, m, every: bool, m
     `machines` (inside the caller's transaction): its scope, and the jobs."""
     was = ext_scope.scope(c, w.id, ext)
     scope = ext_scope.ALL if every or was == ext_scope.ALL else sorted({*was, *machines})
-    ext_scope.put(c, w.id, ext, scope, want, p.member_id)
+    # a range sent to named machines is theirs (each node keeps the range it was sent): the scope keeps its own, so
+    # a node that connects later isn't sent it (MB-752: github ==0.9.0 for nixos took mac-m4 back from 0.11.0); and
+    # every node's, left unset, is what it was ("": any)
+    keeps = want if every and want is not None else (ext_scope.get(c, w.id, ext) or {}).get("want")
+    ext_scope.put(c, w.id, ext, scope, keeps, p.member_id)
     if m.run is not None:
         # A non-posting extension needs an identity too, so a person can grant its
         # named vault items before its first command. This creates no token or grant.
