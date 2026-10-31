@@ -321,7 +321,7 @@ impl Need {
 }
 
 /// Where a post is, as " in #channel › its thread's title", or " in a DM › …", from an answer's `linked`: the
-/// channel given, else its thread's.
+/// channel given, else its thread's. Core's refs carry only the channel's id: its name and kind are its summary's.
 fn where_in(channel: &Value, thread: &Value, linked: &Value) -> String {
     let find = |kind: &str, id: &Value| list(&linked[kind]).iter().find(|x| !id.is_null() && x["id"] == *id);
     let thread = find("threads", &thread["id"]);
@@ -329,9 +329,9 @@ fn where_in(channel: &Value, thread: &Value, linked: &Value) -> String {
         (Value::Null, Some(t)) => &t["channel"],
         _ => channel,
     };
-    let dm = channel["kind"] == "KIND_DM" || find("channels", &channel["id"]).is_some_and(|c| c["kind"] == "KIND_DM");
+    let channel = find("channels", &channel["id"]).unwrap_or(channel);
     let place = match channel["name"].as_str() {
-        _ if dm => " in a DM".to_string(),
+        _ if channel["kind"] == "KIND_DM" => " in a DM".to_string(),
         Some(c) if !c.is_empty() => format!(" in #{c}"),
         _ => String::new(),
     };
@@ -2287,7 +2287,7 @@ mod tests {
                          "msg": "Run /deploy add in the app.", "updatedAt": "2026-10-31T01:00:00Z",
                          "agent": {"id": "mem_30"}, "version": 3}],
             "linked": {
-                "threads": [{"id": "thr_4555", "title": "Feedback", "channel": {"id": "ch_7", "name": "pm-cli"}},
+                "threads": [{"id": "thr_4555", "title": "Feedback", "channel": {"id": "ch_7"}},
                             {"id": "thr_9001", "title": "Mac build", "channel": {"id": "ch_99"}}],
                 "channels": [{"id": "ch_7", "kind": "KIND_CHANNEL", "name": "pm-cli"}, {"id": "ch_99", "kind": "KIND_DM"}],
                 "members": [{"id": "mem_30", "name": "shipwright"}],
@@ -2335,7 +2335,7 @@ mod tests {
     /// Your DMs come into Activity, read as this machine's owner: one says it's in a DM.
     #[test]
     fn activity_says_a_dm_is_one() {
-        let e = json!({"id": "evt_9", "time": "2026-10-31T02:00:00Z", "channel": {"id": "ch_99", "name": "dm-2-290"},
+        let e = json!({"id": "evt_9", "time": "2026-10-31T02:00:00Z", "channel": {"id": "ch_99"},
                        "thread": {"id": "thr_9001"},
                        "postCreated": {"post": {"author": {"name": "loupe"}, "blocks": [{"text": {"markdown": "Installed."}}]}}});
         let linked = json!({"threads": [{"id": "thr_9001", "title": "Mac build"}],
@@ -2422,7 +2422,7 @@ mod tests {
         let events: Vec<Value> = ids
             .iter()
             .map(|(n, what)| match *what {
-                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_19", "name": "pm-cli"},
+                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_19"},
                     "thread": {"id": "thr_4555"}, "postCreated": {"post": {"author": {"id": "mem_2", "name": "james"},
                     "blocks": [{"text": {"markdown": "the panels are all waiting\nsince 21 Oct"}}]}}}),
                 "task" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:40:00Z", "itemCreated": {"task": {"ref": "PT-14",
@@ -2437,7 +2437,8 @@ mod tests {
                 _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"handle": "x"}}}),
             })
             .collect();
-        json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}]}})
+        json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}],
+                                                              "channels": [{"id": "ch_19", "kind": "KIND_CHANNEL", "name": "pm-cli"}]}})
     }
 
     #[test]
