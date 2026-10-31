@@ -105,6 +105,11 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "tap), not a bare number.",
         "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
         "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
+        "- A report someone wants at a time (a morning update, \"by 9\", \"tonight\"): set your wake timer in your first "
+        "reply, create_post's `expect` (the time until then, from `date -u` and their time zone; up to 24h), so the board "
+        "@mentions you then. Only your newest post in that thread counts, so any later post of yours in that thread, side "
+        "replies too, sets it again (the time left) until the report is in. Never end a turn with work still owed and "
+        "nothing set to wake you: nothing else starts you.",
         "- A problem someone reports, or new work they ask for, goes on the board before your first reply: find the "
         "project it belongs to and check list_tasks(query=...) for a task that has it already; else create_task (kind bug "
         "for a problem, state In progress) with its owner, reviewers, why (their words, linked) and done_when. Your "

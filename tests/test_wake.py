@@ -183,6 +183,16 @@ def test_work_an_agent_repeats_becomes_a_workflow():
     assert "save_workflow" in rule and "not a script in your scratchpad" in rule and "`call`" in rule
 
 
+def test_a_report_wanted_at_a_time_sets_the_wake_timer_in_the_first_reply():
+    """James, 25476 [28695]: a morning update can't be missed, so the agent sets its `expect` at once (MB-749)."""
+    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
+            "body": "update me in the morning", "length": 24, "root": 7, "context": []}
+    rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "wake timer" in line)
+    assert "first reply" in rule and "`expect`" in rule
+    assert "any later post of yours in that thread, side replies too, sets it again" in rule
+    assert "Never end a turn with work still owed and nothing set to wake you" in rule
+
+
 def test_a_fresh_session_is_told_where_what_it_knew_is():
     """MB-684: a session started in place of one grown too long says so first, and where to read up."""
     item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
