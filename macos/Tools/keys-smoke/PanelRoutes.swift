@@ -52,7 +52,27 @@ extension Navigator {
     if let profile { nav.panels.close(profile.id) }
     await settle(0.4)
     check("a profile panel closes like any panel", nav.panels.count == before && nav.routes.isEmpty, "panels \(nav.panels.count), routes \(nav.routes)")
+    await pagePanelShots(nav: nav, window: window)
     nav.panels.adopt(layout)
     nav.panels.focus(wasFocused)
     await settle(0.5)
+}
+
+/// With KEYS_SMOKE_SHOTS set: a profile, a task's card and a doc page, each in a panel beside a thread, by day and by night
+/// (pages-profile, pages-task and pages-doc).
+@MainActor func pagePanelShots(nav: Navigator, window: NSWindow) async {
+    guard ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil else { return }
+    let readme = URL(string: "https://github.com/\(Docs.repo)/blob/main/\(Docs.index)")!
+    for (name, route) in [("profile", Route.profile("loupe")), ("task", .item("PFE-12")), ("doc", .doc(Docs.page(for: readme) ?? readme))] {
+        nav.closeRoutes()
+        for leaf in nav.panels.tree.leaves where leaf.content?.kind == .page { nav.panels.close(leaf.id) }
+        nav.panels.adopt(.leaf(Panel(content: .thread(100))))
+        nav.show(thread: 100)
+        await settle(0.8)
+        nav.open(route)
+        await settle(name == "doc" ? 4 : 1.5)
+        await projectShoot("pages-\(name)", window)
+    }
+    nav.closeRoutes()
+    for leaf in nav.panels.tree.leaves where leaf.content?.kind == .page { nav.panels.close(leaf.id) }
 }
