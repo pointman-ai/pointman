@@ -75,6 +75,13 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     assert statements(c, f"{W}/posts", james, thread=long, **newest) == counts["posts"]
     assert statements(c, f"{W}/inbox", james) == counts["inbox"]
     assert statements(c, f"{W}/threads", james, channel=ch) == counts["threads"]
+    # the thread page of 150 replies costs what 5 do, and the channel list with ten more channels, each with a reply
+    # James hasn't read, what it did with one (VEL-9: a route whose statements grow with its rows fails here)
+    assert statements(c, f"{W}/threads/{long}", james, **PAGE) == counts["thread page"]
+    for i in range(10):
+        other = board.create_channel(conn, f"more-{i}", None, me)
+        board.post(conn, other, scene, "a reply", thread_id=board.post(conn, other, me, f"in more-{i}"))
+    assert statements(c, f"{W}/channels", james) == counts["channels"]
 
 
 def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(env):
