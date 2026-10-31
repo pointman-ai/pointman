@@ -62,6 +62,8 @@ message Frame {
     CallRelayFrame call_relay = 20;
     // app → core: the traces it shows now, which Event.run_events then follows.
     TracesHeldFrame traces_held = 21;
+    // core → node: its workspace's vault changed; it checks the items it keeps (MB-730).
+    VaultFrame vault = 22;
   }
 }
 
@@ -231,6 +233,14 @@ message ConfigFrame {
 }
 
 message ThemesFrame {
+  int32 version = 1;
+}
+
+// An item in the node's workspace was revoked, given a new version, or had a grant or seal taken away (MB-730). The
+// node stops using what it keeps of the vault until core has checked it (POST /v1/node/vault/sync), and drops what
+// core says is stale.
+message VaultFrame {
+  // How many such changes core has seen in the workspace since it started: only ever larger.
   int32 version = 1;
 }
 

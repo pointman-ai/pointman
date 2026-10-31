@@ -37,6 +37,7 @@ CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
 INBOX = "mb_inbox"         # a post, a mention or a DM's members changed: what an inbox can gain from
+VAULT = "mb_vault"         # a vault item, version, grant or seal changed, with its workspace's id (MB-730)
 BOOKKEEPING = ("events_head", "words_docs", "words_terms")      # tables of its own, filled by Postgres itself
 # a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
 # MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy
@@ -388,7 +389,7 @@ async def changes(url: str) -> AsyncIterator[None]:
         yield
 
 
-async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX)) -> AsyncIterator[dict[str, set[str]]]:
+async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INBOX, VAULT)) -> AsyncIterator[dict[str, set[str]]]:
     """Yields what each burst of commits changed: each channel notified, with its payloads (mb_events
     carries the workspace an event is in, so streams wake only for their own: MB-164). A burst yields
     once, when it's over (QUIET, BURST_MAX). Reconnects if the server goes away."""
@@ -1166,9 +1167,27 @@ CREATE TABLE IF NOT EXISTS vault_log (
     member_id bigint REFERENCES members(id),
     machine_id bigint REFERENCES machines(id),
     detail text,
-    at double precision NOT NULL
+    at double precision NOT NULL,
+    reported_at double precision
 );
 CREATE INDEX IF NOT EXISTS vault_log_item ON vault_log(item_id, id);
+-- a use a node made of what it keeps of the vault, told afterwards (MB-730): `at` is when the node used it,
+-- reported_at when core heard (NULL for every use core gave out itself)
+ALTER TABLE vault_log ADD COLUMN IF NOT EXISTS reported_at double precision;
+-- when core last gave a version to a machine, which a use the node tells afterwards must follow (v1/secrets.py)
+CREATE INDEX IF NOT EXISTS vault_log_given ON vault_log(secret_id, machine_id, at)
+    WHERE action = 'run' AND reported_at IS NULL;
+-- what nodes told core afterwards (POST /v1/node/journal, MB-730): each record once, by its node's key, so a
+-- journal sent again changes nothing; kept a week, longer than a node keeps a record core has taken
+CREATE TABLE IF NOT EXISTS node_journal (
+    machine_id bigint NOT NULL REFERENCES machines(id),
+    key text NOT NULL,
+    kind text NOT NULL,
+    at double precision NOT NULL,
+    received_at double precision NOT NULL,
+    PRIMARY KEY (machine_id, key)
+);
+CREATE INDEX IF NOT EXISTS node_journal_received ON node_journal(received_at);
 CREATE TABLE IF NOT EXISTS vault_tickets (
     ticket_hash text PRIMARY KEY,
     secret_id bigint NOT NULL REFERENCES secrets(id),
@@ -3665,6 +3684,34 @@ CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON mentions
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON channel_members
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
+-- the vault changed in a workspace (MB-730): an item revoked, a version made ready or gone, a grant or seal taken
+-- away. Its nodes stop using what they keep of it until core has checked it (stream.py's vault frame)
+CREATE OR REPLACE FUNCTION mb_vault_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    r record;
+    ws bigint;
+BEGIN
+    IF TG_OP = 'DELETE' THEN r := old; ELSE r := new; END IF;
+    IF TG_TABLE_NAME = 'vault_items' THEN
+        ws := r.workspace_id;
+    ELSIF TG_TABLE_NAME = 'secret_seals' THEN
+        SELECT i.workspace_id INTO ws FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE s.id = r.secret_id;
+    ELSE
+        SELECT workspace_id INTO ws FROM vault_items WHERE id = r.item_id;
+    END IF;
+    IF ws IS NOT NULL THEN
+        PERFORM pg_notify('mb_vault', ws::text);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON vault_items
+    FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
+CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON secrets
+    FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
+CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON secret_seals
+    FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
+CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON vault_access
+    FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
 -- machines a person added from one of their devices (machines.py, POST /v1/me/nodes; thread 9927 [11657]): each
 -- one's node member and token, bound to it from the start, and the device's token that asked. Removing one
 -- revokes its token (token_id goes NULL) and keeps the row, so its name stays its owner's

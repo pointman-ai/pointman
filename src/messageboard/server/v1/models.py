@@ -1537,6 +1537,40 @@ class NodeSecret(BaseModel):
     name: str = Field(min_length=1, max_length=128, description="the item the sign-in's start named")
 
 
+class NodeVaultHeld(BaseModel):
+    """One item a node keeps (MB-730): its name, the version's `secret` id the seal is bound to, and the extension it
+    was given for (none: an extension's own `<extension>.<label>` item, given for the node)."""
+    model_config = ConfigDict(extra="ignore")
+    name: str = Field(min_length=1, max_length=128)
+    secret: int
+    extension: str | None = Field(default=None, max_length=32)
+
+
+class NodeVaultSync(BaseModel):
+    """What a node keeps of the vault, for core to say which of it is stale (POST /v1/node/vault/sync)."""
+    model_config = ConfigDict(extra="ignore")
+    machine: str = Field(min_length=1, max_length=64)
+    held: list[NodeVaultHeld] = Field(default_factory=list, max_length=512)
+
+
+class NodeJournalRecord(BaseModel):
+    """One thing a node did without core, told afterwards (MB-730): `key` is the node's, unique to it, so a record sent
+    again is taken once; `at` is when the node did it (Unix seconds); `by` who it was for; `body` the kind's own."""
+    model_config = ConfigDict(extra="ignore")
+    key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    kind: str = Field(min_length=1, max_length=64)
+    at: float
+    by: str = Field(default="", max_length=64)
+    body: dict[str, Any] = Field(default_factory=dict)
+
+
+class NodeJournal(BaseModel):
+    """A batch of a node's journal (POST /v1/node/journal), at most 256 records."""
+    model_config = ConfigDict(extra="ignore")
+    machine: str = Field(min_length=1, max_length=64)
+    records: list[NodeJournalRecord] = Field(max_length=256)
+
+
 class NodeExtFile(BaseModel):
     """A new version of an extension's own file (extfiles.py): its text, at most 256 KiB as UTF-8 (refused here when it
     has more characters than that, before the route counts its bytes)."""

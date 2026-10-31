@@ -66,8 +66,10 @@ use crate::docs_publish;
 use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::{Command, Extension, Offer, OfferChange};
+use crate::journal::Journal;
 use crate::secrets::Vault;
 use crate::stream::Stream;
+use crate::vault_cache::{Kept, Lookup, VaultCache};
 use crate::types::pointman::v1::{
     CredentialCodeParams, CredentialCodeResult, CredentialSignInParams, CredentialSignInResult, CredentialWaitParams,
     CredentialWaitResult, DocsPublishParams, PublishParams, PublishResult, RenderJoinParams, RescanParams,
@@ -359,6 +361,9 @@ pub struct Extensions {
     behaviours: Mutex<BTreeMap<String, Extension>>,
     /// the calls this node hosts and their engine's host (VOICE-16, [`Extensions::start_calls`])
     calls: std::sync::OnceLock<(Arc<crate::calls::Hosted>, Arc<Host>)>,
+    /// the seals of the vault this node keeps, and the journal its uses go in (MB-730, vault_cache.rs)
+    vault_cache: Arc<VaultCache>,
+    journal: Arc<Journal>,
 }
 
 /// What an extension's settings were when it was started: its config.toml as it was read (None when there
@@ -558,6 +563,9 @@ impl Extensions {
         let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
         let mcp = mcp::Mcp::new(&opts.state_dir);
         let base_kinds = Mutex::new(opts.base_kinds.clone());
+        let journal = Journal::new(&opts.state_dir);
+        let offline = crate::config::vault_offline(Some(&opts.agent_config));
+        let vault_cache = VaultCache::new(&opts.state_dir, journal.clone(), offline);
         Arc::new(Extensions {
             opts,
             stream,
@@ -596,6 +604,8 @@ impl Extensions {
             moving_settings: AtomicBool::new(false),
             behaviours: Mutex::default(),
             calls: std::sync::OnceLock::new(),
+            vault_cache,
+            journal,
         })
     }
 
@@ -2546,17 +2556,52 @@ impl Extensions {
             ));
         }
         let key = self.vault.key().map_err(|e| format!("{}'s key for secrets: {e}", self.opts.machine))?;
-        let mut q = Map::new();
-        q.insert("machine".into(), json!(self.opts.machine));
         // Existing extension-owned credentials keep their namespaced path. Ordinary named
         // items carry the actual caller and need its robot's explicit grant in core.
-        if !legacy_vault_item(name) {
+        let named = !legacy_vault_item(name);
+        let caller = if named { "robot" } else { "node" };
+        // the seal this node keeps of it, if core's grant still holds as far as it knows (MB-730)
+        let owner = self.vault_owner(&key);
+        let held = match self.vault_cache.lookup(&owner, name, extension, caller) {
+            Lookup::Hit(k) => match pointman_vault::unseal(&k.sealed, &key, k.secret) {
+                Ok(bytes) => match self.vault_cache.used(&k) {
+                    Ok(()) => return String::from_utf8(bytes).map(Some).map_err(|_| format!("{name} isn't text")),
+                    Err(e) => {
+                        debug!("vault cache: {name} from core this time ({e})");
+                        None
+                    }
+                },
+                Err(_) => {
+                    self.vault_cache.forget(name, extension, caller);
+                    None
+                }
+            },
+            Lookup::Held(why) => Some(why),
+            Lookup::Miss => None,
+        };
+        let mut q = Map::new();
+        q.insert("machine".into(), json!(self.opts.machine));
+        if named {
             q.insert("extension".into(), json!(extension));
         }
         let path = format!("/v1/node/vault/{}", name);
-        let (status, got) = self.core("GET", &path, q, None).await?;
+        let asked = self.vault_cache.now();
+        let (status, got) = match self.core("GET", &path, q, None).await {
+            Ok(answer) => answer,
+            Err(_) if held.is_some() && !self.stream.is_up() => {
+                return Err(format!(
+                    "core is unreachable and {name} needs a fresh check: {}",
+                    held.unwrap_or_default()
+                ))
+            }
+            Err(e) => return Err(e),
+        };
         if status == 404 {
             return Ok(None);
+        }
+        if status == 403 {
+            // no grant now: what's kept of this one goes (a 401, the node's token, empties it all: follow_vault)
+            self.vault_cache.forget(name, extension, caller);
         }
         if status >= 300 {
             return Err(format!("core answered {status} for {name}"));
@@ -2567,7 +2612,123 @@ impl Extensions {
             .ok_or_else(|| format!("core didn't say which version of {name} its seal is for"))?;
         let sealed = got.get("sealed").and_then(Value::as_str).ok_or_else(|| format!("core gave no seal of {name}"))?;
         let bytes = pointman_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
-        String::from_utf8(bytes).map(Some).map_err(|_| format!("{name} isn't text"))
+        let value = String::from_utf8(bytes).map_err(|_| format!("{name} isn't text"))?;
+        // only what core marks may be kept (shipwright's condition 2)
+        if got.get("cacheable").and_then(Value::as_bool) == Some(true) {
+            let k = Kept {
+                name: name.to_string(),
+                extension: extension.to_string(),
+                caller: caller.to_string(),
+                secret,
+                version: got.get("version").and_then(Value::as_i64),
+                sealed: sealed.to_string(),
+                fetched_at: asked,
+            };
+            self.vault_cache.keep(&owner, &k);
+        }
+        Ok(Some(value))
+    }
+
+    /// Whom the kept seals are for: this machine's key and the node's token, so a new one of either empties the cache
+    /// (shipwright's condition 7). vault_cache.rs keeps only a hash of it.
+    fn vault_owner(&self, key: &pointman_vault::MachineKey) -> String {
+        let token = self.core.lock().unwrap().as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
+        format!("{}\n{token}", key.public_key())
+    }
+
+    /// What's kept of the vault, checked with core (POST /v1/node/vault/sync): the stale deleted, the rest used again.
+    /// False when core didn't answer, so it's asked again.
+    async fn sync_vault(&self) -> bool {
+        let (asked, held) = self.vault_cache.held();
+        for part in held.chunks(512) {
+            let list: Vec<Value> = part
+                .iter()
+                .map(|k| {
+                    let extension = (k.caller == "robot").then_some(&k.extension);
+                    json!({"name": k.name, "secret": k.secret, "extension": extension})
+                })
+                .collect();
+            let body = json!({"machine": self.opts.machine, "held": list});
+            let got = match self.core("POST", "/v1/node/vault/sync", Map::new(), Some(body)).await {
+                Ok((200, got)) => got,
+                // the route refuses only the node itself (not a node's token, another machine's): nothing kept is used
+                Ok((status @ (401 | 403), _)) => {
+                    warn!("vault cache: core answered {status} to a sync; every kept seal is deleted");
+                    self.vault_cache.refused();
+                    return false;
+                }
+                Ok((status, _)) => {
+                    warn!("vault cache: core answered {status} to a sync; what's kept isn't used until it answers");
+                    return false;
+                }
+                Err(e) => {
+                    debug!("vault cache: no sync ({e})");
+                    return false;
+                }
+            };
+            let stale: Vec<(String, Option<String>, i64)> = got
+                .get("stale")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| {
+                            Some((
+                                s.get("name")?.as_str()?.to_string(),
+                                s.get("extension").and_then(Value::as_str).map(str::to_string),
+                                s.get("secret")?.as_i64()?,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (name, _, _) in &stale {
+                info!("vault cache: {name} is stale, as core says; it's deleted");
+            }
+            self.vault_cache.synced(asked, part, &stale);
+        }
+        true
+    }
+
+    /// Keeps what's kept of the vault in step with core (MB-730): a `vault` frame stops every use of it as the stream
+    /// reads it, and a sync follows; the stream coming up does the same, and it going down starts the offline limit.
+    /// Core refusing the node's token deletes everything kept at once. A sync that fails is tried again a minute later.
+    /// Uses go to the journal, which this sends to core too. Ends when `stop` turns true.
+    pub fn follow_vault(self: &Arc<Self>, stop: watch::Receiver<bool>) {
+        let nudge = Arc::new(tokio::sync::Notify::new());
+        {
+            let (cache, nudge) = (self.vault_cache.clone(), nudge.clone());
+            self.stream.on_vault_frames(Arc::new(move || {
+                cache.changed();
+                nudge.notify_one();
+            }));
+            let cache = self.vault_cache.clone();
+            self.stream.on_refused(Arc::new(move || cache.refused()));
+        }
+        self.journal.follow(self.stream.clone(), self.opts.machine.clone(), stop.clone());
+        let x = self.clone();
+        tokio::spawn(async move {
+            let mut stop = stop;
+            let mut up = x.stream.watch_up();
+            up.mark_changed();
+            loop {
+                tokio::select! {
+                    _ = stop.wait_for(|s| *s) => break,
+                    () = nudge.notified() => {}
+                    Ok(()) = up.changed() => {
+                        if *up.borrow_and_update() {
+                            x.vault_cache.up();
+                        } else {
+                            x.vault_cache.down();
+                            continue;
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_secs(60)) => {}
+                }
+                if x.stream.is_up() && x.vault_cache.owed() {
+                    x.sync_vault().await;
+                }
+            }
+        });
     }
 }
 
@@ -3296,6 +3457,279 @@ env = "VAULT_FIXTURE_KEY"
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Core's stand-in for the vault cache's tests: answers each call to a path in `answers` once (in any order), and
+    /// the journal's by taking every record, until all of `answers` are answered. The calls it saw.
+    async fn core_answers(
+        rx: &mut mpsc::UnboundedReceiver<String>,
+        stream: &Stream,
+        mut answers: Vec<(&str, u16, Value)>,
+    ) -> Vec<Value> {
+        let mut seen = Vec::new();
+        while !answers.is_empty() {
+            let raw = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("a call to core").unwrap();
+            let f = Stream::today_for_test(&raw);
+            if f["t"] != "call" {
+                continue;
+            }
+            let (id, path) = (f["id"].as_u64().unwrap(), f["path"].as_str().unwrap().to_string());
+            match answers.iter().position(|(p, _, _)| *p == path) {
+                Some(i) => {
+                    let (_, status, body) = answers.remove(i);
+                    assert!(stream.answer_for_test(id, status, &body));
+                }
+                None if path == "/v1/node/journal" => {
+                    let took: Vec<Value> = f["body"]["records"].as_array().unwrap().iter()
+                        .map(|r| json!({"key": r["key"], "result": "ok"})).collect();
+                    stream.answer_for_test(id, 200, &json!({"records": took}));
+                }
+                None => panic!("a call core's stand-in wasn't told of: {f}"),
+            }
+            seen.push(f);
+        }
+        seen
+    }
+
+    /// A node for the vault cache's tests: on the stream, following core's vault frames, with rota.work's seal (17)
+    /// and the rest of what they need.
+    struct CacheNode {
+        dir: PathBuf,
+        x: Arc<Extensions>,
+        rx: mpsc::UnboundedReceiver<String>,
+        _stop: watch::Sender<bool>,
+    }
+
+    impl CacheNode {
+        async fn new(name: &str, toml: &str) -> CacheNode {
+            let dir = std::env::temp_dir().join(format!("mbn-vnode-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let x = demo_node_with(&dir, "/nowhere/python3", toml);
+            let rx = x.stream.connect_for_test();
+            let (stop_tx, stop) = watch::channel(false);
+            x.follow_vault(stop);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            CacheNode { dir, x, rx, _stop: stop_tx }
+        }
+
+        fn sealed(&self, value: &str, secret: i64) -> String {
+            pointman_vault::seal(value.as_bytes(), &self.x.vault.key().unwrap().public_key(), secret, false).unwrap()
+        }
+
+        fn given(&self, value: &str, secret: i64, cacheable: bool) -> Value {
+            json!({"name": "rota.work", "secret": secret, "version": secret - 16, "sealed": self.sealed(value, secret),
+                   "cacheable": cacheable})
+        }
+
+        /// A use of rota.work with core answering `answers` meanwhile: what the use gave, and the calls core saw.
+        async fn use_it(&mut self, answers: Vec<(&str, u16, Value)>) -> (Result<String, String>, Vec<Value>) {
+            let (got, seen) = tokio::join!(
+                tokio::time::timeout(Duration::from_secs(5), self.x.open_secret("rota.work", "rota", true)),
+                core_answers(&mut self.rx, &self.x.stream, answers)
+            );
+            (got.expect("a use finishes"), seen)
+        }
+
+        /// A use core isn't asked about.
+        async fn use_kept(&mut self) -> String {
+            let got = self.x.open_secret("rota.work", "rota", true).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(self.asked(), 0, "core wasn't asked");
+            got
+        }
+
+        /// The calls to core since the last look, but the journal's (taken, as core would).
+        fn asked(&mut self) -> usize {
+            let mut n = 0;
+            while let Ok(raw) = self.rx.try_recv() {
+                let f = Stream::today_for_test(&raw);
+                if f["t"] != "call" {
+                    continue;
+                }
+                if f["path"] == "/v1/node/journal" {
+                    let took: Vec<Value> = f["body"]["records"].as_array().unwrap().iter()
+                        .map(|r| json!({"key": r["key"], "result": "ok"})).collect();
+                    self.x.stream.answer_for_test(f["id"].as_u64().unwrap(), 200, &json!({"records": took}));
+                } else {
+                    n += 1;
+                }
+            }
+            n
+        }
+
+        fn journal(&self) -> String {
+            std::fs::read_to_string(self.dir.join("state/journal/pending.jsonl")).unwrap_or_default()
+        }
+
+        fn kept(&self) -> usize {
+            let dir = self.dir.join("state/vault-cache");
+            let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            entries.filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()
+        }
+    }
+
+    impl Drop for CacheNode {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const ROTA: &str = "/v1/node/vault/rota.work";
+    const SYNC: &str = "/v1/node/vault/sync";
+
+    #[tokio::test]
+    async fn a_cacheable_seal_is_used_again_without_core_and_each_use_is_journalled() {
+        let mut n = CacheNode::new("hit", "").await;
+        let (got, seen) = n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await;
+        assert_eq!(got.unwrap(), "rota-fixture-secret");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(n.kept(), 1);
+        let started = Instant::now();
+        for _ in 0..5 {
+            assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let journal = n.journal();
+        let records: Vec<Value> = journal.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(records.len(), 5, "one record a use made from the cache, none for core's own");
+        assert_eq!(records[0]["body"], json!({"name": "rota.work", "secret": 17, "extension": null}));
+        assert_eq!(records[0]["by"], "rota");
+        assert!(!journal.contains("rota-fixture-secret"), "a value never goes in the journal");
+        let kept = std::fs::read_dir(n.dir.join("state/vault-cache")).unwrap().flatten()
+            .map(|e| std::fs::read(e.path()).unwrap()).collect::<Vec<_>>().concat();
+        assert!(!String::from_utf8_lossy(&kept).contains("rota-fixture-secret"), "nor on disk: it's kept sealed");
+    }
+
+    #[tokio::test]
+    async fn one_core_didnt_mark_cacheable_is_asked_for_each_time() {
+        let mut n = CacheNode::new("uncacheable", "").await;
+        for _ in 0..2 {
+            let (got, seen) = n.use_it(vec![(ROTA, 200, n.given("brief", 17, false))]).await;
+            assert_eq!((got.unwrap(), seen.len()), ("brief".to_string(), 1));
+        }
+        assert_eq!((n.kept(), n.journal().len()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_revoke_stops_its_use_as_the_vault_frame_is_read_and_the_sync_deletes_it() {
+        let mut n = CacheNode::new("revoke", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 1}));
+        // the very next use asks core, which says no seal; the sync names it stale
+        let stale = json!({"stale": [{"name": "rota.work", "extension": null, "secret": 17, "why": "gone"}]});
+        let (got, seen) = n.use_it(vec![(ROTA, 404, json!({"detail": "none"})), (SYNC, 200, stale)]).await;
+        assert!(got.unwrap_err().contains("has no seal of rota.work"));
+        let sync = seen.iter().find(|f| f["path"] == SYNC).unwrap();
+        assert_eq!(sync["body"]["held"], json!([{"name": "rota.work", "secret": 17, "extension": null}]));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.kept(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_empties_the_cache_at_once_with_no_offline_minutes() {
+        // shipwright's review [28970]: a revoked node token stops kept uses now, not 10 minutes later
+        let mut n = CacheNode::new("refused", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        // core no longer knows the node's token: a call made with it is answered 401
+        let home = "/v1/node/vault/rota.home";
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(&mut n.rx, &n.x.stream, vec![(home, 401, json!({"detail": "that token isn't recognised"}))])
+        );
+        assert!(got.is_err());
+        assert_eq!(n.kept(), 0, "every kept seal is deleted at once");
+        n.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let error = n.x.open_secret("rota.work", "rota", true).await.unwrap_err();
+        assert!(error.contains("didn't answer") && !error.contains("rota-fixture-secret"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_grant_core_refuses_now_forgets_only_that_seal() {
+        let mut n = CacheNode::new("forbidden", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        let home = n.sealed("home-fixture-secret", 21);
+        let given = json!({"name": "rota.home", "secret": 21, "version": 1, "sealed": home, "cacheable": true});
+        let home_path = "/v1/node/vault/rota.home";
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(&mut n.rx, &n.x.stream, vec![(home_path, 200, given)])
+        );
+        assert_eq!(got.unwrap(), "home-fixture-secret");
+        assert_eq!(n.kept(), 2);
+        // core says the vault changed; then a use of rota.home is refused (its grant is gone): only it goes
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 1}));
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(
+                &mut n.rx,
+                &n.x.stream,
+                vec![(home_path, 403, json!({"detail": "no grant"})), (SYNC, 200, json!({"stale": []}))]
+            )
+        );
+        assert!(got.unwrap_err().contains("403"));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.kept(), 1, "rota.work is still kept");
+    }
+
+    #[tokio::test]
+    async fn a_rotated_seal_is_fetched_again_once_and_then_kept() {
+        let mut n = CacheNode::new("rotate", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("v1", 17, true))]).await.0.unwrap();
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 2}));
+        let stale = json!({"stale": [{"name": "rota.work", "extension": null, "secret": 17, "why": "rotated"}]});
+        // the sync first, so the new version's seal isn't caught by it
+        core_answers(&mut n.rx, &n.x.stream, vec![(SYNC, 200, stale)]).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (got, _) = n.use_it(vec![(ROTA, 200, n.given("v2", 18, true))]).await;
+        assert_eq!(got.unwrap(), "v2");
+        assert_eq!(n.use_kept().await, "v2");
+        assert!(n.journal().contains("\"secret\":18"));
+    }
+
+    #[tokio::test]
+    async fn with_core_unreachable_kept_seals_are_used_for_a_while_then_say_why_not() {
+        let mut n = CacheNode::new("offline", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        n.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.use_kept().await, "rota-fixture-secret", "within the 10 minutes");
+        // back: checked with core before it's used again, and used once core keeps it
+        n.rx = n.x.stream.connect_for_test();
+        let calls = core_answers(&mut n.rx, &n.x.stream, vec![(SYNC, 200, json!({"stale": []}))]).await;
+        assert_eq!(calls.len(), 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+
+        let mut none = CacheNode::new("offline0", "[local]\nvault_offline_minutes = 0\n").await;
+        none.use_it(vec![(ROTA, 200, none.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        none.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let error = none.x.open_secret("rota.work", "rota", true).await.unwrap_err();
+        assert!(error.contains("core is unreachable and rota.work needs a fresh check"), "{error}");
+        assert!(!error.contains("rota-fixture-secret"));
+    }
+
+    #[tokio::test]
+    async fn a_kept_seals_use_takes_milliseconds_not_a_trip_to_core() {
+        // MB-730's before and after: a use asked core over the stream (~235 ms p50 on mac-m4, step 1's inventory in
+        // thread 26805 [27606]); a kept one is opened here, journalled, and given
+        let mut n = CacheNode::new("cost", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        let mut took: Vec<f64> = Vec::new();
+        for _ in 0..200 {
+            let t = Instant::now();
+            n.x.open_secret("rota.work", "rota", true).await.unwrap();
+            took.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        assert_eq!(n.asked(), 0, "none of them asked core");
+        took.sort_by(f64::total_cmp);
+        let (p50, p95) = (took[100], took[190]);
+        eprintln!("a kept seal's use: p50 {p50:.3} ms, p95 {p95:.3} ms, max {:.3} ms (200, debug build)", took[199]);
+        assert!(p50 < 50.0, "p50 {p50} ms");
+    }
+
     #[test]
     fn legacy_vault_item_names_keep_their_existing_credential_route() {
         for name in ["rota.work", "github.main", "elevenlabs.key", "a1.token-v2", "ab.a_b.c"] {
@@ -3342,7 +3776,12 @@ for line in sys.stdin:
     }
 
     fn demo_node(dir: &Path, py: &str) -> Arc<Extensions> {
-        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\n").unwrap();
+        demo_node_with(dir, py, "")
+    }
+
+    /// demo_node with more of agent.toml (`[local]`, say).
+    fn demo_node_with(dir: &Path, py: &str, more: &str) -> Arc<Extensions> {
+        std::fs::write(dir.join("agent.toml"), format!("extensions = [\"demo\"]\n{more}")).unwrap();
         Extensions::new(
             Options {
                 extensions_dir: dir.join("ext"),

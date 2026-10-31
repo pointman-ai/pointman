@@ -693,7 +693,22 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     poke.clear()
                     replay = True
 
+        async def push_vault() -> None:
+            """A `vault` frame each time its workspace's vault changes (pg.VAULT; MB-730): the node stops using what
+            it keeps of the vault until it has asked which of it is stale (POST /v1/node/vault/sync). A change before
+            this starts is caught by the sync the node makes on every connect."""
+            ws = node.workspace_id
+            if ws is None:
+                return
+            seen = changes.vault.get(ws, 0)
+            while not changes.closing:
+                await changes.until(lambda: changes.vault.get(ws, 0) != seen, 30)
+                if (now := changes.vault.get(ws, 0)) != seen:
+                    seen = now
+                    await send({"t": "vault", "version": now})
+
         pusher = asyncio.create_task(push_commands())
+        vault_pusher = asyncio.create_task(push_vault())
         try:
             while True:
                 message = await ws.receive()
@@ -759,6 +774,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         finally:
             gone.closed = True
             pusher.cancel()
+            vault_pusher.cancel()
             # calls in flight finish, as they would over HTTPS, and their answers are dropped: cancelling
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)

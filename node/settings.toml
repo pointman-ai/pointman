@@ -196,6 +196,13 @@ doc = "How long a device that joined your network stays trusted on this machine 
 source = "node/src/config.rs"
 
 [[group.setting]]
+key = "local.vault_offline_minutes"
+type = "int"
+default = 10
+doc = "How long the seals of the vault this node keeps are still used once core can't be reached (the node's stream to core is down), from when it went: an extension's secret then opens here without asking core (docs/dev/node-local.md, the vault cache). A revoke can't reach this machine meanwhile, so keep it short. 0 to 60; 0: none is used while core is away. With core up, each is checked when core says the vault changed, and kept an hour at most."
+source = "node/src/config.rs"
+
+[[group.setting]]
 key = "terminals.iroh"
 type = "bool"
 default = true
