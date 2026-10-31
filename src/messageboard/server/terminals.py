@@ -31,13 +31,20 @@ import time
 from dataclasses import dataclass
 
 from ..typed import jobparams
-from . import audit, board, db
+from . import audit, board, db, names
 
 log = logging.getLogger("messageboard.terminals")
 
 OPEN_KIND = "terminal.open"
 ANSWER_KIND = "session.answer"
 DRIVE_KIND = "terminal.drive"             # an agent typing in, or reading, a shell it was let drive
+# a question's and a terminal's row with its machine's name and its agents' handles under their keys from before:
+# the rows keep their numbers (TYPES-19)
+QUESTION = """SELECT q.*, mc.name AS machine, m.handle FROM questions q JOIN machines mc ON mc.id = q.machine_id
+              JOIN members m ON m.id = q.member_id"""
+TERMINAL = """SELECT t.*, mc.name AS machine, a.handle, d.handle AS driver FROM terminals t
+              JOIN machines mc ON mc.id = t.machine_id LEFT JOIN members a ON a.id = t.agent_id
+              LEFT JOIN members d ON d.id = t.driver_id"""
 DRIVE_OPS = ("send", "read", "wait")
 DRIVER_SECONDS = 3600                     # a driver's time from the open, renewed by the node on each use
 # core's own commands to a node, sent only by its own routes (owners' devices only: here, permissions.py,
@@ -123,7 +130,7 @@ def root_in(conn, workspace_id: int, thread: int):
 
 def agent_in(conn, workspace_id: int, handle: str):
     """An agent of this workspace, by handle, not despawned."""
-    return conn.execute("""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+    return conn.execute(f"""SELECT m.*, {names.member_machines('m')} FROM members m JOIN workspace_members w ON w.member_id = m.id
                            WHERE m.handle = ? AND w.workspace_id = ? AND m.kind = 'agent'
                              AND m.despawned_at IS NULL""",
                         ((handle or "").lstrip("@").lower(), workspace_id)).fetchone()
@@ -138,11 +145,12 @@ def run_thread(conn, workspace_id: int, agent):
 
 def on_machine(conn, agent, machine: str) -> bool:
     """The agent runs on this machine: the registry says so, or its node reports a resident session there."""
-    row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (agent["id"],)).fetchone()
+    row = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                       (agent["id"],)).fetchone()
     if row is not None and row["machine"] == machine:
         return True
-    return conn.execute("SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ? LIMIT 1",
-                        (machine, agent["handle"])).fetchone() is not None
+    return conn.execute("""SELECT 1 FROM resident_sessions WHERE machine_id = (SELECT id FROM machines WHERE name = ?)
+                           AND member_id = ? LIMIT 1""", (machine, agent["id"])).fetchone() is not None
 
 
 def clean_text(text: str) -> str:
@@ -189,8 +197,8 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
     the same pane (a node that reconnected) is the one already open; a different one replaces it.
     Returns (its id, whether it's new)."""
     text = steady(text)
-    open_ = conn.execute("SELECT * FROM questions WHERE machine = ? AND pane = ? AND state = 'open'",
-                         (machine, pane)).fetchall()
+    open_ = conn.execute(QUESTION + """ WHERE q.machine_id = (SELECT id FROM machines WHERE name = ?) AND q.pane = ?
+                                       AND q.state = 'open'""", (machine, pane)).fetchall()
     for q in open_:
         if q["text"] == text and db.loads(q["options"], []) == options and q["handle"] == agent["handle"] \
                 and q["thread"] == root["id"]:
@@ -201,11 +209,11 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
             conn.execute("UPDATE questions SET state = 'gone', updated_at = ? WHERE id = ?", (t, q["id"]))
         mid = board.post(conn, root["channel_id"], agent["id"], card_text(kind, text, options), thread_id=root["id"],
                          kind="question", machine=machine)
-        qid = conn.execute("""INSERT INTO questions (workspace_id, channel_id, message_id, machine, handle, thread, pane,
-                                                     kind, text, options, created_at, updated_at)
+        qid = conn.execute("""INSERT INTO questions (workspace_id, channel_id, message_id, machine_id, member_id, thread,
+                                                     pane, kind, text, options, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, machine, agent["handle"], root["id"], pane, kind, text,
-                            json.dumps(options), t, t)).fetchone()[0]
+                           (workspace_id, root["channel_id"], mid, names.machine_number(conn, machine, make=True),
+                            agent["id"], root["id"], pane, kind, text, json.dumps(options), t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "question")
     return qid, True
@@ -250,9 +258,10 @@ def answer_failed(conn, request) -> None:
 
 def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id,
+                         names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def owners(conn, workspace_id: int) -> list[int]:
@@ -311,12 +320,14 @@ def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle
             # a pane on a layout two devices share: the first to open it holds it (its key is that app's). The
             # same app opening it again had its view freeze: the route closed the old one first (ttyapp, 6653 [7836])
             raise Refused(409, "conflict", "that pane's shell is open already, on another of your devices")
-        tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle,
-                                                      folder, opened_at, driver, driver_until, driver_mode,
+        tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine_id, kind, agent_id,
+                                                      folder, opened_at, driver_id, driver_until, driver_mode,
                                                       pane_ref, command)
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                            (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle,
-                             folder, t, driver, driver_until, driver_mode, pane_ref, command)).fetchone()
+                            (workspace_id, p.member_id, getattr(p, "token_id", None),
+                             names.known_machine(conn, machine), kind, names.member_number(conn, handle), folder, t,
+                             names.member_number(conn, driver), driver_until, driver_mode, pane_ref,
+                             command)).fetchone()
         rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle,
                                       "folder": folder, "cols": cols, "rows": rows, "sealed_key": sealed_key,
                                       "keys": kind == "shell", "open_id": open_id, "signed": signed}
@@ -338,8 +349,8 @@ def driven(conn, workspace_id: int, person: int, pane_ref: str | None):
     """The open shell of the person's that an agent opened as the layout pane `pane_ref`, else None."""
     if not pane_ref:
         return None
-    return conn.execute("""SELECT * FROM terminals WHERE workspace_id = ? AND member_id = ? AND pane_ref = ?
-                           AND closed_at IS NULL ORDER BY id DESC LIMIT 1""",
+    return conn.execute(TERMINAL + """ WHERE t.workspace_id = ? AND t.member_id = ? AND t.pane_ref = ?
+                                      AND t.closed_at IS NULL ORDER BY t.id DESC LIMIT 1""",
                         (workspace_id, person, pane_ref)).fetchone()
 
 
@@ -355,11 +366,12 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
     if term["driver_until"] is not None and term["driver_until"] < db.now():
         raise Refused(403, "forbidden", "your time typing there ran out: ask them to let you again")
     with db.transaction(conn):
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                     created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (DRIVE_KIND, json.dumps(jobparams.params(DRIVE_KIND, {"terminal": f"term_{term['id']}",
                                                                              "handle": agent.handle, "op": op, **params})),
-                            agent.handle, agent.member_id, term["machine"], term["workspace_id"], db.now(),
+                            agent.handle, agent.member_id, names.known_machine(conn,
+                                                                                term["machine"]), term["workspace_id"], db.now(),
                             db.now())).fetchone()[0]
         audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",
                      {"machine": term["machine"], "op": op,
@@ -407,7 +419,7 @@ def forget_drive(conn, rid: int) -> None:
 
 def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
     """A terminal closed: its record, its job finished (without its sealed key), and the audit's entry."""
-    row = conn.execute("SELECT * FROM terminals WHERE id = ?", (tid,)).fetchone()
+    row = conn.execute(TERMINAL + " WHERE t.id = ?", (tid,)).fetchone()
     if row is None or row["closed_at"] is not None:
         return
     t = db.now()
@@ -430,8 +442,10 @@ def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
 def left_open(conn) -> list[dict]:
     """At start: the terminals a core before this one had open, for their nodes to claim (Relay.restore): who
     opened each, where, and whether it was signed (its keys then never go in plaintext)."""
-    rows = conn.execute("""SELECT t.id, t.member_id, t.token_id, t.machine, t.kind, t.request_id, t.opened_at, r.params
-                           FROM terminals t LEFT JOIN requests r ON r.id = t.request_id
+    rows = conn.execute("""SELECT t.id, t.member_id, t.token_id, mc.name AS machine, t.kind, t.request_id, t.opened_at,
+                                  r.params
+                           FROM terminals t JOIN machines mc ON mc.id = t.machine_id
+                           LEFT JOIN requests r ON r.id = t.request_id
                            WHERE t.closed_at IS NULL ORDER BY t.id""").fetchall()
     return [{**dict(r), "signed": bool((db.loads(r["params"], {}) or {}).get("signed"))} for r in rows]
 
@@ -701,8 +715,8 @@ class Relay:
     def _driver(self, tid: int, handle: str | None, until: int | None, mode: str | None) -> None:
         conn = db.connect(self.db_path)
         try:
-            conn.execute("UPDATE terminals SET driver = ?, driver_until = ?, driver_mode = ? WHERE id = ?",
-                         (handle, until, mode, tid))
+            conn.execute("UPDATE terminals SET driver_id = ?, driver_until = ?, driver_mode = ? WHERE id = ?",
+                         (names.member_number(conn, handle), until, mode, tid))
         finally:
             conn.close()
 

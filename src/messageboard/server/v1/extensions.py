@@ -20,6 +20,7 @@ The old `…/integrations` paths answer until the apps and the CLI move (integra
 from __future__ import annotations
 
 import asyncio
+import functools
 import sqlite3
 import time
 
@@ -29,7 +30,7 @@ from pydantic import BaseModel, Field
 from ...extensions import manifest
 from ...typed import jobparams
 from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
-               mcp_servers, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
+               mcp_servers, names, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -90,9 +91,11 @@ def python_nodes(c: sqlite3.Connection, w: Workspace) -> list[dict]:
     return out
 
 
-def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict[str, list[ExtensionOnNodeOut]]:
+def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace,
+                  pns: list[dict] | None = None) -> dict[str, list[ExtensionOnNodeOut]]:
     """Each extension id, and the workspace's nodes that have it: from the stream (the Rust node) and
-    the Python nodes' heartbeats, with each one's latest status."""
+    the Python nodes' heartbeats (`pns`, python_nodes' when the caller read them already), with each one's latest
+    status."""
     tokens = {r["name"]: r["id"] for r in c.execute(
         """SELECT t.id, t.name FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id
            AND m.workspace_id = ? WHERE t.kind = 'node'""", (w.id,))}
@@ -109,7 +112,7 @@ def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict
             on.setdefault(cl["id"], []).append(ExtensionOnNodeOut(
                 node=encode("node", tokens[n.token_name]), machine=n.machine, via="stream",
                 version=cl.get("version") or None, state="installed", status={"how": cl.get("how") or ""}))
-    for pn in python_nodes(c, w):
+    for pn in python_nodes(c, w) if pns is None else pns:
         info = pn["info"]
         machine = info.get("hostname")
         for e in info.get("extensions") or []:
@@ -176,28 +179,36 @@ def _github(request: Request, c: sqlite3.Connection, w: Workspace, m, half=None,
                 "app": {"slug": gh_app.slug, "owner": gh_app.owner, "url": gh_app.html_url} if gh_app else None})
 
 
-def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, p) -> list[WorkspaceExtensionOut]:
+def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, p,
+                         only: set[str] | None = None) -> list[WorkspaceExtensionOut]:
+    """The list, or with `only` just those ids (a summary's, convert._extension), each as the list has it: the
+    others are dropped before any work of their own, and the workspace's nodes, agents and person are read once,
+    when an entry needs them (TYPES-20, shipwright [25033])."""
     registry = getattr(request.app.state.ctx, "registry", None)
-    on = nodes_running(request, c, w)
-    agents = _agents_with(c, w)
-    you = oauth.person_of(c, p.member_id)
-    detected = {pn["info"].get("hostname"): pn["info"].get("detected") or [] for pn in python_nodes(c, w)}
+    wanted = (lambda i: True) if only is None else only.__contains__     # noqa: E731
+    pns = functools.cache(lambda: python_nodes(c, w))
+    on = functools.cache(lambda: nodes_running(request, c, w, pns()))
+    agents = functools.cache(lambda: _agents_with(c, w))
+    you = functools.cache(lambda: oauth.person_of(c, p.member_id))
+    detected = functools.cache(lambda: {pn["info"].get("hostname"): pn["info"].get("detected") or [] for pn in pns()})
     out = []
     halves = {}
     for i, (m, source) in extension_releases.manifests(registry, c, workspace_id=w.id).items():
-        nodes = on.get(i, [])
+        if not wanted(i):
+            continue
+        nodes = on().get(i, [])
         if i in extension_releases.NODE_HALVES:     # one entry with the service it's the machine half of
             halves[i] = m
             continue
         running = {n.machine for n in nodes if n.state == "running"}
         sign_in = None
         if m.mcp:                           # yours, on each machine that signed in
-            on_machines = oauth.signed_in_on(c, i, you)
+            on_machines = oauth.signed_in_on(c, i, you())
             sign_in = ExtensionSignInStateOut(per="person", signed_in=bool(on_machines), machines=on_machines)
         if m.guidance_only or m.agent is not None:
             # on once it's on for an agent (a profile: an agent's from it); its node adds it to their runs. A process
             # with a [behavior] is a process: its state is its nodes', and `adds` says it has guidance
-            state = "ready" if agents.get(i) else "available"
+            state = "ready" if agents().get(i) else "available"
         elif m.client is not None:          # agents run on it on each node that has it
             state = "ready" if nodes else "available"
         else:
@@ -217,21 +228,22 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
             else "profile" if m.agent is not None else "extension",
             scope=ext_scope.scope(c, w.id, i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
-            could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
-            agents=agents.get(i, []) if m.guidance_only or m.agent is not None else [],
+            could_add=sorted({h for h, ids in detected().items() if i in ids} - running - {None}),
+            agents=agents().get(i, []) if m.guidance_only or m.agent is not None else [],
             outputs=sorted({str(o) for cmd in m.commands for o in cmd.outputs}),
             files=[ExtensionFilesOut(**f.model_dump()) for f in m.files], detail=detail))
     services = registry.services if registry is not None else {}
     for i, m in services.items():
-        if i != "github":
+        if i != "github" and wanted(i):
             out.append(WorkspaceExtensionOut(**extension_out(m).model_dump(), runs_in="core", adds=adds(m),
                                              state="ready"))
-    half = halves.get("github")                     # its machine half, once the workspace has it
-    nodes = on.get("github", []) if half else []
-    running = {n.machine for n in nodes if n.state == "running"}
-    could = sorted({h for h, ids in detected.items() if "github" in ids} - running - {None}) if half else []
-    out.append(_github(request, c, w, services.get("github"), half, nodes, could))
-    return out + [mcp_out(c, s, you) for s in mcp_servers.listing(c, w.id)]
+    if wanted("github"):
+        half = halves.get("github")                 # its machine half, once the workspace has it
+        nodes = on().get("github", []) if half else []
+        running = {n.machine for n in nodes if n.state == "running"}
+        could = sorted({h for h, ids in detected().items() if "github" in ids} - running - {None}) if half else []
+        out.append(_github(request, c, w, services.get("github"), half, nodes, could))
+    return out + [mcp_out(c, s, you()) for s in mcp_servers.listing(c, w.id) if wanted(s["name"])]
 
 
 EMPTY_SETTINGS = {"type": "object", "properties": {}}
@@ -269,7 +281,8 @@ def extension_package(ext: str, request: Request, version: str | None = None,
                                                    examples=["macos-arm64"]),
                       p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """An extension's package: the newest release core keeps from its own repo for one of the caller's
-    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A client extension (`[client]`, AGC-17) is served like any other: the node
+    unpacks its manifest, then installs the client's program from its maker (AGC-76). A compiled one (`runtime = "binary"`) has a package per platform:
     `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
@@ -283,9 +296,6 @@ def extension_package(ext: str, request: Request, version: str | None = None,
                        f"an owner turned down {ext} {version}: it isn't served", more={"state": held})
     if got is None or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
-    if got.manifest.client is not None:
-        raise ApiError(400, "invalid_request",
-                       f"{ext} is a client: each node installs it from its maker (`pm add {ext}`)")
     version = got.manifest.extension.version
     if got.manifest.binary:
         builds = got.source.get("builds") or {}         # none: kept as source before builds were
@@ -434,7 +444,7 @@ def _waiting(c: sqlite3.Connection, w: Workspace, machine: str, ext: str, kind: 
     card's install of a dependency its profile's install has just sent (thread 7431 [13432])."""
     if kind != "extension.install":
         return None
-    for r in c.execute(f"""SELECT id, params FROM requests WHERE kind = ? AND machine = ? AND workspace_id = ?
+    for r in c.execute(f"""SELECT id, params FROM requests WHERE kind = ? AND {names.machine_is('machine_id')} AND workspace_id = ?
                            AND status IN ('queued', 'running') AND {core_db.json_text('params', 'id')} = ?
                            ORDER BY id DESC""", (kind, machine, w.id, ext)).fetchall():
         got = core_db.loads(r["params"], {}) or {}
@@ -695,11 +705,11 @@ def _queue_sign_in(request: Request, c, w: Workspace, p, ext: str, nodes) -> int
     machine = min(on, key=lambda m: (not vault.online(c, m), m in yours))
     t = core_db.now()
     with core_db.transaction(c):
-        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at)
                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (core_db.dumps(jobparams.params("oauth_start", {"extension": ext, "person": p.handle, "started_by": p.handle})),
-                         p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+                         p.handle, p.member_id, names.known_machine(c, machine), w.id, t, t)).fetchone()[0]
         audit.by(c, p, "extension.sign_in", ext, {"machine": machine, "nodes": nodes}, w.id)
     return rid
 

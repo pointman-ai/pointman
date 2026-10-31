@@ -28,9 +28,9 @@ pub const KINDS: &[&str] = &["extension.install", "extension.remove"];
 /// range to keep it to.
 fn manage_params(kind: &str, params: &Value) -> Result<(String, Option<String>), String> {
     if kind == "extension.remove" {
-        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.id, None))
+        jobparams::params::<ExtensionRemoveParams>(params).map(|p| (p.extension.id.clone(), None))
     } else {
-        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.id, p.want))
+        jobparams::params::<ExtensionInstallParams>(params).map(|p| (p.extension.id.clone(), p.want))
     }
 }
 
@@ -131,6 +131,12 @@ impl Extensions {
         };
         let name = if got.extension.name.is_empty() { id } else { got.extension.name.as_str() };
         let (version, machine) = (got.version(), &self.opts.machine);
+        if crate::clientmanifest::is_client(&dest) {
+            crate::clientmanifest::forget();
+            // a client that isn't built in (AGC-76): its manifest is in, so it's known here; now its program, from its maker
+            let program = self.client_job(id, false, None).await?;
+            return Ok(format!("{name} {version} installed on {machine}; {program}"));
+        }
         let base = dest.parent().unwrap_or(&dest);
         let note = if base.join("extension.toml").exists() {
             format!(" (a development copy at {} is used instead)", base.display())
@@ -225,7 +231,7 @@ mod tests {
         // no want: the range it kept to before
         let rota = crate::jobs::wire("extension.install", &json!({"id": "rota", "want": null}));
         assert_eq!(manage_params("extension.install", &rota).unwrap().1, None);
-        let e = manage_params("extension.install", &json!({"id": ["rota"]})).unwrap_err();
+        let e = manage_params("extension.install", &json!({"extension": {"id": ["rota"]}})).unwrap_err();
         assert!(e.starts_with("ExtensionInstallParams: "), "{e}");
     }
 }

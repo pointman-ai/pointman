@@ -166,7 +166,7 @@ class PaneView:
         """Send an input, as the app does (`input("tap", block="plus")`, `input("move", item=…, to=…)`),
         and wait for the extension's answer: what it changed is applied by then. InputRefused if it said
         no."""
-        req = types.PaneInputRequest(pane=types.PaneId(value=self.id), seq=next(self._seq),
+        req = types.PaneInputRequest(pane=types.PaneRef(id=self.id), seq=next(self._seq),
                                      event=types.PaneInput(kind=kind, fields=fields))
         try:
             self._node._request(req, timeout)
@@ -175,11 +175,11 @@ class PaneView:
 
     def look_at(self, context: types.PaneContext) -> None:
         """What the person is looking at changed: pane.context."""
-        self._node.notify(types.PaneContextRequest(pane=types.PaneId(value=self.id), context=context))
+        self._node.notify(types.PaneContextRequest(pane=types.PaneRef(id=self.id), context=context))
 
     def close(self, reason: str = "closed") -> None:
         """Close it from the node's side, as core does when the app goes."""
-        self._node.notify(types.PaneCloseRequest(pane=types.PaneId(value=self.id), reason=reason))
+        self._node.notify(types.PaneCloseRequest(pane=types.PaneRef(id=self.id), reason=reason))
         self._took("closed", types.PaneClosedRequest(reason=reason), record=False)
 
     def wait(self, test: Callable[[PaneView], bool], timeout: float = 10) -> PaneView:
@@ -302,7 +302,7 @@ class StandInNode:
         threading.Thread(target=self._read, args=(self._proc,), daemon=True).start()
         threading.Thread(target=self._read_stderr, args=(self._proc,), daemon=True).start()
         self.info = self._request(types.InitializeRequest(
-            protocol=PROTOCOL, node=self.node, machine=types.MachineId(value=self.machine), settings=self.settings,
+            protocol=PROTOCOL, node=self.node, machine=types.MachineRef(name=self.machine), settings=self.settings,
             work_dir=str(self.work_dir), state_dir=str(self.state_dir), config_dir=str(self.config_dir),
             roots=self.roots), timeout)
         if self.info.protocol != PROTOCOL:
@@ -345,7 +345,7 @@ class StandInNode:
         """Start one command and wait for it. Raises ExtensionFailed if it fails."""
         cid = cid or f"cmd-{next(self._ids)}"
         run = self._runs[cid] = _Run()
-        self._request(types.CommandStartRequest(id=types.CommandId(value=cid), kind=kind, params=params or {},
+        self._request(types.CommandStartRequest(command=types.CommandRef(id=cid), kind=kind, params=params or {},
                                                 work=str(self.work_dir / cid), checkpoint=checkpoint))
         if not run.done.wait(timeout):
             raise ExtensionFailed(f"{kind} didn't finish in {timeout:.0f} s", retry=True)
@@ -355,7 +355,7 @@ class StandInNode:
         return run.record
 
     def cancel(self, cid: str) -> types.CommandCancelResponse:
-        return self._request(types.CommandCancelRequest(id=types.CommandId(value=cid)))
+        return self._request(types.CommandCancelRequest(command=types.CommandRef(id=cid)))
 
     def call(self, method: str | Message, params: Any = None, *, timeout: float = 30) -> Any:
         """Ask it one of the node's requests (a request message: types.HealthCheckRequest(), answered with
@@ -383,9 +383,9 @@ class StandInNode:
         self._panes[view.id] = view
         try:
             self._request(types.PaneOpenRequest(
-                pane=types.PaneId(value=view.id), open=open_id, target=target or {},
+                pane=types.PaneRef(id=view.id), open=open_id, target=target or {},
                 context=context or types.PaneContext(),
-                viewer=viewer or types.PaneViewer(person=types.MemberRef(handle="james"))), timeout,
+                viewer=viewer or types.PaneViewer(person=types.MemberRef(name="james"))), timeout,
                 on_answer=lambda answer: view._took("opened", answer, record=False))
         except ExtensionFailed:
             self._panes.pop(view.id, None)
@@ -484,11 +484,14 @@ class StandInNode:
                 names = sorted(n for n in self.secrets if n.startswith(req.prefix) and allows_secret(allowed, n))
                 reply = {"result": types.SecretListResponse(names=names).to_json()}
             elif method == "secret.get":
-                if not allows_secret(allowed, req.name):
-                    raise ExtensionFailed(f"{self.id} may not use the secret {req.name!r}: it isn't in its permissions")
-                if req.name not in self.secrets:
-                    raise ExtensionFailed(f"no secret {req.name!r} in the vault")
-                reply = {"result": types.SecretGetResponse(value=self.secrets[req.name]).to_json()}
+                name = req.secret.name if req.secret else ""
+                if not name:
+                    raise ExtensionFailed("which secret? the node checks a secret.get by its name")
+                if not allows_secret(allowed, name):
+                    raise ExtensionFailed(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
+                if name not in self.secrets:
+                    raise ExtensionFailed(f"no secret {name!r} in the vault")
+                reply = {"result": types.SecretGetResponse(value=self.secrets[name]).to_json()}
             else:
                 raise ExtensionFailed(f"no method {method}")
         except Exception as e:  # noqa: BLE001 - the extension gets the reason, as from a node
@@ -508,7 +511,7 @@ class StandInNode:
             self._stderr.append(f"[{method}, not its message] {e}\n")
             return
         if method.startswith("pane."):
-            view = self._panes.get(msg.pane.value if msg.pane else "")
+            view = self._panes.get(msg.pane.id if msg.pane else "")
             if view is not None:
                 view._took(method, msg)
             return
@@ -516,7 +519,7 @@ class StandInNode:
             if msg.name.startswith(f"{self.id}."):
                 self.events[msg.name] = msg.data or {}
             return
-        run = self._runs.get(msg.id.value if getattr(msg, "id", None) else "")
+        run = self._runs.get(msg.command.id if getattr(msg, "command", None) else "")
         if run is None:
             return
         if method == "progress":

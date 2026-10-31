@@ -47,17 +47,17 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
     c.post("/api/agent/sessions", headers=env["mac"], json={"machine": "studio", "sessions": [
         {"session_id": "s-1", "name": "work", "cwd": "/Users/j/Documents/message-board", "status": "open"}]})
     t = new_thread(c, james, "help", "hi")
-    new_post(c, james, t["id"]["value"], "/spawn helper claude")
+    new_post(c, james, t["id"], "/spawn helper claude")
 
     got = ok(events(c, james))["telemetryEvents"]
     seen = {(e["what"], e["agent"]) for e in got}
     assert {("WHAT_JOINED", "tidy"), ("WHAT_JOINED", "thumbs"), ("WHAT_RENAMED", "tidy"),
             ("WHAT_SPAWNED", "helper")} <= seen, seen
     session = next(e for e in got if e["what"] == "WHAT_JOINED" and e.get("how") == "session")
-    assert (session["by"], session["machine"], session["folder"]) == ("scene", {"value": "studio"},
+    assert (session["by"], session["machine"]["name"], session["folder"]) == ("scene", "studio",
                                                                      "/Users/j/Documents/message-board")
     spawned = next(e for e in got if e["what"] == "WHAT_SPAWNED")
-    assert spawned["by"] == "james" and spawned["thread"] == t["id"] and spawned["how"] == "/spawn"
+    assert spawned["by"] == "james" and spawned["thread"] == {"id": t["id"]} and spawned["how"] == "/spawn"
     renamed = next(e for e in got if e["what"] == "WHAT_RENAMED")
     assert renamed["old"] == "message-board-ab"
     assert got == sorted(got, key=lambda e: e["at"], reverse=True)

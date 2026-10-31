@@ -31,7 +31,7 @@ packages:
   # as it follows upstream's main. Release, 11 Oct: +7.7 MB to the iOS app, +9.4 MB to the Mac's
   GhosttyTerminal:
     url: https://github.com/Lakr233/libghostty-spm
-    exactVersion: 2.2.2026101003
+    exactVersion: 2.2.2026102101
   # terminals' iroh path (thread 6653: a path of their own away from home): n0's Swift bindings, a prebuilt
   # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app. Our build of n0's main at e587a936, unchanged
   # (MB-590): iroh 1.4.1 for GHSA-7cq4-mhxw-xw78, and webpki-roots without eMudhra's emSign ECC Root CA - G3,
@@ -56,6 +56,7 @@ targets:
       - path: ../ios/MessageBoard/Support/Throttled.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Keychain.swift
+      - path: ../ios/MessageBoard/Views/KeychainWait.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Format.swift
         group: Shared
@@ -312,6 +313,14 @@ targets:
         INFOPLIST_FILE: MessageBoardMac/Info.plist
         CODE_SIGN_ENTITLEMENTS: MessageBoardMac/MessageBoardMac.entitlements
         COMBINE_HIDPI_IMAGES: YES
+        MB_URL_SUFFIX: ""
+      # Debug (the test host, a build run by hand) is an app of its own (MB-740): its own defaults, Keychain items
+      # (PairedBoard.keychain) and folders (PairedBoard.folder), and links of its own, so it never takes pointman:// from
+      # the Pointman you use. Under the same id the test host wrote James's settings (his zoom, thread 26805 [28075]).
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.messageboard.mac.dev
+          MB_URL_SUFFIX: "-dev"
     info:
       path: MessageBoardMac/Info.plist
       properties:
@@ -328,8 +337,8 @@ targets:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Pointman connects to a board on this Mac or your network, and straight to your machines there so their terminals answer faster.
         CFBundleURLTypes:
-          - CFBundleURLName: ai.aurelio.messageboard.mac
-            CFBundleURLSchemes: [pointman, messageboard, dailies]
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [pointman$(MB_URL_SUFFIX), messageboard$(MB_URL_SUFFIX), dailies$(MB_URL_SUFFIX)]
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
         MBFallbackServer: https://james.pointman.network
         # Sign in with Pointman (Support/SignIn.swift, thread 9927): the apps' WorkOS client (public: PKCE, no secret)
@@ -370,10 +379,12 @@ targets:
       - path: ../ios/MessageBoardTests/TerminalTests.swift
       - path: ../ios/MessageBoardTests/TerminalDirectTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
+      - path: ../ios/MessageBoardTests/KeychainPreloadTests.swift
       - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
       # Sign in with Pointman against the stand-in (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/SignInTests.swift
       # panes' frames, patches and blocks, and the boxes code and diffs are drawn in (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/StreamFrameTests.swift
       - path: ../ios/MessageBoardTests/Panes
       # the typed calls' answers as core writes them, for the shared tests' stand-ins (TYPES-11)
       - path: ../ios/MessageBoardTests/TypedFixtures.swift
@@ -403,6 +414,11 @@ targets:
       - path: ../ios/MessageBoardTests/EngagementsTests.swift
       # the server's own output for each chart type (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/chart-specs.json
+        buildPhase: resources
+      # proto/fixtures as one folder in the bundle: the stream's frames and the pane edits, the same files core and the
+      # node test (TYPES-12). The tests read them from here, never from the checkout: in ~/Documents that asks James (MB-740)
+      - path: ../proto/fixtures
+        type: folder
         buildPhase: resources
     dependencies:
       - target: MessageBoardMac

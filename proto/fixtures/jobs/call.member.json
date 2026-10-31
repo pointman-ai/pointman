@@ -9,9 +9,11 @@
   "typed": {
     "callMember": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
-      "member": "james",
+      "member": {
+        "name": "james"
+      },
       "muted": true,
       "hand": false
     }

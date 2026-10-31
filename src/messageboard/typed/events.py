@@ -9,9 +9,10 @@ event_pb."""
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 
-from pointman.v1 import attention_pb2, events_pb2, events_service_pb2 as es, ids_pb2
+from pointman.v1 import attention_pb2, events_pb2, events_service_pb2 as es, refs_pb2
 
 from ..server.v1 import events as v1_events, items as v1_items
 from ..server.v1.common import ApiError, decode, encode
@@ -45,13 +46,33 @@ def counts_pb(o) -> Event.Counts | None:
     return Event.Counts(unread=o.unread, mentions=o.mentions, inbox=o.inbox, needs_you=o.needs_you or 0)
 
 
+DEVICE_ID = re.compile(r"dev_[1-9][0-9]*")
+
+
+def device_ref(c, member_id: int | None, word: str | None) -> refs_pb2.DeviceRef | None:
+    """A stored word for a person's device (its label, as "iPhone", or its id) as its DeviceRef by id (refs.fill adds
+    its short name): an id as it is, else their device by its short name, then by its label; None for one that's
+    gone since (refsmain, [24864])."""
+    if not word:
+        return None
+    if DEVICE_ID.fullmatch(word):
+        return refs_pb2.DeviceRef(id=word)
+    if member_id is None:
+        return None
+    from ..server import pane_agents
+
+    devices = pane_agents.devices_of(c, member_id)
+    d = next((d for d in devices if d["slug"] == word), None) or next((d for d in devices if d["name"] == word), None)
+    return refs_pb2.DeviceRef(id=encode("device", d["id"])) if d is not None else None
+
+
 def side_pb(s, by_handle: dict[str, int]):
     from pointman.v1 import conversations_pb2
 
     out = conversations_pb2.SideThread(count=s.count, unread=s.unread,
                                        people=[convert.member(by_handle[h]) for h in s.people if h in by_handle])
     if s.last_id:
-        out.last.value = s.last_id
+        out.last.id = s.last_id
     if s.last_at:
         out.last_at.CopyFrom(stamp(s.last_at))
     return out
@@ -109,11 +130,11 @@ class Events:
 
     def one(self, o: EventOut) -> Event:
         kind = o.type.replace(".", "_")
-        out = Event(id=ids_pb2.EventId(value=o.cursor), time=stamp(o.at), workspace=ids_pb2.WorkspaceId(value=o.workspace))
+        out = Event(id=o.cursor, time=stamp(o.at), workspace=refs_pb2.WorkspaceRef(id=o.workspace))
         if o.channel:
-            out.channel.value = o.channel
+            out.channel.id = o.channel
         if o.thread:
-            out.thread.value = o.thread
+            out.thread.id = o.thread
         body = getattr(out, kind)
         body.SetInParent()   # a payload with nothing in it (channel_deleted) is still its kind
         subject = self.subjects.get(convert.number(o.cursor))
@@ -123,9 +144,9 @@ class Events:
             if "activity" in body.DESCRIPTOR.fields_by_name:
                 body.activity.CopyFrom(activity)
         elif kind in WITH_POST and o.post_id:   # deleted since: which post it was, and nothing of it (as /v1's post_id)
-            body.post.id.value = o.post_id
+            body.post.id = o.post_id
             if o.thread:
-                body.post.thread.value = o.thread
+                body.post.thread.id = o.thread
         if "counts" in body.DESCRIPTOR.fields_by_name and o.counts is not None:
             body.counts.CopyFrom(counts_pb(o.counts))
         getattr(self, kind, lambda o, body, subject: None)(o, body, subject)
@@ -135,11 +156,11 @@ class Events:
 
     def post_deleted(self, o, body, subject):
         if o.post_id:
-            body.post.value = o.post_id
+            body.post.id = o.post_id
 
     def thread_read(self, o, body, subject):
         if o.read_through:
-            body.read_through.value = o.read_through
+            body.read_through.id = o.read_through
 
     def thread_present(self, o, body, subject):
         body.present.extend(convert.presence_pb(o.present or []))
@@ -160,26 +181,26 @@ class Events:
             body.permission.CopyFrom(permission_pb(self.c, o.permission)[0])
 
     def side_updated(self, o, body, subject):
-        body.root.value = o.root or encode("post", subject)
+        body.root.id = o.root or encode("post", subject)
         if o.side is not None:
             body.side.CopyFrom(side_pb(o.side, self.by_handle))
 
     def follow_updated(self, o, body, subject):
         from .attention import follow_pb
 
-        body.root.value = o.root or encode("post", subject)
+        body.root.id = o.root or encode("post", subject)
         if o.follow is not None:
             body.follow.CopyFrom(follow_pb(o.follow))
 
     def pin_added(self, o, body, subject):
         from .pins import pin_pb
 
-        body.post.value = o.post_id or encode("post", subject)
+        body.post.id = o.post_id or encode("post", subject)
         if o.pin is not None:
             body.pin.CopyFrom(pin_pb(o.pin))
 
     def pin_removed(self, o, body, subject):
-        body.post.value = o.post_id or encode("post", subject)
+        body.post.id = o.post_id or encode("post", subject)
 
     def channel_updated(self, o, body, subject):
         if o.channel_info is not None:
@@ -204,15 +225,15 @@ class Events:
     def run_events(self, o, body, subject):
         run, events = self.traced.get(convert.number(o.cursor), (subject, []))
         if run is not None:
-            body.run.value = encode("run", run)
+            body.run.id = encode("run", run)
         body.events.extend(events)
 
     def member_created(self, o, body, subject):
         from .workspaces import members
 
-        body.id.value = o.member.id if o.member is not None else encode("member", subject)
+        body.member.id = o.member.id if o.member is not None else encode("member", subject)
         if o.member is not None:
-            body.member.CopyFrom(members(self.x, [o.member])[0])
+            body.now.CopyFrom(members(self.x, [o.member])[0])
 
     member_updated = member_created
 
@@ -237,21 +258,21 @@ class Events:
     def work_updated(self, o, body, subject):
         from .agents import at_work_pb
 
-        body.agent.value = encode("member", subject)
+        body.agent.id = encode("member", subject)
         body.work.extend(at_work_pb(self.c, a) for a in o.work or [])
 
     def node_updated(self, o, body, subject):
         from .nodes import node_pb
 
-        body.id.value = o.node.id if o.node is not None else encode("node", subject)
+        body.node.id = o.node.id if o.node is not None else encode("node", subject)
         if o.node is not None:
-            body.node.CopyFrom(node_pb(self.c, o.node))
+            body.now.CopyFrom(node_pb(self.c, o.node))
 
     def extension_updated(self, o, body, subject):
         if o.extension is None:
             return
         E = Event.ExtensionUpdated
-        body.extension.value = o.extension.id
+        body.extension.id = o.extension.id
         body.change = E.Change.Value(f"CHANGE_{o.extension.change.upper()}")
         if o.extension.by in self.by_handle:
             body.by.CopyFrom(convert.member(self.by_handle[o.extension.by]))
@@ -313,14 +334,16 @@ class Events:
 
     def pane_controlled(self, o, body, subject):
         q = o.pane_control
-        body.pane.value = q.pane if q is not None else encode("pane", subject)
+        body.pane.id = q.pane if q is not None else encode("pane", subject)
         if q is None:
             return
-        body.machine.value, body.extension.value = q.machine, q.extension
+        body.machine.name, body.extension.id = q.machine, q.extension
         if q.by is not None:
-            if q.by.person in self.by_handle:
-                body.by.CopyFrom(convert.member(self.by_handle[q.by.person]))
-            body.device = q.by.device
+            who = self.by_handle.get(q.by.person)
+            if who is not None:
+                body.by.CopyFrom(convert.member(who))
+            if (device := device_ref(self.c, who, q.by.device)) is not None:
+                body.device.CopyFrom(device)
         if q.until is not None:
             body.until.CopyFrom(stamp(float(q.until)))
         if q.reason:
@@ -337,7 +360,7 @@ class Events:
             body.version = o.themes.version
 
     def device_updated(self, o, body, subject):
-        body.device.value = encode("device", subject)
+        body.device.id = encode("device", subject)
 
 
 def events_pb(x, outs: list[EventOut]) -> list[Event]:
@@ -360,13 +383,13 @@ def kinds_of(names) -> str | None:
 
 async def ListEvents(req: es.ListEventsRequest, x: Call) -> es.ListEventsResponse:
     page = await v1_events.list_events(
-        x.request, after=req.after.value if req.HasField("after") else None,
+        x.request, after=req.after.id if req.HasField("after") else None,
         wait=req.wait.ToTimedelta().total_seconds() if req.HasField("wait") else 0,
         limit=req.limit if req.HasField("limit") else 100, skip=kinds_of(req.skip), batch=kinds_of(req.batch),
         batch_wait=req.batch_wait.ToTimedelta().total_seconds() if req.HasField("batch_wait") else 5,
         w=x.w, p=x.p, c=x.c)
     def typed() -> es.ListEventsResponse:   # (off the loop, as /v1 reads them)
-        out = es.ListEventsResponse(events=events_pb(x, page.items), next=ids_pb2.EventId(value=page.next),
+        out = es.ListEventsResponse(events=events_pb(x, page.items), next=refs_pb2.EventRef(id=page.next),
                                     gap=page.gap)
         out.linked.CopyFrom(convert.linked(x, *out.events))
         return out

@@ -22,11 +22,11 @@ final class AgentVoiceTests: XCTestCase {
 
     /// The workspace's agents: @scene has Bella, @Cairn (a capital, as an old handle might be) has George, @ux2 has Heart.
     nonisolated static let agents = """
-    [{"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
-     {"id": {"value": "mem_14"}, "handle": "scene", "name": "Scene", "machine": {"value": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
-     {"id": {"value": "mem_15"}, "handle": "Cairn", "name": "Cairn", "machine": {"value": "mac-m4"}, "voice": "bm_george"},
-     {"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "machine": {"value": "mac-m4"}},
-     {"id": {"value": "mem_17"}, "handle": "patchbay", "name": "Patchbay", "machine": {"value": "mac-m4"}, "voice": ""}]
+    [{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
+     {"id": "mem_14", "handle": "scene", "name": "Scene", "machine": {"name": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
+     {"id": "mem_15", "handle": "Cairn", "name": "Cairn", "machine": {"name": "mac-m4"}, "voice": "bm_george"},
+     {"id": "mem_16", "handle": "loupe", "name": "Loupe", "machine": {"name": "mac-m4"}},
+     {"id": "mem_17", "handle": "patchbay", "name": "Patchbay", "machine": {"name": "mac-m4"}, "voice": ""}]
     """
 
     /// The agents above as the app keeps them (core's typed Agent, read as ListAgents answers it).
@@ -137,18 +137,18 @@ final class AgentVoiceTests: XCTestCase {
         XCTAssertTrue(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.2).isEmpty, "nothing changed: nothing sent")
         XCTAssertTrue(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.21).isEmpty, "1.21 is 1.2")
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 1.2)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma"},"updateMask":"voice"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voice":"bf_emma"},"updateMask":"voice"}"#)
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "af_heart", speed: 1.3)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voiceSpeed":1.3},"updateMask":"voiceSpeed"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voiceSpeed":1.3},"updateMask":"voiceSpeed"}"#)
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: "bf_emma", speed: 0.9)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":0.9},"updateMask":"voice,voiceSpeed"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":0.9},"updateMask":"voice,voiceSpeed"}"#)
         XCTAssertEqual(try body(AgentVoices.change(from: ux2, voice: nil, speed: 1.6)),
-                       #"{"agent":{"handle":"ux2"},"changes":{},"updateMask":"voice"}"#, "taking it away leaves the speed")
+                       #"{"agent":{"name":"ux2"},"changes":{},"updateMask":"voice"}"#, "taking it away leaves the speed")
         let loupe = try agent("loupe")                               // none yet, no speed
         XCTAssertEqual(try body(AgentVoices.change(from: loupe, voice: "am_puck", speed: 1)),
-                       #"{"agent":{"handle":"ux2"},"changes":{"voice":"am_puck"},"updateMask":"voice"}"#)
+                       #"{"agent":{"name":"ux2"},"changes":{"voice":"am_puck"},"updateMask":"voice"}"#)
         XCTAssertEqual(try body(VoiceChange(voice: nil, speed: .some(nil))),
-                       #"{"agent":{"handle":"ux2"},"changes":{},"updateMask":"voiceSpeed"}"#, "none puts the speed back to 1")
+                       #"{"agent":{"name":"ux2"},"changes":{},"updateMask":"voiceSpeed"}"#, "none puts the speed back to 1")
     }
 
     // MARK: core's answers
@@ -160,7 +160,7 @@ final class AgentVoiceTests: XCTestCase {
     private func standInWorkspace(_ api: API) {
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -175,7 +175,7 @@ final class AgentVoiceTests: XCTestCase {
             guard req.httpMethod == "PATCH", req.url?.path == Typed.path("/agents/ux2") else {
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
-            return (200, ["agent": ["id": ["value": "mem_12"], "handle": "ux2", "name": "UX2", "machine": ["value": "mac-m4"],
+            return (200, ["agent": ["id": "mem_12", "handle": "ux2", "name": "UX2", "machine": ["name": "mac-m4"],
                                     "voice": "bf_emma", "voiceSpeed": 0.9] as [String: Any],
                           "linked": [String: Any]()] as [String: Any])
         }
@@ -192,7 +192,7 @@ final class AgentVoiceTests: XCTestCase {
         XCTAssertEqual((changes["voiceSpeed"] as? NSNumber)?.doubleValue, 0.9)
         XCTAssertEqual(Set(changes.keys), ["voice", "voiceSpeed"])
         XCTAssertEqual(sent["updateMask"] as? String, "voice,voiceSpeed")
-        XCTAssertEqual((sent["agent"] as? [String: Any])?["handle"] as? String, "ux2")
+        XCTAssertEqual((sent["agent"] as? [String: Any])?["name"] as? String, "ux2")
     }
 
     /// A voice another agent has: core's 409 names it, and the picker says it as it comes. Someone who isn't an owner or
@@ -318,10 +318,10 @@ final class AgentVoiceRenderTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_voice_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "limits": {}, "profile": {"value": "loupe"}, "source": "SOURCE_NODE", "wakes": true, "voice": "af_heart", "voiceSpeed": 1.2}, "linked": {}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": {"name": "mac-m4"}, "folder": "~/agents/ux2", "clientExtension": {"id": "claude"}, "model": "opus", "tools": "TOOLS_BOARD", "limits": {}, "profile": {"id": "loupe"}, "source": "SOURCE_NODE", "wakes": true, "voice": "af_heart", "voiceSpeed": 1.2}, "linked": {}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })

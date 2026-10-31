@@ -1,6 +1,8 @@
 //! Resident sessions: agents living in interactive Claude Code sessions the node runs itself, each in a terminal
 //! of its own (docs/dev/sessions.md; MB-461, James in #board-eng 7940 [9725]). The
-//! node's local socket takes `session.start`, `session.status`, `session.prompt`, `session.stop` and `session.list`.
+//! node's local socket takes `session.start`, `session.status`, `session.prompt`, `session.stop` and `session.list`,
+//! and `session.screen` and `session.keys`, which a person's `pm` on this machine opens a session with, no core in
+//! the path (PT-12).
 //!
 //! - **Where:** one session per agent (James, thread 1018 [5655]), in a terminal its keeper holds (termkeep.rs,
 //!   `pointman term-keep --command`, in `sessions/` in the node's state folder). The keeper outlives the node: an
@@ -35,8 +37,9 @@ use tracing::{info, warn};
 
 use crate::termkeep::{self, FromKeeper};
 use crate::types::pointman::node::v1::{
-    SocketSessionListAnswer, SocketSessionPromptAnswer, SocketSessionStartAnswer, SocketSessionStartRequest,
-    SocketSessionStatusAnswer, SocketSessionStopAnswer, SocketSessionSummary,
+    SocketSessionKeysAnswer, SocketSessionListAnswer, SocketSessionPromptAnswer, SocketSessionScreenAnswer,
+    SocketSessionStartAnswer, SocketSessionStartRequest, SocketSessionStatusAnswer, SocketSessionStopAnswer,
+    SocketSessionSummary,
 };
 
 /// How long a session's keeper keeps it with no node (a shell terminal's keeper, 2 minutes): longer than any
@@ -51,6 +54,8 @@ const SCROLLBACK: usize = 2000;
 const AGENT_KIND: &str = "agent";
 const PASTE_START: &str = "\x1b[200~";
 const PASTE_END: &str = "\x1b[201~";
+/// Bracketed paste on, as a program asks its terminal for it: what an adopted session's screen is given again.
+const PASTE_ON: &[u8] = b"\x1b[?2004h";
 /// Keys go to a keeper at most this much at once.
 const KEYS_AT_ONCE: usize = 32 * 1024;
 /// Between named keys, as a person presses them: Claude Code reads one at a time.
@@ -63,6 +68,8 @@ pub struct View {
     pub pane: String,
     pub state: State,
     pub since: Option<f64>,
+    /// When its state began (unix seconds), as the node first saw it in that state.
+    pub state_since: Option<f64>,
     /// Claude Code's session id, as its hooks reported it.
     pub session_id: Option<String>,
 }
@@ -123,7 +130,7 @@ pub fn start_request(
     label: &str,
 ) -> SocketSessionStartRequest {
     SocketSessionStartRequest {
-        handle: handle.to_string(),
+        agent: crate::types::pointman::v1::MemberRef { name: handle.to_string(), ..Default::default() }.into(),
         folder: folder.to_string(),
         argv,
         env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -302,6 +309,8 @@ struct Live {
     /// Its keeper's id: the pane, as the node's ops and its hooks (`POINTMAN_PANE`) name it.
     pane: String,
     since: f64,
+    /// Its state as the node last saw it, and when it first saw it so (unix seconds).
+    state_at: Mutex<Option<(State, f64)>>,
     keeper: tokio::sync::Mutex<termkeep::Writer>,
     screen: Mutex<vt100::Parser>,
     /// How far into its output (the keeper's count) the screen has taken it.
@@ -311,21 +320,47 @@ struct Live {
     /// Its keeper's gone: the socket closed.
     gone: AtomicBool,
     changed: tokio::sync::Notify,
+    /// Its program has bracketed paste on, kept beside its keeper (`<pane>.paste`) for the node after this one,
+    /// whose screen starts from what the keeper still held: Claude Code turns it on once, at start (PT-12).
+    paste: AtomicBool,
+    paste_mark: PathBuf,
 }
 
 impl Live {
-    fn new(handle: &str, pane: &str, since: f64, keeper: termkeep::Writer) -> Arc<Live> {
+    /// `dir`: where its keeper is (the node's `sessions/`).
+    fn new(handle: &str, pane: &str, since: f64, keeper: termkeep::Writer, dir: &Path) -> Arc<Live> {
+        let paste_mark = dir.join(format!("{pane}.paste"));
+        let mut screen = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
+        // a session a node before this one saw turn bracketed paste on has it still
+        let paste = paste_mark.exists();
+        if paste {
+            screen.process(PASTE_ON);
+        }
         Arc::new(Live {
             handle: handle.to_string(),
             pane: pane.to_string(),
             since,
+            state_at: Mutex::new(None),
             keeper: tokio::sync::Mutex::new(keeper),
-            screen: Mutex::new(vt100::Parser::new(ROWS, COLS, SCROLLBACK)),
+            screen: Mutex::new(screen),
             seen: AtomicU64::new(0),
             exited: Mutex::new(None),
             gone: AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
+            paste: AtomicBool::new(paste),
+            paste_mark,
         })
+    }
+
+    /// Whether its program has bracketed paste on now: kept beside its keeper when it changes.
+    fn note_paste(&self) {
+        let on = self.screen.lock().unwrap().screen().bracketed_paste();
+        if self.paste.swap(on, Ordering::SeqCst) != on {
+            let kept = if on { std::fs::write(&self.paste_mark, b"") } else { std::fs::remove_file(&self.paste_mark) };
+            if let Err(e) = kept {
+                warn!("session @{} in {}: keeping its bracketed paste: {e}", self.handle, self.pane);
+            }
+        }
     }
 
     /// Its output into the screen, as it comes (acked, so the keeper lets it go), until the keeper's gone.
@@ -340,6 +375,7 @@ impl Live {
                         let skip = seen.saturating_sub(at) as usize;
                         self.screen.lock().unwrap().process(&bytes[skip.min(bytes.len())..]);
                         self.seen.store(end, Ordering::SeqCst);
+                        self.note_paste();
                     }
                     let _ = self.keeper.lock().await.ack(end).await;
                     self.changed.notify_waiters();
@@ -367,6 +403,17 @@ impl Live {
             return State::Missing;
         }
         status.and_then(|s| s.state_of_pane(&self.pane)).map_or(State::Working, |(s, _)| s)
+    }
+
+    /// Its state, and since when: the first time the node saw it in that state. Core and `pm`'s Chat both say it,
+    /// so the two agree (cairn's clean-up, PT-14).
+    fn state_since(&self, status: Option<&crate::status::Status>) -> (State, f64) {
+        let state = self.state(status);
+        let mut at = self.state_at.lock().unwrap();
+        match *at {
+            Some((s, t)) if s == state => (s, t),
+            _ => *at.insert((state, now())),
+        }
     }
 
     /// Whether its program ended on its own, as `/exit` ends Claude Code (exit status 0).
@@ -515,6 +562,7 @@ impl Sessions {
         if let Some(status) = self.status() {
             status.forget_pane(pane);
         }
+        let _ = std::fs::remove_file(self.dir().join(format!("{pane}.paste")));
     }
 
     fn lock_for(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -566,7 +614,7 @@ impl Sessions {
             let _ = to.hangup().await;
             return Err(format!("a {:?} keeper, not an agent's session", held.kind));
         };
-        let live = Live::new(&handle, id, held.opened as f64, to);
+        let live = Live::new(&handle, id, held.opened as f64, to, dir);
         tokio::spawn(live.clone().read(from));
         live.repaint().await;
         if let Some(old) = self.live.lock().unwrap().insert(handle.clone(), live) {
@@ -598,9 +646,9 @@ impl Sessions {
 
     /// `session.start`: the agent's session, in a terminal of its own.
     pub async fn start_session(&self, req: &SocketSessionStartRequest) -> Answer<SocketSessionStartAnswer> {
-        check_handle(&req.handle)?;
+        check_handle(&req.agent.name)?;
         let launch = check_launch(req)?;
-        self.start(&req.handle, launch).await
+        self.start(&req.agent.name, launch).await
     }
 
     /// `session.status`.
@@ -624,6 +672,38 @@ impl Sessions {
         self.stop(handle).await
     }
 
+    /// `session.screen`: what a pane shows now, with its colours, and its state (PT-12: a person's `pm` draws it).
+    pub fn screen_session(&self, pane: &str) -> Answer<SocketSessionScreenAnswer> {
+        let live = self.by_pane(pane).ok_or_else(|| format!("no session in {pane}"))?;
+        let ((rows, cols), paste) = {
+            let p = live.screen.lock().unwrap();
+            (p.screen().size(), p.screen().bracketed_paste())
+        };
+        Ok(SocketSessionScreenAnswer {
+            ok: true,
+            screen: live.ansi(),
+            state: live.state(self.status()).as_str().into(),
+            cols: cols.into(),
+            rows: rows.into(),
+            paste,
+            ..Default::default()
+        })
+    }
+
+    /// `session.keys`: a person's keys into a pane, as they are (PT-12). Only into the agent: once it's gone, the
+    /// pane is a shell, and nothing is typed, as the apps' session terminals do (terminals.rs).
+    pub async fn keys_session(&self, pane: &str, keys: &str) -> Answer<SocketSessionKeysAnswer> {
+        if keys.is_empty() {
+            return Err("keys: what to type".into());
+        }
+        let live = self.by_pane(pane).ok_or_else(|| format!("no session in {pane}"))?;
+        if matches!(live.state(self.status()), State::Exited | State::Missing) {
+            return Err(format!("@{}'s session has exited", live.handle));
+        }
+        live.keys(keys.as_bytes()).await?;
+        Ok(SocketSessionKeysAnswer { ok: true, state: live.state(self.status()).as_str().into(), ..Default::default() })
+    }
+
     fn status_of(&self, handle: &str) -> Answer<SocketSessionStatusAnswer> {
         Ok(match self.of(handle) {
             Some(l) => SocketSessionStatusAnswer {
@@ -637,15 +717,17 @@ impl Sessions {
     }
 
     async fn list(&self) -> Answer<SocketSessionListAnswer> {
-        let sessions = self
-            .views()
-            .await?
+        let views = self.views().await?;
+        crate::members::settle(&views.iter().map(|v| v.handle.as_str()).collect::<Vec<_>>()).await;
+        let sessions = views
             .into_iter()
             .map(|v| SocketSessionSummary {
-                handle: v.handle,
+                // (unset for a session no registered agent has: never a reference with half of it)
+                agent: crate::members::member(&v.handle).into(),
                 pane: v.pane,
                 state: v.state.as_str().into(),
                 since: v.since,
+                state_since: v.state_since,
                 ..Default::default()
             })
             .collect();
@@ -658,13 +740,17 @@ impl Sessions {
         all.sort_by(|a, b| a.handle.cmp(&b.handle));
         Ok(all
             .into_iter()
-            .map(|l| View {
-                handle: l.handle.clone(),
-                pane: l.pane.clone(),
-                state: l.state(self.status()),
-                since: Some(l.since),
-                // the conversation's id as its hooks reported it
-                session_id: self.status().and_then(|s| s.state_of_pane(&l.pane)).map(|(_, id)| id),
+            .map(|l| {
+                let (state, state_since) = l.state_since(self.status());
+                View {
+                    handle: l.handle.clone(),
+                    pane: l.pane.clone(),
+                    state,
+                    since: Some(l.since),
+                    state_since: Some(state_since),
+                    // the conversation's id as its hooks reported it
+                    session_id: self.status().and_then(|s| s.state_of_pane(&l.pane)).map(|(_, id)| id),
+                }
             })
             .collect())
     }
@@ -776,7 +862,7 @@ impl Sessions {
             let _ = to.hangup().await;
             return Err(format!("@{handle}'s session's keeper didn't take it"));
         }
-        let live = Live::new(handle, &spec.id, now(), to);
+        let live = Live::new(handle, &spec.id, now(), to, &self.dir());
         tokio::spawn(live.clone().read(from));
         Ok(live)
     }

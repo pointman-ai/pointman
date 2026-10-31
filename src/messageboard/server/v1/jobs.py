@@ -13,7 +13,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
-from .. import agent_moves, deliveries, ext_commands, node_binding, splits, terminals
+from .. import agent_moves, deliveries, ext_commands, names, node_binding, splits, terminals
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
@@ -43,11 +43,11 @@ def jobs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, JobOut]:
     if not ids:
         return {}
     return {r["id"]: job_out(r) for r in c.execute(
-        f"SELECT * FROM requests WHERE id IN ({','.join('?' * len(ids))}) AND {SHOWN}", ids)}
+        f"{names.JOBS} WHERE id IN ({','.join('?' * len(ids))}) AND {SHOWN}", ids)}
 
 
 def job_row(c: sqlite3.Connection, w: Workspace, job: str) -> sqlite3.Row:
-    row = c.execute(f"SELECT * FROM requests WHERE id = ? AND workspace_id = ? AND {SHOWN}",
+    row = c.execute(f"{names.JOBS} WHERE id = ? AND workspace_id = ? AND {SHOWN}",
                     (decode("job", job), w.id)).fetchone()
     if row is None:
         raise not_found("job")
@@ -75,7 +75,7 @@ def list_jobs(status: str | None = Query(None, description="open (queued or runn
     if after:
         where.append("id < ?")
         args.append(decode("job", after))
-    rows = c.execute(f"SELECT * FROM requests WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+    rows = c.execute(f"{names.JOBS} WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
                      (*args, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
@@ -106,12 +106,13 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
 
     def make():
         t = core_db.now()
-        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (body.kind, core_db.dumps(body.params), p.handle, p.member_id, body.machine, w.id, t,
+                        (body.kind, core_db.dumps(body.params), p.handle, p.member_id,
+                         names.known_machine(c, body.machine), w.id, t,
                          t)).fetchone()[0]
-        return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()).model_dump()
+        return job_out(c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)
 
 

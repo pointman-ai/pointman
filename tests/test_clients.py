@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.extensions import manifest
-from messageboard.server import db, spawning, unheard, waking
+from messageboard.server import db, names, spawning, unheard, waking
 from tests.conftest import put_in_catalogue
 from tests.fake_ext_node import stream_node
 from tests.fake_waker import FakeNode
@@ -34,7 +34,7 @@ def entry(c, h, ext: str) -> dict:
     """One of the workspace's extensions (ListExtensions)."""
     r = c.get("/v1/workspaces/ws_1/extensions", headers=h)
     assert r.status_code == 200, r.text
-    return next(i for i in r.json()["extensions"] if i["id"]["value"] == ext)
+    return next(i for i in r.json()["extensions"] if i["id"] == ext)
 
 
 def test_an_extensions_kind_stays_open_in_the_spec(env):  # noqa: F811
@@ -116,7 +116,7 @@ def test_a_client_is_data_and_stands_alone():
     # strict: a key it doesn't know, in any of its tables
     (('protocol = "text"', 'protocol = "text"\nbinary = "aider"'), "client.binary: Extra inputs"),
     (("[client.sign_in]", '[client.sign_in]\nwhen = "first"'), "client.sign_in.when: Extra inputs"),
-    (("[client.run]", '[client.run]\nenv = ["X"]'), "client.run.env: Extra inputs"),
+    (("[client.run]", '[client.run]\nenv = ["X"]'), "client.run.env: Input should be a valid dictionary"),
     (("permissions = { auto", "permissions = { bypass = [], auto"), "client.run.permissions.bypass: Extra inputs"),
     (('from = "binary"', 'from_ = "binary"'), "client.install.from: Field required"),
     # live: true or false, and only for a client whose session takes words mid-turn (AGC-69)
@@ -161,7 +161,7 @@ def test_a_client_is_data_and_stands_alone():
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "mcp.yaml"\nkey = "servers"'),
      "client.mcp.file: a .json or .toml in its home"),
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "../mcp.json"\nkey = "servers"'),
-     "must be a path inside the package"),
+     "a relative path inside its home"),
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "mcp.json"'),
      'via = "config-file" needs key'),
     (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "none"'), "rename and drop are for servers that reach it"),
@@ -275,14 +275,15 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
+    names.machine_number(conn, "studio")      # (a machine core knows, as its node's report makes it: TYPES-19)
     assert {"claude", "codex", "gemini"} <= set(catalogue(c, mac))
     codex = entry(c, james, "codex")
     assert (codex["kind"], codex["name"], codex["runsIn"], codex["state"], codex.get("version"), codex.get("nodes"),
             codex["npm"]) == ("KIND_CLIENT", "Codex CLI", "RUNS_IN_NODE", "STATE_AVAILABLE", None, None,
                               "@openai/codex")
-    # nothing to download: each node installs it from npm
+    # core serves a client's package like any other's (AGC-76); the node's built-in path never asks for it
     r = c.get("/v1/extensions/codex/package", headers=mac)
-    assert r.status_code == 400 and "pm add codex" in r.text
+    assert r.status_code == 200 and r.headers["x-mb-version"], r.text
     # nor is one agent given it: it's for whole nodes
     r = c.post("/v1/workspaces/ws_1/agents/scene/extensions:grant", json={"name": "codex"}, headers=james)
     assert r.status_code == 400 and "`pm add codex`" in r.text
@@ -291,13 +292,13 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, clients=have) as n:
         claude, codex = entry(c, james, "claude"), entry(c, james, "codex")
         assert claude["state"] == "STATE_READY"
-        assert [(x["machine"]["value"], x["state"], x.get("version"), x["status"], x["how"])
+        assert [(x["machine"]["name"], x["state"], x.get("version"), x["status"], x["how"])
                 for x in claude["nodes"]] == [("studio", "installed", None, {"how": "cask"}, "cask")]
         assert (codex["nodes"][0]["version"], codex["nodes"][0]["status"]) == ("0.154.0", {"how": "pointman"})
-        assert codex["scope"] == {"machines": [{"value": "studio"}]}, "where it is, before anyone adds it"
+        assert [m["name"] for m in codex["scope"]["machines"]] == ["studio"], "where it is, before anyone adds it"
         assert entry(c, james, "gemini")["state"] == "STATE_AVAILABLE"
         # `pm add gemini --nodes studio`: a job with only its name (npm's newest, no version, no package)
-        r = c.post("/v1/workspaces/ws_1/extensions/gemini:install", json={"nodes": [{"value": "studio"}]},
+        r = c.post("/v1/workspaces/ws_1/extensions/gemini:install", json={"nodes": [{"name": "studio"}]},
                    headers=james)
         assert r.status_code == 200, r.text
         cmd = n.command()
@@ -305,7 +306,7 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
         n.report(cmd["id"], "done", "Gemini CLI 0.62.0 installed on studio, in ~/.local/share/message-board/clients/gemini")
         # `pm remove codex`: a job for each node that has it
         r = c.post("/v1/workspaces/ws_1/extensions/codex:uninstall", json={}, headers=james)
-        assert r.status_code == 200 and [j["machine"]["value"] for j in r.json()["jobs"]] == ["studio"], r.text
+        assert r.status_code == 200 and [j["machine"]["name"] for j in r.json()["jobs"]] == ["studio"], r.text
         cmd = n.command()
         assert (cmd["kind"], cmd["params"]["id"]) == ("extension.remove", "codex")
         n.report(cmd["id"], "done", "Codex CLI is gone from studio")
@@ -314,7 +315,7 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     r = c.post("/v1/workspaces/ws_1/extensions/codex:install", json={}, headers=james)
     assert r.status_code == 200 and r.json()["scope"] == {"all": True}, r.text
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
-        f"SELECT machine FROM requests WHERE kind = 'extension.install' AND {db.json_text('params', 'id')} = 'codex'")]
+        f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'extension.install' AND {db.json_text('params', 'id')} = 'codex'")]
     with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, clients=have):
         pass
     assert installs() == []

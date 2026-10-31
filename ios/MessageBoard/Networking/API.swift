@@ -94,7 +94,7 @@ struct API {
                               uniquingKeysWith: { a, _ in a })
         }
         return Launch(
-            cursor: got.cursor?.value ?? "",
+            cursor: got.cursor?.id ?? "",
             me: me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? "member", member: V1Models.member($0)) },
             members: got.members.map { ($0.members ?? []).map { V1Models.member($0, agents: agents) } },
             channels: got.channels.map { c in
@@ -547,7 +547,7 @@ struct API {
 
         /// CreateUpload's and CompleteUpload's
         init(_ u: Components.Schemas.Upload?) {
-            id = u?.id?.value
+            id = u?.id
             done = u?.done ?? false
             bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
             received = u?.received.flatMap { Int($0) } ?? 0
@@ -573,7 +573,7 @@ struct API {
         let ask = Components.Schemas.CreateUploadRequest(mime: mime, sha256: sha, size: String(data.count))
         for _ in 0..<5 {
             let up: Upload
-            switch try await v1.client.createUpload(path: .init(workspace: ws), body: .json(ask)) {
+            switch try await v1.client.createUpload(path: .init(workspace_id: ws), body: .json(ask)) {
             case .created(let created): up = Upload(try created.body.json.upload)
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
             }
@@ -701,7 +701,7 @@ struct API {
                                             name: $0.name, role: $0.role, sha256: $0.sha256, width: $0.width.map(Int32.init))
         }
         let f = try await v1.newFile(name, kind: kind, renditions: renditions, in: try await ws())
-        guard let id = f.id?.number, let version = f.latest?.id?.number else {
+        guard let id = BoardV1.number(f.id), let version = BoardV1.number(f.latest?.id) else {
             throw APIError.http(0, "core made the file without a version")
         }
         return CreatedAttachment(id: id, versionId: version)
@@ -822,7 +822,7 @@ struct API {
     func telemetry(days: Int, groupBy: TelemetryBreakdown = .agent) async throws -> TelemetryBoard {
         let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60),
                                                         groupBy: groupBy.rawValue)
-        switch try await v1.client.getTelemetry(path: .init(workspace: try await ws()), query: query) {
+        switch try await v1.client.getTelemetry(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok): return TelemetryBoard(try ok.body.json.telemetry ?? .init())
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -831,7 +831,7 @@ struct API {
     /// Which panels the board shows, at what size, in order (UpdateTelemetryLayout).
     func setTelemetryLayout(_ layout: [TelemetryBoard.Slot]) async throws {
         let panels = layout.map { Components.Schemas.PanelPlace(panel: $0.panel, size: BoardV1.enumValue($0.size, "PANEL_SIZE_")) }
-        switch try await v1.client.updateTelemetryLayout(path: .init(workspace: try await ws()), body: .json(.init(panels: panels))) {
+        switch try await v1.client.updateTelemetryLayout(path: .init(workspace_id: try await ws()), body: .json(.init(panels: panels))) {
         case .ok: return
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -847,7 +847,7 @@ struct API {
         }
         let query = Operations.ListTelemetryEvents.Input.Query(events: kind, fromDay: day(from), toDay: day(to),
                                                                tz: Int32(TimeZone.current.secondsFromGMT() / 60))
-        switch try await v1.client.listTelemetryEvents(path: .init(workspace: try await ws()), query: query) {
+        switch try await v1.client.listTelemetryEvents(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok): return (try ok.body.json.telemetryEvents ?? []).map(TelemetryEvent.init)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -870,13 +870,13 @@ struct API {
     func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
         // a call's pane names its call in place of an extension and its pane (VOICE-16): exactly one of the two
         let body = Components.Schemas.CreatePaneRequest(call: r.call.map { .init($0) }, context: r.context.typed,
-                                                        _extension: r.call == nil ? r.ext : nil,
+                                                        _extension: r.call == nil ? Components.Schemas.ExtensionRef(r.ext) : nil,
                                                         machine: (adding.machine ?? r.machine).map { .init($0) },
                                                         open: r.call == nil ? r.open : nil,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
                                                         signed: adding.signed.map { .init($0) },
                                                         target: try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode(r.target.object ?? [:])))
-        switch try await v1.client.createPane(path: .init(workspace: try await ws()), body: .json(body)) {
+        switch try await v1.client.createPane(path: .init(workspace_id: try await ws()), body: .json(body)) {
         case .created(let created):
             let got = try created.body.json
             return PaneOpened(got.pane ?? .init(), linked: Linked(got.linked))
@@ -886,7 +886,7 @@ struct API {
 
     /// Closes a pane (its node hears `close`). One already gone is fine.
     func closePane(_ id: String) async throws {
-        switch try await v1.client.deletePane(path: .init(workspace: try await ws(), pane: id)) {
+        switch try await v1.client.deletePane(path: .init(workspace_id: try await ws(), pane_id: id)) {
         case .ok, .undocumented(404, _): return
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -896,7 +896,7 @@ struct API {
     /// nothing, or why not.
     func paneControl(_ id: String, signed: SignedRequest?) async throws {
         let body = Components.Schemas.ControlPaneRequest(pane: .init(id), signed: signed.map { .init($0) })
-        switch try await v1.client.controlPane(path: .init(workspace: try await ws(), pane: id), body: .json(body)) {
+        switch try await v1.client.controlPane(path: .init(workspace_id: try await ws(), pane_id: id), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -904,7 +904,7 @@ struct API {
 
     /// Your layout, as core keeps it (version 0 and one empty window when there's none yet).
     func paneLayout() async throws -> PaneLayout {
-        switch try await v1.client.getPaneLayout(path: .init(workspace: try await ws())) {
+        switch try await v1.client.getPaneLayout(path: .init(workspace_id: try await ws())) {
         case .ok(let ok):
             let got = try ok.body.json
             return PaneLayout(got.layout ?? .init(), linked: Linked(got.linked))
@@ -922,7 +922,7 @@ struct API {
     /// Saves your layout with the version it was made on.
     func savePaneLayout(_ layout: PaneLayout) async throws -> LayoutSave {
         let body = Components.Schemas.UpdatePaneLayoutRequest(version: Int32(layout.version), windows: try layout.typedWindows())
-        switch try await v1.client.updatePaneLayout(path: .init(workspace: try await ws()), body: .json(body)) {
+        switch try await v1.client.updatePaneLayout(path: .init(workspace_id: try await ws()), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return .saved(PaneLayout(got.layout ?? .init(), linked: Linked(got.linked)))
@@ -937,7 +937,7 @@ struct API {
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
         let d = try await v1.shareDevicePanes(id, on)
-        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
+        return PaneLayout.Device(id: d.id ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
@@ -987,11 +987,11 @@ struct API {
         let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: params))
         let ask = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: try BoardV1.jobParams(kind, fields))
         var job: Components.Schemas.Job?
-        switch try await v1.client.createJob(path: .init(workspace: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
+        switch try await v1.client.createJob(path: .init(workspace_id: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
         case .created(let made): job = try made.body.json.job
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        guard let id = job?.id?.value else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        guard let id = job?.id else { throw CommandFailed(message: "Core didn't take \(kind).") }
         let until = ContinuousClock.now + wait
         while true {
             let state = BoardV1.word(job?.state, "STATE_") ?? ""
@@ -1001,7 +1001,7 @@ struct API {
             }
             guard ContinuousClock.now < until else { throw CommandFailed(message: "\(kind) didn't answer in time.") }
             try await Task.sleep(for: .milliseconds(500))
-            switch try await v1.client.getJob(path: .init(workspace: ws, job: id)) {
+            switch try await v1.client.getJob(path: .init(workspace_id: ws, job_id: id)) {
             case .ok(let ok): job = try ok.body.json.job
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
             }
@@ -1018,7 +1018,7 @@ struct API {
     func setVoice(_ handle: String, _ change: VoiceChange, wire: Wire = .shared) async throws -> BoardV1.Agent {
         let ws = try await ws()
         let v1 = wire === Wire.shared ? v1 : BoardV1(base: baseURL, token: token, transport: H3Transport(wire: wire))
-        switch try await v1.client.updateAgent(path: .init(workspace: ws, agent: handle), body: .json(change.request(handle))) {
+        switch try await v1.client.updateAgent(path: .init(workspace_id: ws, agent_id: handle), body: .json(change.request(handle))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try BoardV1.Agent(got.agent, linked: Linked(got.linked)).orThrow()
@@ -1057,7 +1057,7 @@ struct API {
                 let page = try ok.body.json
                 yours.version = Int(page.version ?? 0)
                 yours.themes += (page.themes ?? []).map {
-                    YourThemes.Entry(id: $0.id?.value ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
+                    YourThemes.Entry(id: $0.id ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
                 }
                 after = page.page?.next
             case .undocumented(404, _): return nil
@@ -1102,7 +1102,7 @@ struct API {
     /// Today in your order, for this device's day: every section, or just `sections` (a `today.updated`'s);
     /// `available` adds what you could add (Edit Today).
     func today(sections: [String]? = nil, available: Bool = false) async throws -> TodayPage {
-        switch try await v1.client.getToday(path: .init(workspace: try await ws()), query: .init(
+        switch try await v1.client.getToday(path: .init(workspace_id: try await ws()), query: .init(
             tz: TimeZone.current.identifier, sections: sections, available: available ? true : nil)) {
         case .ok(let ok): return TodayPage(try ok.body.json)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
@@ -1115,7 +1115,7 @@ struct API {
         guard let did = TodayPage.input(input) else { return .refused("This app sent something Today doesn't take.") }
         let tz = TimeZone.current.identifier
         do {
-            switch try await v1.client.inputTodaySection(path: .init(workspace: try await ws(), todaySection: section), body: .json(.init(
+            switch try await v1.client.inputTodaySection(path: .init(workspace_id: try await ws(), todaySection: section), body: .json(.init(
                 block: block, input: did, todaySection: section, tz: tz))) {
             case .ok(let ok):
                 let r = try ok.body.json
@@ -1244,6 +1244,7 @@ final class Wire: @unchecked Sendable {
     func retire(_ failed: URLSession) -> URLSession {
         lock.withLock {
             if current === failed {
+                Requests.retired()
                 current = makeSession()
                 failed.finishTasksAndInvalidate()
                 // a long poll on it would wait out its 55 s on the dead connection, and events with it, since
@@ -1306,20 +1307,21 @@ final class Wire: @unchecked Sendable {
         var status = 0
         var core: CoreTiming?                     // what core says it spent (its Server-Timing, MB-198)
         let longPoll = wait != nil || reads == nil
+        let seen = TaskCatcher()                  // every request: how its connection went (Transfer); a long poll's: stoppable too
         defer {
             Requests.shared.record(request, ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000, status: status,
-                                   core: core, longPoll: longPoll)
+                                   core: core, transfer: seen.transfer, longPoll: longPoll)
         }
         var req = request
         if let wait { req.timeoutInterval = wait }
         else if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
         else if req.timeoutInterval == 60 { req.timeoutInterval = timeout }    // URLRequest's own default: this Wire's
         let first = session
-        let caught = wait == nil ? nil : TaskCatcher()             // a long poll: stoppable when its session is retired
+        let caught = wait == nil ? nil : seen      // a long poll: stoppable when its session is retired
         if let caught { lock.withLock { polls.append((first, caught)) } }
         defer { if let caught { lock.withLock { polls.removeAll { $0.task === caught } } } }
         do {
-            let answer = try await first.data(for: req, delegate: caught)
+            let answer = try await first.data(for: req, delegate: seen)
             status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
             core = CoreTiming(answer.1)
             return answer
@@ -1331,7 +1333,7 @@ final class Wire: @unchecked Sendable {
             let told = Wire.tryingAgain
             let round = await told?.began()
             do {
-                let answer = try await fresh.data(for: again)
+                let answer = try await fresh.data(for: again, delegate: seen)
                 await told?.ended(round)
                 status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
                 core = CoreTiming(answer.1)
@@ -1385,6 +1387,17 @@ final class TaskCatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var stopped = false
+    private var metrics: Transfer?
+    /// when the request was asked for (the Wire's), for how long it queued before URLSession worked on it
+    var askedAt = Date()
+
+    /// how the last try's connection and transfer went (nil: a stand-in network gave no metrics)
+    var transfer: Transfer? { lock.withLock { metrics } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting collected: URLSessionTaskMetrics) {
+        let t = Transfer(collected, askedAt: lock.withLock { askedAt })
+        lock.withLock { metrics = t }
+    }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         lock.withLock {
@@ -1455,6 +1468,45 @@ struct CoreTiming: Equatable, CustomStringConvertible {
     }
 }
 
+/// How a request travelled, from URLSession's metrics (MB-713): the protocol, whether it found a connection open, what a
+/// new one cost to open, and where the rest of the wait went. Core's answer to a small read came in 245 ms against its own
+/// 12, and a new connection costs 0.3-1.3 s more, so which requests pay for one is the first thing to know.
+struct Transfer: Equatable, CustomStringConvertible {
+    var proto: String
+    var reused: Bool
+    /// opening the connection and its TLS (ms; 0 when reused)
+    var connect: Double
+    /// the request sent to the first byte back (the network there and back and core's time), and the first byte to the last
+    var firstByte: Double
+    var body: Double
+    var bytes: Int64
+    /// asked for to the connection being worked on: waiting for a free stream or connection, or the delegate queue
+    var queued: Double
+
+    init(_ m: URLSessionTaskMetrics, askedAt: Date) {
+        let t = m.transactionMetrics.last
+        let ms = { (a: Date?, b: Date?) -> Double in
+            guard let a, let b else { return 0 }
+            return max(0, b.timeIntervalSince(a) * 1000)
+        }
+        proto = t?.networkProtocolName ?? "?"
+        reused = t?.isReusedConnection ?? false
+        connect = ms(t?.domainLookupStartDate ?? t?.connectStartDate, t?.secureConnectionEndDate ?? t?.connectEndDate)
+        firstByte = ms(t?.requestStartDate, t?.responseStartDate)
+        body = ms(t?.responseStartDate, t?.responseEndDate)
+        bytes = t?.countOfResponseBodyBytesReceived ?? 0
+        queued = ms(askedAt, t?.fetchStartDate)
+    }
+
+    /// `h3 new, connect 640 ms, first byte 480 ms, body 120 ms (310 KB)`
+    var description: String {
+        "queued \(Int(queued)) ms, \(proto) \(reused ? "reused" : "new, connect \(Int(connect)) ms"), first byte \(Int(firstByte)) ms, body \(Int(body)) ms (\(bytes / 1000) KB)"
+    }
+
+    /// the tally's key: `h3 new`, `h2 reused`
+    var kind: String { "\(proto) \(reused ? "reused" : "new")" }
+}
+
 /// Every request to core, tallied by route (ids folded: /v1/workspaces/{id}/threads/{id}) and logged
 /// beside the PERF lines (MB-307, MB-311): once a minute "REQS <n>/min" with the busiest routes, each
 /// one over a second as "SLOWREQ", and for a few seconds after a click, each one as "CLICKREQ <click>"
@@ -1472,6 +1524,9 @@ final class Requests: @unchecked Sendable {
     private var timedWaits: [String: Double] = [:]
     private var cores: [String: Double] = [:]
     private var polls = 0
+    /// per protocol and whether a connection was reused: `h3 reused`, `h3 new`
+    private var connections: [String: Int] = [:]
+    private var retiredSessions = 0
     /// a click's name, and until when its requests are listed
     private var click: (name: String, until: Date)?
 
@@ -1483,11 +1538,13 @@ final class Requests: @unchecked Sendable {
     /// `core`: what core says it spent on it, from its Server-Timing header (nil from an older core, or a
     /// request cancelled or failed): beside the whole wait it tells a slow core from a busy Mac or the
     /// network (shipwright, thread 2800 [5053]).
-    func record(_ req: URLRequest, ms: Double, status: Int, core: CoreTiming? = nil, longPoll: Bool = false) {
+    func record(_ req: URLRequest, ms: Double, status: Int, core: CoreTiming? = nil, transfer: Transfer? = nil,
+                longPoll: Bool = false) {
         let route = "\(req.httpMethod ?? "GET") \(Self.route(req.url))"
-        var flush: (Int, Int, [String], TimeInterval)?
+        var flush: (Int, Int, [String], TimeInterval, String)?
         var during: String?
         lock.withLock {
+            if let transfer { connections[transfer.kind, default: 0] += 1 }
             if longPoll { polls += 1 } else {
                 counts[route, default: 0] += 1
                 waits[route, default: 0] += ms
@@ -1505,11 +1562,13 @@ final class Requests: @unchecked Sendable {
                     "\(r.value)× \(r.key) (" + Self.averages(count: r.value, wait: waits[r.key] ?? 0, timed: timed[r.key] ?? 0,
                                                             timedWait: timedWaits[r.key] ?? 0, core: cores[r.key] ?? 0) + ")"
                 }
-                flush = (total, polls, Array(top), elapsed)
+                let conns = connections.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+                flush = (total, polls, Array(top), elapsed, conns + (retiredSessions > 0 ? "; \(retiredSessions) sessions retired" : ""))
                 counts = [:]; waits = [:]; timed = [:]; timedWaits = [:]; cores = [:]; polls = 0; since = Date()
+                connections = [:]; retiredSessions = 0
             }
         }
-        let coreSays = core.map { ", \($0)" } ?? ""
+        let coreSays = (core.map { ", \($0)" } ?? "") + (transfer.map { " [\($0)]" } ?? "")
         if let during {
             Self.log.notice("CLICKREQ \(during, privacy: .public): \(route, privacy: .public) \(Int(ms)) ms\(coreSays, privacy: .public) \(status)")
         }
@@ -1519,11 +1578,17 @@ final class Requests: @unchecked Sendable {
         if status >= 400 {                        // core refused it: an app asking wrongly shows here (sprint, 6216)
             Self.log.notice("FAILREQ \(route, privacy: .public) \(status) \(Int(ms)) ms")
         }
-        if let (total, polls, top, elapsed) = flush {
+        if let (total, polls, top, elapsed, conns) = flush {
             let perMinute = Int((Double(total) * 60 / elapsed).rounded())
             let list = top.joined(separator: "; ")
-            Self.log.notice("REQS \(perMinute)/min (\(total) in \(Int(elapsed)) s, \(polls) long polls): \(list, privacy: .public)")
+            Self.log.notice("REQS \(perMinute)/min (\(total) in \(Int(elapsed)) s, \(polls) long polls; connections: \(conns, privacy: .public)): \(list, privacy: .public)")
         }
+    }
+
+    /// A session that held a dead connection was let go (Wire.retire): the next requests open a new one.
+    static func retired() {
+        shared.lock.withLock { shared.retiredSessions += 1 }
+        log.notice("RETIRE a session with a dead connection")
     }
 
     /// A route's average wait, and core's beside it over the same replies: `328 ms, core 109 ms`, or when

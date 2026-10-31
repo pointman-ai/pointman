@@ -132,6 +132,12 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
         ("failed", "Gemini CLI agents don't run on nodes yet: they run claude, codex")
     );
 
+    send(&ctl, 49, "spawn", json!({"handle": "scout", "type": "not-here", "dir": "~/agents/scout"}));
+    assert_eq!(
+        ended(&core, 49, &node).await,
+        ("failed".into(), "no client called not-here here: `pm add not-here`".into())
+    );
+
     send(&ctl, 46, "spawn", json!({"handle": "../evil", "type": "claude", "dir": "~/agents/evil"}));
     let (status, message) = ended(&core, 46, &node).await;
     assert_eq!(status, "failed");
@@ -141,6 +147,43 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
     assert!(!calls(&core).iter().any(|c| c.contains("/agent/spawns/")), "{:?}", calls(&core));
     assert!(!dir.path("xdg/pointman/agents").exists());
     assert!(!dir.path("agents/scout").exists() && !dir.path("agents/evil").exists());
+}
+
+#[tokio::test]
+async fn a_spawn_resolves_an_installed_manifest_client() {
+    let dir = home("custom-client");
+    let ext = dir.path("extensions/toy/0.1.0");
+    std::fs::create_dir_all(&ext).unwrap();
+    std::fs::write(
+        ext.join("extension.toml"),
+        r#"[extension]
+id = "toy"
+name = "Toy CLI"
+version = "0.1.0"
+[client]
+binaries = ["toy"]
+protocol = "text"
+[client.install]
+from = "npm"
+package = "@toy/cli"
+[client.run]
+args = ["{prompt}"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path("bin/toy"), "#!/bin/sh\necho toy\n").unwrap();
+    std::fs::set_permissions(dir.path("bin/toy"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = dir.path("custom.toml");
+    std::fs::write(&config, format!("extensions_dir = {:?}\n", dir.path("extensions"))).unwrap();
+    let (core, node, ctl) = start_with(&dir, &dir.path("bin/claude"), &[("POINTMAN_AGENT_CONFIG", &config)]).await;
+    send(&ctl, 41, "spawn", json!({"handle": "scout", "type": "toy", "dir": "~/agents/scout"}));
+    assert!(
+        core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/spawns/41/ready").await.is_some(),
+        "never ready: {}",
+        node.log_text()
+    );
+    assert!(dir.path("agents/scout").is_dir());
+    assert_eq!(std::fs::read_to_string(dir.path("xdg/pointman/agents/scout.token")).unwrap(), "spawn-token-41");
 }
 
 #[tokio::test]

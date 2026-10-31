@@ -2,8 +2,7 @@ import datetime
 
 from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
-from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -89,7 +88,7 @@ class WaterfallView(_message.Message):
         kind: WaterfallView.Span.Kind
         name: str
         detail: str
-        agent: _people_pb2.MemberRef
+        agent: _refs_pb2.MemberRef
         model: str
         service: str
         start_ms: int
@@ -102,7 +101,7 @@ class WaterfallView(_message.Message):
         input: str
         output: str
         withheld: bool
-        def __init__(self, id: _Optional[str] = ..., parent: _Optional[str] = ..., kind: _Optional[_Union[WaterfallView.Span.Kind, str]] = ..., name: _Optional[str] = ..., detail: _Optional[str] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., model: _Optional[str] = ..., service: _Optional[str] = ..., start_ms: _Optional[int] = ..., end_ms: _Optional[int] = ..., cost_usd: _Optional[float] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., state: _Optional[_Union[WaterfallView.Span.State, str]] = ..., input: _Optional[str] = ..., output: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., parent: _Optional[str] = ..., kind: _Optional[_Union[WaterfallView.Span.Kind, str]] = ..., name: _Optional[str] = ..., detail: _Optional[str] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., model: _Optional[str] = ..., service: _Optional[str] = ..., start_ms: _Optional[int] = ..., end_ms: _Optional[int] = ..., cost_usd: _Optional[float] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., state: _Optional[_Union[WaterfallView.Span.State, str]] = ..., input: _Optional[str] = ..., output: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     STARTED_FIELD_NUMBER: _ClassVar[int]
@@ -116,7 +115,7 @@ class WaterfallView(_message.Message):
     started: _timestamp_pb2.Timestamp
     totals: WaterfallView.Totals
     compact: bool
-    thread: _ids_pb2.ThreadId
+    thread: _refs_pb2.ThreadRef
     spans: _containers.RepeatedCompositeFieldContainer[WaterfallView.Span]
-    machine: _ids_pb2.MachineId
-    def __init__(self, title: _Optional[str] = ..., state: _Optional[_Union[WaterfallView.State, str]] = ..., started: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., totals: _Optional[_Union[WaterfallView.Totals, _Mapping]] = ..., compact: _Optional[bool] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[WaterfallView.Span, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, title: _Optional[str] = ..., state: _Optional[_Union[WaterfallView.State, str]] = ..., started: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., totals: _Optional[_Union[WaterfallView.Totals, _Mapping]] = ..., compact: _Optional[bool] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[WaterfallView.Span, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...

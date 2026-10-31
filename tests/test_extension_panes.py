@@ -106,13 +106,13 @@ def counter(pane):
         elif block == "edit":                 # a bad edit by hand: refused here, never sent
             pane.edit([t.PaneEdit(remove="missing")])
         elif block == "raw":                  # one sent past the SDK's own check, for the node to refuse
-            ext.notify(t.PaneEditRequest(pane=t.PaneId(value=pane.id), edits=[t.PaneEdit(remove="missing")]))
+            ext.notify(t.PaneEditRequest(pane=t.PaneRef(id=pane.id), edits=[t.PaneEdit(remove="missing")]))
         else:
             raise Refused("only + works here")
 
     @pane.on_context
     def looked(context):
-        seen[0] = context.thread.value if context.thread else "nothing"
+        seen[0] = context.thread.id if context.thread else "nothing"
         pane.show(blocks())
 
     @pane.on_close
@@ -209,19 +209,19 @@ def value(block: t.Block):
 
 def test_a_pane_opens_with_its_manifest_format_and_inputs_edit_it(panes_ext: Path, tmp_path: Path):
     with StandInNode(panes_ext, state_dir=tmp_path / "state") as node:
-        view = node.open_pane("counter", {"start": 1}, context=t.PaneContext(thread=t.ThreadId(value="thr_1")))
+        view = node.open_pane("counter", {"start": 1}, context=t.PaneContext(thread=t.ThreadRef(id="thr_1")))
         assert view.format == t.PaneFormat.PANE_FORMAT_BLOCKS            # the manifest's, filled in by the SDK
         assert [b.name for b in view.blocks] == ["top", "plus"]
         assert value(view.block("count")) == 1             # inside a stack: found by name
         # the title it set while opening came after the answer, not before
         view.wait(lambda v: v.title == "Counter from 1")
-        assert view.frames[0] == ("pane.title", t.PaneTitleRequest(pane=t.PaneId(value=view.id), title="Counter from 1"))
+        assert view.frames[0] == ("pane.title", t.PaneTitleRequest(pane=t.PaneRef(id=view.id), title="Counter from 1"))
 
         for _ in range(3):
             view.input("tap", block="plus")                # what it changed is applied by the answer
         assert view.block("count") == stat("count", "Taps", 4, t.Tone.TONE_GOOD)
         # show sent the count block alone, by its name, though it's inside the stack
-        assert view.frames[-1] == ("pane.edit", t.PaneEditRequest(pane=t.PaneId(value=view.id), edits=[
+        assert view.frames[-1] == ("pane.edit", t.PaneEditRequest(pane=t.PaneRef(id=view.id), edits=[
             t.PaneEdit(replace=t.PaneEdit.Replace(block=stat("count", "Taps", 4, t.Tone.TONE_GOOD)))]))
         assert view.problems == []
 
@@ -251,7 +251,7 @@ def test_a_refused_input_says_why_and_changes_nothing(panes_ext: Path, tmp_path:
 def test_context_and_close_reach_the_pane(panes_ext: Path, tmp_path: Path):
     with StandInNode(panes_ext, state_dir=tmp_path / "state") as node:
         view = node.open_pane("counter")
-        view.look_at(t.PaneContext(thread=t.ThreadId(value="thr_9")))
+        view.look_at(t.PaneContext(thread=t.ThreadRef(id="thr_9")))
         view.wait(lambda v: v.block("seen").text.markdown == "Looking at thr_9")
         view.input("tap", block="plus")
         view.close("idle")
@@ -266,7 +266,7 @@ def test_the_extension_closes_a_pane_itself(panes_ext: Path, tmp_path: Path):
         view = node.open_pane("counter")
         view.input("tap", block="stop")
         view.wait(lambda v: v.closed == "stopped")
-        assert ("pane.closed", t.PaneClosedRequest(pane=t.PaneId(value=view.id), reason="stopped")) in view.frames
+        assert ("pane.closed", t.PaneClosedRequest(pane=t.PaneRef(id=view.id), reason="stopped")) in view.frames
         assert wait_for(lambda: node.events.get("panes.closed"))["reason"] == "stopped"
         with pytest.raises(InputRefused, match="no pane"):
             view.input("tap", block="plus")
@@ -365,7 +365,7 @@ def test_the_stand_in_applies_edits_as_the_node_does(case):
     fmt = t.PaneFormat.PANE_FORMAT_BOARD if content.board is not None else t.PaneFormat.PANE_FORMAT_BLOCKS
     view = PaneView(None, "pane_1", "x")
     view._took("opened", t.PaneOpenResponse(format=fmt, content=content), record=False)
-    view._took("pane.edit", t.PaneEditRequest(pane=t.PaneId(value="pane_1"),
+    view._took("pane.edit", t.PaneEditRequest(pane=t.PaneRef(id="pane_1"),
                                               edits=[t.PaneEdit.from_json(e) for e in case["edits"]]))
     if case.get("refused"):
         assert len(view.problems) == 1 and view.problems[0].startswith("edit: edit ")

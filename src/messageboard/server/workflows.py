@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import db
+from . import db, names
 from . import workflow_graph as graph
 
 MAX_BYTES = graph.MAX_BYTES              # a workflow's file
@@ -246,7 +246,7 @@ def robot(conn, workspace_id: int, handle: str):
     """The members row of robot @`handle` in this workspace, an extension's own account (EXT-83) or one of the
     workspace's own an owner made (FLOW-37: robots.workspace_robot), neither holding a token; or None: never a person,
     an agent, core's @board or @github, or a machine's node."""
-    return conn.execute("""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+    return conn.execute(f"""SELECT m.*, {names.member_machines('m')} FROM members m JOIN workspace_members w ON w.member_id = m.id
                            WHERE m.handle = ? AND m.kind = 'robot'
                              AND (m.extension IS NOT NULL OR m.robot_by IS NOT NULL)
                              AND w.workspace_id = ?""", (handle.removeprefix("@").lower(), workspace_id)).fetchone()

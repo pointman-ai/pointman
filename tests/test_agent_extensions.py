@@ -29,7 +29,7 @@ def catalogue(env):  # noqa: F811
 def settings(c, who, handle):
     """An agent's behaviours and MCP servers (GetAgent)."""
     a = ok(c.get(f"{WS}/agents/{handle}", headers=who))["agent"]
-    return [b["value"] for b in a.get("behaviors", [])], a.get("mcpServers", [])
+    return [b["id"] for b in a.get("behaviors", [])], a.get("mcpServers", [])
 
 
 def agents_of(c, who, ext: str) -> list[str]:
@@ -40,12 +40,17 @@ def commands(c, who) -> dict:
     return {x["name"]: x for x in ok(c.get(f"{WS}/commands", headers=who))["commands"]}     # ListCommands
 
 
+def side_of(c, who, thr, post) -> list[dict]:
+    """The posts in `post`'s side thread (ListPosts, side_of)."""
+    return ok(c.get(f"{WS}/posts", params={"thread": thr, "side_of": post["id"]}, headers=who))["posts"][1:]
+
+
 def test_in_a_thread(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    thr = new_thread(c, james, "Scene", "hi")["id"]["value"]
+    thr = new_thread(c, james, "Scene", "hi")["id"]
 
     def post(text, who=james):
-        return c.post(f"{WS}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+        return c.post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
                       headers=who)
 
     def said(text) -> str:
@@ -56,7 +61,8 @@ def test_in_a_thread(catalogue):
     assert text_of(r.json()["post"]).startswith("🧩 **scene** has terse now")
     assert "@scene" not in text_of(r.json()["post"])              # a note, not a mention: nothing wakes
     # an `[mcp]` extension serves every agent on its node: not one agent's to add
-    assert "pm add sheep" in post("/agent scene add sheep").json()["error"]["message"]
+    r = post("/agent scene add sheep")
+    assert r.status_code == 201 and "pm add sheep" in text_of(side_of(c, james, thr, r.json()["post"])[0])
     # one of the workspace's MCP servers: the agent goes on its agents, as Allow does
     linear(c, james)
     assert said("/agent scene add linear").startswith("🧩 **scene** has the linear MCP server now")
@@ -70,14 +76,22 @@ def test_in_a_thread(catalogue):
     assert said("/agent scene remove linear").startswith("🧩 **scene** no longer has linear")
     assert agents_of(c, james, "linear") == []
     # for a whole node, not one agent; unknown; bad usage; nobody's agent
-    assert "pm add blender" in post("/agent scene add blender").json()["error"]["message"]
-    assert post("/agent scene add nope").status_code == 400
-    assert post("/agent scene frob terse").status_code == 400
-    assert post("/agent ghost add terse").status_code == 400
+    # a refused command stays in the thread, as written, with @board's "Didn't run: …" under it (MB-718)
+    refusals = {}
+    for text in ("/agent scene add blender", "/agent scene add nope", "/agent scene frob terse",
+                 "/agent ghost add terse"):
+        r = post(text)
+        assert r.status_code == 201 and text_of(r.json()["post"]) == text, r.text
+        refusals[text] = side_of(c, james, thr, r.json()["post"])
+    assert "pm add blender" in text_of(refusals["/agent scene add blender"][0])
+    assert "there's no agent" in text_of(refusals["/agent ghost add terse"][0])
+    assert all(text_of(r[0]).startswith("Didn't run: ") and r[0]["author"]["name"].lower() == "board"
+               for r in refusals.values())
+    assert "@scene" not in text_of(refusals["/agent ghost add terse"][0]).replace("@\u2060", "")
     # an agent, or a member who isn't an owner or admin, can't
-    assert post("/agent scene add terse", catalogue["scene"]).status_code == 400
+    assert post("/agent scene add terse", catalogue["scene"]).status_code == 201
     olive = make_token(catalogue["data"], "olive", "member", "human")
-    assert post("/agent scene add terse", olive).status_code in (400, 403)
+    assert post("/agent scene add terse", olive).status_code in (201, 403)
     audit = [a["action"] for a in ok(c.get(f"{WS}/auditEvents", params={"limit": 200}, headers=james))["auditEvents"]]
     assert "mcp_server.add" in audit and "agent.extension" in audit
 
@@ -99,7 +113,7 @@ def test_grants_by_route(catalogue):
     assert (entry["kind"], entry["agents"]) == ("KIND_BEHAVIOUR", [])
     kinds = {e: x["kind"] for e, x in listed(c, james).items()}
     assert kinds["sheep"] == kinds["blender"] == kinds["github"] == "KIND_EXTENSION"
-    after = ok(c.get(f"{WS}/events", headers=james))["next"]["value"]
+    after = ok(c.get(f"{WS}/events", headers=james))["next"]["id"]
     r = c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "terse"}, headers=james)
     assert r.status_code == 200 and r.json()["extension"] == {"name": "terse", "kind": "KIND_BEHAVIOUR"}, r.text
     assert agents_of(c, james, "terse") == ["scene"] and settings(c, james, "scene") == (["terse"], [])
@@ -108,8 +122,8 @@ def test_grants_by_route(catalogue):
     assert agents_of(c, james, "terse") == [] and settings(c, james, "scene") == ([], [])
     got = [e["extensionUpdated"] for e in ok(c.get(f"{WS}/events", params={"after": after}, headers=james)).get(
         "events", []) if "extensionUpdated" in e]
-    assert got == [{"extension": {"value": "terse"}, "change": "CHANGE_GRANTED"},
-                   {"extension": {"value": "terse"}, "change": "CHANGE_REVOKED"}]
+    assert got == [{"extension": {"id": "terse"}, "change": "CHANGE_GRANTED"},
+                   {"extension": {"id": "terse"}, "change": "CHANGE_REVOKED"}]
     # an `[mcp]` extension serves every agent on its node; an agent can't grant itself anything
     r = c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "sheep"}, headers=james)
     assert r.status_code == 400 and "pm add sheep" in r.text

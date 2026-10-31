@@ -10,7 +10,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import answer, audit, devices, ext_commands, extension_releases, pairing, pane_agents, panes, terminals
+from .. import answer, audit, devices, ext_commands, extension_releases, names, pairing, pane_agents, panes, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
 from .models import LayoutIn, LayoutOut, NewPane, PaneControlIn, PaneDevice, PaneOut, PaneSnapshot
@@ -44,7 +44,7 @@ def pane_out(r, live: panes.Live | None, snap: dict | None = None, opened_by: st
 
 
 def mine(c: sqlite3.Connection, w: Workspace, p, pane: str):
-    row = c.execute("SELECT * FROM panes WHERE id = ? AND workspace_id = ? AND member_id = ?",
+    row = c.execute(f"{names.PANES} WHERE id = ? AND workspace_id = ? AND member_id = ?",
                     (decode("pane", pane), w.id, p.member_id)).fetchone()
     if row is None:
         raise not_found("pane")
@@ -174,7 +174,7 @@ def list_panes(request: Request, w: Workspace = Depends(workspace), p=Depends(pe
                c: sqlite3.Connection = Depends(conn)):
     """Your panes open now, oldest first."""
     live = request.app.state.ctx.streams.panes.live
-    rows = c.execute("""SELECT * FROM panes WHERE workspace_id = ? AND member_id = ? AND closed_at IS NULL
+    rows = c.execute(f"""{names.PANES} WHERE workspace_id = ? AND member_id = ? AND closed_at IS NULL
                         ORDER BY id""", (w.id, p.member_id)).fetchall()
     return [pane_out(r, live.get(r["id"])) for r in rows]
 
@@ -254,9 +254,11 @@ def layout_out(c: sqlite3.Connection, row, device: dict | None = None) -> Layout
     if row is None:
         return LayoutOut(version=0, device=device_out(device))
     # (with what a typed answer's Linked takes of them: answer.py)
-    by = c.execute("""SELECT id, handle, name, kind, avatar_sha,
-                             id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
-                      FROM members WHERE id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
+    from .. import agent_registry
+    by = c.execute(f"""SELECT m.id, m.handle, m.name, m.kind, m.avatar_sha,
+                             {agent_registry.member_client_columns()},
+                             m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?) AS in_workspace
+                      FROM members m {agent_registry.member_client_joins()} WHERE m.id = ?""", (row["workspace_id"], row["updated_by"])).fetchone() \
         if row["updated_by"] else None
     answer.members([by] if by else [], row["workspace_id"])
     return LayoutOut(version=row["version"], windows=(core_db.loads(row["layout"], None) or {}).get("windows"),

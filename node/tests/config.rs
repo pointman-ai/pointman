@@ -181,7 +181,10 @@ fn extension_settings_from_the_command_line() {
     // a path at any level (James, thread 5827 [6731]): `node` is this machine's; one nothing is under says so
     assert_eq!(
         ok(&["list", "node"]),
-        format!("node.keep_awake = false  (default)\n{}", ok(&["list", "node.extensions"])),
+        format!(
+            "node.keep_awake = false  (default)\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n{}",
+            ok(&["list", "node.extensions"])
+        ),
         "node.toml's, then the extensions'"
     );
     let (code, out, err) = pointman(&["list", "node.extensions.demo.mo"], None);
@@ -331,7 +334,12 @@ fn config_list_shows_every_setting_yours_or_its_default() {
     let panes = "app.panes.agents = true  (default)\napp.panes.bar = \"hover\"  (default)\napp.panes.blocked = [\"loupe\", \"scene\"]\n";
     assert!(all.contains(panes), "{all}");
     assert!(all.contains("\napp.keys.new.thread = [\"cmd+n\"]  (default)\n"), "keys/keys.toml's too: {all}");
-    assert!(all.ends_with("\nnode.keep_awake = false  (default)\n"), "{all}");
+    assert!(
+        all.ends_with(
+            "\nnode.keep_awake = false  (default)\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n"
+        ),
+        "{all}"
+    );
     let only = ok(&["list", "panes"]);
     assert!(only.starts_with(panes) && !only.contains("app.keys") && !only.contains("node."), "app. left off: {only}");
     // --docs: what each does and takes above it, and its default when yours isn't it
@@ -426,7 +434,20 @@ fn typed_config(c: &Value) -> Value {
         .flatten()
         .map(|d| json!({"name": d["name"], "kind": format!("KIND_{}", d["kind"].as_str().unwrap().to_uppercase())}))
         .collect();
-    let out = json!({"version": c["version"], "values": c["values"], "sources": c["from"], "groups": c["groups"],
+    // a group's devices as DeviceRefs, both halves (TYPES-20)
+    let groups: Vec<Value> = c["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let devices: Vec<Value> = g["devices"].as_array().into_iter().flatten()
+                .enumerate()
+                .map(|(i, d)| json!({"id": format!("dev_{}", i + 1), "name": d}))
+                .collect();
+            json!({"name": g["name"], "devices": devices})
+        })
+        .collect();
+    let out = json!({"version": c["version"], "values": c["values"], "sources": c["from"], "groups": groups,
                      "layers": layers, "devices": devices});
     Value::Object(out.as_object().unwrap().clone().into_iter().filter(|(_, v)| given(v)).collect())
 }
@@ -709,7 +730,11 @@ fn keep_awake_from_the_command_line() {
     assert_eq!(ok(&["set", "node.keep_awake", "on"]), "node.keep_awake = true\n");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("\nkeep_awake = true\n"), "{text}");
-    assert_eq!(ok(&["list", "node"]), "node.keep_awake = true\n", "no extensions here");
+    assert_eq!(
+        ok(&["list", "node"]),
+        "node.keep_awake = true\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n",
+        "no extensions here"
+    );
     let docs = ok(&["list", "--docs", "node.keep_awake"]);
     assert!(
         docs.starts_with("# Keep this Mac from sleeping")
@@ -732,6 +757,25 @@ fn keep_awake_from_the_command_line() {
     // it's a line in node.toml, which edit doesn't open
     let (code, _, err) = pointman(&["edit", "node.keep_awake"]);
     assert!(code != 0 && err.contains("`pointman config set node.keep_awake true`"), "{err}");
+
+    // the disk's lines (MB-746): set beside keep_awake, which stays
+    assert_eq!(ok(&["set", "node.disk_warn_gb", "5000"]), "node.disk_warn_gb = 5000\n");
+    assert_eq!(ok(&["set", "node.keep_awake", "true"]), "node.keep_awake = true\n");
+    assert_eq!(ok(&["set", "node.disk_fail_gb", "7.5"]), "node.disk_fail_gb = 7.5\n");
+    assert_eq!(
+        ok(&["list", "node"]),
+        "node.keep_awake = true\nnode.disk_warn_gb = 5000\nnode.disk_fail_gb = 7.5\n",
+        "each kept"
+    );
+    let json: serde_json::Value = serde_json::from_str(&ok(&["list", "--json", "node.disk_warn_gb"])).unwrap();
+    assert_eq!(json, serde_json::json!({"node.disk_warn_gb": 5000}));
+    let (code, _, err) = pointman(&["set", "node.disk_warn_gb", "lots"]);
+    assert!(code != 0 && err.contains("node.disk_warn_gb takes GB"), "{err}");
+    assert_eq!(ok(&["unset", "node.disk_warn_gb"]), "node.disk_warn_gb = 50 (the default)\n");
+    assert_eq!(ok(&["list", "node.disk_warn_gb"]), "node.disk_warn_gb = 50  (default)\n");
+    assert_eq!(ok(&["list", "node.keep_awake"]), "node.keep_awake = true\n", "unsetting one keeps the rest");
+    let (code, _, err) = pointman(&["edit", "node.disk_fail_gb"]);
+    assert!(code != 0 && err.contains("`pointman config set node.disk_fail_gb 20`"), "{err}");
 
     // a typo in the file is said, not read as off
     std::fs::write(&file, "keep_awak = true\n").unwrap();

@@ -12,8 +12,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "pointman/v1/approvals.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
 service ApprovalService {
@@ -37,7 +37,7 @@ service ApprovalService {
 }
 
 message ListApprovalsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only those in this state (pending: those waiting on you).
   optional Approval.State state = 2 [(buf.validate.field).enum.defined_only = true];
 }
@@ -47,9 +47,9 @@ message ListApprovalsResponse {
 }
 
 message GetApprovalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The card.
-  ApprovalId approval = 2 [(buf.validate.field).required = true];
+  ApprovalRef approval = 2 [(buf.validate.field).required = true];
 }
 message GetApprovalResponse {
   Approval approval = 1;
@@ -57,11 +57,11 @@ message GetApprovalResponse {
 }
 
 message ApproveApprovalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The card.
-  ApprovalId approval = 2 [(buf.validate.field).required = true];
+  ApprovalRef approval = 2 [(buf.validate.field).required = true];
   // Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256
-  // the card's.
+  // the card's and its machine the card's `machines` as text (their names joined with ", ").
   Signed signed = 3 [(buf.validate.field).required = true];
 }
 message ApproveApprovalResponse {
@@ -70,9 +70,9 @@ message ApproveApprovalResponse {
 }
 
 message DenyApprovalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The card.
-  ApprovalId approval = 2 [(buf.validate.field).required = true];
+  ApprovalRef approval = 2 [(buf.validate.field).required = true];
 }
 message DenyApprovalResponse {
   Approval approval = 1;

@@ -15,7 +15,7 @@ ring is a stat drawn as a ring, a meter a stat with a max, a table a table. A li
 without a palette is a chart block in the categorical one.
 
 A block's `id` (its name in the post or pane) is the Block's `name`; core's own BlockId comes with TYPES-13. A list
-item's avatar and a timeline event's `who` are handles in /v1 and MemberIds here: `who` maps one to the other, and
+item's avatar and a timeline event's `who` are handles in /v1 and MemberRefs here: `who` maps one to the other, and
 `handles()` says which to look up."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import math
 
 from google.protobuf import any_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, ids_pb2, traces_pb2, waterfall_pb2
+from pointman.v1 import blocks_pb2, refs_pb2, traces_pb2, waterfall_pb2
 
 from ..server import charts
 from .jsonout import as_json
@@ -53,12 +53,12 @@ class NoHome(Exception):
 # ---------------------------------------------------------------- the way in
 
 
-def block_pb(d: dict, who: dict[str, ids_pb2.MemberId] | None = None) -> blocks_pb2.Block:
+def block_pb(d: dict, who: dict[str, refs_pb2.MemberRef] | None = None) -> blocks_pb2.Block:
     """One of today's blocks as a Block: its family's when that holds all of it, else Custom, whole."""
     who = who or {}
     try:
         out = typed(d, who)
-        if same(block_dict(out, {v.value: k for k, v in who.items()}), canonical(d)):
+        if same(block_dict(out, {v.id: k for k, v in who.items()}), canonical(d)):
             return out
     except (NoHome, KeyError, TypeError, ValueError, AttributeError, charts.ChartError):
         pass
@@ -190,7 +190,7 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
         file = text_of(d["file"], "file")
         if not file.startswith("asset_"):
             raise NoHome("an image by its link")
-        ref = out.files.files.add(file=ids_pb2.FileId(value="file_" + file.removeprefix("asset_")))
+        ref = out.files.files.add(file=refs_pb2.FileRef(id="file_" + file.removeprefix("asset_")))
         for k in ("alt", "width", "height"):
             if d.get(k) is not None:
                 setattr(ref, k, d[k])
@@ -209,10 +209,10 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
     return out
 
 
-def thread_pb(n) -> ids_pb2.ThreadId:
+def thread_pb(n) -> refs_pb2.ThreadRef:
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
         raise NoHome("a thread that isn't a thread's number")
-    return ids_pb2.ThreadId(value=f"thr_{n}")
+    return refs_pb2.ThreadRef(id=f"thr_{n}")
 
 
 def totals_pb(d: dict, out: waterfall_pb2.WaterfallView.Totals) -> None:
@@ -233,7 +233,7 @@ def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
     if d.get("thread") is not None:
         out.thread.CopyFrom(thread_pb(d["thread"]))
     if d.get("machine") is not None:
-        out.machine.value = text_of(d["machine"], "a waterfall's machine")
+        out.machine.name = text_of(d["machine"], "a waterfall's machine")
     for x in d.get("spans") or []:
         sp = out.spans.add(id=text_of(x.get("id"), "a span's id"), name=text_of(x.get("name"), "a span's name"),
                            start_ms=int(x["start_ms"]))
@@ -242,7 +242,7 @@ def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
         if x.get("parent") is not None:
             sp.parent = text_of(x["parent"], "a span's parent")
         if x.get("agent") is not None:
-            sp.agent.handle = text_of(x["agent"], "a span's agent")
+            sp.agent.name = text_of(x["agent"], "a span's agent")
         for k in SPAN_TEXTS:
             if x.get(k) is not None:
                 setattr(sp, k, text_of(x[k], f"a span's {k}"))
@@ -263,9 +263,9 @@ def traces_pb(d: dict, out: traces_pb2.TracesView) -> None:
         if r.get("end") is not None:
             row.end.CopyFrom(stamp(r["end"]))
         for a in r.get("agents") or []:
-            row.agents.add(handle=text_of(a, "an agent"))
+            row.agents.add(name=text_of(a, "an agent"))
         for m in r.get("machines") or []:
-            row.machines.add(value=text_of(m, "a machine"))
+            row.machines.add(name=text_of(m, "a machine"))
         totals_pb(r.get("totals") or {}, row.totals)
 
 
@@ -456,7 +456,7 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     elif family == "list" and b.list.style == B.List.STYLE_TIMELINE:
         put("timeline", events=[{k: v for k, v in {
             "id": i.id, "at": i.at.ToJsonString() if i.HasField("at") else None,
-            "who": handles[i.who.value] if i.HasField("who") else None,
+            "who": handle(i.who, handles) if i.HasField("who") else None,
             "kind": i.badge if i.HasField("badge") else None,
             "markdown": i.markdown if i.HasField("markdown") else None}.items() if v is not None}
             for i in b.list.items])
@@ -484,7 +484,7 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
         if len(b.files.files) != 1:
             raise NoHome("files other than one image")
         f = b.files.files[0]
-        put("image", file="asset_" + f.file.value.removeprefix("file_"), alt=f.alt if f.HasField("alt") else None,
+        put("image", file="asset_" + f.file.id.removeprefix("file_"), alt=f.alt if f.HasField("alt") else None,
             width=f.width if f.HasField("width") else None, height=f.height if f.HasField("height") else None)
     elif family == "empty":
         put("empty", title=b.empty.title or None, note=b.empty.note if b.empty.HasField("note") else None)
@@ -512,16 +512,16 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
     if v.compact:
         out["compact"] = True
     if v.HasField("thread"):
-        out["thread"] = int(v.thread.value.removeprefix("thr_"))
+        out["thread"] = int(v.thread.id.removeprefix("thr_"))
     if v.HasField("machine"):
-        out["machine"] = v.machine.value
+        out["machine"] = v.machine.name
     spans = []
     for sp in v.spans:
         x = {"id": sp.id, "parent": sp.parent if sp.HasField("parent") else None,
              "kind": word(W.Span.Kind, sp.kind, "KIND_"), "name": sp.name, "start_ms": sp.start_ms,
              "state": word(W.Span.State, sp.state, "STATE_")}
         if sp.HasField("agent"):
-            x["agent"] = sp.agent.handle
+            x["agent"] = sp.agent.name
         for k in SPAN_TEXTS + SPAN_NUMBERS:
             if sp.HasField(k):
                 x[k] = getattr(sp, k)
@@ -533,13 +533,19 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
 def traces_dict(v: traces_pb2.TracesView) -> dict:
     items = []
     for r in v.items:
-        items.append({"id": r.id, "thread": int(r.thread.value.removeprefix("thr_")), "title": r.title,
+        items.append({"id": r.id, "thread": int(r.thread.id.removeprefix("thr_")), "title": r.title,
                       "state": word(W.State, r.state, "STATE_"),
                       "start": r.start.ToJsonString() if r.HasField("start") else None,
                       "end": r.end.ToJsonString() if r.HasField("end") else None,
-                      "agents": [a.handle for a in r.agents], "machines": [m.value for m in r.machines],
+                      "agents": [a.name for a in r.agents], "machines": [m.name for m in r.machines],
                       "totals": totals_dict(r.totals)})
     return {"days": v.days, "more": v.more, "loading": v.loading, "items": items}
+
+
+def handle(who: refs_pb2.MemberRef, handles: dict) -> str:
+    """A MemberRef as today's blocks name a member: its handle, its name (a request's and an answer's have it) or its
+    id's in `handles`."""
+    return who.name or handles[who.id]
 
 
 def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
@@ -552,7 +558,7 @@ def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
     if i.HasField("at"):
         out["at"] = i.at.ToJsonString()
     if i.HasField("who"):
-        out["avatar"] = handles[i.who.value]
+        out["avatar"] = handle(i.who, handles)
     if i.swipe:
         out["swipe"] = [button_dict(s) for s in i.swipe]
     return out

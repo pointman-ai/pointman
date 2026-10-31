@@ -19,6 +19,19 @@ final class PermissionCardTests: XCTestCase {
         XCTAssertNotNil(SignedPayload.nonce().wholeMatch(of: /[0-9a-f]{32}/))
     }
 
+    /// TYPES-28: core gives the card's machine as a ref, `{id, name}`, and the app keeps its id; Approve signs its name,
+    /// which core's approve route and the node check. Signing `machine_1` had core refuse both of James's Approves.
+    func testACardWhoseMachineCameAsARefSignsItsName() throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is mac-m4 only here
+        let json = #"{"permission": {"id": "perm_29", "rule": "Bash(cargo test:*)", "list": "PERMISSION_LIST_ALLOW", "machine": {"id": "machine_1", "name": "mac-m4"}, "file": "~/.claude/settings.json", "why": "run the node's tests", "askedBy": {"id": "mem_30"}, "state": "STATE_OPEN"}, "linked": {"members": [{"id": "mem_30", "handle": "shipwright", "name": "Shipwright", "kind": "KIND_AGENT"}]}}"#
+        let core = try BoardV1.decode(Components.Schemas.GetPermissionResponse.self, from: Data(json.utf8))
+        let p = try XCTUnwrap(core.permission.flatMap { V1Models.permission($0, linked: Linked(core.linked)) })
+        let payload = try PermissionSigning.addPayload(p, ws: "ws_1", now: Date(timeIntervalSince1970: 1760000000),
+                                                       nonce: "0123456789abcdef0123456789abcdef")
+        XCTAssertTrue(payload.contains(#""machine":"mac-m4""#), payload)
+        XCTAssertFalse(payload.contains("machine_1"), payload)
+    }
+
     func testOnlyMovesOn() {
         var approved = Self.request
         approved.state = "approved"
@@ -34,13 +47,13 @@ final class PermissionCardTests: XCTestCase {
     /// decided before the tap (loupe, 1018 [14322]).
     func testA409AfterALostConnectionWithYourDecisionIsDone() async {
         func core(_ state: String, by: String?) -> BoardV1 {
-            var fields: [String: Any] = ["id": ["value": "perm_12"], "rule": Self.request.rule, "list": "PERMISSION_LIST_ALLOW",
-                                         "machine": ["value": "mac-m4"], "file": "~/.claude/settings.json", "why": "the Mac's terminal key",
+            var fields: [String: Any] = ["id": "perm_12", "rule": Self.request.rule, "list": "PERMISSION_LIST_ALLOW",
+                                         "machine": ["name": "mac-m4"], "file": "~/.claude/settings.json", "why": "the Mac's terminal key",
                                          "state": BoardV1.enumValue(state, "STATE_")]
             var members: [[String: Any]] = []
             if let by {
-                fields["decidedBy"] = ["value": "mem_\(by.count)"]
-                members.append(["id": ["value": "mem_\(by.count)"], "handle": by, "name": by, "kind": "KIND_PERSON"])
+                fields["decidedBy"] = ["id": "mem_\(by.count)"]
+                members.append(["id": "mem_\(by.count)", "handle": by, "name": by, "kind": "KIND_PERSON"])
             }
             let body = (try? JSONSerialization.data(withJSONObject: ["permission": fields, "linked": ["members": members]])) ?? Data()
             return BoardV1(base: URL(string: "https://perm.invalid")!, token: "t-\(UUID().uuidString)",
@@ -66,7 +79,7 @@ final class PermissionCardTests: XCTestCase {
 
     /// core's typed `Permission`, as the generated client decodes it, becomes the card's request
     func testCoreShapeMaps() throws {
-        let json = #"{"permission": {"id": {"value": "perm_3"}, "rule": "Bash(cargo test:*)", "list": "PERMISSION_LIST_ALLOW", "machine": {"value": "nixos"}, "file": "~/.claude/settings.json", "why": "run the node's tests", "askedBy": {"value": "mem_30"}, "state": "STATE_FAILED", "decidedBy": {"value": "mem_9"}, "device": "293E-AB12", "result": "settings.json isn't valid JSON"}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}, {"id": {"value": "mem_30"}, "handle": "pm-cli", "name": "Pm-cli", "kind": "KIND_PERSON"}]}}"#
+        let json = #"{"permission": {"id": "perm_3", "rule": "Bash(cargo test:*)", "list": "PERMISSION_LIST_ALLOW", "machine": {"name": "nixos"}, "file": "~/.claude/settings.json", "why": "run the node's tests", "askedBy": {"id": "mem_30"}, "state": "STATE_FAILED", "decidedBy": {"id": "mem_9"}, "device": "293E-AB12", "result": "settings.json isn't valid JSON"}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}, {"id": "mem_30", "handle": "pm-cli", "name": "Pm-cli", "kind": "KIND_PERSON"}]}}"#
         let core = try BoardV1.decode(Components.Schemas.GetPermissionResponse.self, from: Data(json.utf8))
         let p = try XCTUnwrap(core.permission.flatMap { V1Models.permission($0, linked: Linked(core.linked)) })
         XCTAssertEqual(p.id, "perm_3")

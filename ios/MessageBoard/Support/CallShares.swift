@@ -331,15 +331,15 @@ struct CallSharingPill: View {
 /// client's, and its `shares` by hand.
 extension BoardCalls {
     func startShare(_ call: String, kind: CallShare.Kind, title: String, pane: String?) async throws -> CallShare {
-        var body: [String: Any] = ["call": ["value": call], "kind": CallShare.protoKind(kind), "title": title]
-        if let pane { body["pane"] = ["value": pane] }
+        var body: [String: Any] = ["call": ["id": call], "kind": CallShare.protoKind(kind), "title": title]
+        if let pane { body["pane"] = ["id": pane] }
         let answer = try await plain("calls/\(call)/shares:start", body)
         guard let s = answer["share"] as? [String: Any], let share = CallShare(json: s) else { throw BoardV1.unread("share") }
         return share
     }
 
     func stopShare(_ call: String, share: String) async throws -> CallState {
-        let answer = try await plain("calls/\(call)/shares:stop", ["call": ["value": call], "share": ["value": share]])
+        let answer = try await plain("calls/\(call)/shares:stop", ["call": ["id": call], "share": ["id": share]])
         guard let c = answer["call"] as? [String: Any], let state = CallState(json: c) else { throw BoardV1.unread("call") }
         return state
     }
@@ -366,10 +366,10 @@ extension CallShare {
     /// calls.proto's CallShare.Kind as protobuf's JSON says it
     static func protoKind(_ kind: Kind) -> String { "KIND_" + kind.rawValue.uppercased() }
 
-    /// protobuf's JSON CallShare, read by hand (its id `{"value": "share_N"}`, or the bare string); nil without an id,
+    /// protobuf's JSON CallShare, read by hand (its own id a string, its member and pane `{"id": …}`); nil without an id,
     /// a number on the wire, or a kind this app knows.
     init?(json s: [String: Any]) {
-        func ref(_ v: Any?) -> String? { (v as? String) ?? ((v as? [String: Any])?["value"] as? String) }
+        func ref(_ v: Any?) -> String? { (v as? String) ?? ((v as? [String: Any])?["id"] as? String) }
         func time(_ v: Any?) -> Date? { (v as? String).flatMap { try? ProtoDates().decode($0) } }
         guard let id = ref(s["id"]), !id.isEmpty, let no = (s["no"] as? NSNumber)?.intValue, (1...Int(UInt16.max)).contains(no),
               let word = s["kind"] as? String, let kind = Kind(rawValue: word.replacingOccurrences(of: "KIND_", with: "").lowercased())

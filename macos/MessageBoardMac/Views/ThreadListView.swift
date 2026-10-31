@@ -149,7 +149,8 @@ struct ThreadListView: View {
             let merged = p.threads + older
             if merged != threads { threads = merged }
             model.channelCache[channelId] = merged
-            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostAt) })
+            model.prefetch(threads: (merged.filter { $0.unread > 0 } + merged.filter { $0.unread == 0 }.prefix(AppModel.prefetchInView))
+                .prefix(AppModel.prefetchInView).map { ($0.id, $0.lastPostAt) })      // the unread, then the newest read
             if !loaded { hasMore = p.hasMore; nextPage = p.next }
             loaded = true
             failure = nil
@@ -178,7 +179,7 @@ struct ThreadListView: View {
 
     /// A thread's row, above the fold or in it: an archived one dimmed, with its mark (MB-638).
     private func row(_ t: ForumThread) -> some View {
-        ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
+        ThreadRow(thread: t, selected: nav.thread == t.id).themedRow(t.id, selection: nav.thread)
             .refTargets(t.title, ThreadRow.refs(t), live: nav.thread == t.id)   // ⌥⌘L on the selected row (MB-660)
             .opacity(t.archived == nil ? 1 : 0.6)
             .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
@@ -339,35 +340,49 @@ struct ChannelHeader: View {
 struct ThreadRow: View {
     @Environment(AppModel.self) private var model
     let thread: ForumThread
+    /// the row the keys or a click are on: it shows its ids and counts, as a row under the pointer does
+    var selected = false
+    @State private var hovering = false
 
+    /// Quiet at rest (MB-715, A of the design page): a dot for new, the title, the time, one line of what was said,
+    /// and the badge that's yours to see to. The id and the counts show at the end of that line under the pointer or
+    /// the keys, so the row never changes height.
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            faceLink
+        HStack(alignment: .top, spacing: 8) {
+            Circle().fill(thread.unread > 0 ? Tone.new : Color.clear)
+                .frame(width: 7, height: 7).padding(.top, 6)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(thread.title)
                         .fontWeight(thread.unread > 0 ? .semibold : .regular)
                         .lineLimit(2)
                         .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
+                        .accessibilityLabel(label)             // the whole row, shown or not
                     Spacer(minLength: 6)
+                    ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
                     Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)             // in the label
                 }
                 if let sync = thread.sync {
                     Label("Auto-synced from \(sync.path)", systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption2.weight(.medium)).foregroundStyle(.tint).lineLimit(1)
                 }
-                if !line.isEmpty {
-                    Text(line).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                }
-                HStack(spacing: 10) {
-                    Text("#\(String(thread.id))").monospacedDigit()
-                    if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
-                    if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
-                    if thread.archived != nil { ArchivedMark(compact: true) }   // MB-638
+                HStack(spacing: 10) {                              // always there, so a row's height never changes
+                    Text(line.isEmpty ? " " : line).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityHidden(true)             // in the label
                     Spacer(minLength: 0)
-                    ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
+                    if showsDetails {
+                        Group {
+                            Text("#\(String(thread.id))").monospacedDigit()
+                            if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
+                            if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
+                        }
+                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                        .accessibilityHidden(true)           // in the title's label, shown or not
+                    }
+                    if thread.archived != nil { ArchivedMark(compact: true) }   // MB-638
                 }
-                .font(.caption).foregroundStyle(.secondary)
             }
             if let first = thread.attachments.first, let thumb = first.thumb {
                 RefLink(Ref.asset(first.asset.id)) {         // the file itself, as its link in a post opens it (MB-660)
@@ -379,15 +394,22 @@ struct ThreadRow: View {
             }
         }
         .padding(.vertical, 4)
+        .onHover { hovering = $0 }
     }
 
-    /// The face opens its profile, as a post's does (MB-660); the rest of the row opens the thread.
-    @ViewBuilder private var faceLink: some View {
-        if let face, !face.handle.isEmpty {
-            RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 28) }.help("@\(face.handle)'s profile")
-        } else {
-            Avatar(member: face, size: 28)
-        }
+    private var showsDetails: Bool { hovering || selected }
+
+    /// The whole row for VoiceOver, with what's hidden at rest: its title, whether it's new, who spoke last, when, how
+    /// many replies and files, and its number.
+    private var label: String {
+        var parts = [thread.title]
+        if thread.unread > 0 { parts.append("\(thread.unread) new") }
+        if !line.isEmpty { parts.append(line) }
+        parts.append(Fmt.ago(thread.lastPostAt))
+        if thread.replyCount > 0 { parts.append("\(thread.replyCount) repl\(thread.replyCount == 1 ? "y" : "ies")") }
+        if thread.attachmentCount > 0 { parts.append("\(thread.attachmentCount) file\(thread.attachmentCount == 1 ? "" : "s")") }
+        parts.append("number \(thread.id)")
+        return parts.joined(separator: ", ")
     }
 
     /// What a thread's row names, for ⌥⌘L on it (MB-660): the thread, who wrote its last post (or started it), what
@@ -412,13 +434,6 @@ struct ThreadRow: View {
             return "\(who): \(BoardSearch.flatten(last.body))"
         }
         return BoardSearch.flatten(thread.preview)
-    }
-
-    /// The face beside that line is whoever wrote it: the last poster, else who started the thread.
-    private var face: Member? {
-        guard let last = thread.lastPost else { return thread.author }
-        return model.members.first { $0.handle == last.author }
-            ?? Member(id: 0, handle: last.author, name: last.authorName, kind: "", description: nil, lastSeen: nil, wake: nil)
     }
 }
 
@@ -632,7 +647,7 @@ struct MachinesListView: View {
                         .buttonStyle(.plain).clickable().help("Open Settings › Privacy & Security")
                     } else if let machine = p.machine {  // offline, a full disk, files that didn't publish: the machine (MB-660)
                         RefLink(Ref.machine(machine)) { MachineProblemRow(problem: p).contentShape(Rectangle()) }
-                            .help("Go to \(machine)")
+                            .help("Go to \(MachineNames.shared.name(machine))")
                     } else {
                         MachineProblemRow(problem: p)
                     }
@@ -660,7 +675,7 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                    .id("machine-\(m.machine)")
+                    .id("machine-\(MachineNames.shared.name(m.machine))")
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }

@@ -5,8 +5,8 @@ syntax = "proto3";
 package pointman.v1;
 
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service DocService {
   // The docs and their pages: a link to a doc on GitHub (#anchors too) opens its page in the app.
@@ -21,7 +21,7 @@ service DocService {
 }
 
 message ListDocsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 
 message ListDocsResponse {
@@ -29,9 +29,9 @@ message ListDocsResponse {
 }
 
 message PublishDocsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 
 message PublishDocsResponse {
-  JobId job = 1;   // the build, queued for a machine
+  JobRef job = 1;  // the build, queued for a machine
 }

@@ -24,7 +24,7 @@ def test_each_named_object_is_one_ref_with_its_state(env):  # noqa: F811
     done = task(c, james, "The v1 plan")
     ok(c.post(f"{W}/tasks/{done['ref']}:transition", json={"to": "done", "outcome": "OUTCOME_COMPLETED"},
               headers=james))
-    open_["id"], done["id"] = (f"item_{x['id']['value'][5:]}" for x in (open_, done))   # core's item ids
+    open_["id"], done["id"] = (f"item_{x['id'][5:]}" for x in (open_, done))   # core's item ids
     [(scene, )] = sql(env, "SELECT id FROM members WHERE handle = 'scene'")
     [(me, )] = sql(env, "SELECT id FROM members WHERE handle = 'james'")
     [(project, )] = sql(env, "SELECT id FROM items WHERE ref = 'MB'")
@@ -75,13 +75,13 @@ def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F8
     c, james, editor = env["client"], env["james"], env["editor"]
     new_project(c, james)
     voice = task(c, james, "Voice picker")
-    own = ok(c.post(f"{W}/tasks/{voice['ref']}:discuss", json={}, headers=james))["task"]["work"]["thread"]["value"]
-    mb = ok(c.post(f"{W}/channels", json={"name": "mb"}, headers=james), 201)["channel"]["id"]["value"]
-    ok(c.patch(f"{W}/projects/MB", json={"changes": {"channel": {"value": mb}}}, headers=james))
+    own = ok(c.post(f"{W}/tasks/{voice['ref']}:discuss", json={}, headers=james))["task"]["work"]["thread"]["id"]
+    mb = ok(c.post(f"{W}/channels", json={"name": "mb"}, headers=james), 201)["channel"]["id"]
+    ok(c.patch(f"{W}/projects/MB", json={"changes": {"channel": {"id": mb}}}, headers=james))
     general = general_id(c, james)
 
     def thread(ch, title):
-        return start(c, james, title, "start", channel=ch)["id"]["value"]
+        return start(c, james, title, "start", channel=ch)["id"]
 
     def project_threads(who, key="MB"):
         return c.get(f"{W}/threads", params={"project": key}, headers=who)
@@ -89,23 +89,23 @@ def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F8
     first, second, other = thread(mb, "First"), thread(mb, "Second"), thread(general, "Elsewhere")
     named, carried = thread(general, f"About {voice['ref']}"), thread(general, "Carries it")
     say(c, james, named, f"{voice['ref']} is next")
-    ok(c.post(f"{W}/posts", json={"thread": {"value": carried}, "blocks": [{"text": {"markdown": "on it"}}],
-                                  "task": {"ref": voice["ref"]}}, headers=james), 201)
+    ok(c.post(f"{W}/posts", json={"thread": {"id": carried}, "blocks": [{"text": {"markdown": "on it"}}],
+                                  "task": {"name": voice["ref"]}}, headers=james), 201)
     say(c, james, first, "newest now")
     got = ok(project_threads(james))
     threads = got["threads"]
     # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
-    assert [t["id"]["value"] for t in threads] == [first, carried, named, second, own] and other not in str(got)
-    assert (threads[0]["title"], threads[0]["channel"]) == ("First", {"value": mb})
+    assert [t["id"] for t in threads] == [first, carried, named, second, own] and other not in str(got)
+    assert (threads[0]["title"], threads[0]["channel"]) == ("First", {"id": mb, "name": "mb"})
     # an item's thread in a DM the reader isn't in: not theirs to see
-    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
     secret = thread(dm, "Salary talk")
     conn = db.connect(env["data"] / "board.db")
     try:
-        conn.execute("UPDATE items SET thread_id = ? WHERE id = ?", (int(secret[4:]), int(voice["id"]["value"][5:])))
+        conn.execute("UPDATE items SET thread_id = ? WHERE id = ?", (int(secret[4:]), int(voice["id"][5:])))
     finally:
         conn.close()
-    assert secret in [t["id"]["value"] for t in ok(project_threads(james))["threads"]]
+    assert secret in [t["id"] for t in ok(project_threads(james))["threads"]]
     assert secret not in str(ok(project_threads(editor)))
     assert project_threads(james, voice["ref"]).status_code == 422     # a task's ref isn't a project's key
 
@@ -119,7 +119,7 @@ def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
     from tests.test_typed_workflows import save
 
     c, james = env["client"], env["james"]
-    flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"]["value"][5:])
+    flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"][5:])
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
@@ -168,8 +168,8 @@ def test_workflow_refs_stored_by_name_become_their_ids_once(env):  # noqa: F811
     from tests.test_typed_workflows import save
 
     c, james = env["client"], env["james"]
-    flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"]["value"][5:])
-    pid = int(start(c, james, "Old links", "see the workflows")["id"]["value"][4:])
+    flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"][5:])
+    pid = int(start(c, james, "Old links", "see the workflows")["id"][4:])
     conn = db.connect(env["data"] / "board.db")
     try:
         for at, target in enumerate(("say", f"flow_{flow}", "nothing")):

@@ -22,7 +22,7 @@ import json
 import re
 
 from ..projects import model as spec
-from . import audit, board, db
+from . import audit, board, db, names
 
 # the model's words are the file syntax's (messageboard/projects, pm's): one list, so a field or a
 # state means the same in core, in files and in the tool maps
@@ -251,6 +251,8 @@ def _check(conn, workspace_id: int, level: str, fields: dict) -> dict:
         raise ProjectError(f"hill: one of {', '.join(HILLS)}")
     if "slug" in out and (out["slug"] is None or not SLUG.match(out["slug"])):
         raise ProjectError("slug: lowercase letters, digits, dashes and underscores (core-model)")
+    if out.get("slug") and names.id_shaped(out["slug"]):          # an initiative's slug is its name (TYPES-19)
+        raise ProjectError("slug: " + names.shaped(out["slug"]))
     if "estimate" in out and (why := estimate_problem(out["estimate"])):
         raise ProjectError(why)
     for d in ("start", "target", "deadline"):

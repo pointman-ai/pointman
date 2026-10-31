@@ -25,9 +25,8 @@ import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/extensions.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/secrets.proto";
 
 service PackageService {
@@ -140,7 +139,7 @@ message ListPackagesResponse {
 
 message ListPackageVersionsRequest {
   // The package.
-  ExtensionId package = 1 [(buf.validate.field).required = true];
+  ExtensionRef package = 1 [(buf.validate.field).required = true];
   PageRequest page = 2;
 }
 message ListPackageVersionsResponse {
@@ -149,7 +148,7 @@ message ListPackageVersionsResponse {
 }
 
 message ListExtensionsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListExtensionsResponse {
@@ -159,7 +158,7 @@ message ListExtensionsResponse {
 }
 
 message CreateExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Its repo: owner/pointman-<id>, on an account the workspace installed the GitHub App on; or only the id.
   string repo = 2 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
   // A release's tag; unset: its newest release.
@@ -174,9 +173,9 @@ message CreateExtensionResponse {
 }
 
 message DeleteExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The extension.
-  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  ExtensionRef extension = 2 [(buf.validate.field).required = true];
 }
 message DeleteExtensionResponse {
   // How many versions went.
@@ -184,11 +183,11 @@ message DeleteExtensionResponse {
 }
 
 message InstallExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The extension.
-  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  ExtensionRef extension = 2 [(buf.validate.field).required = true];
   // The machines whose nodes get it; unset: every node, ones that join later too.
-  repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
+  repeated MachineRef nodes = 3 [(buf.validate.field).repeated.max_items = 100];
   // The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to
   // before.
   optional string want = 4 [(buf.validate.field).string.max_len = 100];
@@ -197,7 +196,7 @@ message InstallExtensionRequest {
   bool allow_unverified = 5;
 }
 message InstallExtensionResponse {
-  ExtensionId extension = 1;
+  ExtensionRef extension = 1;
   // Where it's meant to be now.
   Extension.Scope scope = 2;
   // One per node asked now.
@@ -207,14 +206,14 @@ message InstallExtensionResponse {
 }
 
 message UninstallExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The extension.
-  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  ExtensionRef extension = 2 [(buf.validate.field).required = true];
   // The machines whose nodes stop it; unset: every node.
-  repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
+  repeated MachineRef nodes = 3 [(buf.validate.field).repeated.max_items = 100];
 }
 message UninstallExtensionResponse {
-  ExtensionId extension = 1;
+  ExtensionRef extension = 1;
   // Where it's meant to be now.
   Extension.Scope scope = 2;
   // One per node asked now.
@@ -222,21 +221,21 @@ message UninstallExtensionResponse {
 }
 
 message ApproveExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The extension: an agent profile.
-  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  ExtensionRef extension = 2 [(buf.validate.field).required = true];
   // The version that waits.
   string version = 3 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
 }
 message ApproveExtensionResponse {
-  ExtensionId extension = 1;
+  ExtensionRef extension = 1;
   string version = 2;
   // How it was held: pending or refused; unset when it wasn't held, and nothing changed.
   optional string was = 3;
 }
 
 message CreateMcpServerRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Its name: a-z, 0-9, - and _.
   string name = 2 [(buf.validate.field).string = {min_len: 1, pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"}];
   // The server.
@@ -249,9 +248,9 @@ message CreateMcpServerResponse {
 
 // Each field to change, given as itself; the change list is the fields given (AIP-134).
 message UpdateMcpServerRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The server.
-  ExtensionId mcp_server = 2 [(buf.validate.field).required = true];
+  ExtensionRef mcp_server = 2 [(buf.validate.field).required = true];
   // Its new values.
   McpServer changes = 3;
   // Which of them to change: the fields given.
@@ -263,34 +262,34 @@ message UpdateMcpServerResponse {
 }
 
 message DeleteMcpServerRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The server.
-  ExtensionId mcp_server = 2 [(buf.validate.field).required = true];
+  ExtensionRef mcp_server = 2 [(buf.validate.field).required = true];
 }
 message DeleteMcpServerResponse {}
 
 message AskMcpServerRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The server: one of the workspace's by name, or "claude.ai <a connector's name>".
   string server = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
   // What it's for, in a line.
   string why = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300}];
   // The thread you're working in: the decision goes there.
-  ThreadId thread = 4 [(buf.validate.field).required = true];
+  ThreadRef thread = 4 [(buf.validate.field).required = true];
 }
 message AskMcpServerResponse {
   // The decision, in the thread.
-  PostId post = 1;
+  PostRef post = 1;
   // What it asked for, as its full name ("claude.ai Google Drive").
   string server = 2;
 }
 
 message CreateSignInRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The extension to sign in to.
-  ExtensionId extension = 2 [(buf.validate.field).required = true];
+  ExtensionRef extension = 2 [(buf.validate.field).required = true];
   // The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
-  repeated MachineId nodes = 3 [(buf.validate.field).repeated.max_items = 100];
+  repeated MachineRef nodes = 3 [(buf.validate.field).repeated.max_items = 100];
   // One of its accounts: the credential form's id.
   optional string form = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   // For a form whose item has {label}: which account.
@@ -302,7 +301,7 @@ message CreateSignInResponse {
 }
 
 message GrantAgentExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // What to give it: a behaviour's or an MCP server's id, or a claude.ai connector's name (claude.ai Gmail).
@@ -314,7 +313,7 @@ message GrantAgentExtensionResponse {
 }
 
 message RevokeAgentExtensionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // What to take away, as granted.

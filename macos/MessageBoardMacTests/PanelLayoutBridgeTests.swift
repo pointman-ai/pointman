@@ -19,7 +19,7 @@ final class PanelLayoutBridgeTests: XCTestCase {
         XCTAssertEqual(node.panes.map(\.kind), ["thread", "page", "terminal"])
         XCTAssertEqual(node.panes[0].raw["thread"], .string("thr_4159"))
         if case .object(let t)? = node.panes[2].raw["terminal"] {
-            XCTAssertEqual(t["handle"], .string("shipwright"))
+            XCTAssertEqual(t["agent"]?.object?["name"], .string("shipwright"), "the agent as a ref, its id once a member has it")
             XCTAssertEqual(t["machine"], .string("mac-m4"))
         } else { XCTFail("terminal") }
         let back = PanelLayoutBridge.tree(node, reusing: old) { $0 == "s1" ? shell : nil }

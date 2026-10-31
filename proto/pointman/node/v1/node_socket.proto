@@ -21,6 +21,7 @@ syntax = "proto3";
 package pointman.node.v1;
 
 import "google/protobuf/struct.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/stream.proto";
 
 // What goes wrong: any op's answer, in place of its own.
@@ -38,7 +39,7 @@ message SocketEmptyRequest {}
 // An op that names one agent's session: session.stop, session.status, agent.move.status, agent.move.cancel.
 message SocketHandleRequest {
   // The agent's name on the board: lowercase letters, digits, '-' and '_', starting with a letter (32 at most).
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
 }
 
 // ------------------------------------------------------------------ node.*
@@ -172,18 +173,20 @@ message SocketSessionListAnswer {
 }
 
 message SocketSessionSummary {
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // Its keeper's id.
   string pane = 2;
   // working, idle, blocked, exited, …
   string state = 3;
   // When it began (unix seconds).
   optional double since = 4;
+  // When its state began (unix seconds), as the node first saw it in that state: what it tells core too.
+  optional double state_since = 5;
 }
 
 // session.start: a session for an agent, in a terminal of its own.
 message SocketSessionStartRequest {
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // An absolute path to a folder that exists.
   string folder = 2;
   // The command to run, as a list.
@@ -217,11 +220,44 @@ message SocketSessionStatusAnswer {
 
 // session.prompt: text typed into its prompt.
 message SocketSessionPromptRequest {
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
   string text = 2;
 }
 
 message SocketSessionPromptAnswer {
+  bool ok = 1;
+  string state = 2;
+}
+
+// session.screen: what a session's terminal shows now, for a person's `pm` on this machine (PT-12): the node's
+// own copy of it, so nothing goes to core.
+message SocketSessionScreenRequest {
+  // Its keeper's id, as session.list gives it.
+  string pane = 1;
+}
+
+message SocketSessionScreenAnswer {
+  bool ok = 1;
+  // Row by row from the top, with its colours as ANSI escapes, the rows joined by "\n".
+  string screen = 2;
+  // As session.list's.
+  string state = 3;
+  // Its size in cells.
+  uint32 cols = 4;
+  uint32 rows = 5;
+  // Its program has bracketed paste on (Claude Code does): a pasted text, newlines and all, goes in as one.
+  bool paste = 6;
+}
+
+// session.keys: bytes as a person's keyboard sends them (control keys and escapes included), typed into a
+// session's terminal as they are (PT-12). Only into an agent's session: once it has exited, nothing is typed.
+message SocketSessionKeysRequest {
+  // Its keeper's id, as session.list gives it.
+  string pane = 1;
+  string keys = 2;
+}
+
+message SocketSessionKeysAnswer {
   bool ok = 1;
   string state = 2;
 }
@@ -278,7 +314,7 @@ message SocketHookReport {
 // agent.move.check, agent.move (MB-418): a move as the CLI asks for it, the agent's conversation and the
 // registry's settings for it.
 message SocketAgentMoveRequest {
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // The conversation to move (a UUID).
   optional string session_id = 2;
   optional string model = 3;
@@ -297,7 +333,7 @@ message SocketAgentMoveRequest {
 message SocketAgentMoveInNodeAnswer {
   bool ok = 1;
   // This node's machine.
-  string machine = 2;
+  pointman.v1.MachineRef machine = 2;
   // `in_node`.
   string state = 3;
   string pane = 4;
@@ -306,7 +342,7 @@ message SocketAgentMoveInNodeAnswer {
 // agent.move.check: whether it would move, changing nothing.
 message SocketAgentMoveCheckAnswer {
   bool ok = 1;
-  string machine = 2;
+  pointman.v1.MachineRef machine = 2;
   string session_id = 3;
   string folder = 4;
   // new, suspended, closed.
@@ -322,7 +358,7 @@ message SocketAgentMoveCheckAnswer {
 // agent.move, agent.move.status: a move's state and steps.
 message SocketAgentMoveStatusAnswer {
   bool ok = 1;
-  string handle = 2;
+  pointman.v1.MemberRef agent = 2;
   // none, waiting, moving, done, failed, cancelled.
   string state = 3;
   // Where it lives now, once started (null while not).
@@ -331,7 +367,7 @@ message SocketAgentMoveStatusAnswer {
   optional string why = 5;
   repeated SocketMoveStep steps = 6;
   // This node's machine.
-  string machine = 7;
+  pointman.v1.MachineRef machine = 7;
 }
 
 message SocketMoveStep {
@@ -353,7 +389,7 @@ message SocketAgentMoveCancelAnswer {
 // agent.restart: mark agents' sessions to restart when each is next idle.
 message SocketAgentRestartRequest {
   // Those named, none for every one.
-  repeated string handles = 1;
+  repeated pointman.v1.MemberRef agents = 1;
   // Say what would restart, marking nothing.
   optional bool dry_run = 2;
   // Only sessions another build of the node started.
@@ -362,7 +398,7 @@ message SocketAgentRestartRequest {
 
 // agent.restart.cancel: drop those still waiting.
 message SocketAgentRestartCancelRequest {
-  repeated string handles = 1;
+  repeated pointman.v1.MemberRef agents = 1;
 }
 
 message SocketAgentRestartAnswer {
@@ -374,7 +410,7 @@ message SocketAgentRestartAnswer {
 }
 
 message SocketRestartPlan {
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // Null when it has none.
   optional string pane = 2;
   // working, idle, blocked, exited, missing, …
@@ -395,7 +431,7 @@ message SocketAgentRestartStatusAnswer {
 }
 
 message SocketRestartState {
-  string handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // waiting, restarting, restarted, put away, closed, failed, cancelled.
   string state = 2;
   // While it waits: what it's doing (null otherwise).
@@ -419,7 +455,7 @@ message SocketAgentRestartCancelAnswer {
 
 // ext.call (EXT-23): one of an extension's commands, run as this machine.
 message SocketExtCallRequest {
-  string extension = 1;
+  pointman.v1.ExtensionRef extension = 1;
   // The command's kind.
   string kind = 2;
   // Its params, checked against the command's schema: free-form here.
@@ -434,7 +470,7 @@ message SocketExtCallAnswer {
 
 // ext.wait: the latest of an extension's event once its `data.rev` is above `since`.
 message SocketExtWaitRequest {
-  string extension = 1;
+  pointman.v1.ExtensionRef extension = 1;
   string event = 2;
   // For an event it keeps by a field's value.
   optional string key = 3;

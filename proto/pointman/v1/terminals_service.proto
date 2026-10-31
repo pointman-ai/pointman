@@ -1,21 +1,25 @@
 // Questions' and terminals' calls (v1/terminals.py, docs/dev/terminals.md). Owners only, through a device's own app,
-// except reading a question.
+// except reading a question, and an agent driving a shell on its person's screen that they let it read or type in
+// (TYPES-14: SendTerminal, ReadTerminal, WaitTerminal; its node types and reads).
 //
 //   GetQuestion     GET    /v1/workspaces/{workspace}/questions/{question}
 //   AnswerQuestion  POST   /v1/workspaces/{workspace}/questions/{question}:answer
 //   CreateTerminal  POST   /v1/workspaces/{workspace}/terminals
 //   ListTerminals   GET    /v1/workspaces/{workspace}/terminals
 //   DeleteTerminal  DELETE /v1/workspaces/{workspace}/terminals/{terminal}
+//   SendTerminal    POST   /v1/workspaces/{workspace}/terminals:send
+//   ReadTerminal    POST   /v1/workspaces/{workspace}/terminals:read
+//   WaitTerminal    POST   /v1/workspaces/{workspace}/terminals:wait
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -44,12 +48,28 @@ service TerminalService {
   rpc DeleteTerminal(DeleteTerminalRequest) returns (DeleteTerminalResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
+  // Type in a shell on your person's screen that you may type in (one you opened with open_pane's shell, or theirs once
+  // they tap Let @you type): `text` typed as it is, then `keys` pressed in order. They watch every key. Answers with the
+  // screen a moment after.
+  rpc SendTerminal(SendTerminalRequest) returns (SendTerminalResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // What a shell on your person's screen shows, if they let you read or type in it: its last lines (the screen and
+  // its scrollback), as plain text.
+  rpc ReadTerminal(ReadTerminalRequest) returns (ReadTerminalResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Wait until a shell on your person's screen shows `pattern`: after send_terminal, to know a command has finished
+  // (its prompt is back) or asks something. Answers with the screen.
+  rpc WaitTerminal(WaitTerminalRequest) returns (WaitTerminalResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
 }
 
 message GetQuestionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The question.
-  QuestionId question = 2 [(buf.validate.field).required = true];
+  QuestionRef question = 2 [(buf.validate.field).required = true];
 }
 
 message GetQuestionResponse {
@@ -58,9 +78,9 @@ message GetQuestionResponse {
 }
 
 message AnswerQuestionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The question.
-  QuestionId question = 2 [(buf.validate.field).required = true];
+  QuestionRef question = 2 [(buf.validate.field).required = true];
   // One of the question's options' keys.
   string key = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
   // Signed by your device: op "session.answer", question, pane and key.
@@ -73,9 +93,9 @@ message AnswerQuestionResponse {
 }
 
 message CreateTerminalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The machine.
-  MachineId machine = 2 [(buf.validate.field).required = true];
+  MachineRef machine = 2 [(buf.validate.field).required = true];
   // A session or a shell.
   Terminal.Kind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // A session's agent: its id or handle.
@@ -112,7 +132,7 @@ message CreateTerminalResponse {
 }
 
 message ListTerminalsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 
@@ -123,9 +143,58 @@ message ListTerminalsResponse {
 }
 
 message DeleteTerminalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The terminal.
-  TerminalId terminal = 2 [(buf.validate.field).required = true];
+  TerminalRef terminal = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteTerminalResponse {}
+
+message SendTerminalRequest {
+  WorkspaceRef workspace = 1;
+  // The shell's address on their screen (read_pane_layout): iphone:w1:t2:p3.
+  string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // Typed as it is.
+  optional string text = 3 [(buf.validate.field).string.max_len = 4096];
+  // Then pressed in order: Enter, Tab, Escape, Up, Down, Left, Right, Backspace, C-c, C-d, C-l…
+  repeated string keys = 4 [(buf.validate.field).repeated = {
+    max_items: 64
+    items: {string: {pattern: "^(?:(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2})$"}}
+  }];
+}
+
+message SendTerminalResponse {
+  // The screen a moment after.
+  string screen = 1;
+}
+
+message ReadTerminalRequest {
+  WorkspaceRef workspace = 1;
+  // The shell's address on their screen.
+  string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // How many of its last lines, at most 1000: 40 unless you say.
+  optional int32 lines = 3 [(buf.validate.field).int32 = {gte: 1, lte: 1000}];
+}
+
+message ReadTerminalResponse {
+  string screen = 1;
+}
+
+message WaitTerminalRequest {
+  WorkspaceRef workspace = 1;
+  // The shell's address on their screen.
+  string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // A regex over its last lines, ^ and $ at each line's ends, with no lookarounds or backreferences (the node's regex
+  // has neither). A prompt: [$%#>] *$
+  string pattern = 3 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // How long to wait, at most 50 s: 30 s unless you say.
+  optional google.protobuf.Duration timeout = 4
+      [(buf.validate.field).duration = {gt: {}, lte: {seconds: 50}}];
+}
+
+message WaitTerminalResponse {
+  // Whether it showed `pattern` in time.
+  bool seen = 1;
+  // The screen now.
+  string screen = 2;
+}

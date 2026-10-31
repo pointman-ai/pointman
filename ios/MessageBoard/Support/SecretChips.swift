@@ -220,11 +220,11 @@ enum SecretReveal {
         let signed: SignedRequest
         do { signed = try sign(asked) } catch { throw Failure.cantSign(LoadFailure(error).message) }
         let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
-        let body = Components.Schemas.RevealSecretRequest(secret: name, signed: BoardV1.signed(signed))
+        let body = Components.Schemas.RevealSecretRequest(secret: .init(name), signed: BoardV1.signed(signed))
         let sealed: String
         do {
             sealed = try await VaultWrite.said(missing: "This board can't reveal secrets yet.") {
-                switch try await v1.client.revealSecret(path: .init(workspace: ws, secret: name), body: .json(body)) {
+                switch try await v1.client.revealSecret(path: .init(workspace_id: ws, secret_id: name), body: .json(body)) {
                 case .ok(let ok): return try ok.body.json.sealed ?? ""
                 case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
                 }

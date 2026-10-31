@@ -17,10 +17,12 @@ final class StreamFrameTests: XCTestCase {
         let today: Any?
     }
 
-    /// proto/fixtures/stream, read from the repo this test was built from.
+    /// proto/fixtures/stream, as the test bundle carries it: never from the checkout, which on a Mac in ~/Documents asks
+    /// for access (MB-740).
     static func cases() throws -> [Case] {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let folder = root.appending(path: "proto/fixtures/stream")
+        let fixtures = try XCTUnwrap(Bundle(for: StreamFrameTests.self).url(forResource: "fixtures", withExtension: nil),
+                                     "no fixtures/ in the test bundle")
+        let folder = fixtures.appending(path: "stream")
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") }.sorted()
         return try files.flatMap { file -> [Case] in
             let doc = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: file))) as? [String: Any])
@@ -92,9 +94,9 @@ final class StreamFrameTests: XCTestCase {
     func testWhatThisAppDoesntKnowIsSkipped() throws {
         let unknown = try XCTUnwrap(StreamFrames.frame(Data(#"{"somethingNew": {"x": 1}}"#.utf8)))
         XCTAssertEqual(unknown, Frame(), "a kind it doesn't know: none set")
-        let op = try XCTUnwrap(StreamFrames.frame(Data(#"{"termCtl": {"id": {"value": "term_7"}, "spin": {"fast": true}}}"#.utf8)))
-        XCTAssertEqual(op.termCtl, .init(id: .init(value: "term_7")), "an op it doesn't know: the control with none set")
-        let field = try XCTUnwrap(StreamFrames.frame(Data(#"{"term": {"id": {"value": "term_7"}, "seq": "3", "data": "AA==", "colour": "red"}}"#.utf8)))
+        let op = try XCTUnwrap(StreamFrames.frame(Data(#"{"termCtl": {"terminal": {"id": "term_7"}, "spin": {"fast": true}}}"#.utf8)))
+        XCTAssertEqual(op.termCtl, .init(terminal: .init("term_7")), "an op it doesn't know: the control with none set")
+        let field = try XCTUnwrap(StreamFrames.frame(Data(#"{"term": {"terminal": {"id": "term_7"}, "seq": "3", "data": "AA==", "colour": "red"}}"#.utf8)))
         XCTAssertEqual(StreamFrames.number(field.term?.seq), 3)
         XCTAssertNil(StreamFrames.frame(Data("not json".utf8)))
     }
@@ -133,7 +135,7 @@ final class StreamFrameTests: XCTestCase {
         XCTAssertEqual(DirectInfo(try frame("term_ctl.json", "direct where").termCtl?.direct?.direct)?.iroh, "k3jd8s2l")
         XCTAssertNil(DirectInfo(try frame("term_ctl.json", "direct").termCtl?.direct?.direct), "only `on`: nowhere new")
         let driver = try XCTUnwrap(try frame("term_ctl.json", "driver").termCtl?.driver)
-        XCTAssertEqual(driver.agent?.handle, "scene")
+        XCTAssertEqual(driver.agent?.name, "scene")
         XCTAssertEqual(driver.until, Date(timeIntervalSince1970: 1791043600))
         XCTAssertEqual(BoardV1.word(driver.mode, "DRIVER_MODE_"), "type")
         XCTAssertNil(try frame("term_ctl.json", "driver: nobody").termCtl?.driver?.agent)

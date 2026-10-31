@@ -78,22 +78,22 @@ def test_a_kind_an_op_or_a_field_it_doesnt_know_is_skipped():
     assert T.frame_pb({"t": "term", "id": "term_7", "seq": "1", "data": ""}) is None     # not one: a field's type
     later = T.loads('{"tomorrow": {"x": 1}}')
     assert later is not None and later.WhichOneof("kind") is None and T.frame_dict(later) is None
-    f = T.loads('{"termCtl": {"id": {"value": "term_7"}, "resize": {"cols": 80, "rows": 24, "dpi": 2}, "later": 1}}')
+    f = T.loads('{"termCtl": {"terminal": {"id": "term_7"}, "resize": {"cols": 80, "rows": 24, "dpi": 2}, "later": 1}}')
     assert T.frame_dict(f) == {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": 80, "rows": 24}
-    op = T.loads('{"termCtl": {"id": {"value": "term_7"}, "tomorrow": {}}}')
+    op = T.loads('{"termCtl": {"terminal": {"id": "term_7"}, "tomorrow": {}}}')
     assert op.term_ctl.WhichOneof("op") is None and T.frame_dict(op) is None
     # an enum's value of a later build's reads as unset: today's form says none, and the relay's rules drop it
-    later = T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW"}}}')
+    later = T.loads('{"paneCtl": {"pane": {"id": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW"}}}')
     assert T.frame_dict(later)["format"] is None
-    driver = T.loads('{"termCtl": {"id": {"value": "term_7"}, "driver": {"agent": {"handle": "scene"}}}}')
+    driver = T.loads('{"termCtl": {"terminal": {"id": "term_7"}, "driver": {"agent": {"name": "scene"}}}}')
     assert T.frame_dict(driver)["mode"] is None
     # both in one frame from a later node (types.md's rule 4): just those are dropped, the rest kept
-    later = T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW", '
+    later = T.loads('{"paneCtl": {"pane": {"id": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW", '
                     '"title": "Logs", "path": "/x", "glow": 2}, "later": 1}}')
     assert T.frame_dict(later) == {"t": "pane_ctl", "id": "pane_1", "op": "opened", "format": None, "path": "/x",
                                    "title": "Logs"}
-    driver = T.loads('{"termCtl": {"id": {"value": "term_7"}, "driver": {"mode": "DRIVER_MODE_FLY", '
-                     '"agent": {"handle": "scene"}, "glow": 1}}}')
+    driver = T.loads('{"termCtl": {"terminal": {"id": "term_7"}, "driver": {"mode": "DRIVER_MODE_FLY", '
+                     '"agent": {"name": "scene"}, "glow": 1}}}')
     assert (T.frame_dict(driver)["mode"], T.frame_dict(driver)["handle"]) == (None, "scene")
 
 
@@ -117,14 +117,14 @@ def test_every_kind_and_op_with_nothing_set_reads_without_raising():
 def test_a_string_where_a_message_goes_or_a_bool_for_a_float_is_no_frame():
     """protobuf's parser, skipping unknown fields, reads "opus" for a message as one with nothing set, and true for a
     float as 1: loads refuses both, as the standard JSON has neither."""
-    assert T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_CALL", "call": "opus"}}}') \
+    assert T.loads('{"paneCtl": {"pane": {"id": "pane_1"}, "opened": {"format": "PANE_FORMAT_CALL", "call": "opus"}}}') \
         is None
-    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "edit": {"edits": ["not one"]}}}') is None
-    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
-                   '{"files": [{"file": {"value": "file_5"}, "width": true}]}}]}}}') is None
-    assert T.loads('{"pane": {"id": {"value": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
-                   '{"files": [{"file": {"value": "file_5"}, "width": 640}]}}]}}}') is not None
-    assert T.loads('{"term": {"id": {"value": "term_7"}, "seq": "1", "data": "aGk="}}') is not None
+    assert T.loads('{"pane": {"pane": {"id": "pane_1"}, "seq": "1", "edit": {"edits": ["not one"]}}}') is None
+    assert T.loads('{"pane": {"pane": {"id": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
+                   '{"files": [{"file": {"id": "file_5"}, "width": true}]}}]}}}') is None
+    assert T.loads('{"pane": {"pane": {"id": "pane_1"}, "seq": "1", "set": {"blocks": [{"name": "s", "files": '
+                   '{"files": [{"file": {"id": "file_5"}, "width": 640}]}}]}}}') is not None
+    assert T.loads('{"term": {"terminal": {"id": "term_7"}, "seq": "1", "data": "aGk="}}') is not None
     assert T.loads('["not", "a", "frame"]') is None and T.loads("not JSON") is None
 
 
@@ -142,7 +142,7 @@ def test_the_rules_refuse_what_core_or_the_node_refuses():
     assert rules({"t": "term_ctl", "id": "term_7", "op": "direct"}) == ["term_ctl.direct: on, direct or both"]
     assert rules({"t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
                   "direct": {"port": 70000, "addrs": []}})[0].startswith("term_ctl.opened.direct.port")
-    assert rules({"t": "term_ctl", "id": "7", "op": "keys", "on": True})[0].startswith("term_ctl.id.value")
+    assert rules({"t": "term_ctl", "id": "7", "op": "keys", "on": True})[0].startswith("term_ctl.terminal.id")
     assert rules({"t": "reply", "id": 1, "status": 99, "body": None})[0].startswith("reply.status")
     assert T.frame_pb({"t": "pane", "id": "pane_1", "seq": 1, "op": "patch", "patch": []}) is None   # gone at the switch
     assert rules({"t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "video", "title": "",
@@ -171,3 +171,11 @@ def test_a_resize_past_the_nodes_size_stops_at_core():
         d = {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": cols, "rows": rows}
         assert (terminals.frame(d, terminals.APP_OPS) is not None) is ok
         assert (T.check(T.frame_pb(d)) == []) is ok
+
+
+def test_a_nodes_hello_names_the_calls_it_hosts():
+    """A node back on the stream says which calls it still hosts (VOICE-16), each a CallRef by its id, both ways."""
+    node = next(c["today"] for c in fixtures()["hello"] if c["name"] == "node")
+    f = T.frame_pb({**node, "calls": ["call_2", "call_7"]})
+    assert f is not None and [c.id for c in f.node_hello.calls] == ["call_2", "call_7"]
+    assert T.check(f) == [] and T.frame_dict(f)["calls"] == ["call_2", "call_7"]

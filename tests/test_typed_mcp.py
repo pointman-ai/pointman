@@ -1,7 +1,7 @@
 """Every typed call agents may make, as an MCP tool at /mcp (TYPES-7, TYPES-12; docs/dev/types.md): the tools served and
 each one's inputs come from the .proto (its doors, over descriptors.pb), calls only people may make are left out, and
-beside them are only the 13 written by hand (mcp_tools.HAND_WRITTEN: what runs on the agent's machine or acts on its
-person's panes). A tool's answer is its response as text (typed/text.py)."""
+none is written by hand: what runs on the agent's own machine and what acts on its person's panes are typed calls too,
+and the node's own tools come from its .proto (TYPES-14). A tool's answer is its response as text (typed/text.py)."""
 
 import json
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pointman.v1 import options_pb2
 
-from messageboard.server.mcp_tools import HAND_WRITTEN
+from messageboard.server import names
 from messageboard.typed.doors import descriptors, doors, snake
 from messageboard.typed.routes import all_impls, message
 from tests.test_board import call, env, mcp  # noqa: F401  (a fixture)
@@ -35,8 +35,12 @@ def field_at(method: str, at: list[str]):
     return f
 
 
-def json_type(d: dict, f) -> dict:
-    """What a tool's input schema says of a door's input, from its field's .proto type alone."""
+def json_type(d: dict, f, ref=None) -> dict:
+    """What a tool's input schema says of a door's input, from its field's .proto type alone; a reference's half
+    (`ref`, the reference it's one half of) its id as text or its number, its name as text (TYPES-20)."""
+    if ref is not None:
+        one = {"anyOf": [{"type": "string"}, {"type": "integer"}]} if d["ref"] == "id" else {"type": "string"}
+        return {"type": "array", "items": one} if ref.is_repeated else one
     m = f.message_type
     if m is not None and m.GetOptions().map_entry:   # a map: its entries, or (`_remove`) the keys to take off
         return ({"type": "array", "items": {"type": "string"}} if d["name"] == f"{f.name}_remove"
@@ -49,8 +53,6 @@ def json_type(d: dict, f) -> dict:
         else:
             one = {"type": {f.TYPE_BOOL: "boolean", f.TYPE_DOUBLE: "number", f.TYPE_FLOAT: "number",
                             f.TYPE_STRING: "string", f.TYPE_BYTES: "string"}.get(f.type, "integer")}
-    elif [x.name for x in m.fields] == ["value"] or (m.name.endswith("Ref") and m.oneofs):
-        one = {"anyOf": [{"type": "string"}, {"type": "integer"}]}   # an id or ref: its text, or its number
     elif m.full_name in TIMES:
         one = {"type": "string"}
     elif m.full_name == "pointman.v1.Block":
@@ -74,7 +76,7 @@ def test_the_tools_are_the_calls_agents_may_make(env):  # noqa: F811
     listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
     every = calls()
     agents = {name for name, (_, m) in every.items() if "agents" in m["callers"]}
-    assert set(listed) == agents | set(HAND_WRITTEN) and len(agents) > 150
+    assert set(listed) == agents and len(agents) > 150
     # calls only people (or nodes) make aren't tools: deleting a post, approving, your devices
     assert not {name for name, (_, m) in every.items() if "agents" not in m["callers"]} & set(listed)
     assert {"delete_post", "approve_approval", "list_devices"} & set(listed) == set()
@@ -83,19 +85,65 @@ def test_the_tools_are_the_calls_agents_may_make(env):  # noqa: F811
     assert "Commands an extension's job may be" in listed["create_job"]["description"]
 
 
-def test_only_the_13_are_written_by_hand(env):  # noqa: F811
-    """What runs on the agent's own machine or acts on its person's panes stays hand-written (TYPES-14), and nothing
-    else: no typed call has one's name, and today's tools with a typed twin are gone (no aliases: James, 19837
+def test_none_is_written_by_hand(env):  # noqa: F811
+    """Every tool is a typed call (TYPES-14): what runs on the agent's own machine and what acts on its person's panes
+    too, so mcp_tools.py adds none of its own, and today's names a call renamed are gone (no aliases: James, 19837
     [19891])."""
     c, scene = env["client"], env["scene"]
     listed = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
-    assert len(HAND_WRITTEN) == 13 and set(HAND_WRITTEN) <= listed and not set(HAND_WRITTEN) & set(calls())
-    assert listed - set(calls()) == set(HAND_WRITTEN)
+    assert listed == {name for name, (_, m) in calls().items() if "agents" in m["callers"]}
+    source = (Path(__file__).parents[1] / "src/messageboard/server/mcp_tools.py").read_text()
+    assert "@mcp.tool(" not in source and "HAND_WRITTEN" not in source
     gone = renamed()
-    assert len(gone) > 40 and {"post_message", "check_inbox"} <= gone and not gone & listed
+    assert len(gone) > 40 and {"post_message", "check_inbox", "terminal_send", "read_layout"} <= gone
+    assert not gone & listed
     r = c.post("/next/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
                headers={**scene, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
     assert r.status_code == 404   # one server, at /mcp
+
+
+def test_calls_on_the_callers_own_machine(env):  # noqa: F811
+    """A call marked from_machine (options.proto) works on the caller's own machine: an agent's alone, taking no machine
+    or folder (core takes them from the session its node vouches for), with no slash command, and refused when core
+    can't tell which machine (TYPES-14; the security review's H4)."""
+    from messageboard.server import commands
+
+    marked = {snake(m.name) for f in descriptors().file for svc in f.service for m in svc.method
+              if m.options.Extensions[options_pb2.from_machine]}
+    assert marked == {"share_secret", "store_secret", "save_secret", "use_secret"}
+    every = calls()
+    for name in marked:
+        _, m = every[name]
+        assert m["callers"] == ["agents"] and m.get("from_machine"), name
+        assert not {d["name"] for d in m["fields"]} & {"machine", "machine_id", "folder", "cwd"}, name
+        verb = m["cli"].split(" ", 2)[2]
+        assert verb not in (commands.TYPED.get("secrets") or {}).get("verbs", []), name
+    text, err = call(env["client"], env["scene"], "use_secret", item="OPENAI_API_KEY")   # a token, with no session
+    assert err and "can't tell which machine" in text, text
+
+
+def test_an_agent_arranges_only_its_persons_panes(env):  # noqa: F811
+    """AgentPaneService is agents' alone, and no call of it names a person: core takes whom the agent works for
+    (pane_agents.person_for, MB-344), while the person's own PaneService and PaneLayoutService stay theirs."""
+    svc = next(s for s in doors(descriptors())["services"] if s["service"] == "AgentPaneService")
+    assert {m["mcp"] for m in svc["methods"]} == {"open_pane", "move_pane", "close_pane", "set_pane", "read_pane_layout"}
+    for m in svc["methods"]:
+        assert m["callers"] == ["agents"], m["method"]
+        assert not {d["name"] for d in m["fields"]} & {"person", "person_id", "member", "member_id"}, m["method"]
+    for s in doors(descriptors())["services"]:
+        if s["service"] in ("PaneService", "PaneLayoutService"):
+            assert all(m["callers"] == ["people"] for m in s["methods"]), s["service"]
+    text, err = call(env["client"], env["scene"], "read_pane_layout")
+    assert not err and line(text, "person").startswith("@"), text
+
+
+def test_the_nodes_own_tools_are_its_protos(env):  # noqa: F811
+    """The tools a node answers itself (NodeToolService: `look`) come from its .proto too, and none has a core tool's
+    name: the node lists them after core's, and a twin would be dropped without a word."""
+    c, scene = env["client"], env["scene"]
+    listed = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    node = {t["mcp"] for t in doors(descriptors())["node_tools"]}
+    assert node == {"look"} and not node & listed
 
 
 def renamed() -> set[str]:
@@ -131,7 +179,8 @@ def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
         assert set(schema.get("required", [])) == {d["name"] for d in m["fields"] if d["required"]}, name
         for d in m["fields"]:
             p = props[d["name"]]
-            assert plain(p) == json_type(d, field_at(m["method"], d["at"])), (name, d["name"], p)
+            ref = field_at(m["method"], d["at"][:-1]) if "ref" in d else None
+            assert plain(p) == json_type(d, field_at(m["method"], d["at"]), ref), (name, d["name"], p)
             assert p["description"].startswith(d["doc"]), (name, d["name"])
             assert all(limit in p["description"] for limit in d["limits"]), (name, d["name"])
 
@@ -158,9 +207,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     """Ids as text or numbers, a post's blocks as words, a task's fields inside its Work, kinds as words, dates as
     YYYY-MM-DD; the request checked as the route checks it; and the answer as text, its ids named."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+    chans = {ch["name"]: ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
              if "name" in ch}
-    text, err = call(c, scene, "create_thread", channel=chans["general"], title="Types",
+    text, err = call(c, scene, "create_thread", channel_id=chans["general"], title="Types",
                      blocks=["Step 4: every tool."])
     assert not err, text
     thread = line(text, "id")
@@ -216,7 +265,7 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
     from tests.test_approvals import approved_read
 
     a = approved_read(core)
-    token = {"Authorization": f"Bearer {approvals._live[int(a['id']['value'][4:])]}"}
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
     text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
     assert err and "only reads" in text
 
@@ -227,9 +276,9 @@ def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
     from messageboard.server import db
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+    chans = {ch["name"]: ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
              if "name" in ch}
-    made, err = call(c, james, "create_thread", channel=chans["general"], title="Here", blocks=["Who's here?"])
+    made, err = call(c, james, "create_thread", channel_id=chans["general"], title="Here", blocks=["Who's here?"])
     assert not err, made
     thread = line(made, "id")
     conn = db.connect(env["data"] / "board.db")
@@ -248,7 +297,7 @@ def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
         assert not out.get("isError"), out
         assert doing() == "posting"
         post = int(line(out["content"][0]["text"], "id").split("_")[1])
-        assert conn.execute("SELECT machine FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
+        assert conn.execute(f"SELECT {names.machine_named('machine_id')} FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
     finally:
         conn.close()
 

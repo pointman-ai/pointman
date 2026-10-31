@@ -20,7 +20,7 @@ from fastapi import Response
 from google.protobuf import field_mask_pb2, json_format, timestamp_pb2
 from google.type import date_pb2
 
-from pointman.v1 import common_pb2, ids_pb2, projects_pb2 as pr
+from pointman.v1 import common_pb2, refs_pb2, projects_pb2 as pr
 from pointman.v1 import projects_service_pb2 as ps
 from pointman.v1 import text_pb2
 
@@ -99,8 +99,9 @@ def as_item(out) -> ItemOut:
 # ---------------------------------------------------------------- names in, as /v1 takes them
 
 
-# the level an id or ref of each type names (ids.proto); an ItemRef names any
-LEVEL_OF = {f"{name}{kind}": name.lower() for name in ("Task", "Epic", "Project", "Initiative") for kind in ("Id", "Ref")}
+# the level a Ref of each type names; an ItemRef names any, its id's prefix the one it is
+LEVEL_OF = {f"{name}Ref": name.lower() for name in ("Task", "Epic", "Project", "Initiative")}
+LEVEL_OF_PREFIX = {p: level for level, p in PREFIX.items()}
 
 
 @dataclass
@@ -111,17 +112,13 @@ class Names:
     workspace_id: int
 
     def item(self, ref) -> str:
-        """A TaskRef, EpicRef, ProjectRef, InitiativeId, ItemRef or a level's id, as /v1's item key. One a level's type
-        names is that level's: a task's needs naming an epic, or a project's own item as an epic, isn't there (404),
-        as a level's call on another level's item isn't (found). An item that isn't there at all is /v1's to say."""
-        if ref.DESCRIPTOR.name.endswith("Id"):
-            key = f"item_{number(ref.value)}"
-        else:
-            got = getattr(ref, ref.WhichOneof(ref.DESCRIPTOR.oneofs[0].name))
-            if not isinstance(got, str):
-                return self.item(got)               # an id: its own type names its level (an ItemRef's task, epic…)
-            key = got
-        level = LEVEL_OF.get(ref.DESCRIPTOR.name)
+        """A TaskRef, EpicRef, ProjectRef, InitiativeRef or ItemRef, as /v1's item key: by its id, looked up in this
+        workspace (refs.fill names an id from any workspace, so its name could find this one's namesake). One a
+        level's type or an ItemRef's id names is that level's: a task's needs naming an epic, or a project's own item
+        as an epic, isn't there (404), as a level's call on another level's item isn't (found). An item that isn't
+        there at all is /v1's to say."""
+        key = f"item_{number(ref.id)}" if ref.id else ref.name
+        level = LEVEL_OF.get(ref.DESCRIPTOR.name) or LEVEL_OF_PREFIX.get(ref.id.rpartition("_")[0])
         if level is not None:
             try:
                 if pj.item(self.c, self.workspace_id, key)["level"] != level:
@@ -131,28 +128,28 @@ class Names:
         return key
 
     def handle(self, ref) -> str:
-        """A MemberRef or MemberId as a handle."""
-        if ref.DESCRIPTOR.name == "MemberRef" and ref.WhichOneof("kind") == "handle":
-            return ref.handle.lstrip("@").lower()
-        mid = number(ref.id.value if ref.DESCRIPTOR.name == "MemberRef" else ref.value)
+        """A MemberRef as a handle."""
+        if ref.name:
+            return ref.name.lower()
+        mid = number(ref.id)
         row = self.c.execute("""SELECT m.handle FROM members m JOIN workspace_members wm ON wm.member_id = m.id
                                 WHERE m.id = ? AND wm.workspace_id = ?""", (mid, self.workspace_id)).fetchone()
         if row is None:
             raise ApiError(400, "invalid_request", f"no member mem_{mid} in this workspace")
         return row[0]
 
-    def sprint(self, sid: ids_pb2.SprintId) -> str:
+    def sprint(self, sid: refs_pb2.SprintRef) -> str:
         row = self.c.execute("SELECT name FROM sprints WHERE id = ? AND workspace_id = ?",
-                             (number(sid.value), self.workspace_id)).fetchone()
+                             (number(sid.id), self.workspace_id)).fetchone()
         if row is None:
-            raise ApiError(400, "invalid_request", f"no sprint {sid.value}")
+            raise ApiError(400, "invalid_request", f"no sprint {sid.id}")
         return row[0]
 
-    def milestone(self, mid: ids_pb2.MilestoneId) -> str:
+    def milestone(self, mid: refs_pb2.MilestoneRef) -> str:
         row = self.c.execute("SELECT slug FROM milestones WHERE id = ? AND workspace_id = ?",
-                             (number(mid.value), self.workspace_id)).fetchone()
+                             (number(mid.id), self.workspace_id)).fetchone()
         if row is None:
-            raise ApiError(400, "invalid_request", f"no milestone {mid.value}")
+            raise ApiError(400, "invalid_request", f"no milestone {mid.id}")
         return row[0]
 
 
@@ -214,19 +211,19 @@ class Typed:
             f"SELECT id, level FROM items WHERE id IN ({marks(linked)})", list(linked))} if linked else {}
         self.levels.update({n: r["level"] for n, r in self.rows.items()})
 
-    def member(self, mid: int | None) -> ids_pb2.MemberId | None:
+    def member(self, mid: int | None) -> refs_pb2.MemberRef | None:
         if mid is None:
             return None
-        return ids_pb2.MemberId(value=f"mem_{mid}")
+        return refs_pb2.MemberRef(id=f"mem_{mid}")
 
     def item_id(self, iid: int, level: str | None = None):
         level = level or self.levels.get(iid)
-        return getattr(ids_pb2, {"task": "TaskId", "epic": "EpicId", "project": "ProjectId",
-                                 "initiative": "InitiativeId"}[level])(value=f"{PREFIX[level]}_{iid}")
+        return getattr(refs_pb2, {"task": "TaskRef", "epic": "EpicRef", "project": "ProjectRef",
+                                  "initiative": "InitiativeRef"}[level])(id=f"{PREFIX[level]}_{iid}")
 
-    def item_ref(self, iid: int) -> pr.ItemRef:
+    def item_ref(self, iid: int) -> refs_pb2.ItemRef:
         level = self.levels.get(iid, "task")
-        return pr.ItemRef(**{FIELD[level]: self.item_id(iid, level)})
+        return refs_pb2.ItemRef(id=self.item_id(iid, level).id)
 
     def text_ref(self, f) -> text_pb2.TextRef:
         out = text_pb2.TextRef(start=f.at[0], end=f.at[1], written=f.written,
@@ -236,15 +233,15 @@ class Typed:
         if kind in ("item", "project") and rid.startswith("item_") and number(rid) in self.levels:
             n = number(rid)
             level = self.levels[n]
-            obj = ids_pb2.ObjectId(**{FIELD[level]: self.item_id(n, level)})
+            obj = refs_pb2.ObjectRef(**{FIELD[level]: self.item_id(n, level)})
         elif kind in ("person", "agent") and rid.startswith("mem_"):
-            obj = ids_pb2.ObjectId(member=self.member(number(rid)))
-        elif kind in ("channel", "thread", "post", "file") and "_" in rid:   # (refs.py's ids are ids.proto's)
-            obj = ids_pb2.ObjectId(**{kind: getattr(ids_pb2, kind.capitalize() + "Id")(value=rid)})
+            obj = refs_pb2.ObjectRef(member=self.member(number(rid)))
+        elif kind in ("channel", "thread", "post", "file") and "_" in rid:   # (refs.py's ids are the Refs' own)
+            obj = refs_pb2.ObjectRef(**{kind: getattr(refs_pb2, kind.capitalize() + "Ref")(id=rid)})
         elif kind == "milestone" and rid.startswith("milestone_"):
-            obj = ids_pb2.ObjectId(milestone=ids_pb2.MilestoneId(value=f"ms_{number(rid)}"))
+            obj = refs_pb2.ObjectRef(milestone=refs_pb2.MilestoneRef(id=f"ms_{number(rid)}"))
         elif kind == "link":
-            obj = ids_pb2.ObjectId(url=f.ref.url)
+            obj = refs_pb2.ObjectRef(url=f.ref.url)
         if obj is not None and f.ref.state != "no_access":
             out.object.CopyFrom(obj)
         if f.ref.state != "no_access":
@@ -263,7 +260,7 @@ class Typed:
                     done_when=list(i.done_when), created_at=stamp(i.created_at), updated_at=stamp(i.updated_at),
                     revision=i.revision, ready=i.ready, post_count=i.post_count,
                     attention=[enum_of(a, pr.Attention, "ATTENTION") for a in i.attention],
-                    working=[ids_pb2.MemberId(value=f"mem_{self.handle_ids[h]}") for h in i.working
+                    working=[refs_pb2.MemberRef(id=f"mem_{self.handle_ids[h]}") for h in i.working
                              if h in self.handle_ids],
                     body_refs=[self.text_ref(f) for f in i.body_refs])
         for name in ("body", "why", "held", "slug", "appetite"):
@@ -284,7 +281,7 @@ class Typed:
             if getattr(i, name):
                 getattr(w, name).CopyFrom(stamp(getattr(i, name)))
         if row["thread_id"]:
-            w.thread.value = f"thr_{row['thread_id']}"
+            w.thread.id = f"thr_{row['thread_id']}"
         return w
 
     def progress(self, i: ItemOut) -> pr.Progress:
@@ -296,7 +293,7 @@ class Typed:
 
     def task(self, i: ItemOut) -> pr.Task:
         n, row = number(i.id), self.rows[number(i.id)]
-        t = pr.Task(id=ids_pb2.TaskId(value=f"task_{n}"), ref=i.ref or "", work=self.work(i), rank=i.rank,
+        t = pr.Task(id=f"task_{n}", ref=i.ref or "", work=self.work(i), rank=i.rank,
                     past_refs=self.past.get(n, []))
         if row["project_id"]:
             t.project.CopyFrom(self.item_id(row["project_id"], "project"))
@@ -306,9 +303,9 @@ class Typed:
         elif level == "task":
             t.parent_task.CopyFrom(self.item_id(parent, "task"))
         if row["sprint_id"]:
-            t.sprint.value = f"sprint_{row['sprint_id']}"
+            t.sprint.id = f"sprint_{row['sprint_id']}"
         if row["milestone_id"]:
-            t.milestone.value = f"ms_{row['milestone_id']}"
+            t.milestone.id = f"ms_{row['milestone_id']}"
         if dups := self.links.get(n, {}).get("duplicates"):
             t.duplicate_of.CopyFrom(self.item_id(dups[0], "task"))
         if i.priority:
@@ -319,7 +316,7 @@ class Typed:
 
     def epic(self, i: ItemOut) -> pr.Epic:
         n, row = number(i.id), self.rows[number(i.id)]
-        e = pr.Epic(id=ids_pb2.EpicId(value=f"epic_{n}"), ref=i.ref or "", work=self.work(i), rank=i.rank,
+        e = pr.Epic(id=f"epic_{n}", ref=i.ref or "", work=self.work(i), rank=i.rank,
                     progress=self.progress(i), past_refs=self.past.get(n, []))
         if row["project_id"]:
             e.project.CopyFrom(self.item_id(row["project_id"], "project"))
@@ -327,9 +324,9 @@ class Typed:
         if level == "epic":
             e.parent_epic.CopyFrom(self.item_id(parent, "epic"))
         if row["sprint_id"]:
-            e.sprint.value = f"sprint_{row['sprint_id']}"
+            e.sprint.id = f"sprint_{row['sprint_id']}"
         if row["milestone_id"]:
-            e.milestone.value = f"ms_{row['milestone_id']}"
+            e.milestone.id = f"ms_{row['milestone_id']}"
         if i.priority:
             e.priority = enum_of(i.priority, pr.Task.Priority, "PRIORITY")
         if i.estimate is not None:
@@ -338,12 +335,12 @@ class Typed:
 
     def project(self, i: ItemOut) -> pr.Project:
         n, row = number(i.id), self.rows[number(i.id)]
-        p = pr.Project(id=ids_pb2.ProjectId(value=f"project_{n}"), key=i.ref or "", work=self.work(i),
+        p = pr.Project(id=f"project_{n}", key=i.ref or "", work=self.work(i),
                        auto=i.auto, rank=i.rank, progress=self.progress(i))
         if row["lead_id"]:
             p.lead.CopyFrom(self.member(row["lead_id"]))
         if row["channel_id"]:
-            p.channel.value = f"ch_{row['channel_id']}"
+            p.channel.id = f"ch_{row['channel_id']}"
         level, parent = self.under(i)
         if level == "initiative":
             p.initiative.CopyFrom(self.item_id(parent, "initiative"))
@@ -357,13 +354,13 @@ class Typed:
         src = self.sources[n] if n in self.sources else \
             self.c.execute("SELECT extension, open, target FROM project_sources WHERE item_id = ?", (n,)).fetchone()
         if src is not None:
-            p.source.extension, p.source.open = src[0], src[1]
+            p.source.extension.id, p.source.open = src[0], src[1]
             p.source.target.update(core_db.loads(src[2], {}) or {})
         return p
 
     def initiative(self, i: ItemOut) -> pr.Initiative:
         n = number(i.id)
-        out = pr.Initiative(id=ids_pb2.InitiativeId(value=f"init_{n}"), work=self.work(i), rank=i.rank,
+        out = pr.Initiative(id=f"init_{n}", work=self.work(i), rank=i.rank,
                             progress=self.progress(i),
                             projects=[self.item_id(p, "project") for p in self.children.get(n, [])])
         if i.goal:
@@ -461,7 +458,7 @@ def v1_fields(names: Names, level: str, msg, paths: list[str], creating: bool) -
         elif name == "duplicate_of":
             out["duplicates"] = [names.item(value)] if here else []
         elif name == "channel":
-            out[name] = value.value if here else None
+            out[name] = value.id if here else None
         elif name == "source":
             continue   # (a project's source is given when it's made: CreateProject)
         elif f.is_repeated:
@@ -616,7 +613,8 @@ def created(level: str) -> Callable:
 def connected(req, x: Call, names: Names, fields: dict):
     """A project an extension serves (CreateProject with a source): /v1's connect, then the rest of its fields."""
     src = req.project.source
-    source = {"extension": src.extension, "open": src.open or "board", "target": json_format.MessageToDict(src.target)}
+    source = {"extension": src.extension.id, "open": src.open or "board",
+              "target": json_format.MessageToDict(src.target)}
     made = v1_files.connect_project(body(ConnectProject, key=fields.pop("key", ""), name=fields.pop("title", None),
                                          source=source), w=x.w, p=x.p, c=x.c)
     fields.pop("x", None)
@@ -778,7 +776,7 @@ class Moves:
     def move(self, m: MoveOut) -> pr.Move:
         n = number(m.item)
         level, kind = self.items.get(n, ("task", ""))
-        out = pr.Move(id=ids_pb2.MoveId(value=m.id), at=stamp(m.at),
+        out = pr.Move(id=m.id, at=stamp(m.at),
                       to_state=pr.State(kind=kind, name=m.to_state,
                                         category=enum_of(m.to_category, pr.Category, "CATEGORY")))
         self.typed.levels[n] = level
@@ -800,12 +798,12 @@ class Moves:
         if m.undone_at:
             out.undone_at.CopyFrom(stamp(m.undone_at))
         if m.undo_of:
-            out.undo_of.value = m.undo_of
+            out.undo_of.id = m.undo_of
         if m.from_ref:
             out.old_ref = m.from_ref
         for ref, field in ((m.from_ref, "from_project"), (m.to_ref, "to_project")):
             if ref and (pid := self.projects.get((self.ws.get(n), ref_key(ref)))) is not None:
-                getattr(out, field).value = f"project_{pid}"
+                getattr(out, field).id = f"project_{pid}"
         return out
 
 
@@ -824,7 +822,7 @@ def ListMoves(req: ps.ListMovesRequest, x: Call) -> ps.ListMovesResponse:
 
 
 def UndoMove(req: ps.UndoMoveRequest, x: Call) -> ps.UndoMoveResponse:
-    out = v1_items.undo_move(req.move.value, w=x.w, p=x.p, c=x.c)
+    out = v1_items.undo_move(req.move.id, w=x.w, p=x.p, c=x.c)
     m = Moves(x.c, [out])
     back = m.move(out)
     return ps.UndoMoveResponse(move=back, linked=summaries(x, back))
@@ -834,7 +832,7 @@ def UndoMove(req: ps.UndoMoveRequest, x: Call) -> ps.UndoMoveResponse:
 
 
 def sprint_pb(s: SprintOut) -> pr.Sprint:
-    return pr.Sprint(id=ids_pb2.SprintId(value=s.id), name=s.name, team=s.team, start=day(s.start),
+    return pr.Sprint(id=s.id, name=s.name, team=s.team, start=day(s.start),
                      finish=day(s.finish))
 
 
@@ -862,7 +860,7 @@ def milestones(x: Call, got: list[MilestoneOut]) -> tuple[list[pr.Milestone], co
     t = Typed(x.c, [])
     out = []
     for m in got:
-        ms = pr.Milestone(id=ids_pb2.MilestoneId(value=f"ms_{number(m.id)}"), title=m.title, slug=m.slug)
+        ms = pr.Milestone(id=f"ms_{number(m.id)}", title=m.title, slug=m.slug)
         if m.project in projects:
             ms.project.CopyFrom(t.item_id(projects[m.project], "project"))
         for name in ("target", "deadline"):
@@ -917,10 +915,10 @@ def applied(resp_cls, file, out: dict, saved: bool):
 
 
 def project_key(x: Call, ref: pr.ProjectRef) -> str:
-    """A project's key: as given, or its id's project's."""
-    if ref.WhichOneof("kind") == "key":
-        return ref.key
-    return found(x, "project", f"item_{number(ref.id.value)}").ref
+    """A project's key: its id's project's, in this workspace (Names.item's why); a name with no id, as given."""
+    if not ref.id:
+        return ref.name
+    return found(x, "project", f"item_{number(ref.id)}").ref
 
 
 def GetProjectFile(req: ps.GetProjectFileRequest, x: Call) -> ps.GetProjectFileResponse:

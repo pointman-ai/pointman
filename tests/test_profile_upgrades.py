@@ -6,11 +6,12 @@ import json
 from datetime import datetime
 
 from messageboard.extensions.manifest import parse
-from messageboard.server import approvals, db, extension_releases, upgrades
+from messageboard.server import approvals, db, extension_releases, names, upgrades
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import kept
 from tests.test_agent_profiles import LOUPE, profile_files, say, woke
 from tests.test_dependencies import allow, cards, ext_part, health, index, tool, world  # noqa: F401 (fixtures)
+from tests.test_dependencies import machine_ref
 
 
 def loupe(version: str = "0.4.0", rules: str = '["Bash(xcodebuild:*)"]', deps: str = "", more: str = "",
@@ -61,6 +62,7 @@ def pending(w, ext: str = "loupe") -> list[dict]:
 
 
 def health_of(w, machine: str, **params) -> list[dict]:
+    names.machine_number(db.connect(w.data / "board.db"), machine)       # a machine core knows, by its name
     return w.c.get(f"{W}/health", params={"machine": machine, **params}, headers=w.james).json()["health"]
 
 
@@ -76,12 +78,13 @@ def hashed(a: dict) -> str:
     """An upgrade card's hash made again from the card as served: what it shows and what Allow runs, under the names
     approvals.card_sha256 gives them."""
     u = a["upgrade"]
-    upgrade = {"profile": u["profile"], "from": u["fromVersion"], "to": u["toVersion"],
+    upgrade = {"profile": u["profile"]["id"], "from": u["fromVersion"], "to": u["toVersion"],   # (hashed by its id)
                "added": {k: u.get("added", {}).get(k, []) for k in ("dependencies", "rules", "capabilities")},
                **({"persona_diff": u["personaDiff"]} if "personaDiff" in u else {})}
     expires = a["expiresAt"] if "." in a["expiresAt"] else a["expiresAt"][:-1] + ".000Z"   # (a whole second's .000)
     return approvals.canonical_sha256({"command": a["command"], "routes": a["routes"], "limit": a.get("limit", 0),
-                                       "machine": a["machine"], "expires_at": expires, "upgrade": upgrade,
+                                       "machine": ", ".join(m["name"] for m in a["machines"]), "expires_at": expires,
+                                       "upgrade": upgrade,
                                        "plan": a["plan"]})
 
 
@@ -116,7 +119,7 @@ def test_a_release_with_a_new_rule_waits_and_installs_keep_the_old_version(world
     assert r.status_code == 200 and r.headers["x-mb-version"] == "0.3.0"
     r = w.c.get("/v1/extensions/loupe/package", params={"version": "0.4.0"}, headers=w.mac)
     assert r.status_code == 409 and r.json()["error"]["code"] == "pending_approval"
-    exts = {e["id"]["value"]: e for e in w.c.get(f"{W}/extensions", headers=w.james).json()["extensions"]}
+    exts = {e["id"]: e for e in w.c.get(f"{W}/extensions", headers=w.james).json()["extensions"]}
     assert exts["loupe"]["version"] == "0.3.0"
     # health: still up to date, its update waiting (no `update` need, so a fix leaves it alone), and shown without --all
     part = loupe_part(w)
@@ -128,17 +131,18 @@ def test_a_release_with_a_new_rule_waits_and_installs_keep_the_old_version(world
     mine, kims = upgrade_cards(w), upgrade_cards(w, w.kim)
     assert len(mine) == len(kims) == 1
     a = mine[0]
-    assert a["upgrade"] == {"profile": "loupe", "fromVersion": "0.3.0", "toVersion": "0.4.0",
+    assert a["upgrade"] == {"profile": {"id": "loupe"}, "fromVersion": "0.3.0", "toVersion": "0.4.0",
                             "added": {"rules": ["Bash(npm:*)"]}}
     assert a["plan"] == [plan_approves("0.4.0")]
-    assert (a["command"], a["machine"], a["askedBy"]) == ("approve loupe 0.4.0", "linbox, studio",
-                                                          "pointman-ai/pointman-loupe")
+    assert (a["command"], a["askedBy"]) == ("approve loupe 0.4.0", "pointman-ai/pointman-loupe")
+    # each machine with the profile, in the label's order: joined again, the text its hash covers ("linbox, studio")
+    assert a["machines"] == [machine_ref(w, "linbox"), machine_ref(w, "studio")]
     assert a["summary"] == "Upgrade the loupe profile 0.3.0 → 0.4.0: may run Bash(npm:*)"
     assert a["requestSha256"] == hashed(a)
     assert at(a["expiresAt"]) > at(a["createdAt"])
     # and a push to each owner, as a setup card's
     assert [(p[2], p[3]) for p in pushed] == [("Upgrade loupe to 0.4.0?", a["summary"])] * 2
-    assert sorted(f"apr_{p[1]}" for p in pushed) == sorted([a["id"]["value"], kims[0]["id"]["value"]])
+    assert sorted(f"apr_{p[1]}" for p in pushed) == sorted([a["id"], kims[0]["id"]])
     # a member who isn't an owner or admin can't approve it
     assert approve(w, "0.4.0", w.sam).status_code == 403
     assert served(w) == ["0.3.0"]
@@ -181,7 +185,7 @@ def test_deny_keeps_the_old_one_and_asks_no_more(world):
     land(w.data, newer)
     a = upgrade_cards(w)[0]
     assert a["upgrade"]["added"]["rules"] == ["Bash(npm:*)"]
-    r = w.c.post(f"{W}/approvals/{a['id']['value']}:deny", headers=w.james)
+    r = w.c.post(f"{W}/approvals/{a['id']}:deny", headers=w.james)
     assert r.status_code == 200 and r.json()["approval"]["state"] == "STATE_DENIED", r.text
     assert upgrade_cards(w, w.kim) == []
     # refused: never served, nor listed as waiting
@@ -235,13 +239,13 @@ def test_a_new_required_dependency_is_installed_where_the_profile_is(world):
     assert a["upgrade"]["added"] == {"dependencies": ["penpot"]}
     # both machines have the profile and neither has Pen Pot
     assert a["plan"] == [{"method": "POST", "path": f"{W}/extensions/penpot:install",
-                          "body": {"nodes": [{"value": "linbox"}, {"value": "studio"}]}},
+                          "body": {"nodes": [{"name": "linbox"}, {"name": "studio"}]}},
                          plan_approves("0.4.0")]
     assert a["summary"] == "Upgrade the loupe profile 0.3.0 → 0.4.0: adds penpot"
     got = allow(w, a).json()["approval"]
     assert [x["status"] for x in got["calls"]] == [200, 200]
     jobs = [(json.loads(r[0])["id"], r[1]) for r in db.connect(w.data / "board.db").execute(
-        "SELECT params, machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
+        "SELECT params, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
     assert jobs == [("penpot", "linbox"), ("penpot", "studio")]
     assert served(w)[0] == "0.4.0"
 
@@ -261,9 +265,9 @@ def test_a_dependency_the_catalogue_hasnt_got_is_added_first(world):
     assert a["plan"] == [
         {"method": "POST", "path": f"{W}/extensions", "body": {"repo": "someone/pointman-karpathy",
                                                               "allowUnverified": True}},
-        {"method": "POST", "path": f"{W}/extensions/karpathy:install", "body": {"nodes": [{"value": "studio"}]}},
+        {"method": "POST", "path": f"{W}/extensions/karpathy:install", "body": {"nodes": [{"name": "studio"}]}},
         plan_approves("0.4.0")]
-    assert a["machine"] == "studio"
+    assert a["machines"] == [machine_ref(w, "studio")]
 
 
 def test_a_newer_release_closes_an_older_ones_cards_and_an_owner_can_approve_after_expiry(world):
@@ -281,7 +285,7 @@ def test_a_newer_release_closes_an_older_ones_cards_and_an_owner_can_approve_aft
     assert upgrade_cards(w) == [] and upgrade_cards(w, state="expired")
     assert loupe_part(w)["pending"] == "0.5.0"
     r = approve(w, "0.5.0")
-    assert r.status_code == 200 and r.json() == {"extension": {"value": "loupe"}, "version": "0.5.0",
+    assert r.status_code == 200 and r.json() == {"extension": {"id": "loupe"}, "version": "0.5.0",
                                                  "was": "pending"}, r.text
     assert served(w) == ["0.5.0", "0.3.0"] and pending(w) == []
     assert approve(w, "9.9.9").status_code == 404
@@ -327,8 +331,17 @@ def spawned(w, handle: str, profile: str = "loupe") -> None:
 
 def agent_command(w, who, text: str):
     """A post in the thread over /v1 (CreatePost), where `/agent` is a command: its answer is core's post."""
-    return w.c.post(f"{W}/posts", json={"thread": {"value": f"thr_{w.tid}"}, "blocks": [{"text": {"markdown": text}}]},
+    return w.c.post(f"{W}/posts", json={"thread": {"id": f"thr_{w.tid}"}, "blocks": [{"text": {"markdown": text}}]},
                     headers=who)
+
+
+def didnt_run(w, r) -> str:
+    """A refused command stays in the thread; @board's "Didn't run: …" is in its side thread (MB-718): the words."""
+    assert r.status_code == 201, r.text
+    side = w.c.get(f"{W}/posts", headers=w.james, params={"thread": f"thr_{w.tid}", "side_of": r.json()["post"]["id"]})
+    last = side.json()["posts"][-1]
+    assert last["author"]["name"].lower() == "board", last
+    return last["blocks"][0]["text"]["markdown"].removeprefix("Didn't run: ")
 
 
 def said(r) -> str:
@@ -372,7 +385,7 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert w.c.patch(url, json={"changes": {"notes": "x" * 4000}}, headers=w.james).status_code == 200
     assert w.c.patch(url, json={"changes": {"notes": "mine"}}, headers=w.sam).status_code == 403
     r = agent_command(w, w.sam, "/agent ux2 notes mine")
-    assert r.status_code in (400, 403) and "owners and admins" in r.json()["error"]["message"]
+    assert "owners and admins" in didnt_run(w, r)
     # an upgrade of its profile leaves them
     land(w.data, loupe("0.3.1"))
     assert agent_of(w, "ux2")["notes"] == "x" * 4000
@@ -390,7 +403,7 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     r = agent_command(w, w.james, "/agent plain profile Loupe")
     assert r.status_code == 201 and said(r) == (
         "🧩 **plain** is from the loupe profile now: its next runs get its persona, skills and rules."), r.text
-    assert agent_of(w, "plain")["profile"] == {"value": "loupe"}
+    assert agent_of(w, "plain")["profile"] == {"id": "loupe"}
     audit = json.loads(kept(w.data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"))
     assert (audit["handle"], audit["before"]["profile"], audit["after"]["profile"]) == ("plain", None, "loupe")
     say(w.c, w.james, w.tid, "@plain have a look")
@@ -399,16 +412,16 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     assert said(agent_command(w, w.james, "/agent plain")).startswith("🧩 **plain** has profile: loupe; ")
     # one that isn't in the catalogue names those that are, and changes nothing
     r = agent_command(w, w.james, "/agent plain profile nope")
-    assert r.status_code == 400 and r.json()["error"]["message"] == (
+    assert didnt_run(w, r) == (
         "nope isn't an agent profile in the workspace's catalogue (its profiles: loupe): `pointman add <id>` adds "
         "one"), r.text
-    assert agent_command(w, w.james, "/agent plain profile").status_code == 400          # usage
-    assert agent_of(w, "plain")["profile"] == {"value": "loupe"}
+    assert "usage" in didnt_run(w, agent_command(w, w.james, "/agent plain profile"))          # usage
+    assert agent_of(w, "plain")["profile"] == {"id": "loupe"}
     # owners and admins only: not a member, nor an agent
     for who in (w.sam, w.scene):
         r = agent_command(w, who, "/agent plain profile none")
-        assert r.status_code in (400, 403) and "owners and admins" in r.json()["error"]["message"], r.text
-    assert agent_of(w, "plain")["profile"] == {"value": "loupe"}
+        assert "owners and admins" in didnt_run(w, r), r.text
+    assert agent_of(w, "plain")["profile"] == {"id": "loupe"}
     # none clears it
     r = agent_command(w, w.james, "/agent plain profile none")
     assert r.status_code == 201 and "**plain** isn't from a profile now" in said(r), r.text

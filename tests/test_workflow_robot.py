@@ -203,9 +203,9 @@ def test_an_agents_draft_with_a_new_run_as_goes_live_only_by_an_owners_tap(cve):
     assert wf.get(conn, 1, "release")["live_revision"] == 1
 
     def tap(person: str, headers: dict) -> int:
-        r = c.post(f"{URL}/release:propose", headers=scene, json={"person": {"handle": person}})
+        r = c.post(f"{URL}/release:propose", headers=scene, json={"person": {"name": person}})
         assert r.status_code == 200, r.text
-        card = int(r.json()["post"]["value"].split("_")[1])
+        card = int(r.json()["post"]["id"].split("_")[1])
         r = c.post(f"/api/messages/{card}/answer", json={"choice": 1}, headers=headers)
         assert r.status_code == 200, r.text
         return card

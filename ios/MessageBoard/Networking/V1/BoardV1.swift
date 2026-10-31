@@ -171,7 +171,7 @@ struct BoardV1 {
 
     /// Signs an app out: its token stops working at once.
     func signOut(app id: String) async throws {
-        switch try await client.deleteApp(path: .init(app: id)) {
+        switch try await client.deleteApp(path: .init(app_id: id)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -204,7 +204,7 @@ struct BoardV1 {
     /// it stands for, nil with its reason in `errors` if that part failed. `since` (the app's local
     /// midnight): the runs at work, the inbox and the tasks closed since then; `tz` (your zone): Today for your day.
     func launch(in ws: String, since: Date) async throws -> Launch {
-        switch try await client.getLaunch(path: .init(workspace: ws), query: .init(since: since, tz: TimeZone.current.identifier)) {
+        switch try await client.getLaunch(path: .init(workspace_id: ws), query: .init(since: since, tz: TimeZone.current.identifier)) {
         case .ok(let ok): return try ok.body.json.launch.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -253,7 +253,7 @@ struct BoardV1 {
     /// The nodes in a workspace: which machine each is on, online or not, its version and disk.
     func nodes(in ws: String) async throws -> [Components.Schemas.Node] {
         try await Self.everyPage { after in
-            switch try await client.listNodes(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listNodes(path: .init(workspace_id: ws), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json
                 return (got.nodes ?? [], got.page?.next)
@@ -264,7 +264,7 @@ struct BoardV1 {
 
     /// Our docs and their published pages: a link to a doc on GitHub opens its page (Support/Docs.swift).
     func docs(in ws: String) async throws -> [Doc] {
-        switch try await client.listDocs(path: .init(workspace: ws)) {
+        switch try await client.listDocs(path: .init(workspace_id: ws)) {
         case .ok(let ok): return (try ok.body.json.docs ?? []).compactMap(Doc.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -273,7 +273,7 @@ struct BoardV1 {
     /// How an agent runs (core's registry): its machine, folder, client, model, tools, whether it's
     /// resident, its limits, and where those came from.
     func agent(_ handle: String, in ws: String) async throws -> Agent {
-        switch try await client.getAgent(path: .init(workspace: ws, agent: handle)) {
+        switch try await client.getAgent(path: .init(workspace_id: ws, agent_id: handle)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try Agent(got.agent, linked: Linked(got.linked)).orThrow()
@@ -284,7 +284,7 @@ struct BoardV1 {
     /// Changes how an agent runs (owners and admins; audited). Only the fields given change (the update's mask);
     /// the agent's machine still checks every wake against its own allowed folders and clients.
     func editAgent(_ handle: String, in ws: String, _ changes: AgentChanges) async throws -> Agent {
-        switch try await client.updateAgent(path: .init(workspace: ws, agent: handle), body: .json(changes.request(handle))) {
+        switch try await client.updateAgent(path: .init(workspace_id: ws, agent_id: handle), body: .json(changes.request(handle))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try Agent(got.agent, linked: Linked(got.linked)).orThrow()
@@ -301,7 +301,7 @@ struct BoardV1 {
         var description: String?
         var machine: String?
         var folder: String?
-        /// `claude`, `codex`, or a client a newer core adds (its word)
+        /// The client extension’s catalogue id.
         var client: String?
         var model: String?
         /// its tools: `board` (the board's only) or `all` (every connector)
@@ -382,7 +382,7 @@ struct BoardV1 {
         let query = Operations.GetThread.Input.Query(includePosts: posts == nil ? nil : true, includePins: pins ? true : nil,
                                                      limit: posts.map(Int32.init), includeRuns: runs ? true : nil,
                                                      includeAvailable: available ? true : nil)
-        switch try await client.getThread(path: .init(workspace: ws, thread: thr), query: query) {
+        switch try await client.getThread(path: .init(workspace_id: ws, thread_id: thr), query: query) {
         case .ok(let ok): return try ok.body.json
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -398,7 +398,7 @@ struct BoardV1 {
     /// Every file in a thread, first to last and each version once, for the media pager: each version's renditions from
     /// its summary in Linked.
     func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
-        switch try await client.listThreadFiles(path: .init(workspace: ws, thread: "thr_\(id)")) {
+        switch try await client.listThreadFiles(path: .init(workspace_id: ws, thread_id: "thr_\(id)")) {
         case .ok(let ok):
             let got = try ok.body.json, linked = Linked(got.linked)
             return (got.threadFiles ?? []).compactMap { V1Models.media($0, linked: linked) }
@@ -410,7 +410,7 @@ struct BoardV1 {
     /// servers and behaviours, each with what it adds, its state and the nodes that have it.
     func extensions(in ws: String) async throws -> [Extension] {
         try await Self.everyPage { after in
-            switch try await client.listExtensions(path: .init(workspace: ws), query: .init(after: after, limit: Self.most)) {
+            switch try await client.listExtensions(path: .init(workspace_id: ws), query: .init(after: after, limit: Self.most)) {
             case .ok(let ok):
                 let got = try ok.body.json
                 return (Extension.listed(got), got.page?.next)
@@ -451,7 +451,7 @@ struct BoardV1 {
     /// what each kept to before.
     func install(_ ext: String, on nodes: McpScope = .all, want: String? = nil, in ws: String) async throws {
         let body = Components.Schemas.InstallExtensionRequest(_extension: .init(ext), nodes: nodes.machines, want: want)
-        switch try await client.installExtension(path: .init(workspace: ws, _extension: ext), body: .json(body)) {
+        switch try await client.installExtension(path: .init(workspace_id: ws, extension_id: ext), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -464,7 +464,7 @@ struct BoardV1 {
     /// `unverified_publisher` (docs/dev/marketplace.md, "Installing from it").
     func addToCatalogue(_ repo: String, allowUnverified: Bool = false, in ws: String) async throws {
         let body = Components.Schemas.CreateExtensionRequest(allowUnverified: allowUnverified ? true : nil, repo: repo)
-        switch try await client.createExtension(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createExtension(path: .init(workspace_id: ws), body: .json(body)) {
         case .created: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -473,7 +473,7 @@ struct BoardV1 {
     /// Stops an extension on its nodes, every one unless `nodes` names some, and turns it off there (owners and admins).
     func remove(_ ext: String, from nodes: McpScope = .all, in ws: String) async throws {
         let body = Components.Schemas.UninstallExtensionRequest(_extension: .init(ext), nodes: nodes.machines)
-        switch try await client.uninstallExtension(path: .init(workspace: ws, _extension: ext), body: .json(body)) {
+        switch try await client.uninstallExtension(path: .init(workspace_id: ws, extension_id: ext), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -550,7 +550,7 @@ struct BoardV1 {
     /// Asks for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
     /// it owns it). Gives who got the link ("@james").
     func offerGitHubApp(in ws: String) async throws -> String {
-        switch try await client.offerGithubApp(path: .init(workspace: ws), body: .json(.init())) {
+        switch try await client.offerGithubApp(path: .init(workspace_id: ws), body: .json(.init())) {
         case .ok(let ok):
             let got = try ok.body.json
             return Linked(got.linked).member(got.sentTo)?.handle.map { "@" + $0 } ?? "the board's owner"
@@ -561,7 +561,7 @@ struct BoardV1 {
     /// Links that connect GitHub to the workspace, each good once for an hour: `url` installs the
     /// App on an account and its repos; `connectURL` signs in to connect one installed before.
     func gitHubInstallLinks(in ws: String) async throws -> (url: String, connectURL: String) {
-        switch try await client.connectGithubInstallations(path: .init(workspace: ws), body: .json(.init())) {
+        switch try await client.connectGithubInstallations(path: .init(workspace_id: ws), body: .json(.init())) {
         case .ok(let ok):
             let links = try ok.body.json.links
             return (links?.installUrl ?? "", links?.connectUrl ?? "")
@@ -572,11 +572,11 @@ struct BoardV1 {
     /// The GitHub accounts and organisations connected to the workspace through the App.
     func gitHubInstallations(in ws: String) async throws -> [GitHubInstallation] {
         try await every { (after: String?) -> ([GitHubInstallation], String?) in
-            switch try await client.listGithubInstallations(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            switch try await client.listGithubInstallations(path: .init(workspace_id: ws), query: .init(after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.installations ?? []).map {
-                    GitHubInstallation(id: $0.id?.value ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
+                    GitHubInstallation(id: $0.id ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
                                        repos: BoardV1.word($0.repos, "REPOS_") ?? "selected", suspended: $0.suspended ?? false)
                 }, page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -586,7 +586,7 @@ struct BoardV1 {
 
     /// Disconnects one from the workspace (owners and admins); uninstalling it is on GitHub.
     func disconnectGitHub(_ installation: String, in ws: String) async throws {
-        switch try await client.deleteGithubInstallation(path: .init(workspace: ws, githubInstallation: installation)) {
+        switch try await client.deleteGithubInstallation(path: .init(workspace_id: ws, githubInstallation_id: installation)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -595,11 +595,11 @@ struct BoardV1 {
     /// The repos the workspace's installations cover, and the channels following each.
     func gitHubRepos(in ws: String) async throws -> [GitHubRepo] {
         try await every { (after: String?) -> ([GitHubRepo], String?) in
-            switch try await client.listGithubRepos(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            switch try await client.listGithubRepos(path: .init(workspace_id: ws), query: .init(after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.repos ?? []).map {
-                    GitHubRepo(account: $0.account ?? "", followedIn: ($0.followedIn ?? []).compactMap(\.value), isPrivate: $0._private ?? false,
+                    GitHubRepo(account: $0.account ?? "", followedIn: ($0.followedIn ?? []).compactMap(\.id), isPrivate: $0._private ?? false,
                                repo: $0.repo ?? "")
                 }, page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -610,7 +610,7 @@ struct BoardV1 {
     /// Which channel follows which repo, with the follow's id to stop it by.
     func gitHubFollows(in ws: String) async throws -> [GitHubFollow] {
         try await every { (after: String?) -> ([GitHubFollow], String?) in
-            switch try await client.listGithubFollows(path: .init(workspace: ws), query: .init(after: after, limit: 500)) {
+            switch try await client.listGithubFollows(path: .init(workspace_id: ws), query: .init(after: after, limit: 500)) {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.follows ?? []).map(GitHubFollow.init), page.page?.next)
@@ -622,14 +622,14 @@ struct BoardV1 {
     /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
     func follow(_ repo: String, in channel: String, ws: String) async throws -> GitHubFollow {
         let body = Components.Schemas.CreateGithubFollowRequest(follow: .init(channel: .init(channel), repo: repo))
-        switch try await client.createGithubFollow(path: .init(workspace: ws), body: .json(body)) {
+        switch try await client.createGithubFollow(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let created): return try created.body.json.follow.map(GitHubFollow.init) ?? GitHubFollow(id: "", channel: channel, repo: repo)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func unfollow(_ follow: String, in ws: String) async throws {
-        switch try await client.deleteGithubFollow(path: .init(workspace: ws, githubFollow: follow)) {
+        switch try await client.deleteGithubFollow(path: .init(workspace_id: ws, githubFollow_id: follow)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -638,7 +638,7 @@ struct BoardV1 {
     /// What a link to a PR, issue or commit is now (open, draft, merged, closed; its CI), for its
     /// pill. Only for repos the workspace's installations cover; core keeps each for a minute.
     func gitHubLink(_ url: String, in ws: String) async throws -> GitHubLink {
-        switch try await client.getGithubLink(path: .init(workspace: ws), query: .init(url: url)) {
+        switch try await client.getGithubLink(path: .init(workspace_id: ws), query: .init(url: url)) {
         case .ok(let ok): return GitHubLink(try ok.body.json.link ?? .init())
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -674,14 +674,14 @@ struct BoardV1 {
 
 extension BoardV1.App {
     init(_ a: Components.Schemas.App) {
-        self.init(id: a.id?.value ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
+        self.init(id: a.id ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
                   lastUsedAt: BoardV1.seconds(a.lastUsedAt))
     }
 }
 
 extension BoardV1.GitHubFollow {
     init(_ f: Components.Schemas.GithubFollow) {
-        self.init(id: f.id?.value ?? "", channel: f.channel.value ?? "", repo: f.repo ?? "")
+        self.init(id: f.id ?? "", channel: f.channel.id ?? "", repo: f.repo ?? "")
     }
 }
 
@@ -873,15 +873,15 @@ extension BoardV1.Agent {
     /// core's Agent; nil without a handle. Who edited it last comes from the response's members.
     init?(_ a: Components.Schemas.Agent?, linked: Linked) {
         guard let a, let handle = a.handle else { return nil }
-        self.init(id: a.id?.value ?? "", handle: handle, name: a.name ?? handle, description: a.description,
-                  machine: a.machine?.value, folder: a.folder, client: BoardV1.word(a.client, "CLIENT_"), model: a.model,
+        self.init(id: a.id ?? "", handle: handle, name: a.name ?? handle, description: a.description,
+                  machine: MachineNames.shared.key(a.machine), folder: a.folder, client: a.clientExtension?.id, model: a.model,
                   mcp: BoardV1.word(a.tools, "TOOLS_"), resident: a.resident,
                   limits: a.limits.map { l in
                       BoardV1.AgentLimits(maxBudgetUsd: l.maxBudgetUsd, maxMinutes: BoardV1.minutes(l.maxDuration),
                                           maxRunsPerHour: l.maxRunsPerHour.map(Double.init))
                   },
-                  behaviors: a.behaviors?.compactMap(\.value), mcpServers: a.mcpServers, permissions: a.permissions,
-                  profile: a.profile?.value, notes: a.notes, voice: a.voice, voiceSpeed: a.voiceSpeed,
+                  behaviors: a.behaviors?.compactMap(\.id), mcpServers: a.mcpServers, permissions: a.permissions,
+                  profile: a.profile?.id, notes: a.notes, voice: a.voice, voiceSpeed: a.voiceSpeed,
                   source: BoardV1.word(a.source, "SOURCE_"), updatedAt: a.updatedAt,
                   updatedBy: linked.member(a.updatedBy)?.handle, wakes: a.wakes)
     }
@@ -900,7 +900,7 @@ extension BoardV1.AgentChanges {
         }
         set(machine, "machine") { a.machine = .init($0) }
         set(folder, "folder") { a.folder = $0 }
-        set(client, "client") { a.client = BoardV1.enumValue($0, "CLIENT_") }
+        set(client, "clientExtension") { a.clientExtension = .init($0) }
         set(model, "model") { a.model = $0 }
         set(mcp, "tools") { a.tools = BoardV1.enumValue($0, "TOOLS_") }
         set(resident, "resident") { a.resident = $0 }
@@ -913,7 +913,7 @@ extension BoardV1.AgentChanges {
         set(profile, "profile") { a.profile = .init($0) }
         set(voice, "voice") { a.voice = $0 }
         set(voiceSpeed, "voiceSpeed") { a.voiceSpeed = $0 }
-        return .init(agent: .init(handle: handle), changes: a, updateMask: mask.joined(separator: ","))
+        return .init(agent: .init(handle), changes: a, updateMask: mask.joined(separator: ","))
     }
 }
 
@@ -946,13 +946,13 @@ extension BoardV1 {
 
 extension BoardV1.Me {
     init(_ m: Components.Schemas.Me) {
-        self.init(id: m.id?.value ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
+        self.init(id: m.id ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
                   description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
     }
 }
 
 extension BoardV1.Workspace {
     init(_ w: Components.Schemas.Workspace) {
-        self.init(id: w.id?.value ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
+        self.init(id: w.id ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
     }
 }

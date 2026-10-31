@@ -3,8 +3,8 @@ import datetime
 from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import themes_pb2 as _themes_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -31,20 +31,20 @@ class ListThemesResponse(_message.Message):
     themes: _containers.RepeatedCompositeFieldContainer[_themes_pb2.Theme]
     version: int
     updated_at: _timestamp_pb2.Timestamp
-    updated_by: _ids_pb2.MemberId
+    updated_by: _refs_pb2.MemberRef
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
-    def __init__(self, themes: _Optional[_Iterable[_Union[_themes_pb2.Theme, _Mapping]]] = ..., version: _Optional[int] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+    def __init__(self, themes: _Optional[_Iterable[_Union[_themes_pb2.Theme, _Mapping]]] = ..., version: _Optional[int] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class UpdateThemeRequest(_message.Message):
     __slots__ = ("theme", "version", "toml")
     THEME_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     TOML_FIELD_NUMBER: _ClassVar[int]
-    theme: _ids_pb2.ThemeId
+    theme: _refs_pb2.ThemeRef
     version: int
     toml: str
-    def __init__(self, theme: _Optional[_Union[_ids_pb2.ThemeId, _Mapping]] = ..., version: _Optional[int] = ..., toml: _Optional[str] = ...) -> None: ...
+    def __init__(self, theme: _Optional[_Union[_refs_pb2.ThemeRef, _Mapping]] = ..., version: _Optional[int] = ..., toml: _Optional[str] = ...) -> None: ...
 
 class UpdateThemeResponse(_message.Message):
     __slots__ = ("theme", "version", "linked")
@@ -60,9 +60,9 @@ class DeleteThemeRequest(_message.Message):
     __slots__ = ("theme", "version")
     THEME_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
-    theme: _ids_pb2.ThemeId
+    theme: _refs_pb2.ThemeRef
     version: int
-    def __init__(self, theme: _Optional[_Union[_ids_pb2.ThemeId, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
+    def __init__(self, theme: _Optional[_Union[_refs_pb2.ThemeRef, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
 
 class DeleteThemeResponse(_message.Message):
     __slots__ = ("version",)

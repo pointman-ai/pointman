@@ -7,9 +7,8 @@ from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import events_pb2 as _events_pb2
 from pointman.v1 import jobs_pb2 as _jobs_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import panes_pb2 as _panes_pb2
-from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from pointman.v1 import terminals_pb2 as _terminals_pb2
 from google.protobuf.internal import containers as _containers
@@ -74,11 +73,11 @@ class NodeOffer(_message.Message):
         VERSION_FIELD_NUMBER: _ClassVar[int]
         STATE_FIELD_NUMBER: _ClassVar[int]
         TODAY_FIELD_NUMBER: _ClassVar[int]
-        id: _ids_pb2.ExtensionId
+        id: str
         version: str
         state: str
         today: _containers.RepeatedCompositeFieldContainer[NodeOffer.Section]
-        def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., version: _Optional[str] = ..., state: _Optional[str] = ..., today: _Optional[_Iterable[_Union[NodeOffer.Section, _Mapping]]] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., version: _Optional[str] = ..., state: _Optional[str] = ..., today: _Optional[_Iterable[_Union[NodeOffer.Section, _Mapping]]] = ...) -> None: ...
     class Section(_message.Message):
         __slots__ = ("id", "title", "pane", "target")
         ID_FIELD_NUMBER: _ClassVar[int]
@@ -118,12 +117,12 @@ class NodeHelloFrame(_message.Message):
     RUN_STEPS_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     node: str
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     version: str
     offer: NodeOffer
-    calls: _containers.RepeatedCompositeFieldContainer[_ids_pb2.CallId]
-    run_steps: _containers.RepeatedCompositeFieldContainer[_ids_pb2.JobId]
-    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[_ids_pb2.CallId, _Mapping]]] = ..., run_steps: _Optional[_Iterable[_Union[_ids_pb2.JobId, _Mapping]]] = ...) -> None: ...
+    calls: _containers.RepeatedCompositeFieldContainer[_refs_pb2.CallRef]
+    run_steps: _containers.RepeatedCompositeFieldContainer[_refs_pb2.JobRef]
+    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[_refs_pb2.CallRef, _Mapping]]] = ..., run_steps: _Optional[_Iterable[_Union[_refs_pb2.JobRef, _Mapping]]] = ...) -> None: ...
 
 class AppHelloFrame(_message.Message):
     __slots__ = ("protocol", "app", "version", "after")
@@ -134,24 +133,26 @@ class AppHelloFrame(_message.Message):
     protocol: int
     app: str
     version: str
-    after: _ids_pb2.EventId
-    def __init__(self, protocol: _Optional[int] = ..., app: _Optional[str] = ..., version: _Optional[str] = ..., after: _Optional[_Union[_ids_pb2.EventId, _Mapping]] = ...) -> None: ...
+    after: _refs_pb2.EventRef
+    def __init__(self, protocol: _Optional[int] = ..., app: _Optional[str] = ..., version: _Optional[str] = ..., after: _Optional[_Union[_refs_pb2.EventRef, _Mapping]] = ...) -> None: ...
 
 class NodeWelcomeFrame(_message.Message):
-    __slots__ = ("protocol", "core", "node", "ping", "pane_resume", "term_resume")
+    __slots__ = ("protocol", "core", "node", "ping", "pane_resume", "term_resume", "machine")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     CORE_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     PING_FIELD_NUMBER: _ClassVar[int]
     PANE_RESUME_FIELD_NUMBER: _ClassVar[int]
     TERM_RESUME_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     core: str
     node: str
     ping: _duration_pb2.Duration
     pane_resume: _duration_pb2.Duration
     term_resume: _duration_pb2.Duration
-    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., node: _Optional[str] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., pane_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., term_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., node: _Optional[str] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., pane_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., term_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class AppWelcomeFrame(_message.Message):
     __slots__ = ("protocol", "core", "app", "cursor", "ping", "keeps_shells")
@@ -164,10 +165,10 @@ class AppWelcomeFrame(_message.Message):
     protocol: int
     core: str
     app: str
-    cursor: _ids_pb2.EventId
+    cursor: _refs_pb2.EventRef
     ping: _duration_pb2.Duration
     keeps_shells: bool
-    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., app: _Optional[str] = ..., cursor: _Optional[_Union[_ids_pb2.EventId, _Mapping]] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., keeps_shells: _Optional[bool] = ...) -> None: ...
+    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., app: _Optional[str] = ..., cursor: _Optional[_Union[_refs_pb2.EventRef, _Mapping]] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., keeps_shells: _Optional[bool] = ...) -> None: ...
 
 class CallFrame(_message.Message):
     __slots__ = ("id", "method", "path", "query", "headers", "body")
@@ -210,19 +211,19 @@ class CommandFrame(_message.Message):
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.JobId
+    id: str
     kind: str
     params: _jobs_pb2.JobParams
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     created_at: _timestamp_pb2.Timestamp
-    created_by: _people_pb2.MemberRef
-    def __init__(self, id: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_jobs_pb2.JobParams, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    created_by: _refs_pb2.MemberRef
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[_jobs_pb2.JobParams, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class CancelFrame(_message.Message):
-    __slots__ = ("id",)
-    ID_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.JobId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ...) -> None: ...
+    __slots__ = ("job",)
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    job: _refs_pb2.JobRef
+    def __init__(self, job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ...) -> None: ...
 
 class UpdateFrame(_message.Message):
     __slots__ = ("offer",)
@@ -259,18 +260,18 @@ class EventFrame(_message.Message):
 class GapFrame(_message.Message):
     __slots__ = ("cursor",)
     CURSOR_FIELD_NUMBER: _ClassVar[int]
-    cursor: _ids_pb2.EventId
-    def __init__(self, cursor: _Optional[_Union[_ids_pb2.EventId, _Mapping]] = ...) -> None: ...
+    cursor: _refs_pb2.EventRef
+    def __init__(self, cursor: _Optional[_Union[_refs_pb2.EventRef, _Mapping]] = ...) -> None: ...
 
 class TermFrame(_message.Message):
-    __slots__ = ("id", "seq", "data")
-    ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("terminal", "seq", "data")
+    TERMINAL_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
     DATA_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TerminalId
+    terminal: _refs_pb2.TerminalRef
     seq: int
     data: bytes
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., seq: _Optional[int] = ..., data: _Optional[bytes] = ...) -> None: ...
+    def __init__(self, terminal: _Optional[_Union[_refs_pb2.TerminalRef, _Mapping]] = ..., seq: _Optional[int] = ..., data: _Optional[bytes] = ...) -> None: ...
 
 class DirectPath(_message.Message):
     __slots__ = ("port", "addrs", "iroh", "relay")
@@ -285,7 +286,7 @@ class DirectPath(_message.Message):
     def __init__(self, port: _Optional[int] = ..., addrs: _Optional[_Iterable[str]] = ..., iroh: _Optional[str] = ..., relay: _Optional[str] = ...) -> None: ...
 
 class TermCtlFrame(_message.Message):
-    __slots__ = ("id", "resize", "keys", "close", "reattach", "opened", "closed", "direct", "driver", "resumed", "resume", "away")
+    __slots__ = ("terminal", "resize", "keys", "close", "reattach", "opened", "closed", "direct", "driver", "resumed", "resume", "away")
     class Resize(_message.Message):
         __slots__ = ("cols", "rows")
         COLS_FIELD_NUMBER: _ClassVar[int]
@@ -336,10 +337,10 @@ class TermCtlFrame(_message.Message):
         AGENT_FIELD_NUMBER: _ClassVar[int]
         UNTIL_FIELD_NUMBER: _ClassVar[int]
         MODE_FIELD_NUMBER: _ClassVar[int]
-        agent: _people_pb2.MemberRef
+        agent: _refs_pb2.MemberRef
         until: _timestamp_pb2.Timestamp
         mode: _terminals_pb2.Terminal.DriverMode
-        def __init__(self, agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., mode: _Optional[_Union[_terminals_pb2.Terminal.DriverMode, str]] = ...) -> None: ...
+        def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., mode: _Optional[_Union[_terminals_pb2.Terminal.DriverMode, str]] = ...) -> None: ...
     class Resumed(_message.Message):
         __slots__ = ("epoch", "screen")
         EPOCH_FIELD_NUMBER: _ClassVar[int]
@@ -350,19 +351,19 @@ class TermCtlFrame(_message.Message):
     class Resume(_message.Message):
         __slots__ = ("terminals",)
         class Claim(_message.Message):
-            __slots__ = ("id", "epoch")
-            ID_FIELD_NUMBER: _ClassVar[int]
+            __slots__ = ("terminal", "epoch")
+            TERMINAL_FIELD_NUMBER: _ClassVar[int]
             EPOCH_FIELD_NUMBER: _ClassVar[int]
-            id: _ids_pb2.TerminalId
+            terminal: _refs_pb2.TerminalRef
             epoch: int
-            def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., epoch: _Optional[int] = ...) -> None: ...
+            def __init__(self, terminal: _Optional[_Union[_refs_pb2.TerminalRef, _Mapping]] = ..., epoch: _Optional[int] = ...) -> None: ...
         TERMINALS_FIELD_NUMBER: _ClassVar[int]
         terminals: _containers.RepeatedCompositeFieldContainer[TermCtlFrame.Resume.Claim]
         def __init__(self, terminals: _Optional[_Iterable[_Union[TermCtlFrame.Resume.Claim, _Mapping]]] = ...) -> None: ...
     class Away(_message.Message):
         __slots__ = ()
         def __init__(self) -> None: ...
-    ID_FIELD_NUMBER: _ClassVar[int]
+    TERMINAL_FIELD_NUMBER: _ClassVar[int]
     RESIZE_FIELD_NUMBER: _ClassVar[int]
     KEYS_FIELD_NUMBER: _ClassVar[int]
     CLOSE_FIELD_NUMBER: _ClassVar[int]
@@ -374,7 +375,7 @@ class TermCtlFrame(_message.Message):
     RESUMED_FIELD_NUMBER: _ClassVar[int]
     RESUME_FIELD_NUMBER: _ClassVar[int]
     AWAY_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TerminalId
+    terminal: _refs_pb2.TerminalRef
     resize: TermCtlFrame.Resize
     keys: TermCtlFrame.Keys
     close: TermCtlFrame.Close
@@ -386,10 +387,10 @@ class TermCtlFrame(_message.Message):
     resumed: TermCtlFrame.Resumed
     resume: TermCtlFrame.Resume
     away: TermCtlFrame.Away
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., resize: _Optional[_Union[TermCtlFrame.Resize, _Mapping]] = ..., keys: _Optional[_Union[TermCtlFrame.Keys, _Mapping]] = ..., close: _Optional[_Union[TermCtlFrame.Close, _Mapping]] = ..., reattach: _Optional[_Union[TermCtlFrame.Reattach, _Mapping]] = ..., opened: _Optional[_Union[TermCtlFrame.Opened, _Mapping]] = ..., closed: _Optional[_Union[TermCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[TermCtlFrame.Direct, _Mapping]] = ..., driver: _Optional[_Union[TermCtlFrame.Driver, _Mapping]] = ..., resumed: _Optional[_Union[TermCtlFrame.Resumed, _Mapping]] = ..., resume: _Optional[_Union[TermCtlFrame.Resume, _Mapping]] = ..., away: _Optional[_Union[TermCtlFrame.Away, _Mapping]] = ...) -> None: ...
+    def __init__(self, terminal: _Optional[_Union[_refs_pb2.TerminalRef, _Mapping]] = ..., resize: _Optional[_Union[TermCtlFrame.Resize, _Mapping]] = ..., keys: _Optional[_Union[TermCtlFrame.Keys, _Mapping]] = ..., close: _Optional[_Union[TermCtlFrame.Close, _Mapping]] = ..., reattach: _Optional[_Union[TermCtlFrame.Reattach, _Mapping]] = ..., opened: _Optional[_Union[TermCtlFrame.Opened, _Mapping]] = ..., closed: _Optional[_Union[TermCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[TermCtlFrame.Direct, _Mapping]] = ..., driver: _Optional[_Union[TermCtlFrame.Driver, _Mapping]] = ..., resumed: _Optional[_Union[TermCtlFrame.Resumed, _Mapping]] = ..., resume: _Optional[_Union[TermCtlFrame.Resume, _Mapping]] = ..., away: _Optional[_Union[TermCtlFrame.Away, _Mapping]] = ...) -> None: ...
 
 class PaneFrame(_message.Message):
-    __slots__ = ("id", "seq", "set", "input", "refused", "file", "edit")
+    __slots__ = ("pane", "seq", "set", "input", "refused", "file", "edit")
     class Edit(_message.Message):
         __slots__ = ("edits",)
         EDITS_FIELD_NUMBER: _ClassVar[int]
@@ -419,24 +420,24 @@ class PaneFrame(_message.Message):
         part: int
         more: bool
         def __init__(self, req: _Optional[int] = ..., path: _Optional[str] = ..., status: _Optional[int] = ..., content_type: _Optional[str] = ..., data: _Optional[bytes] = ..., part: _Optional[int] = ..., more: _Optional[bool] = ...) -> None: ...
-    ID_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
     SET_FIELD_NUMBER: _ClassVar[int]
     INPUT_FIELD_NUMBER: _ClassVar[int]
     REFUSED_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
     EDIT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PaneId
+    pane: _refs_pb2.PaneRef
     seq: int
     set: _panes_pb2.PaneContent
     input: _panes_pb2.PaneInput
     refused: PaneFrame.Refused
     file: PaneFrame.File
     edit: PaneFrame.Edit
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ...) -> None: ...
+    def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ...) -> None: ...
 
 class PaneCtlFrame(_message.Message):
-    __slots__ = ("id", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")
+    __slots__ = ("pane", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")
     class Opened(_message.Message):
         __slots__ = ("format", "title", "path", "video", "call", "direct")
         class Video(_message.Message):
@@ -530,9 +531,9 @@ class PaneCtlFrame(_message.Message):
             __slots__ = ("person", "device")
             PERSON_FIELD_NUMBER: _ClassVar[int]
             DEVICE_FIELD_NUMBER: _ClassVar[int]
-            person: _people_pb2.MemberRef
-            device: str
-            def __init__(self, person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., device: _Optional[str] = ...) -> None: ...
+            person: _refs_pb2.MemberRef
+            device: _refs_pb2.DeviceRef
+            def __init__(self, person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ...) -> None: ...
         UNTIL_FIELD_NUMBER: _ClassVar[int]
         BY_FIELD_NUMBER: _ClassVar[int]
         REASON_FIELD_NUMBER: _ClassVar[int]
@@ -548,26 +549,26 @@ class PaneCtlFrame(_message.Message):
     class Resume(_message.Message):
         __slots__ = ("panes",)
         class Claim(_message.Message):
-            __slots__ = ("id", "extension", "open", "target", "person", "up", "call")
-            ID_FIELD_NUMBER: _ClassVar[int]
+            __slots__ = ("pane", "extension", "open", "target", "person", "up", "call")
+            PANE_FIELD_NUMBER: _ClassVar[int]
             EXTENSION_FIELD_NUMBER: _ClassVar[int]
             OPEN_FIELD_NUMBER: _ClassVar[int]
             TARGET_FIELD_NUMBER: _ClassVar[int]
             PERSON_FIELD_NUMBER: _ClassVar[int]
             UP_FIELD_NUMBER: _ClassVar[int]
             CALL_FIELD_NUMBER: _ClassVar[int]
-            id: _ids_pb2.PaneId
-            extension: _ids_pb2.ExtensionId
+            pane: _refs_pb2.PaneRef
+            extension: _refs_pb2.ExtensionRef
             open: str
             target: _struct_pb2.Struct
-            person: _people_pb2.MemberRef
+            person: _refs_pb2.MemberRef
             up: int
-            call: _ids_pb2.CallId
-            def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., up: _Optional[int] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
+            call: _refs_pb2.CallRef
+            def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., up: _Optional[int] = ..., call: _Optional[_Union[_refs_pb2.CallRef, _Mapping]] = ...) -> None: ...
         PANES_FIELD_NUMBER: _ClassVar[int]
         panes: _containers.RepeatedCompositeFieldContainer[PaneCtlFrame.Resume.Claim]
         def __init__(self, panes: _Optional[_Iterable[_Union[PaneCtlFrame.Resume.Claim, _Mapping]]] = ...) -> None: ...
-    ID_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     OPENED_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
@@ -579,7 +580,7 @@ class PaneCtlFrame(_message.Message):
     CONTROLLED_FIELD_NUMBER: _ClassVar[int]
     CONTROL_FIELD_NUMBER: _ClassVar[int]
     RESUME_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PaneId
+    pane: _refs_pb2.PaneRef
     opened: PaneCtlFrame.Opened
     title: PaneCtlFrame.Title
     context: PaneCtlFrame.Context
@@ -591,21 +592,21 @@ class PaneCtlFrame(_message.Message):
     controlled: PaneCtlFrame.Controlled
     control: PaneCtlFrame.Control
     resume: PaneCtlFrame.Resume
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., opened: _Optional[_Union[PaneCtlFrame.Opened, _Mapping]] = ..., title: _Optional[_Union[PaneCtlFrame.Title, _Mapping]] = ..., context: _Optional[_Union[PaneCtlFrame.Context, _Mapping]] = ..., resend: _Optional[_Union[PaneCtlFrame.Resend, _Mapping]] = ..., get: _Optional[_Union[PaneCtlFrame.Get, _Mapping]] = ..., close: _Optional[_Union[PaneCtlFrame.Close, _Mapping]] = ..., closed: _Optional[_Union[PaneCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[PaneCtlFrame.Direct, _Mapping]] = ..., controlled: _Optional[_Union[PaneCtlFrame.Controlled, _Mapping]] = ..., control: _Optional[_Union[PaneCtlFrame.Control, _Mapping]] = ..., resume: _Optional[_Union[PaneCtlFrame.Resume, _Mapping]] = ...) -> None: ...
+    def __init__(self, pane: _Optional[_Union[_refs_pb2.PaneRef, _Mapping]] = ..., opened: _Optional[_Union[PaneCtlFrame.Opened, _Mapping]] = ..., title: _Optional[_Union[PaneCtlFrame.Title, _Mapping]] = ..., context: _Optional[_Union[PaneCtlFrame.Context, _Mapping]] = ..., resend: _Optional[_Union[PaneCtlFrame.Resend, _Mapping]] = ..., get: _Optional[_Union[PaneCtlFrame.Get, _Mapping]] = ..., close: _Optional[_Union[PaneCtlFrame.Close, _Mapping]] = ..., closed: _Optional[_Union[PaneCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[PaneCtlFrame.Direct, _Mapping]] = ..., controlled: _Optional[_Union[PaneCtlFrame.Controlled, _Mapping]] = ..., control: _Optional[_Union[PaneCtlFrame.Control, _Mapping]] = ..., resume: _Optional[_Union[PaneCtlFrame.Resume, _Mapping]] = ...) -> None: ...
 
 class PanesHeldFrame(_message.Message):
     __slots__ = ("ids",)
     IDS_FIELD_NUMBER: _ClassVar[int]
-    ids: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PaneId]
-    def __init__(self, ids: _Optional[_Iterable[_Union[_ids_pb2.PaneId, _Mapping]]] = ...) -> None: ...
+    ids: _containers.RepeatedCompositeFieldContainer[_refs_pb2.PaneRef]
+    def __init__(self, ids: _Optional[_Iterable[_Union[_refs_pb2.PaneRef, _Mapping]]] = ...) -> None: ...
 
 class TracesHeldFrame(_message.Message):
     __slots__ = ("runs", "threads")
     RUNS_FIELD_NUMBER: _ClassVar[int]
     THREADS_FIELD_NUMBER: _ClassVar[int]
-    runs: _containers.RepeatedCompositeFieldContainer[_ids_pb2.RunId]
-    threads: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ThreadId]
-    def __init__(self, runs: _Optional[_Iterable[_Union[_ids_pb2.RunId, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_ids_pb2.ThreadId, _Mapping]]] = ...) -> None: ...
+    runs: _containers.RepeatedCompositeFieldContainer[_refs_pb2.RunRef]
+    threads: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ThreadRef]
+    def __init__(self, runs: _Optional[_Iterable[_Union[_refs_pb2.RunRef, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_refs_pb2.ThreadRef, _Mapping]]] = ...) -> None: ...
 
 class CallRelayFrame(_message.Message):
     __slots__ = ("call", "agent", "n", "join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack", "look", "looked")
@@ -635,10 +636,10 @@ class CallRelayFrame(_message.Message):
         LIVE_FIELD_NUMBER: _ClassVar[int]
         VOICE_FIELD_NUMBER: _ClassVar[int]
         VOICE_SPEED_FIELD_NUMBER: _ClassVar[int]
-        live: _ids_pb2.RunId
+        live: _refs_pb2.RunRef
         voice: str
         voice_speed: float
-        def __init__(self, live: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ...) -> None: ...
+        def __init__(self, live: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ...) -> None: ...
     class Say(_message.Message):
         __slots__ = ("text", "shown")
         TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -659,9 +660,9 @@ class CallRelayFrame(_message.Message):
         SHARE_FIELD_NUMBER: _ClassVar[int]
         REGION_FIELD_NUMBER: _ClassVar[int]
         id: int
-        share: _ids_pb2.CallShareId
+        share: _refs_pb2.CallShareRef
         region: CallRelayFrame.Region
-        def __init__(self, id: _Optional[int] = ..., share: _Optional[_Union[_ids_pb2.CallShareId, _Mapping]] = ..., region: _Optional[_Union[CallRelayFrame.Region, _Mapping]] = ...) -> None: ...
+        def __init__(self, id: _Optional[int] = ..., share: _Optional[_Union[_refs_pb2.CallShareRef, _Mapping]] = ..., region: _Optional[_Union[CallRelayFrame.Region, _Mapping]] = ...) -> None: ...
     class Region(_message.Message):
         __slots__ = ("x", "y", "w", "h")
         X_FIELD_NUMBER: _ClassVar[int]
@@ -738,8 +739,8 @@ class CallRelayFrame(_message.Message):
     ACK_FIELD_NUMBER: _ClassVar[int]
     LOOK_FIELD_NUMBER: _ClassVar[int]
     LOOKED_FIELD_NUMBER: _ClassVar[int]
-    call: _ids_pb2.CallId
-    agent: str
+    call: _refs_pb2.CallRef
+    agent: _refs_pb2.MemberRef
     n: int
     join: CallRelayFrame.Join
     joined: CallRelayFrame.Joined
@@ -754,4 +755,4 @@ class CallRelayFrame(_message.Message):
     ack: CallRelayFrame.Ack
     look: CallRelayFrame.Look
     looked: CallRelayFrame.Looked
-    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., agent: _Optional[str] = ..., n: _Optional[int] = ..., join: _Optional[_Union[CallRelayFrame.Join, _Mapping]] = ..., joined: _Optional[_Union[CallRelayFrame.Joined, _Mapping]] = ..., say: _Optional[_Union[CallRelayFrame.Say, _Mapping]] = ..., interrupt: _Optional[_Union[CallRelayFrame.Interrupt, _Mapping]] = ..., leave: _Optional[_Union[CallRelayFrame.Leave, _Mapping]] = ..., text: _Optional[_Union[CallRelayFrame.Text, _Mapping]] = ..., tool: _Optional[_Union[CallRelayFrame.Tool, _Mapping]] = ..., turn: _Optional[_Union[CallRelayFrame.Turn, _Mapping]] = ..., left: _Optional[_Union[CallRelayFrame.Left, _Mapping]] = ..., hello: _Optional[_Union[CallRelayFrame.Hello, _Mapping]] = ..., ack: _Optional[_Union[CallRelayFrame.Ack, _Mapping]] = ..., look: _Optional[_Union[CallRelayFrame.Look, _Mapping]] = ..., looked: _Optional[_Union[CallRelayFrame.Looked, _Mapping]] = ...) -> None: ...
+    def __init__(self, call: _Optional[_Union[_refs_pb2.CallRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., n: _Optional[int] = ..., join: _Optional[_Union[CallRelayFrame.Join, _Mapping]] = ..., joined: _Optional[_Union[CallRelayFrame.Joined, _Mapping]] = ..., say: _Optional[_Union[CallRelayFrame.Say, _Mapping]] = ..., interrupt: _Optional[_Union[CallRelayFrame.Interrupt, _Mapping]] = ..., leave: _Optional[_Union[CallRelayFrame.Leave, _Mapping]] = ..., text: _Optional[_Union[CallRelayFrame.Text, _Mapping]] = ..., tool: _Optional[_Union[CallRelayFrame.Tool, _Mapping]] = ..., turn: _Optional[_Union[CallRelayFrame.Turn, _Mapping]] = ..., left: _Optional[_Union[CallRelayFrame.Left, _Mapping]] = ..., hello: _Optional[_Union[CallRelayFrame.Hello, _Mapping]] = ..., ack: _Optional[_Union[CallRelayFrame.Ack, _Mapping]] = ..., look: _Optional[_Union[CallRelayFrame.Look, _Mapping]] = ..., looked: _Optional[_Union[CallRelayFrame.Looked, _Mapping]] = ...) -> None: ...

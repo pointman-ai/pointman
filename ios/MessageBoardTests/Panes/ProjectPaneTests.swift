@@ -36,12 +36,12 @@ final class ProjectPaneTests: XCTestCase {
     func testBoardsWithTargetsOnARunningNodeAreOffered() throws {
         let extensions = try Typed.extensions("""
         {"extensions": [
-          {"id": {"value": "linear"}, "name": "Linear", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
+          {"id": "linear", "name": "Linear", "nodes": [{"node": {"id": "n1"}, "machine": {"name": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_COMMAND"], "targets": "linear.teams"},
                      {"id": "issue", "title": "Issue", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"], "targets": "linear.issues"}]},
-          {"id": {"value": "jira"}, "name": "Jira", "nodes": [{"node": {"value": "n2"}, "machine": {"value": "nixos"}, "state": "off"}],
+          {"id": "jira", "name": "Jira", "nodes": [{"node": {"id": "n2"}, "machine": {"name": "nixos"}, "state": "off"}],
            "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "targets": "jira.projects"}]},
-          {"id": {"value": "github"}, "name": "GitHub", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
+          {"id": "github", "name": "GitHub", "nodes": [{"node": {"id": "n1"}, "machine": {"name": "mac-m4"}, "state": "running"}],
            "panes": [{"id": "view", "title": "View", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"]}]}]}
         """)
         let offers = ProjectOffer.offers(in: extensions)
@@ -104,7 +104,7 @@ final class ProjectArchiveTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://archive.test")!, token: token)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if method == "GET", path == Typed.path("/projects") {
                 return (200, Typed.json(["projects": live.withLock { $0 }.enumerated().map { i, key in
@@ -137,7 +137,7 @@ final class ProjectArchiveTests: XCTestCase {
         XCTAssertEqual(typed.archives, true)
         XCTAssertEqual(typed.source, .native)
         let liveTyped = try XCTUnwrap(ConnectedProject(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
-            Self.project("ALA", "Linear's ALA", source: ["extension": "linear", "target": ["team": "ALA"]])))))
+            Self.project("ALA", "Linear's ALA", source: ["extension": ["id": "linear"], "target": ["team": "ALA"]])))))
         XCTAssertNil(liveTyped.archivedAt)
         XCTAssertEqual(liveTyped.archives, false)
         XCTAssertEqual(liveTyped.source, .ext(name: "linear", open: "board", target: .object(["team": .string("ALA")])))
@@ -339,7 +339,7 @@ final class ArchiveRenderTests: XCTestCase {
                                 "linked": linked])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if method == "GET", path == Typed.path("/projects") { return (200, live) }
             if method == "GET", path.hasPrefix(Typed.path("/tasks") + "?"), path.contains("project=OLD") { return (200, cards) }

@@ -97,7 +97,7 @@ use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
 use crate::termkeep::{self, FromKeeper};
 use crate::types::pointman::v1::{
-    terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalId,
+    terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalRef,
     TerminalOpenParams, TerminalOpenResult,
 };
 use crate::wakes::{self, Allow};
@@ -361,7 +361,7 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
 
 /// A `terminal.open`'s message, checked field by field.
 pub fn open_of(p: &TerminalOpenParams) -> Result<Open, String> {
-    let terminal = p.terminal.as_option().map(|t| t.value.clone()).unwrap_or_default();
+    let terminal = p.terminal.as_option().map(|t| t.id.clone()).unwrap_or_default();
     if !valid_terminal_id(&terminal) {
         return Err("terminal: an id like term_…".into());
     }
@@ -388,7 +388,7 @@ pub fn open_of(p: &TerminalOpenParams) -> Result<Open, String> {
     match kind {
         Kind::Session => {
             // the agent's one session (James, thread 1018 [5655])
-            let h = p.handle.as_deref().unwrap_or_default();
+            let h = p.agent.name.as_str();
             if !sessions::valid_handle(h) {
                 return Err(format!("{h:?} isn't a handle this node runs"));
             }
@@ -1173,6 +1173,8 @@ pub(crate) struct ControlGrant {
 const CONTROL_SECONDS: i64 = 3600;
 
 pub struct Terminals {
+    /// This, for the tasks the listener's changes start.
+    me: std::sync::Weak<Terminals>,
     opts: Options,
     stream: Arc<Stream>,
     sessions: Arc<Sessions>,
@@ -1182,8 +1184,11 @@ pub struct Terminals {
     /// terminal, can't slip in between a check and the open.
     opening: Mutex<HashSet<String>>,
     used: Mutex<UsedKeys>,
-    /// The direct listener, while a terminal is open.
-    direct: Mutex<Option<direct::Listener>>,
+    /// The direct listener, and whether it's on every interface (a terminal, video or call pane is open) or on
+    /// this machine's loopback only (the local API's, always up: MB-730).
+    direct: Mutex<Option<(direct::Listener, bool)>>,
+    /// The local API (local.rs), once the node has one: it keeps the listener up.
+    local: std::sync::OnceLock<Arc<crate::local::Local>>,
     /// Connections to it now.
     live: Arc<AtomicUsize>,
     /// The iroh endpoint, from the first terminal on (none when it's off or couldn't start).
@@ -1217,7 +1222,8 @@ impl Drop for Opening<'_> {
 impl Terminals {
     pub fn new(opts: Options, stream: Arc<Stream>, sessions: Arc<Sessions>, vault: Arc<Vault>) -> Arc<Self> {
         let used = UsedKeys::load(opts.state_dir.join("terminal-keys"));
-        Arc::new(Terminals {
+        Arc::new_cyclic(|me| Terminals {
+            me: me.clone(),
             opts,
             stream,
             sessions,
@@ -1226,6 +1232,7 @@ impl Terminals {
             opening: Mutex::default(),
             used: Mutex::new(used),
             direct: Mutex::default(),
+            local: std::sync::OnceLock::new(),
             live: Arc::default(),
             iroh: tokio::sync::OnceCell::new(),
             iroh_live: Arc::default(),
@@ -1861,22 +1868,73 @@ impl Terminals {
 
     fn try_listening(self: &Arc<Self>) -> std::io::Result<Option<u16>> {
         let mut d = self.direct.lock().unwrap();
-        if let Some(l) = d.as_ref() {
-            return Ok(Some(l.port));
+        if let Some((l, wide)) = d.as_ref() {
+            if *wide {
+                return Ok(Some(l.port));
+            }
+            // only the loopback is up (the local API's): let it go, and listen on every interface
+            *d = None;
         }
         if self.opts.direct_port == 0 && self.opts.direct_listen.is_none() {
             return Ok(None);
         }
         let (sockets, port) = direct::bind(self.opts.direct_port, self.opts.direct_listen)?;
+        info!("direct paths: listening on port {port}");
+        *d = Some((self.start_listener(sockets, port), true));
+        Ok(Some(port))
+    }
+
+    fn start_listener(self: &Arc<Self>, sockets: Vec<tokio::net::TcpListener>, port: u16) -> direct::Listener {
         let me = Arc::downgrade(self);
         let on: Arc<dyn Fn(TcpStream, direct::Conn) + Send + Sync> = Arc::new(move |tcp, conn| {
             if let Some(me) = me.upgrade() {
                 tokio::spawn(me.path(tcp, conn));
             }
         });
-        info!("direct paths: listening on port {port}");
-        *d = Some(direct::Listener::start(sockets, port, self.live.clone(), on));
-        Ok(Some(port))
+        direct::Listener::start(sockets, port, self.live.clone(), on)
+    }
+
+    /// The local API's listener (MB-730): up from the node's start, on this machine's loopback only, until a
+    /// terminal or pane needs every interface; back to the loopback when none does. No direct port, no listener.
+    pub fn set_local(self: &Arc<Self>, local: Arc<crate::local::Local>) {
+        let _ = self.local.set(local);
+        let me = self.clone();
+        tokio::spawn(async move { me.listen_loopback().await });
+    }
+
+    /// The loopback listener, unless a listener is up already. The port a listener that just stopped let go of can
+    /// take a moment to be free again: a few tries, as [`Terminals::listening`].
+    async fn listen_loopback(self: Arc<Self>) {
+        if (self.opts.direct_port == 0 && self.opts.direct_listen.is_none()) || self.local.get().is_none() {
+            return;
+        }
+        for _ in 0..40 {
+            {
+                let mut d = self.direct.lock().unwrap();
+                if d.is_some() {
+                    return;
+                }
+                // tests name the address to listen on (`--direct-listen 127.0.0.1:0`); it is a loopback one
+                let bound = match self.opts.direct_listen {
+                    Some(addr) => direct::bind(0, Some(addr)),
+                    None => direct::bind_loopback(self.opts.direct_port),
+                };
+                match bound {
+                    Ok((sockets, port)) => {
+                        info!("local API: listening on 127.0.0.1:{port}");
+                        *d = Some((self.start_listener(sockets, port), false));
+                        return;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {}
+                    Err(e) => {
+                        warn!("local API: can't listen: {e}");
+                        return;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        warn!("local API: port {} is in use", self.opts.direct_port);
     }
 
     /// The listener stops once no terminal is open or opening, and no video or call pane is open.
@@ -1889,7 +1947,18 @@ impl Terminals {
             && self.calls.is_empty()
         {
             *d = None;
-            info!("direct paths: no terminal open; not listening");
+            if self.local.get().is_some() && (self.opts.direct_port != 0 || self.opts.direct_listen.is_some()) {
+                info!("direct paths: no terminal open; back to the loopback only");
+                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                    // the sockets close when their accept tasks do, a moment on: listen_loopback tries again
+                    let me = self.me.upgrade();
+                    if let Some(me) = me {
+                        rt.spawn(me.listen_loopback());
+                    }
+                }
+            } else {
+                info!("direct paths: no terminal open; not listening");
+            }
         }
     }
 
@@ -1898,7 +1967,7 @@ impl Terminals {
     async fn path(self: Arc<Self>, tcp: TcpStream, conn: direct::Conn) {
         let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
         let deadline = Instant::now() + direct::ATTACH_WITHIN;
-        let Ok(Some((ws, proto))) = tokio::time::timeout_at(deadline, direct::accept_ws(tcp)).await else {
+        let Ok(Some((ws, route))) = tokio::time::timeout_at(deadline, direct::accept_ws(tcp)).await else {
             // while a call pane is open, any connection that fails here may be its device's (VOICE-22)
             if self.calls.is_empty() {
                 debug!("direct paths: {peer} closed before its WebSocket");
@@ -1907,10 +1976,18 @@ impl Terminals {
             }
             return;
         };
-        match proto {
-            direct::Proto::Term => self.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
-            direct::Proto::Video => self.videos.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
-            direct::Proto::Call => self.calls.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
+        match route {
+            direct::Route::Pane(direct::Proto::Term) => self.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
+            direct::Route::Pane(direct::Proto::Video) => {
+                self.videos.run_path(direct::ws_wire(ws), peer, deadline, conn).await
+            }
+            direct::Route::Pane(direct::Proto::Call) => {
+                self.calls.run_path(direct::ws_wire(ws), peer, deadline, conn).await
+            }
+            direct::Route::Local => match self.local.get() {
+                Some(local) => local.clone().serve(direct::ws_wire(ws), peer, conn).await,
+                None => debug!("direct paths: {peer} asked for /local, which this node doesn't serve"),
+            },
         }
     }
 
@@ -2283,7 +2360,7 @@ impl Terminals {
         }
         let p: TerminalDriveParams =
             jobparams::params(&cmd.params).map_err(|e| format!("terminal.drive's params: {e}"))?;
-        let id = p.terminal.as_option().map(|t| t.value.as_str());
+        let id = p.terminal.as_option().map(|t| t.id.as_str());
         let id = id.filter(|i| valid_terminal_id(i)).ok_or("terminal: an id like term_…")?;
         let term = self.open.lock().unwrap().get(id).cloned().ok_or_else(|| format!("{id} isn't open here"))?;
         if term.kind != Kind::Shell {
@@ -2292,7 +2369,7 @@ impl Terminals {
         if term.is_away() {
             return Err(format!("{id} is waiting for its node to be back on the stream"));
         }
-        let handle = p.handle.as_str();
+        let handle = p.driver.name.as_str();
         let op = match p.op.as_known() {
             Some(terminal_drive_params::Op::OP_SEND) => "send",
             Some(terminal_drive_params::Op::OP_READ) => "read",
@@ -2413,9 +2490,9 @@ impl Terminals {
                 // the terminal it names, as the params have it, even those that don't read whole
                 let named = match p {
                     Ok(p) => p.terminal.into_option(),
-                    Err(_) => jobparams::params::<TerminalId>(&cmd.params["terminal"]).ok(),
+                    Err(_) => jobparams::params::<TerminalRef>(&cmd.params["terminal"]).ok(),
                 };
-                if let Some(id) = named.map(|t| t.value).filter(|i| valid_terminal_id(i)) {
+                if let Some(id) = named.map(|t| t.id).filter(|i| valid_terminal_id(i)) {
                     if !self.open.lock().unwrap().contains_key(&id) {
                         self.ctl(&id, "closed", json!({"reason": why}));
                     }
@@ -2710,7 +2787,7 @@ impl Terminals {
                     return Err(format!("what {} signed is an extension's pane, not a call's", v.device.fingerprint));
                 }
                 v.matches(&[
-                    ("call", json!(call.value)),
+                    ("call", json!(call.id)),
                     ("target", target),
                     ("open_id", field("open_id")),
                     ("sealed_key_sha256", sha),
@@ -2730,7 +2807,7 @@ impl Terminals {
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err(format!("this pane's key has been used before: each {kind} pane needs a fresh one"));
         }
-        info!("{kind} pane {}: signed by {}", p.pane.value, v.device.fingerprint);
+        info!("{kind} pane {}: signed by {}", p.pane.id, v.device.fingerprint);
         Ok(key)
     }
 
@@ -2879,7 +2956,7 @@ impl Terminals {
         }
         tokio::spawn(self.clone().run_shell(term.clone(), from, to, input));
         let opened = TerminalOpenResult {
-            terminal: TerminalId { value: open.terminal, ..Default::default() }.into(),
+            terminal: TerminalRef { id: open.terminal, ..Default::default() }.into(),
             kind: terminal::Kind::KIND_SHELL.into(),
             folder: Some(target),
             cols: Some(open.cols.into()),
@@ -3059,9 +3136,9 @@ impl Terminals {
         self.opened(&term, cols, rows).await;
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), from, to, input));
         let opened = TerminalOpenResult {
-            terminal: TerminalId { value: open.terminal, ..Default::default() }.into(),
+            terminal: TerminalRef { id: open.terminal, ..Default::default() }.into(),
             kind: terminal::Kind::KIND_SESSION.into(),
-            handle: Some(handle),
+            agent: crate::types::pointman::v1::MemberRef { name: handle, ..Default::default() }.into(),
             pane: Some(pane),
             cols: Some(cols.into()),
             rows: Some(rows.into()),
@@ -3311,10 +3388,10 @@ mod tests {
         let drive: TerminalDriveParams = jobparams::params(&crate::jobs::fixture_params("terminal.drive")).unwrap();
         assert_eq!(drive.op, terminal_drive_params::Op::OP_WAIT);
         assert_eq!(
-            (drive.pattern.as_deref(), drive.timeout.seconds, drive.handle.as_str()),
+            (drive.pattern.as_deref(), drive.timeout.seconds, drive.driver.name.as_str()),
             (Some("\\$ $"), 20, "scene")
         );
-        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"value": "term_88"}, "op": "OP_SCROLL"}))
+        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"id": "term_88"}, "op": "OP_SCROLL"}))
             .unwrap_err()
             .starts_with("TerminalDriveParams: "));
     }

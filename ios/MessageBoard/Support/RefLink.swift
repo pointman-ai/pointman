@@ -466,10 +466,15 @@ struct RefMenuItems: View {
 
 extension AppModel {
     /// A machine: online while a node of it is, else offline; its name alone before Machines has loaded.
-    func look(machine name: String) -> RefLook {
-        let mine = (nodes ?? []).filter { $0.machine == name || $0.node == name }
-        return RefLook(.machine, mine.first?.machine ?? name,
-                       state: nodes == nil || mine.isEmpty ? nil : mine.contains(where: \.online) ? "online" : "offline")
+    /// A machine, by its id (or a hostname kept from before): its name now, online or offline; gone when core no
+    /// longer knows it, a hostname since renamed (TYPES-20).
+    func look(machine key: String) -> RefLook {
+        let id = MachineNames.shared.key(stored: key)
+        let mine = (nodes ?? []).filter { $0.machine == id || $0.node == key }
+        let state: String? = nodes == nil ? nil
+            : !mine.isEmpty ? (mine.contains(where: \.online) ? "online" : "offline")
+            : MachineNames.shared.known(id) ? nil : "gone"
+        return RefLook(.machine, MachineNames.shared.name(id), state: state)
     }
 
     /// A terminal this app opened: live, or ended; one it didn't open, its id alone (only the app that opened one knows).
@@ -550,28 +555,28 @@ extension AppModel {
                 return true
             }
             place(of: "call", id, go: go) { v1, ws in
-                guard case .ok(let ok) = try await v1.client.getCall(path: .init(workspace: ws, call: id)),
+                guard case .ok(let ok) = try await v1.client.getCall(path: .init(workspace_id: ws, call_id: id)),
                       let call = try ok.body.json.call, let thread = call.thread?.number else { return nil }
                 return .thread(thread, focus: call.post?.number)
             }
         case .run(let id):
             place(of: "run", id, go: go) { v1, ws in
-                guard case .ok(let ok) = try await v1.client.getRun(path: .init(workspace: ws, run: id)),
+                guard case .ok(let ok) = try await v1.client.getRun(path: .init(workspace_id: ws, run_id: id)),
                       let run = try ok.body.json.run, let thread = run.thread?.number else { return nil }
                 return .thread(thread, focus: run.trigger?.number)
             }
         case .job(let id):
             place(of: "job", id, go: go) { v1, ws in
-                guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace: ws, job: id)),
-                      let machine = try ok.body.json.job?.machine?.value else { return nil }
+                guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace_id: ws, job_id: id)),
+                      let machine = MachineNames.shared.key(try ok.body.json.job?.machine) else { return nil }
                 return .machine(machine)
             }
         case .pane(let id):
             place(of: "pane", id, go: go) { [weak self] v1, ws in
-                guard case .ok(let ok) = try await v1.client.getPane(path: .init(workspace: ws, pane: id)),
+                guard case .ok(let ok) = try await v1.client.getPane(path: .init(workspace_id: ws, pane_id: id)),
                       let pane = try ok.body.json.pane else { return nil }
                 if pane.closedAt != nil { await MainActor.run { self?.notice = "That pane is closed" } }
-                return pane.machine?.value.map { .machine($0) }
+                return MachineNames.shared.key(pane.machine).map { .machine($0) }
             }
         case .secret:                                         // by its name: the vault, where secrets are
             SettingsNav.shared.open(.security, item: SettingsItem.vault.id)
@@ -671,8 +676,8 @@ struct PostRef: Hashable, Sendable {
 /// better (a thread's title, @names bold); workflows stay MB-657's (WorkflowRefs).
 enum PostRefs {
     /// A post's references in its first text block (its body), from its activity's refs and what's linked.
-    static func of(_ refs: [Components.Schemas.TextRef]?, block: Components.Schemas.BlockId?, linked: Linked) -> [PostRef] {
-        (refs ?? []).filter { block == nil || $0.block == nil || $0.block == block }.compactMap { ref($0, linked: linked) }
+    static func of(_ refs: [Components.Schemas.TextRef]?, block: String?, linked: Linked) -> [PostRef] {
+        (refs ?? []).filter { block == nil || $0.block?.id == nil || $0.block?.id == block }.compactMap { ref($0, linked: linked) }
     }
 
     /// One of core's references as a link with its look; nil for the kinds the apps' passes draw, for what you can't see,
@@ -686,61 +691,62 @@ enum PostRefs {
         func made(_ url: URL, _ kind: RefKind, _ label: String, _ now: String?) -> PostRef {
             PostRef(start: start, end: end, written: written, url: url, look: RefLook(kind, label, state: now))
         }
-        if let id = o.task?.value {
+        if let id = o.task?.id {
             let ref = linked.task(o.task)?.ref ?? id
             return made(Ref.item(ref), .task, ref, state)
         }
-        if let id = o.epic?.value {
+        if let id = o.epic?.id {
             let ref = linked.epic(o.epic)?.ref ?? id
             return made(Ref.item(ref), .task, ref, state)
         }
-        if let id = o.initiative?.value { return made(Ref.item(id), .task, r.label ?? written, state) }
+        if let id = o.initiative?.id { return made(Ref.item(id), .task, r.label ?? written, state) }
         let l = linked.refs
         func first<T>(_ list: [T]?, _ id: (T) -> String?, _ value: String) -> T? { list?.first { id($0) == value } }
         if o.project != nil, let key = linked.project(o.project)?.key {
-            let archived = first(l?.projects, { $0.id?.value }, o.project?.value ?? "")?.archived == true
+            let archived = first(l?.projects, { $0.id }, o.project?.id ?? "")?.archived == true
             return made(Ref.project(key), .project, key, archived ? "archived" : state)
         }
-        if let name = o.machine?.value {
-            let m = first(l?.machines, { $0.name?.value }, name)
-            return made(Ref.machine(name), .machine, name, m?.online.map { $0 ? "online" : "offline" })
+        if let id = MachineNames.shared.key(o.machine) {        // kept by its id, shown by its name (TYPES-20)
+            let m = first(l?.machines, { $0.id }, id)
+            return made(Ref.machine(id), .machine, MachineNames.shared.name(id), m?.online.map { $0 ? "online" : "offline" })
         }
-        if let id = o.run?.value {
-            let run = first(l?.runs, { $0.id?.value }, id)
+        if let id = o.run?.id {
+            let run = first(l?.runs, { $0.id }, id)
             return made(Ref.run(id), .run, r.label ?? written, States.run(run?.state))
         }
         // the kinds MB-659 adds, each by its proto id and with its resource's own state
-        if let id = o._extension?.value {
-            let e = first(l?.extensions, { $0.id?.value }, id)
+        if let id = o._extension?.id {
+            let e = first(l?.extensions, { $0.id }, id)
             return made(Ref.ext(id), .ext, e?.name ?? r.label ?? written, States.ext(e))
         }
-        if let id = o.pane?.value {
-            let p = first(l?.panes, { $0.id?.value }, id)
+        if let id = o.pane?.id {
+            let p = first(l?.panes, { $0.id }, id)
             return made(Ref.pane(id), .pane, p?.title ?? r.label ?? written, BoardV1.word(p?.state, "STATE_"))
         }
-        if let id = o.call?.value {
-            let c = first(l?.calls, { $0.id?.value }, id)
+        if let id = o.call?.id {
+            let c = first(l?.calls, { $0.id }, id)
             let live = c?.state == "STATE_LIVE", n = c?.members?.count ?? 0
             return made(Ref.call(id), .call, live && n > 0 ? "Call · \(n) in" : r.label ?? written, BoardV1.word(c?.state, "STATE_"))
         }
-        if let id = o.job?.value {
-            let j = first(l?.jobs, { $0.id?.value }, id)
+        if let id = o.job?.id {
+            let j = first(l?.jobs, { $0.id }, id)
             return made(Ref.job(id), .job, j?.kind ?? r.label ?? written, States.job(j?.state))
         }
-        if let id = o.approval?.value {
-            let a = first(l?.approvals, { $0.id?.value }, id)
+        if let id = o.approval?.id {
+            let a = first(l?.approvals, { $0.id }, id)
             return made(Ref.approval(id), .approval, a?.summary ?? r.label ?? written, States.approval(a?.state))
         }
-        if let path = o.needRecord?.value {
-            let n = first(l?.needRecords, { $0.id?.value }, path)
+        if let path = o.needRecord?.id {
+            let n = first(l?.needRecords, { $0.id }, path)
             return made(Ref.needs(path), .needs, n?.title ?? r.label ?? written, States.needs(n))
         }
-        if let id = o.terminal?.value {
-            let t = first(l?.terminals, { $0.id?.value }, id)
+        if let id = o.terminal?.id {
+            let t = first(l?.terminals, { $0.id }, id)
             return made(Ref.terminal(id), .terminal, r.label ?? written, t?.live.map { $0 ? "live" : "ended" })
         }
-        if let name = o.secret?.value {                    // a name only, never a value
-            let sec = first(l?.secrets, { $0.name?.value }, name)
+        if let s = o.secret, let key = s.id ?? s.name {      // a name only, never a value; kept by its id (TYPES-20)
+            let sec = first(l?.secrets, { $0.id }, key) ?? first(l?.secrets, { $0.name }, key)
+            let name = s.name ?? sec?.name ?? key                  // its link is its name (MB-660 A): the vault finds it so
             return made(Ref.secret(name), .secret, name, States.secret(sec))
         }
         return nil

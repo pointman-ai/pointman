@@ -188,126 +188,149 @@ def _timestamp_out(v: datetime.datetime) -> str:
     return v.strftime("%Y-%m-%dT%H:%M:%S") + frac + "Z"
 
 
-# ---------------------------------------------------------------- pointman/v1/ids.proto
-
-
-@dataclass(kw_only=True)
-class ThreadId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class PostId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class BlockId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class MemberId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class DeviceId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class FileId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class FileVersionId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class TaskId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class MachineId(Message):
-    """A machine, by its name (mac-m4, nixos, Studio_2): core keys machines by name, so there's no number and no
-    prefix (typesagents, 5918 [19749]). Any name core has, older ones too; the call that names a new machine
-    checks its form (typespeople, [19754]).
-    """
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class RunId(Message):
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class JobId(Message):
-    """A job a node runs."""
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class SignInId(Message):
-    """A sign-in waiting for its account."""
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class QuestionId(Message):
-    """A question asked of a person."""
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class PermissionId(Message):
-    """A permission rule."""
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class PaneId(Message):
-    """A panel on a device."""
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
-class ExtensionId(Message):
-    """An extension, by its slug (rota, github, voice), as its manifest and the catalogue name it. A grant's server
-    name ("claude.ai Gmail") is free text, a string, not this.
-    """
-
-    value: str = ""
-
-
-# ---------------------------------------------------------------- pointman/v1/people.proto
+# ---------------------------------------------------------------- pointman/v1/refs.proto
 
 
 @dataclass(kw_only=True)
 class MemberRef(Message):
-    """A member the way people name them: an id, or a handle."""
+    """A member: a person or an agent."""
 
-    id: MemberId | None = None
-    handle: str | None = None
+    # Core's id: mem_412. It never changes.
+    id: str = ""
+    # Its handle, with no @: scene.
+    name: str = ""
+
+
+@dataclass(kw_only=True)
+class TaskRef(Message):
+    """A task."""
+
+    # Core's id: task_412. It never changes.
+    id: str = ""
+    # Its ref: MB-12; a past one (before a move) finds it too.
+    name: str = ""
+
+
+@dataclass(kw_only=True)
+class ItemRef(Message):
+    """Any initiative, project, epic or task: what needs and relations point at."""
+
+    # Its id. It never changes.
+    id: str = ""
+    # A project's key (MB), an epic's or task's ref (MB-12), or an initiative's slug (core-model).
+    name: str = ""
+
+
+@dataclass(kw_only=True)
+class MachineRef(Message):
+    """A machine with a node (TYPES-19: core's number, no longer its name)."""
+
+    # Core's id: machine_412. It never changes.
+    id: str = ""
+    # Its hostname: mac-m4.
+    name: str = ""
+
+
+@dataclass(kw_only=True)
+class SecretRef(Message):
+    """An item in the vault (never its value). Its id is new with TYPES-19: the vault keys items by name today."""
+
+    # Core's id: secret_412. It never changes.
+    id: str = ""
+    # Its name: OPENAI_API_KEY.
+    name: str = ""
+
+
+@dataclass(kw_only=True)
+class DeviceRef(Message):
+    """One of your devices, by its key."""
+
+    # Core's id: dev_412. It never changes.
+    id: str = ""
+    # Its short name in pane addresses: iphone (James's iPhone is its label).
+    name: str = ""
+
+
+@dataclass(kw_only=True)
+class ThreadRef(Message):
+    """A thread."""
+
+    # Core's id: thr_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class PostRef(Message):
+    """A post."""
+
+    # Core's id: post_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class FileRef(Message):
+    """A file."""
+
+    # Core's id: file_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class FileVersionRef(Message):
+    """One version of a file."""
+
+    # Core's id: ver_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class RunRef(Message):
+    """An agent's run (a workflow's is WorkflowRunRef)."""
+
+    # Core's id: run_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class JobRef(Message):
+    """A job a node runs."""
+
+    # Core's id: job_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class SignInRef(Message):
+    """A sign-in waiting for its account."""
+
+    # Core's id: sgn_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class PaneRef(Message):
+    """A panel on a device."""
+
+    # Core's id: pane_412. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class ExtensionRef(Message):
+    """An extension. Its id is its name (rota), as its manifest and the catalogue give it, so it has only `id`."""
+
+    # Its id. It never changes.
+    id: str = ""
+
+
+@dataclass(kw_only=True)
+class CommandRef(Message):
+    """A command an extension runs: the node's own id, also its work folder's name (req-412 for core's job, local-…
+    for the node socket's ext.call).
+    """
+
+    # Its id. It never changes.
+    id: str = ""
 
 
 # ---------------------------------------------------------------- pointman/v1/waterfall.proto
@@ -389,12 +412,12 @@ class WaterfallView(Message):
     # The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
     compact: bool = False
     # The thread it's the trace of: ↩ on a compact one's header opens its full trace.
-    thread: ThreadId | None = None
+    thread: ThreadRef | None = None
     # Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
     # its id.
     spans: list[WaterfallView.Span] = _field(default_factory=list)
     # Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
-    machine: MachineId | None = None
+    machine: MachineRef | None = None
 
 
 # ---------------------------------------------------------------- pointman/v1/traces.proto
@@ -410,7 +433,7 @@ class TracesView(Message):
         """
 
         id: str = ""
-        thread: ThreadId | None = None
+        thread: ThreadRef | None = None
         title: str = ""
         state: WaterfallView.State = 0
         # Its first and last agent activity; no end while it's live.
@@ -419,7 +442,7 @@ class TracesView(Message):
         # Every agent that worked in it, the first to start first.
         agents: list[MemberRef] = _field(default_factory=list)
         # The machine the row is from; merged rows join theirs.
-        machines: list[MachineId] = _field(default_factory=list)
+        machines: list[MachineRef] = _field(default_factory=list)
         totals: WaterfallView.Totals | None = None
 
     # How far back it lists.
@@ -452,7 +475,7 @@ class Block(Message):
     and change through the pane's own updates, not through these routes, since panels aren't stored in core.
     """
 
-    id: BlockId | None = None
+    id: str = ""
     # The name a Today section or a panel gives its block (todos, ring.nodes), which inputs say; a post's has `id`.
     name: str | None = None
     text: Text | None = None
@@ -656,7 +679,7 @@ class List(Message):
         title: str = ""
         subtitle: str | None = None
         markdown: str | None = None
-        who: MemberId | None = None
+        who: MemberRef | None = None
         at: datetime.datetime | None = None
         link: str | None = None
         badge: str | None = None
@@ -680,8 +703,9 @@ class Files(Message):
     @dataclass(kw_only=True)
     class FileRef(Message):
 
-        file: FileId | None = None
-        version: FileVersionId | None = None
+        # The file: refs.proto's FileRef, which this message's own name hides.
+        file: FileRef | None = None
+        version: FileVersionRef | None = None
         alt: str | None = None
         # An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache:
         # iobugs, thread 7376).
@@ -772,11 +796,11 @@ class Ask(Message):
             HOW_ASKED_AGAIN = 4
             HOW_MARKED = 5
 
-        by: MemberId | None = None
+        by: MemberRef | None = None
         choice: int | None = None
         text: str | None = None
         at: datetime.datetime | None = None
-        post: PostId | None = None
+        post: PostRef | None = None
         how: Ask.Answer.How = 0
 
     @dataclass(kw_only=True)
@@ -792,11 +816,13 @@ class Ask(Message):
 
         rule: str = ""
         list: str = ""
-        machine: MachineId | None = None
+        machine: MachineRef | None = None
         why: str = ""
         result: str | None = None
-        id: PermissionId | None = None
+        # The request ApprovePermission and DeclinePermission name.
+        id: str = ""
         file: str = ""
+        # The device that signed its approval: its fingerprint.
         device: str | None = None
 
     @dataclass(kw_only=True)
@@ -823,14 +849,15 @@ class Ask(Message):
 
         text: str = ""
         options: list[Ask.Question.Option] = _field(default_factory=list)
-        id: QuestionId | None = None
+        # The question AnswerQuestion names.
+        id: str = ""
         kind: Ask.Question.Kind = 0
-        machine: MachineId | None = None
+        machine: MachineRef | None = None
         pane: str | None = None
 
     state: Ask.State = 0
-    asker: MemberId | None = None
-    decides: list[MemberId] = _field(default_factory=list)
+    asker: MemberRef | None = None
+    decides: list[MemberRef] = _field(default_factory=list)
     answer: Ask.Answer | None = None
     choice: Ask.Choice | None = None
     permission: Ask.Permission | None = None
@@ -849,9 +876,9 @@ class Spawn(Message):
         STATE_DESPAWNED = 4
         STATE_SETUP = 5
 
-    agent: MemberId | None = None
+    agent: MemberRef | None = None
     client: str | None = None
-    machine: MachineId | None = None
+    machine: MachineRef | None = None
     folder: str | None = None
     state: Spawn.State = 0
     task: str | None = None
@@ -961,27 +988,27 @@ class ExtensionAnswer(Message):
         # Where: its address on that device.
         at: str = ""
 
-    extension: ExtensionId | None = None
+    extension: ExtensionRef | None = None
     # The extension's name, as people know it.
     name: str = ""
     # The command, by its kind (resolve.render).
     command: str = ""
     # The machine it runs on.
-    machine: MachineId | None = None
+    machine: MachineRef | None = None
     # Who asked for it.
-    asked_by: MemberId | None = None
+    asked_by: MemberRef | None = None
     state: ExtensionAnswer.State = 0
     # Failed: why.
     error: str | None = None
     # Done, with what its answer couldn't hold, or a pane it couldn't open.
     problems: list[str] = _field(default_factory=list)
     # The job that runs it, on its machine's node.
-    job: JobId | None = None
+    job: JobRef | None = None
     # The button tapped to run it again, by its title, and who tapped it.
     tapped: str | None = None
-    tapped_by: MemberId | None = None
+    tapped_by: MemberRef | None = None
     # The device a pane its answer opens goes to: the asking app's.
-    asked_on: DeviceId | None = None
+    asked_on: DeviceRef | None = None
     # The pane its answer opened.
     pane: ExtensionAnswer.Pane | None = None
 
@@ -991,17 +1018,6 @@ class Empty(Message):
 
     title: str = ""
     note: str | None = None
-
-
-# ---------------------------------------------------------------- pointman/v1/projects.proto
-
-
-@dataclass(kw_only=True)
-class TaskRef(Message):
-    """A task named the way people name it (cairn, 5918 [19459]): its id, or its ref, current or past (MB-625)."""
-
-    id: TaskId | None = None
-    ref: str | None = None
 
 
 # ---------------------------------------------------------------- pointman/v1/nodes.proto
@@ -1066,12 +1082,12 @@ class PaneFormat(enum.IntEnum):
 class PaneContext(Message):
     """What the person is looking at, ids only, passed to the pane."""
 
-    thread: ThreadId | None = None
+    thread: ThreadRef | None = None
     # A task, epic or project: its ref (MB-321) or id.
-    item: str | None = None
+    item: ItemRef | None = None
     agent: MemberRef | None = None
-    post: PostId | None = None
-    file: FileId | None = None
+    post: PostRef | None = None
+    file: FileRef | None = None
     # A place in a file: its path, and lines from `line` to `end`.
     path: str | None = None
     line: int | None = None
@@ -1196,21 +1212,12 @@ class Protocol(enum.IntEnum):
 
 
 @dataclass(kw_only=True)
-class CommandId(Message):
-    """A command's id: the node's own, also its work folder's name (req-412 for core's job, local-… for the node
-    socket's ext.call).
-    """
-
-    value: str = ""
-
-
-@dataclass(kw_only=True)
 class InitializeRequest(Message):
 
     protocol: Protocol = 0
     # The node's name.
     node: str = ""
-    machine: MachineId | None = None
+    machine: MachineRef | None = None
     # What its config.toml sets (vault names, never secrets).
     settings: dict[str, Any] | None = None
     # Its work folder: each command's is a folder in it.
@@ -1245,7 +1252,7 @@ class ShutdownResponse(Message):
 @dataclass(kw_only=True)
 class CommandStartRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # One of its manifest's [[commands]].
     kind: str = ""
     # What the command was given, as its manifest's params say.
@@ -1266,7 +1273,7 @@ class CommandStartResponse(Message):
 @dataclass(kw_only=True)
 class CommandCancelRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1279,7 +1286,7 @@ class CommandCancelResponse(Message):
 @dataclass(kw_only=True)
 class ProgressRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # From 0 to 1; unset when it can't tell.
     fraction: float | None = None
     # What it's doing, in a few words.
@@ -1299,7 +1306,7 @@ class OutputRequest(Message):
         ROLE_THUMB = 4
         ROLE_CONTACT_SHEET = 5
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # In its work folder.
     path: str = ""
     # What it is: sequence, image, video, page, model.
@@ -1312,7 +1319,7 @@ class OutputRequest(Message):
 @dataclass(kw_only=True)
 class DoneRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # What it answers, as its manifest says.
     result: Any | None = None
 
@@ -1320,7 +1327,7 @@ class DoneRequest(Message):
 @dataclass(kw_only=True)
 class FailedRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # Why, for a person.
     error: str = ""
     # Worth trying again later.
@@ -1334,7 +1341,7 @@ class FailedRequest(Message):
 @dataclass(kw_only=True)
 class CheckpointRequest(Message):
 
-    id: CommandId | None = None
+    command: CommandRef | None = None
     # Small; unset forgets it.
     state: Any | None = None
 
@@ -1351,7 +1358,7 @@ class EventRequest(Message):
 @dataclass(kw_only=True)
 class PaneOpenRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # Which of its [[panes]].
     open: str = ""
     # What it opens on: a link's, an item's or a command's fields, its own.
@@ -1438,7 +1445,7 @@ class PaneOpenResponse(Message):
 @dataclass(kw_only=True)
 class PaneInputRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # The apps' count of the pane's inputs, which a refusal names.
     seq: int = 0
     event: PaneInput | None = None
@@ -1452,12 +1459,12 @@ class PaneInputResponse(Message):
 @dataclass(kw_only=True)
 class PaneControlRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # Until when; unset: nobody controls it now.
     until: datetime.datetime | None = None
-    # Who: the person, and their device's name.
+    # Who: the person, and their device.
     by: MemberRef | None = None
-    device: str | None = None
+    device: DeviceRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1468,21 +1475,21 @@ class PaneControlResponse(Message):
 @dataclass(kw_only=True)
 class PaneContextRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     context: PaneContext | None = None
 
 
 @dataclass(kw_only=True)
 class PaneCloseRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     reason: str = ""
 
 
 @dataclass(kw_only=True)
 class PaneViewersRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # How many of the apps are attached now.
     attached: int = 0
 
@@ -1490,7 +1497,7 @@ class PaneViewersRequest(Message):
 @dataclass(kw_only=True)
 class PaneMicRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # In order, from 0.
     seq: int = 0
     # When it was captured, as the app's clock says, in milliseconds.
@@ -1502,28 +1509,28 @@ class PaneMicRequest(Message):
 @dataclass(kw_only=True)
 class PaneSetRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     content: PaneContent | None = None
 
 
 @dataclass(kw_only=True)
 class PaneEditRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     edits: list[PaneEdit] = _field(default_factory=list)
 
 
 @dataclass(kw_only=True)
 class PaneTitleRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     title: str = ""
 
 
 @dataclass(kw_only=True)
 class PaneClosedRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # Unset: closed.
     reason: str = ""
 
@@ -1531,7 +1538,7 @@ class PaneClosedRequest(Message):
 @dataclass(kw_only=True)
 class PaneFrameRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     captured_ms: int = 0
     width: int = 0
     height: int = 0
@@ -1542,7 +1549,7 @@ class PaneFrameRequest(Message):
 @dataclass(kw_only=True)
 class PaneAudioRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     captured_ms: int = 0
     # A video pane's: whole ADTS frames, at most 64 KiB.
     aac: bytes | None = None
@@ -1553,13 +1560,13 @@ class PaneAudioRequest(Message):
 @dataclass(kw_only=True)
 class PaneFlushRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
 
 
 @dataclass(kw_only=True)
 class PaneEventRequest(Message):
 
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     # At most 64 KiB as JSON, with a `kind` (not flush): the call's app reads it.
     event: dict[str, Any] | None = None
 
@@ -1567,9 +1574,9 @@ class PaneEventRequest(Message):
 @dataclass(kw_only=True)
 class SessionPrepareRequest(Message):
 
-    run: RunId | None = None
+    run: RunRef | None = None
     # The agent.
-    handle: MemberRef | None = None
+    agent: MemberRef | None = None
     # Its client: claude, codex, gemini…
     client: str = ""
     # The folder it runs in.
@@ -1577,6 +1584,10 @@ class SessionPrepareRequest(Message):
     model: str | None = None
     # The connectors its run has.
     connectors: list[str] = _field(default_factory=list)
+    # Which of the client's sealed keys this machine holds, for `key_label` to pick from (EXT-113): the label of each
+    # `<client.key.secret>.<label>`, and "" for `<client.key.secret>` itself. Names only, so a hook can pick a key
+    # without being able to open one. Empty for a client with no vault key.
+    key_labels: list[str] = _field(default_factory=list)
 
 
 @dataclass(kw_only=True)
@@ -1586,6 +1597,10 @@ class SessionPrepareResponse(Message):
     env: dict[str, str] = _field(default_factory=dict)
     # The account it chose, for the run's log.
     account: str | None = None
+    # Which of the client's sealed keys the run uses (EXT-113): the node reads the vault item `<client.key.secret>.<label>`
+    # instead of `<client.key.secret>`. A label is [a-z0-9-], at most 32. Only the key's item changes; the hook still
+    # can't set the key itself.
+    key_label: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -1599,8 +1614,8 @@ class SessionEndedRequest(Message):
         # It hit its account's limit partway (MB-42): the node asks SessionPrepare again for the same run.
         STATUS_LIMITED = 4
 
-    run: RunId | None = None
-    handle: MemberRef | None = None
+    run: RunRef | None = None
+    agent: MemberRef | None = None
     client: str = ""
     # The account SessionPrepare chose.
     account: str | None = None
@@ -1660,7 +1675,7 @@ class CredentialsSignInRequest(Message):
     label: str = ""
     # Who's signing in.
     person: MemberRef | None = None
-    session: SignInId | None = None
+    session: SignInRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1678,7 +1693,7 @@ class CredentialsSignInResponse(Message):
 class CredentialsCodeRequest(Message):
 
     form: str = ""
-    session: SignInId | None = None
+    session: SignInRef | None = None
     # What the person pasted.
     code: str = ""
 
@@ -1694,7 +1709,7 @@ class CredentialsCodeResponse(Message):
 class CredentialsWaitRequest(Message):
 
     form: str = ""
-    session: SignInId | None = None
+    session: SignInRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1851,7 +1866,7 @@ class AgentsJoinRequest(Message):
 
     agent: MemberRef | None = None
     # One of its own call panes, whose context names a thread.
-    pane: PaneId | None = None
+    pane: PaneRef | None = None
     instructions: str | None = None
     effort: AgentsJoinRequest.Effort | None = None
 
@@ -1860,7 +1875,7 @@ class AgentsJoinRequest(Message):
 class AgentsJoinResponse(Message):
 
     # The live session: its run.
-    live: RunId | None = None
+    live: RunRef | None = None
     # The agent's voice, and how fast it speaks.
     voice: str | None = None
     voice_speed: float | None = None
@@ -1869,7 +1884,7 @@ class AgentsJoinResponse(Message):
 @dataclass(kw_only=True)
 class AgentsSayRequest(Message):
 
-    live: RunId | None = None
+    live: RunRef | None = None
     text: str = ""
     # When the person started and stopped speaking, as Unix ms on the node's own clock (VOICE-30,
     # docs/dev/call-video.md): set on a person's turn, unset on a greeting. The node gives the agent what was shared
@@ -1886,7 +1901,7 @@ class AgentsSayResponse(Message):
 @dataclass(kw_only=True)
 class AgentsInterruptRequest(Message):
 
-    live: RunId | None = None
+    live: RunRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1897,7 +1912,7 @@ class AgentsInterruptResponse(Message):
 @dataclass(kw_only=True)
 class AgentsLeaveRequest(Message):
 
-    live: RunId | None = None
+    live: RunRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1908,7 +1923,7 @@ class AgentsLeaveResponse(Message):
 @dataclass(kw_only=True)
 class AgentsTextRequest(Message):
 
-    live: RunId | None = None
+    live: RunRef | None = None
     # One count for each live session's notifications, from 0.
     seq: int = 0
     text: str = ""
@@ -1922,7 +1937,7 @@ class AgentsToolRequest(Message):
         STATE_START = 1
         STATE_END = 2
 
-    live: RunId | None = None
+    live: RunRef | None = None
     seq: int = 0
     # The tool.
     name: str = ""
@@ -1932,7 +1947,7 @@ class AgentsToolRequest(Message):
 @dataclass(kw_only=True)
 class AgentsTurnRequest(Message):
 
-    live: RunId | None = None
+    live: RunRef | None = None
     seq: int = 0
     # What it said.
     text: str = ""
@@ -1951,7 +1966,7 @@ class AgentsLeftRequest(Message):
         REASON_ERROR = 4
         REASON_ENDED = 5
 
-    live: RunId | None = None
+    live: RunRef | None = None
     seq: int = 0
     reason: AgentsLeftRequest.Reason = 0
     error: str | None = None
@@ -1961,7 +1976,7 @@ class AgentsLeftRequest(Message):
 class SecretGetRequest(Message):
 
     # A vault item its permissions.secrets name or cover.
-    name: str = ""
+    secret: SecretRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1995,10 +2010,10 @@ class FilesPublishRequest(Message):
 @dataclass(kw_only=True)
 class FilesPublishResponse(Message):
 
-    file: FileId | None = None
-    version: FileVersionId | None = None
+    file: FileRef | None = None
+    version: FileVersionRef | None = None
     # The post it made, when it posted.
-    post: PostId | None = None
+    post: PostRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -2039,7 +2054,7 @@ class OwnFile(Message):
     version: int = 0
     updated_at: datetime.datetime | None = None
     # The machine that wrote it.
-    by: MachineId | None = None
+    by: MachineRef | None = None
     # FilesGet's only.
     text: str | None = None
 
@@ -2073,13 +2088,13 @@ class AgentsSessionsResponse(Message):
 class AgentSessionOnMachine(Message):
     """An agent this machine wakes, and its latest session here."""
 
-    handle: MemberRef | None = None
+    agent: MemberRef | None = None
     # Unset: not woken since the node began keeping them.
     client: str | None = None
     # What the node resumes it with.
     session_id: str = ""
     # The thread of its latest wake.
-    thread: ThreadId | None = None
+    thread: ThreadRef | None = None
     # The folder that wake started it in.
     folder: str | None = None
 
@@ -2087,7 +2102,7 @@ class AgentSessionOnMachine(Message):
 @dataclass(kw_only=True)
 class BoardPostRequest(Message):
 
-    thread: ThreadId | None = None
+    thread: ThreadRef | None = None
     # Not a slash command.
     text: str = ""
     # Drawn under the text.
@@ -2096,12 +2111,14 @@ class BoardPostRequest(Message):
     # posted by the extension's own robot (EXT-83).
     tasks: list[TaskRef] = _field(default_factory=list)
     links: list[str] = _field(default_factory=list)
+    # The main-stream post whose side thread it goes in, in the same thread.
+    side_of: PostRef | None = None
 
 
 @dataclass(kw_only=True)
 class BoardPostResponse(Message):
 
-    post: PostId | None = None
+    post: PostRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -2126,30 +2143,28 @@ class CoreCallResponse(Message):
 
 # ---------------------------------------------------------------- fields, set once every class is
 
-ThreadId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-PostId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-BlockId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-MemberId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-DeviceId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-FileId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-FileVersionId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-TaskId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-MachineId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-RunId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-JobId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-SignInId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-QuestionId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-PermissionId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-PaneId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-ExtensionId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-MemberRef._SPEC = (('id', 'id', 'message', MemberId, 'opt', 'kind'), ('handle', 'handle', 'string', None, 'opt', 'kind'))
-MemberRef._ONEOFS = {'kind': ('id', 'handle')}
+MemberRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
+TaskRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
+ItemRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
+MachineRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
+SecretRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
+DeviceRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
+ThreadRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+PostRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+FileRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+FileVersionRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+RunRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+JobRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+SignInRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+PaneRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+ExtensionRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+CommandRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 WaterfallView.Totals._SPEC = (('ms', 'ms', 'int64', None, 'one', None), ('cost_usd', 'costUsd', 'double', None, 'one', None), ('tokens', 'tokens', 'int64', None, 'one', None), ('tokens_cached', 'tokensCached', 'int64', None, 'one', None), ('llm_calls', 'llmCalls', 'int64', None, 'one', None), ('tool_calls', 'toolCalls', 'int64', None, 'one', None), ('errors', 'errors', 'int64', None, 'one', None))
 WaterfallView.Span._SPEC = (('id', 'id', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('kind', 'kind', 'enum', WaterfallView.Span.Kind, 'one', None), ('name', 'name', 'string', None, 'one', None), ('detail', 'detail', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('model', 'model', 'string', None, 'opt', None), ('service', 'service', 'string', None, 'opt', None), ('start_ms', 'startMs', 'int64', None, 'one', None), ('end_ms', 'endMs', 'int64', None, 'opt', None), ('cost_usd', 'costUsd', 'double', None, 'opt', None), ('tokens_in', 'tokensIn', 'int64', None, 'opt', None), ('tokens_out', 'tokensOut', 'int64', None, 'opt', None), ('tokens_cached', 'tokensCached', 'int64', None, 'opt', None), ('state', 'state', 'enum', WaterfallView.Span.State, 'one', None), ('input', 'input', 'string', None, 'opt', None), ('output', 'output', 'string', None, 'opt', None), ('withheld', 'withheld', 'bool', None, 'one', None))
-WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineId, 'opt', None))
-TracesView.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('start', 'start', 'timestamp', None, 'opt', None), ('end', 'end', 'timestamp', None, 'opt', None), ('agents', 'agents', 'message', MemberRef, 'rep', None), ('machines', 'machines', 'message', MachineId, 'rep', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None))
+WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
+TracesView.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('start', 'start', 'timestamp', None, 'opt', None), ('end', 'end', 'timestamp', None, 'opt', None), ('agents', 'agents', 'message', MemberRef, 'rep', None), ('machines', 'machines', 'message', MachineRef, 'rep', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None))
 TracesView._SPEC = (('days', 'days', 'int32', None, 'one', None), ('more', 'more', 'bool', None, 'one', None), ('loading', 'loading', 'bool', None, 'one', None), ('items', 'items', 'message', TracesView.Row, 'rep', None))
-Block._SPEC = (('id', 'id', 'message', BlockId, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('text', 'text', 'message', Text, 'opt', 'family'), ('chart', 'chart', 'message', Chart, 'opt', 'family'), ('list', 'list', 'message', List, 'opt', 'family'), ('files', 'files', 'message', Files, 'opt', 'family'), ('code', 'code', 'message', Code, 'opt', 'family'), ('layout', 'layout', 'message', Layout, 'opt', 'family'), ('ask', 'ask', 'message', Ask, 'opt', 'family'), ('spawn', 'spawn', 'message', Spawn, 'opt', 'family'), ('input', 'input', 'message', Input, 'opt', 'family'), ('view', 'view', 'message', View, 'opt', 'family'), ('custom', 'custom', 'message', Custom, 'opt', 'family'), ('empty', 'empty', 'message', Empty, 'opt', 'family'), ('extension_answer', 'extensionAnswer', 'message', ExtensionAnswer, 'opt', 'family'))
+Block._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'opt', None), ('text', 'text', 'message', Text, 'opt', 'family'), ('chart', 'chart', 'message', Chart, 'opt', 'family'), ('list', 'list', 'message', List, 'opt', 'family'), ('files', 'files', 'message', Files, 'opt', 'family'), ('code', 'code', 'message', Code, 'opt', 'family'), ('layout', 'layout', 'message', Layout, 'opt', 'family'), ('ask', 'ask', 'message', Ask, 'opt', 'family'), ('spawn', 'spawn', 'message', Spawn, 'opt', 'family'), ('input', 'input', 'message', Input, 'opt', 'family'), ('view', 'view', 'message', View, 'opt', 'family'), ('custom', 'custom', 'message', Custom, 'opt', 'family'), ('empty', 'empty', 'message', Empty, 'opt', 'family'), ('extension_answer', 'extensionAnswer', 'message', ExtensionAnswer, 'opt', 'family'))
 Block._ONEOFS = {'family': ('text', 'chart', 'list', 'files', 'code', 'layout', 'ask', 'spawn', 'input', 'view', 'custom', 'empty', 'extension_answer')}
 Text.Heading._SPEC = (('level', 'level', 'int32', None, 'one', None), ('subtitle', 'subtitle', 'string', None, 'opt', None))
 Text._SPEC = (('markdown', 'markdown', 'string', None, 'one', None), ('heading', 'heading', 'message', Text.Heading, 'opt', None))
@@ -2162,9 +2177,9 @@ Chart.Annotation._SPEC = (('label', 'label', 'string', None, 'opt', None), ('x',
 Chart.Encoding._SPEC = (('x', 'x', 'message', Chart.Channel, 'opt', None), ('y', 'y', 'message', Chart.Channel, 'opt', None), ('series', 'series', 'message', Chart.Channel, 'opt', None), ('size', 'size', 'message', Chart.Channel, 'opt', None), ('label', 'label', 'message', Chart.Channel, 'opt', None), ('x2', 'x2', 'message', Chart.Channel, 'opt', None), ('z', 'z', 'message', Chart.Channel, 'opt', None))
 Chart.Options._SPEC = (('stacked', 'stacked', 'bool', None, 'one', None), ('normalized', 'normalized', 'bool', None, 'one', None), ('grouped', 'grouped', 'bool', None, 'one', None), ('legend', 'legend', 'bool', None, 'one', None), ('sorted_by', 'sortedBy', 'string', None, 'opt', None), ('descending', 'descending', 'bool', None, 'one', None), ('max', 'max', 'double', None, 'opt', None), ('ring', 'ring', 'bool', None, 'one', None), ('fill', 'fill', 'double', None, 'opt', None))
 Chart._SPEC = (('type', 'type', 'enum', Chart.Type, 'one', None), ('title', 'title', 'string', None, 'one', None), ('description', 'description', 'string', None, 'opt', None), ('data', 'data', 'message', Chart.Data, 'opt', None), ('encoding', 'encoding', 'message', Chart.Encoding, 'opt', None), ('palette', 'palette', 'enum', Chart.Palette, 'one', None), ('options', 'options', 'message', Chart.Options, 'opt', None), ('focus', 'focus', 'string', None, 'rep', None), ('valence', 'valence', 'enum', Chart.Valence, 'map', None), ('annotations', 'annotations', 'message', Chart.Annotation, 'rep', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('link', 'link', 'string', None, 'opt', None), ('tap', 'tap', 'bool', None, 'one', None), ('tooltip', 'tooltip', 'message', Chart.Tooltip, 'opt', None))
-List.Item._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('subtitle', 'subtitle', 'string', None, 'opt', None), ('markdown', 'markdown', 'string', None, 'opt', None), ('who', 'who', 'message', MemberId, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('link', 'link', 'string', None, 'opt', None), ('badge', 'badge', 'string', None, 'opt', None), ('icon', 'icon', 'string', None, 'opt', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('context', 'context', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('swipe', 'swipe', 'message', Input.Actions.Button, 'rep', None))
+List.Item._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('subtitle', 'subtitle', 'string', None, 'opt', None), ('markdown', 'markdown', 'string', None, 'opt', None), ('who', 'who', 'message', MemberRef, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('link', 'link', 'string', None, 'opt', None), ('badge', 'badge', 'string', None, 'opt', None), ('icon', 'icon', 'string', None, 'opt', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('context', 'context', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('swipe', 'swipe', 'message', Input.Actions.Button, 'rep', None))
 List._SPEC = (('style', 'style', 'enum', List.Style, 'one', None), ('items', 'items', 'message', List.Item, 'rep', None), ('limit', 'limit', 'int32', None, 'opt', None), ('tap', 'tap', 'bool', None, 'one', None), ('more', 'more', 'bool', None, 'one', None))
-Files.FileRef._SPEC = (('file', 'file', 'message', FileId, 'opt', None), ('version', 'version', 'message', FileVersionId, 'opt', None), ('alt', 'alt', 'string', None, 'opt', None), ('width', 'width', 'double', None, 'opt', None), ('height', 'height', 'double', None, 'opt', None))
+Files.FileRef._SPEC = (('file', 'file', 'message', FileRef, 'opt', None), ('version', 'version', 'message', FileVersionRef, 'opt', None), ('alt', 'alt', 'string', None, 'opt', None), ('width', 'width', 'double', None, 'opt', None), ('height', 'height', 'double', None, 'opt', None))
 Files._SPEC = (('files', 'files', 'message', Files.FileRef, 'rep', None),)
 Code.Source._SPEC = (('text', 'text', 'string', None, 'one', None), ('language', 'language', 'string', None, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('first_line', 'firstLine', 'int32', None, 'opt', None), ('from_line', 'fromLine', 'int32', None, 'opt', None), ('to_line', 'toLine', 'int32', None, 'opt', None))
 Code.Diff.FileDiff._SPEC = (('path', 'path', 'string', None, 'one', None), ('previous_path', 'previousPath', 'string', None, 'opt', None), ('status', 'status', 'string', None, 'one', None), ('additions', 'additions', 'int32', None, 'opt', None), ('deletions', 'deletions', 'int32', None, 'opt', None), ('patch', 'patch', 'string', None, 'one', None))
@@ -2176,15 +2191,15 @@ Layout.Tabs.Tab._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 't
 Layout.Tabs._SPEC = (('tabs', 'tabs', 'message', Layout.Tabs.Tab, 'rep', None), ('selected', 'selected', 'string', None, 'opt', None))
 Layout._SPEC = (('stack', 'stack', 'message', Layout.Stack, 'opt', 'kind'), ('tabs', 'tabs', 'message', Layout.Tabs, 'opt', 'kind'))
 Layout._ONEOFS = {'kind': ('stack', 'tabs')}
-Ask.Answer._SPEC = (('by', 'by', 'message', MemberId, 'opt', None), ('choice', 'choice', 'int32', None, 'opt', None), ('text', 'text', 'string', None, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('post', 'post', 'message', PostId, 'opt', None), ('how', 'how', 'enum', Ask.Answer.How, 'one', None))
+Ask.Answer._SPEC = (('by', 'by', 'message', MemberRef, 'opt', None), ('choice', 'choice', 'int32', None, 'opt', None), ('text', 'text', 'string', None, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('how', 'how', 'enum', Ask.Answer.How, 'one', None))
 Ask.Choice._SPEC = (('options', 'options', 'string', None, 'rep', None), ('pick', 'pick', 'int32', None, 'opt', None))
-Ask.Permission._SPEC = (('rule', 'rule', 'string', None, 'one', None), ('list', 'list', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineId, 'opt', None), ('why', 'why', 'string', None, 'one', None), ('result', 'result', 'string', None, 'opt', None), ('id', 'id', 'message', PermissionId, 'opt', None), ('file', 'file', 'string', None, 'one', None), ('device', 'device', 'string', None, 'opt', None))
+Ask.Permission._SPEC = (('rule', 'rule', 'string', None, 'one', None), ('list', 'list', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('why', 'why', 'string', None, 'one', None), ('result', 'result', 'string', None, 'opt', None), ('id', 'id', 'string', None, 'one', None), ('file', 'file', 'string', None, 'one', None), ('device', 'device', 'string', None, 'opt', None))
 Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None))
 Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None))
-Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'message', QuestionId, 'opt', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineId, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
-Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberId, 'opt', None), ('decides', 'decides', 'message', MemberId, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))
+Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
+Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberRef, 'opt', None), ('decides', 'decides', 'message', MemberRef, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))
 Ask._ONEOFS = {'kind': ('choice', 'permission', 'secret', 'question')}
-Spawn._SPEC = (('agent', 'agent', 'message', MemberId, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('machine', 'machine', 'message', MachineId, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None), ('state', 'state', 'enum', Spawn.State, 'one', None), ('task', 'task', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('label', 'label', 'string', None, 'opt', None))
+Spawn._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None), ('state', 'state', 'enum', Spawn.State, 'one', None), ('task', 'task', 'string', None, 'opt', None), ('note', 'note', 'string', None, 'opt', None), ('label', 'label', 'string', None, 'opt', None))
 Input.Checklist.Item._SPEC = (('id', 'id', 'string', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('done', 'done', 'bool', None, 'one', None), ('link', 'link', 'string', None, 'opt', None))
 Input.Checklist._SPEC = (('items', 'items', 'message', Input.Checklist.Item, 'rep', None), ('add', 'add', 'bool', None, 'one', None), ('reorder', 'reorder', 'bool', None, 'one', None), ('placeholder', 'placeholder', 'string', None, 'opt', None))
 Input.Actions.Button._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('tone', 'tone', 'enum', Tone, 'one', None), ('confirm', 'confirm', 'string', None, 'opt', None))
@@ -2198,12 +2213,10 @@ View._SPEC = (('review', 'review', 'struct', None, 'opt', 'kind'), ('waterfall',
 View._ONEOFS = {'kind': ('review', 'waterfall', 'traces')}
 Custom._SPEC = (('type', 'type', 'string', None, 'one', None), ('value', 'value', 'any', None, 'opt', None), ('fallback', 'fallback', 'message', Block, 'rep', None))
 ExtensionAnswer.Pane._SPEC = (('open', 'open', 'string', None, 'one', None), ('at', 'at', 'string', None, 'one', None))
-ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionId, 'opt', None), ('name', 'name', 'string', None, 'one', None), ('command', 'command', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineId, 'opt', None), ('asked_by', 'askedBy', 'message', MemberId, 'opt', None), ('state', 'state', 'enum', ExtensionAnswer.State, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('problems', 'problems', 'string', None, 'rep', None), ('job', 'job', 'message', JobId, 'opt', None), ('tapped', 'tapped', 'string', None, 'opt', None), ('tapped_by', 'tappedBy', 'message', MemberId, 'opt', None), ('asked_on', 'askedOn', 'message', DeviceId, 'opt', None), ('pane', 'pane', 'message', ExtensionAnswer.Pane, 'opt', None))
+ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionRef, 'opt', None), ('name', 'name', 'string', None, 'one', None), ('command', 'command', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('asked_by', 'askedBy', 'message', MemberRef, 'opt', None), ('state', 'state', 'enum', ExtensionAnswer.State, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('problems', 'problems', 'string', None, 'rep', None), ('job', 'job', 'message', JobRef, 'opt', None), ('tapped', 'tapped', 'string', None, 'opt', None), ('tapped_by', 'tappedBy', 'message', MemberRef, 'opt', None), ('asked_on', 'askedOn', 'message', DeviceRef, 'opt', None), ('pane', 'pane', 'message', ExtensionAnswer.Pane, 'opt', None))
 Empty._SPEC = (('title', 'title', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
-TaskRef._SPEC = (('id', 'id', 'message', TaskId, 'opt', 'kind'), ('ref', 'ref', 'string', None, 'opt', 'kind'))
-TaskRef._ONEOFS = {'kind': ('id', 'ref')}
 Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
-PaneContext._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('item', 'item', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostId, 'opt', None), ('file', 'file', 'message', FileId, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None))
+PaneContext._SPEC = (('thread', 'thread', 'message', ThreadRef, 'opt', None), ('item', 'item', 'message', ItemRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('file', 'file', 'message', FileRef, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None))
 PaneContent._SPEC = (('blocks', 'blocks', 'message', Block, 'rep', None), ('board', 'board', 'struct', None, 'opt', None))
 PaneEdit.Insert._SPEC = (('block', 'block', 'message', Block, 'opt', None), ('parent', 'parent', 'string', None, 'opt', None), ('after', 'after', 'string', None, 'opt', None))
 PaneEdit.Replace._SPEC = (('block', 'block', 'message', Block, 'opt', None), ('keep_items', 'keepItems', 'bool', None, 'one', None))
@@ -2216,22 +2229,21 @@ PaneEdit.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('cells', 'cell
 PaneEdit._SPEC = (('insert', 'insert', 'message', PaneEdit.Insert, 'opt', 'edit'), ('replace', 'replace', 'message', PaneEdit.Replace, 'opt', 'edit'), ('remove', 'remove', 'string', None, 'opt', 'edit'), ('move', 'move', 'message', PaneEdit.Move, 'opt', 'edit'), ('put_items', 'putItems', 'message', PaneEdit.Items, 'opt', 'edit'), ('remove_items', 'removeItems', 'message', PaneEdit.ItemIds, 'opt', 'edit'))
 PaneEdit._ONEOFS = {'edit': ('insert', 'replace', 'remove', 'move', 'put_items', 'remove_items')}
 PaneInput._SPEC = (('kind', 'kind', 'string', None, 'one', None), ('fields', 'fields', 'struct', None, 'opt', None))
-CommandId._SPEC = (('value', 'value', 'string', None, 'one', None),)
-InitializeRequest._SPEC = (('protocol', 'protocol', 'enum', Protocol, 'one', None), ('node', 'node', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineId, 'opt', None), ('settings', 'settings', 'struct', None, 'opt', None), ('work_dir', 'workDir', 'string', None, 'one', None), ('state_dir', 'stateDir', 'string', None, 'one', None), ('config_dir', 'configDir', 'string', None, 'one', None), ('roots', 'roots', 'string', None, 'rep', None))
+InitializeRequest._SPEC = (('protocol', 'protocol', 'enum', Protocol, 'one', None), ('node', 'node', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('settings', 'settings', 'struct', None, 'opt', None), ('work_dir', 'workDir', 'string', None, 'one', None), ('state_dir', 'stateDir', 'string', None, 'one', None), ('config_dir', 'configDir', 'string', None, 'one', None), ('roots', 'roots', 'string', None, 'rep', None))
 InitializeResponse._SPEC = (('protocol', 'protocol', 'enum', Protocol, 'one', None), ('id', 'id', 'string', None, 'one', None), ('version', 'version', 'string', None, 'one', None))
 ShutdownRequest._SPEC = ()
 ShutdownResponse._SPEC = ()
-CommandStartRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('kind', 'kind', 'string', None, 'one', None), ('params', 'params', 'struct', None, 'opt', None), ('work', 'work', 'string', None, 'one', None), ('checkpoint', 'checkpoint', 'value', None, 'opt', None))
+CommandStartRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('kind', 'kind', 'string', None, 'one', None), ('params', 'params', 'struct', None, 'opt', None), ('work', 'work', 'string', None, 'one', None), ('checkpoint', 'checkpoint', 'value', None, 'opt', None))
 CommandStartResponse._SPEC = (('already', 'already', 'bool', None, 'one', None),)
-CommandCancelRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None),)
+CommandCancelRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None),)
 CommandCancelResponse._SPEC = (('found', 'found', 'bool', None, 'one', None),)
-ProgressRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('fraction', 'fraction', 'double', None, 'opt', None), ('stage', 'stage', 'string', None, 'opt', None), ('detail', 'detail', 'struct', None, 'opt', None))
-OutputRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('path', 'path', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('role', 'role', 'enum', OutputRequest.Role, 'one', None), ('meta', 'meta', 'struct', None, 'opt', None))
-DoneRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('result', 'result', 'value', None, 'opt', None))
-FailedRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('error', 'error', 'string', None, 'one', None), ('retry', 'retry', 'bool', None, 'one', None), ('cancelled', 'cancelled', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None))
-CheckpointRequest._SPEC = (('id', 'id', 'message', CommandId, 'opt', None), ('state', 'state', 'value', None, 'opt', None))
+ProgressRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('fraction', 'fraction', 'double', None, 'opt', None), ('stage', 'stage', 'string', None, 'opt', None), ('detail', 'detail', 'struct', None, 'opt', None))
+OutputRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('path', 'path', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('role', 'role', 'enum', OutputRequest.Role, 'one', None), ('meta', 'meta', 'struct', None, 'opt', None))
+DoneRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('result', 'result', 'value', None, 'opt', None))
+FailedRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('error', 'error', 'string', None, 'one', None), ('retry', 'retry', 'bool', None, 'one', None), ('cancelled', 'cancelled', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None))
+CheckpointRequest._SPEC = (('command', 'command', 'message', CommandRef, 'opt', None), ('state', 'state', 'value', None, 'opt', None))
 EventRequest._SPEC = (('name', 'name', 'string', None, 'one', None), ('data', 'data', 'struct', None, 'opt', None))
-PaneOpenRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('open', 'open', 'string', None, 'one', None), ('target', 'target', 'struct', None, 'opt', None), ('context', 'context', 'message', PaneContext, 'opt', None), ('viewer', 'viewer', 'message', PaneViewer, 'opt', None))
+PaneOpenRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('open', 'open', 'string', None, 'one', None), ('target', 'target', 'struct', None, 'opt', None), ('context', 'context', 'message', PaneContext, 'opt', None), ('viewer', 'viewer', 'message', PaneViewer, 'opt', None))
 PaneViewer._SPEC = (('person', 'person', 'message', MemberRef, 'opt', None),)
 PaneOpenResponse.Page._SPEC = (('path', 'path', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'opt', None))
 PaneOpenResponse.Video.Audio._SPEC = (('codec', 'codec', 'enum', PaneOpenResponse.Video.Audio.Codec, 'one', None), ('rate', 'rate', 'int32', None, 'one', None), ('channels', 'channels', 'int32', None, 'one', None))
@@ -2240,36 +2252,36 @@ PaneOpenResponse.Call.Sound._SPEC = (('codec', 'codec', 'enum', PaneOpenResponse
 PaneOpenResponse.Call._SPEC = (('down', 'down', 'message', PaneOpenResponse.Call.Sound, 'opt', None), ('up', 'up', 'message', PaneOpenResponse.Call.Sound, 'opt', None))
 PaneOpenResponse._SPEC = (('format', 'format', 'enum', PaneFormat, 'one', None), ('title', 'title', 'string', None, 'opt', None), ('content', 'content', 'message', PaneContent, 'opt', 'first'), ('page', 'page', 'message', PaneOpenResponse.Page, 'opt', 'first'), ('video', 'video', 'message', PaneOpenResponse.Video, 'opt', 'first'), ('call', 'call', 'message', PaneOpenResponse.Call, 'opt', 'first'))
 PaneOpenResponse._ONEOFS = {'first': ('content', 'page', 'video', 'call')}
-PaneInputRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('event', 'event', 'message', PaneInput, 'opt', None))
+PaneInputRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('event', 'event', 'message', PaneInput, 'opt', None))
 PaneInputResponse._SPEC = ()
-PaneControlRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('until', 'until', 'timestamp', None, 'opt', None), ('by', 'by', 'message', MemberRef, 'opt', None), ('device', 'device', 'string', None, 'opt', None))
+PaneControlRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('until', 'until', 'timestamp', None, 'opt', None), ('by', 'by', 'message', MemberRef, 'opt', None), ('device', 'device', 'message', DeviceRef, 'opt', None))
 PaneControlResponse._SPEC = ()
-PaneContextRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('context', 'context', 'message', PaneContext, 'opt', None))
-PaneCloseRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('reason', 'reason', 'string', None, 'one', None))
-PaneViewersRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('attached', 'attached', 'int32', None, 'one', None))
-PaneMicRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('opus', 'opus', 'bytes', None, 'one', None))
-PaneSetRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('content', 'content', 'message', PaneContent, 'opt', None))
-PaneEditRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('edits', 'edits', 'message', PaneEdit, 'rep', None))
-PaneTitleRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('title', 'title', 'string', None, 'one', None))
-PaneClosedRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('reason', 'reason', 'string', None, 'one', None))
-PaneFrameRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('width', 'width', 'int32', None, 'one', None), ('height', 'height', 'int32', None, 'one', None), ('jpeg', 'jpeg', 'bytes', None, 'one', None))
-PaneAudioRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('aac', 'aac', 'bytes', None, 'opt', 'sound'), ('opus', 'opus', 'bytes', None, 'opt', 'sound'))
+PaneContextRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('context', 'context', 'message', PaneContext, 'opt', None))
+PaneCloseRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('reason', 'reason', 'string', None, 'one', None))
+PaneViewersRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('attached', 'attached', 'int32', None, 'one', None))
+PaneMicRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('opus', 'opus', 'bytes', None, 'one', None))
+PaneSetRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('content', 'content', 'message', PaneContent, 'opt', None))
+PaneEditRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('edits', 'edits', 'message', PaneEdit, 'rep', None))
+PaneTitleRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('title', 'title', 'string', None, 'one', None))
+PaneClosedRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('reason', 'reason', 'string', None, 'one', None))
+PaneFrameRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('width', 'width', 'int32', None, 'one', None), ('height', 'height', 'int32', None, 'one', None), ('jpeg', 'jpeg', 'bytes', None, 'one', None))
+PaneAudioRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('captured_ms', 'capturedMs', 'int64', None, 'one', None), ('aac', 'aac', 'bytes', None, 'opt', 'sound'), ('opus', 'opus', 'bytes', None, 'opt', 'sound'))
 PaneAudioRequest._ONEOFS = {'sound': ('aac', 'opus')}
-PaneFlushRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None),)
-PaneEventRequest._SPEC = (('pane', 'pane', 'message', PaneId, 'opt', None), ('event', 'event', 'struct', None, 'opt', None))
-SessionPrepareRequest._SPEC = (('run', 'run', 'message', RunId, 'opt', None), ('handle', 'handle', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'one', None), ('model', 'model', 'string', None, 'opt', None), ('connectors', 'connectors', 'string', None, 'rep', None))
-SessionPrepareResponse._SPEC = (('env', 'env', 'string', None, 'map', None), ('account', 'account', 'string', None, 'opt', None))
-SessionEndedRequest._SPEC = (('run', 'run', 'message', RunId, 'opt', None), ('handle', 'handle', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('account', 'account', 'string', None, 'opt', None), ('status', 'status', 'enum', SessionEndedRequest.Status, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('limits', 'limits', 'struct', None, 'opt', None))
+PaneFlushRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None),)
+PaneEventRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('event', 'event', 'struct', None, 'opt', None))
+SessionPrepareRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'one', None), ('model', 'model', 'string', None, 'opt', None), ('connectors', 'connectors', 'string', None, 'rep', None), ('key_labels', 'keyLabels', 'string', None, 'rep', None))
+SessionPrepareResponse._SPEC = (('env', 'env', 'string', None, 'map', None), ('account', 'account', 'string', None, 'opt', None), ('key_label', 'keyLabel', 'string', None, 'opt', None))
+SessionEndedRequest._SPEC = (('run', 'run', 'message', RunRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'one', None), ('account', 'account', 'string', None, 'opt', None), ('status', 'status', 'enum', SessionEndedRequest.Status, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('limits', 'limits', 'struct', None, 'opt', None))
 SessionEndedResponse._SPEC = ()
 HealthCheckRequest._SPEC = (('people', 'people', 'message', MemberRef, 'rep', None),)
 HealthCheckResponse._SPEC = (('parts', 'parts', 'message', Health.Part, 'rep', None),)
 HealthFixRequest._SPEC = (('part', 'part', 'string', None, 'one', None), ('action', 'action', 'enum', Health.Action, 'one', None), ('force', 'force', 'bool', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None))
 HealthFixResponse._SPEC = (('message', 'message', 'string', None, 'one', None), ('url', 'url', 'string', None, 'opt', None))
-CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('session', 'session', 'message', SignInId, 'opt', None))
+CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('session', 'session', 'message', SignInRef, 'opt', None))
 CredentialsSignInResponse._SPEC = (('url', 'url', 'string', None, 'one', None), ('prompt', 'prompt', 'string', None, 'opt', None), ('waits', 'waits', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None))
-CredentialsCodeRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInId, 'opt', None), ('code', 'code', 'string', None, 'one', None))
+CredentialsCodeRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('code', 'code', 'string', None, 'one', None))
 CredentialsCodeResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
-CredentialsWaitRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInId, 'opt', None))
+CredentialsWaitRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None))
 CredentialsWaitResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 McpInfoRequest._SPEC = ()
 McpInfoResponse._SPEC = (('name', 'name', 'string', None, 'one', None), ('instructions', 'instructions', 'string', None, 'opt', None))
@@ -2289,36 +2301,36 @@ OauthSaveRequest._SPEC = (('person', 'person', 'message', MemberRef, 'opt', None
 OauthSaveResponse._SPEC = ()
 OauthPeopleRequest._SPEC = ()
 OauthPeopleResponse._SPEC = (('people', 'people', 'message', MemberRef, 'rep', None),)
-AgentsJoinRequest._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('pane', 'pane', 'message', PaneId, 'opt', None), ('instructions', 'instructions', 'string', None, 'opt', None), ('effort', 'effort', 'enum', AgentsJoinRequest.Effort, 'opt', None))
-AgentsJoinResponse._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('voice', 'voice', 'string', None, 'opt', None), ('voice_speed', 'voiceSpeed', 'double', None, 'opt', None))
-AgentsSayRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('from_ms', 'fromMs', 'int64', None, 'opt', None), ('to_ms', 'toMs', 'int64', None, 'opt', None))
+AgentsJoinRequest._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('pane', 'pane', 'message', PaneRef, 'opt', None), ('instructions', 'instructions', 'string', None, 'opt', None), ('effort', 'effort', 'enum', AgentsJoinRequest.Effort, 'opt', None))
+AgentsJoinResponse._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('voice', 'voice', 'string', None, 'opt', None), ('voice_speed', 'voiceSpeed', 'double', None, 'opt', None))
+AgentsSayRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('from_ms', 'fromMs', 'int64', None, 'opt', None), ('to_ms', 'toMs', 'int64', None, 'opt', None))
 AgentsSayResponse._SPEC = ()
-AgentsInterruptRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None),)
+AgentsInterruptRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None),)
 AgentsInterruptResponse._SPEC = ()
-AgentsLeaveRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None),)
+AgentsLeaveRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None),)
 AgentsLeaveResponse._SPEC = ()
-AgentsTextRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None))
-AgentsToolRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('name', 'name', 'string', None, 'one', None), ('state', 'state', 'enum', AgentsToolRequest.State, 'one', None))
-AgentsTurnRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('interrupted', 'interrupted', 'bool', None, 'one', None))
-AgentsLeftRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('reason', 'reason', 'enum', AgentsLeftRequest.Reason, 'one', None), ('error', 'error', 'string', None, 'opt', None))
-SecretGetRequest._SPEC = (('name', 'name', 'string', None, 'one', None),)
+AgentsTextRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None))
+AgentsToolRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('name', 'name', 'string', None, 'one', None), ('state', 'state', 'enum', AgentsToolRequest.State, 'one', None))
+AgentsTurnRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('text', 'text', 'string', None, 'one', None), ('interrupted', 'interrupted', 'bool', None, 'one', None))
+AgentsLeftRequest._SPEC = (('live', 'live', 'message', RunRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('reason', 'reason', 'enum', AgentsLeftRequest.Reason, 'one', None), ('error', 'error', 'string', None, 'opt', None))
+SecretGetRequest._SPEC = (('secret', 'secret', 'message', SecretRef, 'opt', None),)
 SecretGetResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 SecretListRequest._SPEC = (('prefix', 'prefix', 'string', None, 'one', None),)
 SecretListResponse._SPEC = (('names', 'names', 'string', None, 'rep', None),)
 FilesPublishRequest._SPEC = (('body', 'body', 'struct', None, 'opt', None),)
-FilesPublishResponse._SPEC = (('file', 'file', 'message', FileId, 'opt', None), ('version', 'version', 'message', FileVersionId, 'opt', None), ('post', 'post', 'message', PostId, 'opt', None))
+FilesPublishResponse._SPEC = (('file', 'file', 'message', FileRef, 'opt', None), ('version', 'version', 'message', FileVersionRef, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None))
 FilesPutRequest._SPEC = (('path', 'path', 'string', None, 'one', None), ('text', 'text', 'string', None, 'one', None))
 FilesPutResponse._SPEC = (('path', 'path', 'string', None, 'one', None), ('version', 'version', 'int32', None, 'one', None))
 FilesListRequest._SPEC = (('prefix', 'prefix', 'string', None, 'one', None),)
 FilesListResponse._SPEC = (('files', 'files', 'message', OwnFile, 'rep', None),)
-OwnFile._SPEC = (('path', 'path', 'string', None, 'one', None), ('version', 'version', 'int32', None, 'one', None), ('updated_at', 'updatedAt', 'timestamp', None, 'opt', None), ('by', 'by', 'message', MachineId, 'opt', None), ('text', 'text', 'string', None, 'opt', None))
+OwnFile._SPEC = (('path', 'path', 'string', None, 'one', None), ('version', 'version', 'int32', None, 'one', None), ('updated_at', 'updatedAt', 'timestamp', None, 'opt', None), ('by', 'by', 'message', MachineRef, 'opt', None), ('text', 'text', 'string', None, 'opt', None))
 FilesGetRequest._SPEC = (('path', 'path', 'string', None, 'one', None), ('version', 'version', 'int32', None, 'opt', None))
 FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
-AgentSessionOnMachine._SPEC = (('handle', 'handle', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
-BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None))
-BoardPostResponse._SPEC = (('post', 'post', 'message', PostId, 'opt', None),)
+AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
+BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadRef, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None), ('side_of', 'sideOf', 'message', PostRef, 'opt', None))
+BoardPostResponse._SPEC = (('post', 'post', 'message', PostRef, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))
 

@@ -109,10 +109,10 @@ fn request(a: &AskArgs) -> Result<(Core, Value, Value)> {
         bail!("--why: what it's for, in a line");
     }
     let core = asker(a)?;
-    let ws = json!({"value": api::workspace(&core)?});
+    let ws = json!({"id": api::workspace(&core)?});
     let machine = super::board()?.name;
     let req = json!({"workspace": ws, "rule": rule, "list": list_value(&a.list), "why": a.why.trim(),
-                     "thread": {"value": thread_ref(&a.thread)?}, "machine": {"value": machine}});
+                     "thread": {"id": thread_ref(&a.thread)?}, "machine": {"name": machine}});
     let made = typed::call(&core, "PermissionService.CreatePermission", req)?;
     Ok((core, ws, made["permission"].clone()))
 }
@@ -130,7 +130,7 @@ fn list_value(list: &str) -> &'static str {
 
 fn add(a: &AskArgs, wait: Duration) -> Result<()> {
     let (core, ws, made) = request(a)?;
-    let id = made["id"]["value"].as_str().ok_or_else(|| anyhow!("core's answer has no request id"))?.to_string();
+    let id = made["id"].as_str().ok_or_else(|| anyhow!("core's answer has no request id"))?.to_string();
     println!(
         "Asked for `{}` ({id}): waiting for a person to approve it in the app…",
         made["rule"].as_str().unwrap_or(&a.rule)
@@ -140,7 +140,7 @@ fn add(a: &AskArgs, wait: Duration) -> Result<()> {
         let got = typed::call(
             &core,
             "PermissionService.GetPermission",
-            json!({"workspace": ws, "permission": {"value": id}}),
+            json!({"workspace": ws, "permission": {"id": id}}),
         )?;
         let p = &got["permission"];
         let said = p["result"].as_str().unwrap_or_default();
@@ -160,11 +160,15 @@ fn add(a: &AskArgs, wait: Duration) -> Result<()> {
     }
 }
 
-/// Who decided a request (GetPermission's answer), by handle from its `linked` members.
+/// Who decided a request (GetPermission's answer), by handle: its reference's name (TYPES-20), else its `linked`
+/// member's.
 fn decided_by(got: &Value) -> Option<&str> {
-    let id = &got["permission"]["decidedBy"];
+    let by = &got["permission"]["decidedBy"];
+    if let Some(name) = by["name"].as_str().filter(|n| !n.is_empty()) {
+        return Some(name);
+    }
     let members = got["linked"]["members"].as_array()?;
-    members.iter().find(|m| !id.is_null() && m["id"] == *id)?["handle"].as_str()
+    members.iter().find(|m| by["id"].is_string() && m["id"] == by["id"])?["handle"].as_str()
 }
 
 fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {
@@ -210,8 +214,8 @@ mod tests {
                 "PERMISSION_LIST_AUTO_MODE_ENVIRONMENT"
             ]
         );
-        let got = serde_json::json!({"permission": {"state": "STATE_DECLINED", "decidedBy": {"value": "mem_1"}},
-                                     "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james"}]}});
+        let got = serde_json::json!({"permission": {"state": "STATE_DECLINED", "decidedBy": {"id": "mem_1"}},
+                                     "linked": {"members": [{"id": "mem_1", "handle": "james"}]}});
         assert_eq!(decided_by(&got), Some("james"));
         assert_eq!(decided_by(&serde_json::json!({"permission": {}, "linked": {"members": []}})), None);
     }

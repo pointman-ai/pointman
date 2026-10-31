@@ -11,7 +11,7 @@ import asyncio
 import pydantic
 from fastapi import Response
 
-from pointman.v1 import ids_pb2, people_pb2, signed_pb2, you_pb2, you_service_pb2
+from pointman.v1 import refs_pb2, people_pb2, signed_pb2, you_pb2, you_service_pb2
 
 from ..server import avatars, board, db
 from ..server.v1 import people as v1_people
@@ -35,7 +35,7 @@ def v1(model, **given):
 
 
 def app_pb(a) -> you_pb2.App:
-    out = you_pb2.App(id=ids_pb2.AppId(value=a.id), name=a.name, current=a.current, device=a.device)
+    out = you_pb2.App(id=a.id, name=a.name, current=a.current, device=a.device)
     if a.created_at:
         out.created_at.CopyFrom(stamp(a.created_at))
     if a.last_used_at:
@@ -45,7 +45,7 @@ def app_pb(a) -> you_pb2.App:
 
 def me_pb(m) -> you_pb2.Me:
     """Today's MeOut as Me."""
-    out = you_pb2.Me(id=ids_pb2.MemberId(value=m.id), kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
+    out = you_pb2.Me(id=m.id, kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
                      workspaces=[workspace_pb(w) for w in m.workspaces])
     if m.description is not None:
         out.description = m.description
@@ -62,23 +62,30 @@ DEVICE_STATES = {"waiting": people_pb2.Device.STATE_WAITING, "root": people_pb2.
                  "joined": people_pb2.Device.STATE_JOINED}
 
 
-def device_pb(d) -> people_pb2.Device:
-    """Today's DeviceOut as a Device."""
-    out = people_pb2.Device(id=ids_pb2.DeviceId(value=d.id), name=d.name, kind=DEVICE_KINDS.get(d.kind, 0),
+def short_names(x: Call) -> dict[str, str]:
+    """The caller's devices' short names in pane addresses (iphone, a second alike iphone-2), by their ids: a machine's
+    own key has none."""
+    from ..server import pane_agents
+    return {f"dev_{d['id']}": d["slug"] for d in pane_agents.devices_of(x.c, x.p.member_id)}
+
+
+def device_pb(d, short: dict[str, str]) -> people_pb2.Device:
+    """Today's DeviceOut as a Device: /v1's name is its label, and its short name (`short_names`) its name."""
+    out = people_pb2.Device(id=d.id, label=d.name, name=short.get(d.id, ""), kind=DEVICE_KINDS.get(d.kind, 0),
                             fingerprint=d.fingerprint, state=DEVICE_STATES.get(d.state, 0), created_at=stamp(d.created_at),
                             key=d.key, current=d.current, shares=d.shares,
-                            roots_on=[ids_pb2.MachineId(value=m) for m in d.roots_on])
+                            roots_on=[refs_pb2.MachineRef(name=m) for m in d.roots_on])
     if d.approved_by:
         out.approved_by = d.approved_by
     if d.app:
-        out.app.value = d.app
+        out.app.id = d.app
     return out
 
 
 def machine_pb(m) -> you_pb2.MyMachine:
-    out = you_pb2.MyMachine(machine=ids_pb2.MachineId(value=m.machine), created_at=stamp(m.created_at))
+    out = you_pb2.MyMachine(machine=refs_pb2.MachineRef(name=m.machine), created_at=stamp(m.created_at))
     if m.app:
-        out.app.value = m.app
+        out.app.id = m.app
     if m.last_seen_at:
         out.last_seen_at.CopyFrom(stamp(m.last_seen_at))
     return out
@@ -202,7 +209,7 @@ def CreateApp(req: you_service_pb2.CreateAppRequest, x: Call) -> you_service_pb2
     out = you_service_pb2.CreateAppResponse(app=app_pb(next(a for a in v1_people.list_apps(p, x.c) if a.current)),
                                             token=token, member=member)
     if workspace:
-        out.workspace.value = workspace
+        out.workspace.id = workspace
     return out
 
 
@@ -212,7 +219,7 @@ def ListApps(req: you_service_pb2.ListAppsRequest, x: Call) -> you_service_pb2.L
 
 
 def DeleteApp(req: you_service_pb2.DeleteAppRequest, x: Call) -> you_service_pb2.DeleteAppResponse:
-    v1_people.sign_out_app(req.app.value, x.request, x.p, x.c)
+    v1_people.sign_out_app(req.app.id, x.request, x.p, x.c)
     return you_service_pb2.DeleteAppResponse()
 
 
@@ -224,12 +231,13 @@ def one_device(x: Call, device: str) -> people_pb2.Device:
     d = next((d for d in v1_terminals.list_devices(x.p, x.c) if d.id == device), None)
     if d is None:
         raise ApiError(404, "not_found", "device not found")
-    return device_pb(d)
+    return device_pb(d, short_names(x))
 
 
 def ListDevices(req: you_service_pb2.ListDevicesRequest, x: Call) -> you_service_pb2.ListDevicesResponse:
     items, page = paged(v1_terminals.list_devices(x.p, x.c), req.page)
-    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d) for d in items], page=page)
+    short = short_names(x)
+    return you_service_pb2.ListDevicesResponse(devices=[device_pb(d, short) for d in items], page=page)
 
 
 def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_service_pb2.CreateDeviceResponse:
@@ -241,30 +249,31 @@ def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_servi
         raise ApiError(422, "invalid_request", "device.kind: a machine's own key is its node's to register")
     kind = {people_pb2.Device.KIND_MOBILE: "mobile", people_pb2.Device.KIND_DESKTOP: "desktop"}.get(d.kind)
     response = Response()
-    made = v1_terminals.add_device(v1(NewDevice, name=d.name, key=d.key, kind=kind), x.request, response, x.p, x.c)
-    return you_service_pb2.CreateDeviceResponse(device=device_pb(made), existed=response.status_code == 200)
+    made = v1_terminals.add_device(v1(NewDevice, name=d.label, key=d.key, kind=kind), x.request, response, x.p, x.c)
+    return you_service_pb2.CreateDeviceResponse(device=device_pb(made, short_names(x)),
+                                                existed=response.status_code == 200)
 
 
 def UpdateDevice(req: you_service_pb2.UpdateDeviceRequest, x: Call) -> you_service_pb2.UpdateDeviceResponse:
     paths = given(req.changes, req.update_mask, {"shares"}, "only whether it shares its panes changes")
     if paths:
-        v1_terminals.set_device(req.device.value, DeviceSettings(share_panes=req.changes.shares), x.p, x.c)
-    return you_service_pb2.UpdateDeviceResponse(device=one_device(x, req.device.value))
+        v1_terminals.set_device(req.device.id, DeviceSettings(share_panes=req.changes.shares), x.p, x.c)
+    return you_service_pb2.UpdateDeviceResponse(device=one_device(x, req.device.id))
 
 
 def DeleteDevice(req: you_service_pb2.DeleteDeviceRequest, x: Call) -> you_service_pb2.DeleteDeviceResponse:
-    v1_terminals.remove_device(req.device.value, x.p, x.c)
+    v1_terminals.remove_device(req.device.id, x.p, x.c)
     return you_service_pb2.DeleteDeviceResponse()
 
 
 def JoinDevice(req: you_service_pb2.JoinDeviceRequest, x: Call) -> you_service_pb2.JoinDeviceResponse:
-    d = v1_terminals.join_device(req.device.value, signed(req.signed), x.p, x.c)
-    return you_service_pb2.JoinDeviceResponse(device=device_pb(d))
+    d = v1_terminals.join_device(req.device.id, signed(req.signed), x.p, x.c)
+    return you_service_pb2.JoinDeviceResponse(device=device_pb(d, short_names(x)))
 
 
 def LeaveDevice(req: you_service_pb2.LeaveDeviceRequest, x: Call) -> you_service_pb2.LeaveDeviceResponse:
-    d = v1_terminals.leave_device(req.device.value, signed(req.signed), x.p, x.c)
-    return you_service_pb2.LeaveDeviceResponse(device=device_pb(d))
+    d = v1_terminals.leave_device(req.device.id, signed(req.signed), x.p, x.c)
+    return you_service_pb2.LeaveDeviceResponse(device=device_pb(d, short_names(x)))
 
 
 # ---------------------------------------------------------------- machines you added
@@ -276,13 +285,13 @@ def ListMyMachines(req: you_service_pb2.ListMyMachinesRequest, x: Call) -> you_s
 
 
 def CreateMyMachine(req: you_service_pb2.CreateMyMachineRequest, x: Call) -> you_service_pb2.CreateMyMachineResponse:
-    made = v1_people.add_node(v1(NewNode, name=req.my_machine.machine.value), x.request, x.p, x.c)
+    made = v1_people.add_node(v1(NewNode, name=req.my_machine.machine.name), x.request, x.p, x.c)
     m = next(m for m in v1_people.list_my_nodes(x.p, x.c) if m.machine == made.machine)
     return you_service_pb2.CreateMyMachineResponse(my_machine=machine_pb(m), token=made.token)
 
 
 def DeleteMyMachine(req: you_service_pb2.DeleteMyMachineRequest, x: Call) -> you_service_pb2.DeleteMyMachineResponse:
-    v1_people.remove_node(req.machine.value, x.p, x.c)
+    v1_people.remove_node(req.machine.name, x.p, x.c)
     return you_service_pb2.DeleteMyMachineResponse()
 
 

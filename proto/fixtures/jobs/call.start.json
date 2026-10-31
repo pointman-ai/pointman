@@ -13,18 +13,24 @@
   "typed": {
     "callStart": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
       "thread": {
-        "value": "thr_21420"
+        "id": "thr_21420"
       },
       "agents": [
-        "cairn",
-        "voicelab"
+        {
+          "name": "cairn"
+        },
+        {
+          "name": "voicelab"
+        }
       ],
-      "startedBy": "james",
+      "startedBy": {
+        "name": "james"
+      },
       "workspace": {
-        "value": "ws_1"
+        "id": "ws_1"
       }
     }
   }

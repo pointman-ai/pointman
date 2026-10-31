@@ -89,7 +89,7 @@ struct TerminalPanel: View {
     private var rows: [KeyPick] {
         let shells = model.machines.prefix(9).map { m in
             let folder = OpenTerminalRow.savedFolder(m.machine)
-            return KeyPick(id: "shell:\(m.machine)", title: "Shell on \(m.machine)", detail: folder.isEmpty ? "home" : folder,
+            return KeyPick(id: "shell:\(MachineNames.shared.name(m.machine))", title: "Shell on \(MachineNames.shared.name(m.machine))", detail: folder.isEmpty ? "home" : folder,
                            mark: .symbol("apple.terminal"),
                            unavailable: !m.takesTerminals ? "no terminals yet" : TerminalTyping.allowed ? nil : "typing is off")
         }
@@ -102,7 +102,7 @@ struct TerminalPanel: View {
         let folder = typed.trimmingCharacters(in: .whitespaces)
         guard folder.hasPrefix("~") || folder.hasPrefix("/") else { return [] }
         return model.machines.filter(\.takesTerminals).map { m in
-            KeyPick(id: "folder:\(m.machine)", title: "Shell on \(m.machine) in \(folder)", mark: .symbol("folder"))
+            KeyPick(id: "folder:\(MachineNames.shared.name(m.machine))", title: "Shell on \(MachineNames.shared.name(m.machine)) in \(folder)", mark: .symbol("folder"))
         }
     }
 

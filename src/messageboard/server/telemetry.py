@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from . import charts as chart_specs
-from . import agent_log, db, usage
+from . import agent_log, db, names, usage
 
 SIZES = ("small", "medium", "full")       # a quarter (a stat card), half, or the whole width
 KEEP_DAYS = 30                            # machine samples older than this are dropped
@@ -82,9 +82,10 @@ latest: dict[str, dict] = {}
 
 def record(conn, machine: str, samples: list[dict]) -> int:
     """A machine's samples (agent/machine.py), keeping KEEP_DAYS of them, and its newest for OTel."""
-    rows = [(machine, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
     with db.transaction(conn):
-        conn.executemany(f"INSERT INTO machine_metrics (machine, t, {', '.join(FIELDS)}) VALUES "
+        number = names.machine_number(conn, machine, make=True)
+        rows = [(number, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
+        conn.executemany(f"INSERT INTO machine_metrics (machine_id, t, {', '.join(FIELDS)}) VALUES "
                          f"(?, ?, {', '.join('?' * len(FIELDS))})", rows)
         conn.execute("DELETE FROM machine_metrics WHERE t < ?", (db.now() - KEEP_DAYS * 86400,))
     newest = max((s for s in samples if s.get("t")), key=lambda s: float(s["t"]), default=None)
@@ -94,8 +95,9 @@ def record(conn, machine: str, samples: list[dict]) -> int:
 
 
 def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, dict]:
-    latest = conn.execute("""SELECT m.* FROM machine_metrics m JOIN (SELECT machine, MAX(t) AS t FROM machine_metrics
-                             GROUP BY machine) l ON l.machine = m.machine AND l.t = m.t ORDER BY m.machine""").fetchall()
+    latest = conn.execute("""SELECT m.*, mc.name AS machine FROM machine_metrics m JOIN machines mc ON mc.id = m.machine_id
+                             JOIN (SELECT machine_id, MAX(t) AS t FROM machine_metrics GROUP BY machine_id) l
+                             ON l.machine_id = m.machine_id AND l.t = m.t ORDER BY mc.name""").fetchall()
     if not latest:
         return {}
     now = db.now()
@@ -114,9 +116,10 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
     # about 96 points over the period, on whole minutes
     bucket = max(60, int(days * 86400 / 96) // 60 * 60)
     unit = "minute" if bucket < 3600 else "hour"
-    series = conn.execute(f"""SELECT machine, {db.trunc('t / ?')} * ? AS at, AVG(cpu) AS cpu, AVG(mem_used) AS mem,
-                                    AVG(gpu) AS gpu, AVG(temp) AS temp
-                             FROM machine_metrics WHERE t >= ? GROUP BY machine, at ORDER BY at""",
+    series = conn.execute(f"""SELECT mc.name AS machine, {db.trunc('t / ?')} * ? AS at, AVG(cpu) AS cpu,
+                                    AVG(mem_used) AS mem, AVG(gpu) AS gpu, AVG(temp) AS temp
+                             FROM machine_metrics x JOIN machines mc ON mc.id = x.machine_id
+                             WHERE x.t >= ? GROUP BY mc.name, at ORDER BY at""",
                           (bucket, bucket, since)).fetchall()
 
     def line(title: str, field: str, label: str, fmt: dict, description: str | None = None) -> dict | None:

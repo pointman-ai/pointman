@@ -28,7 +28,7 @@ packages:
   # as it follows upstream's main. Release, 11 Oct: +7.7 MB to the iOS app, +9.4 MB to the Mac's
   GhosttyTerminal:
     url: https://github.com/Lakr233/libghostty-spm
-    exactVersion: 2.2.2026101003
+    exactVersion: 2.2.2026102101
   # terminals' iroh path (thread 6653: a path of their own away from home): n0's Swift bindings, a prebuilt
   # XCFramework whose Mac slice is arm64 only. +12.7 MB to the app. Our build of n0's main at e587a936, unchanged
   # (MB-590): iroh 1.4.1 for GHSA-7cq4-mhxw-xw78, and webpki-roots without eMudhra's emSign ECC Root CA - G3,
@@ -133,6 +133,10 @@ targets:
     platform: iOS
     sources:
       - path: MessageBoardTests
+      # proto/fixtures as one folder in the bundle, the same files core and the node test (TYPES-12; as the Mac's)
+      - path: ../proto/fixtures
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: MessageBoard
     settings:

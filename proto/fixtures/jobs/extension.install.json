@@ -7,7 +7,9 @@
   },
   "typed": {
     "extensionInstall": {
-      "id": "elevenlabs",
+      "extension": {
+        "id": "elevenlabs"
+      },
       "version": "0.3.0",
       "want": ""
     }

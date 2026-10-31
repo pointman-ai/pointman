@@ -25,7 +25,7 @@ import json
 import re
 import time
 
-from pointman.v1 import ids_pb2, traces_pb2, traces_service_pb2 as ts, waterfall_pb2
+from pointman.v1 import refs_pb2, traces_pb2, traces_service_pb2 as ts, waterfall_pb2
 from google.protobuf import timestamp_pb2
 
 from ..server import board, node_binding, oauth, search
@@ -94,13 +94,16 @@ def machine_of(c, row) -> str | None:
     job's (kept on the row once found), else its agent's machine now."""
     if row["machine"]:
         return row["machine"]
-    got = c.execute("""SELECT machine FROM requests WHERE kind IN ('agent.wake', 'agent.prompt') AND member_id = ?
-                       AND machine IS NOT NULL AND params::jsonb ->> 'run_id' = ? ORDER BY id LIMIT 1""",
+    got = c.execute("""SELECT r.machine_id, mc.name AS machine FROM requests r JOIN machines mc ON mc.id = r.machine_id
+                       WHERE r.kind IN ('agent.wake', 'agent.prompt') AND r.member_id = ?
+                       AND r.params::jsonb ->> 'run_id' = ? ORDER BY r.id LIMIT 1""",
                     (row["member_id"], str(row["id"]))).fetchone()
     if got is not None:
-        c.execute("UPDATE agent_runs SET machine = ? WHERE id = ? AND machine IS NULL", (got[0], row["id"]))
-        return got[0]
-    now = c.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (row["member_id"],)).fetchone()
+        c.execute("UPDATE agent_runs SET machine_id = ? WHERE id = ? AND machine_id IS NULL",
+                  (got["machine_id"], row["id"]))
+        return got["machine"]
+    now = c.execute("SELECT mc.name FROM agent_settings s JOIN machines mc ON mc.id = s.machine_id WHERE s.member_id = ?",
+                    (row["member_id"],)).fetchone()
     return now[0] if now else None
 
 
@@ -160,7 +163,7 @@ def words_for(x: Call) -> Words:
 
 def event_pb(r, words: bool, cut: int | None = None) -> traces_pb2.RunEvent:
     """A run_events row as a RunEvent: its text only for one who may read it (else `withheld`), cut to `cut` bytes."""
-    out = RE(run=ids_pb2.RunId(value=encode("run", r["run_id"])), seq=r["seq"], at=convert.stamp(r["at"]),
+    out = RE(run=refs_pb2.RunRef(id=encode("run", r["run_id"])), seq=r["seq"], at=convert.stamp(r["at"]),
              kind=KINDS.get(r["kind"], RE.KIND_SYSTEM), cut=bool(r["cut"]), error=bool(r["error"]))
     for f in ("model", "tool", "call", "parent_call", "request", "tokens_in", "tokens_out", "tokens_cached",
               "cost_usd", "ms"):
@@ -177,7 +180,7 @@ def event_pb(r, words: bool, cut: int | None = None) -> traces_pb2.RunEvent:
 
 
 def ListRunEvents(req: ts.ListRunEventsRequest, x: Call) -> ts.ListRunEventsResponse:
-    row = seen_run(x, req.run.value)
+    row = seen_run(x, req.run.id)
     limit = req.page.limit if req.page.HasField("limit") else 200
     if not 1 <= limit <= 1000:
         raise ApiError(422, "invalid_request", "page.limit: from 1 to 1000")
@@ -198,12 +201,12 @@ def ListRunEvents(req: ts.ListRunEventsRequest, x: Call) -> ts.ListRunEventsResp
 
 
 def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEventsResponse:
-    row = nodes_run(x, req.run.value)
+    row = nodes_run(x, req.run.id)
     rid = row["id"]
     events = list(req.events)
     for n, e in enumerate(events):
-        if e.HasField("run") and e.run.value != req.run.value:
-            raise ApiError(422, "invalid_request", f"events[{n}].run: this batch is {req.run.value}'s")
+        if e.HasField("run") and e.run.id != req.run.id:
+            raise ApiError(422, "invalid_request", f"events[{n}].run: this batch is {req.run.id}'s")
         if n and e.seq < events[n - 1].seq:
             raise ApiError(422, "invalid_request", "events: in seq order")
     c = x.c
@@ -217,7 +220,7 @@ def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEven
                 continue                  # one core has (or a repeat in the batch): its first copy stays
             if e.seq != at + 1:
                 if at == last:
-                    raise ApiError(409, "conflict", f"{req.run.value}'s events go on from seq {last + 1}: core has up "
+                    raise ApiError(409, "conflict", f"{req.run.id}'s events go on from seq {last + 1}: core has up "
                                                     f"to {last}", more={"last": last})
                 raise ApiError(422, "invalid_request", f"events: no gaps (seq {at + 1} is missing)")
             new.append(e)
@@ -252,7 +255,7 @@ def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEven
 
 
 def AttachRunLog(req: ts.AttachRunLogRequest, x: Call) -> ts.AttachRunLogResponse:
-    row = nodes_run(x, req.run.value)
+    row = nodes_run(x, req.run.id)
     if not has_bytes(x.c, x.w.id, req.sha256):
         raise ApiError(404, "not_found", "this workspace has no such bytes: send them first (CreateUpload, "
                                          "CompleteUpload)")
@@ -356,7 +359,7 @@ def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
     for k, n in v["totals"].items():
         setattr(out.totals, k, n)
     if v["thread"]:
-        out.thread.value = encode("thread", v["thread"])
+        out.thread.id = encode("thread", v["thread"])
     for s in v["spans"]:
         span = out.spans.add(id=s["id"], kind=SPAN_KINDS[s["kind"]], name=s["name"], start_ms=s["start_ms"],
                              state=SPAN_STATES[s["state"]])
@@ -373,9 +376,9 @@ def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
         span.withheld = bool(s.get("withheld"))     # its run's words kept from this reader: only its shape
         if s.get("agent"):
             if s["agent"] in ids:
-                span.agent.id.value = encode("member", ids[s["agent"]])
+                span.agent.id = encode("member", ids[s["agent"]])
             else:
-                span.agent.handle = s["agent"]
+                span.agent.name = s["agent"]
     return out
 
 
@@ -383,7 +386,7 @@ def GetTrace(req: ts.GetTraceRequest, x: Call) -> ts.GetTraceResponse:
     c, words = x.c, words_for(x)
     cond, args = v1_agents.runs_seen(x.w, x.p)
     if req.HasField("run"):
-        row = seen_run(x, req.run.value)
+        row = seen_run(x, req.run.id)
         runs = runs_of(c, [row], words)
         thread = row["thread_id"]
         title = titles(c, [thread]).get(thread) or f"Run {row['id']}"
@@ -391,7 +394,7 @@ def GetTrace(req: ts.GetTraceRequest, x: Call) -> ts.GetTraceResponse:
                             spawner={}).view(texts=True)
         v["thread"] = thread
         return ts.GetTraceResponse(trace=traces_pb2.Trace(view=view_pb(v, {row["handle"]: row["member_id"]})))
-    root = thread_row(c, x.w, x.p, req.thread.value)
+    root = thread_row(c, x.w, x.p, req.thread.id)
     thread = root["id"]
     rows = c.execute(v1_agents.RUN_SELECT + f""" WHERE {cond} AND (r.thread_id = ? OR r.id IN
                          (SELECT DISTINCT run_id FROM run_events WHERE thread_id = ?)) ORDER BY r.id""",
@@ -461,23 +464,23 @@ def ListTraces(req: ts.ListTracesRequest, x: Call) -> ts.ListTracesResponse:
                                      (*[r["thread"] for r in listed], x.w.id, x.p.member_id))}
     listed = [r for r in listed if r["thread"] in seen]
     if req.HasField("agent"):
-        who = c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(req.agent.value),)).fetchone()
+        who = c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(req.agent.id),)).fetchone()
         listed = [r for r in listed if who is not None and who[0] in r["agents"]]
     named, ids = titles(c, [r["thread"] for r in listed]), {r["handle"]: r["member_id"] for r in rows}
     page = listed[start:start + limit]
     out = ts.ListTracesResponse(traces=traces_pb2.TracesView(days=days))
     for r in page:
-        item = out.traces.items.add(id=str(r["thread"]), thread=ids_pb2.ThreadId(value=encode("thread", r["thread"])),
+        item = out.traces.items.add(id=str(r["thread"]), thread=refs_pb2.ThreadRef(id=encode("thread", r["thread"])),
                                     title=named.get(r["thread"]) or f"Thread {r['thread']}",
                                     state=VIEW_STATES[r["state"]], start=stamp_ms(r["start"]))
         if r["end"] is not None:
             item.end.CopyFrom(stamp_ms(r["end"]))
         for h in r["agents"]:
             if h in ids:
-                item.agents.add().id.value = encode("member", ids[h])
+                item.agents.add().id = encode("member", ids[h])
             else:
-                item.agents.add().handle = h
-        item.machines.extend(ids_pb2.MachineId(value=m) for m in r["machines"])
+                item.agents.add().name = h
+        item.machines.extend(refs_pb2.MachineRef(name=m) for m in r["machines"])
         for k, n in r["totals"].items():
             setattr(item.totals, k, n)
     if start + limit < len(listed):
@@ -568,11 +571,11 @@ def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesRespons
         r = rows.get(i)
         if r is None:
             continue
-        hit = out.hits.add(run=ids_pb2.RunId(value=encode("run", r["run_id"])), seq=r["seq"],
-                           agent=ids_pb2.MemberId(value=encode("member", r["member_id"])), at=convert.stamp(r["at"]),
+        hit = out.hits.add(run=refs_pb2.RunRef(id=encode("run", r["run_id"])), seq=r["seq"],
+                           agent=refs_pb2.MemberRef(id=encode("member", r["member_id"])), at=convert.stamp(r["at"]),
                            kind=KINDS.get(r["kind"], RE.KIND_SYSTEM), snippet=snippet(r["text"], said))
         if r["thread_id"]:
-            hit.thread.value = encode("thread", r["thread_id"])
+            hit.thread.id = encode("thread", r["thread_id"])
         if r["tool"]:
             hit.tool = r["tool"]
     if n < len(ranked):

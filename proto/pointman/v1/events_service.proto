@@ -10,8 +10,8 @@ import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service EventService {
   // What happened since `after`, oldest first. Without `after`: no events, just the cursor to follow from (load what
@@ -26,9 +26,9 @@ service EventService {
 }
 
 message ListEventsRequest {
-  WorkspaceId workspace = 1 [(buf.validate.field).required = true];
+  WorkspaceRef workspace = 1 [(buf.validate.field).required = true];
   // The `next` you were given (or an event's id): what came after it.
-  optional EventId after = 2;
+  optional EventRef after = 2;
   // How long to wait for something new: at most 55 seconds.
   optional google.protobuf.Duration wait = 3 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 55}}];
   // How many at most: 1 to 500, 100 unless given.
@@ -46,7 +46,7 @@ message ListEventsRequest {
 message ListEventsResponse {
   repeated Event events = 1;
   // The cursor to follow on from: pass it back as `after`.
-  EventId next = 2;
+  EventRef next = 2;
   // Too far behind to replay (or the log was pruned): reload what you show, then follow on from `next`.
   bool gap = 3;
   Linked linked = 4;

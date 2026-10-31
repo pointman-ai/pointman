@@ -8,7 +8,7 @@ import OpenAPIRuntime
 extension BoardV1 {
     /// Yours, newest first: those still waiting on you, or (pending false) the last hundred, however they ended.
     func approvals(in ws: String, pending: Bool = true) async throws -> [Approval] {
-        switch try await client.listApprovals(path: .init(workspace: ws),
+        switch try await client.listApprovals(path: .init(workspace_id: ws),
                                               query: .init(state: pending ? BoardV1.enumValue("pending", "STATE_") : nil)) {
         case .ok(let ok):
             let got = try ok.body.json, linked = Linked(got.linked)
@@ -19,7 +19,7 @@ extension BoardV1 {
 
     /// One of yours as it is now (404: not yours, or no such approval).
     func approval(_ id: String, in ws: String) async throws -> Approval {
-        switch try await client.getApproval(path: .init(workspace: ws, approval: id)) {
+        switch try await client.getApproval(path: .init(workspace_id: ws, approval_id: id)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) }.orThrow()
@@ -32,7 +32,7 @@ extension BoardV1 {
     /// signature, a card that's changed; 409: decided or expired already.
     func approve(_ id: String, signed: SignedRequest, in ws: String) async throws -> Approval {
         let body = Components.Schemas.ApproveApprovalRequest(approval: .init(id), signed: Self.signed(signed))
-        switch try await client.approveApproval(path: .init(workspace: ws, approval: id), body: .json(body)) {
+        switch try await client.approveApproval(path: .init(workspace_id: ws, approval_id: id), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) }.orThrow()
@@ -42,7 +42,7 @@ extension BoardV1 {
 
     /// Denies it, unsigned: it grants nothing. 409 if it was decided or expired already.
     func deny(_ id: String, in ws: String) async throws -> Approval {
-        switch try await client.denyApproval(path: .init(workspace: ws, approval: id), body: .json(.init(approval: .init(id)))) {
+        switch try await client.denyApproval(path: .init(workspace_id: ws, approval_id: id), body: .json(.init(approval: .init(id)))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.approval.flatMap { V1Models.approval($0, linked: Linked(got.linked)) }.orThrow()
@@ -72,9 +72,9 @@ extension V1Models {
     /// A card from the typed calls: every field its hash covers as /v1 served it (times as core's `iso`, kinds and
     /// states as their words), so a device can work the hash out again.
     static func approval(_ a: Components.Schemas.Approval, linked: Linked) -> Approval? {
-        guard let id = a.id?.value, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
+        guard let id = a.id, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
         let setup = a.setup.map { s in
-            Approval.Setup(profile: s.profile ?? "", version: s.version ?? "", agent: s.agent ?? "", machine: s.machine?.value ?? "",
+            Approval.Setup(profile: s.profile?.id ?? "", version: s.version ?? "", agent: s.agent?.name ?? "", machine: MachineNames.shared.key(s.machine) ?? "",
                            needs: (s.needs ?? []).map { n in
                                Approval.Setup.Need(id: n.id ?? "", kind: BoardV1.word(n.kind, "NEED_KIND_") ?? "",
                                                    required: n.required ?? false, state: BoardV1.word(n.state, "NEED_STATE_") ?? "",
@@ -84,13 +84,16 @@ extension V1Models {
                            rules: s.rules ?? [], capabilities: s.capabilities ?? [])
         }
         let upgrade = a.upgrade.map { u in
-            Approval.Upgrade(profile: u.profile ?? "", from: u.fromVersion ?? "", to: u.toVersion ?? "",
+            Approval.Upgrade(profile: u.profile?.id ?? "", from: u.fromVersion ?? "", to: u.toVersion ?? "",
                              added: .init(dependencies: u.added?.dependencies ?? [], rules: u.added?.rules ?? [],
                                           capabilities: u.added?.capabilities ?? []),
                              personaDiff: u.personaDiff)
         }
         let plan = a.plan.map { $0.map { Approval.PlanCall(method: $0.method ?? "", path: $0.path ?? "", body: $0.body.flatMap(json)) } }
-        return Approval(id: id, person: linked.member(a.person)?.handle ?? "", machine: a.machine ?? "", askedBy: a.askedBy ?? "",
+        // the machines as core labels them, and as their card is hashed and signed: their names joined with ", ", in order
+        // (one machine: its name, as the node checks it)
+        let machine = (a.machines ?? []).compactMap { $0.name ?? $0.id }.joined(separator: ", ")
+        return Approval(id: id, person: linked.member(a.person)?.handle ?? "", machine: machine, askedBy: a.askedBy ?? "",
                         command: a.command ?? "", summary: a.summary ?? "",
                         routes: (a.routes ?? []).map { Approval.Route(method: $0.method ?? "", path: $0.path ?? "") },
                         limit: a.limit.map(Int.init) ?? 0, requestSHA256: a.requestSha256 ?? "",

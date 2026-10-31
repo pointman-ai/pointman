@@ -21,16 +21,18 @@
       "delivery": {
         "to": "@scene",
         "toMachine": {
-          "value": "studio"
+          "name": "studio"
         },
         "into": "renders",
         "post": {
-          "threadId": {
-            "value": "thr_5918"
+          "thread": {
+            "id": "thr_5918"
           }
         },
         "caption": "The second cut",
-        "by": "james",
+        "by": {
+          "name": "james"
+        },
         "path": "~/Documents/youtube/cut-v2.mp4"
       },
       "followedUntil": "2026-10-23T10:16:00.250Z"
@@ -72,7 +74,7 @@
         "key": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
       },
       "next": {
-        "value": "job_9002"
+        "id": "job_9002"
       }
     }
   }

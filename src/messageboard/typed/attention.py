@@ -9,7 +9,7 @@ import time
 
 import anyio
 
-from pointman.v1 import attention_pb2, ids_pb2
+from pointman.v1 import attention_pb2, refs_pb2
 from pointman.v1 import attention_service_pb2 as svc
 
 from ..server import alerts, board, decisions, needs, terminals
@@ -103,13 +103,13 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
 
 def ListUnreadMentions(req: svc.ListUnreadMentionsRequest, x: Call) -> svc.ListUnreadMentionsResponse:
     after, limit = page(req)
-    got = v1_conv.channel_mentions(req.channel.value, req.thread.value if req.HasField("thread") else None, after,
+    got = v1_conv.channel_mentions(req.channel.id, req.thread.id if req.HasField("thread") else None, after,
                                    limit, w=x.w, p=x.p, c=x.c)
     out = svc.ListUnreadMentionsResponse()
     for m in got.items:
-        u = out.unread_mentions.add(post=ids_pb2.PostId(value=m.post), thread=ids_pb2.ThreadId(value=m.thread))
+        u = out.unread_mentions.add(post=refs_pb2.PostRef(id=m.post), thread=refs_pb2.ThreadRef(id=m.thread))
         if m.side_of:
-            u.side_of.value = m.side_of
+            u.side_of.id = m.side_of
     if got.next:
         out.page.next = got.next
     return out
@@ -119,23 +119,23 @@ def ListUnreadMentions(req: svc.ListUnreadMentionsRequest, x: Call) -> svc.ListU
 
 
 def UpdateInboxReadState(req: svc.UpdateInboxReadStateRequest, x: Call) -> svc.UpdateInboxReadStateResponse:
-    got = v1_conv.inbox_seen(InboxSeen(through=req.through.value), w=x.w, p=x.p, c=x.c)
+    got = v1_conv.inbox_seen(InboxSeen(through=req.through.id), w=x.w, p=x.p, c=x.c)
     out = svc.UpdateInboxReadStateResponse(read_state=attention_pb2.InboxReadState(unread=got.unread))
     if cursor := board.member(x.c, x.p.member_id)["inbox_cursor"]:   # (it only moves on: an older post leaves it)
-        out.read_state.through.value = encode("post", cursor)
+        out.read_state.through.id = encode("post", cursor)
     return out
 
 
 def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc.UpdateThreadReadStateResponse:
-    v1_conv.update_thread_read_state(req.thread.value,
-                                     ReadThrough(through=req.through.value if req.HasField("through") else None),
+    v1_conv.update_thread_read_state(req.thread.id,
+                                     ReadThrough(through=req.through.id if req.HasField("through") else None),
                                      w=x.w, p=x.p, c=x.c)
     return svc.UpdateThreadReadStateResponse()
 
 
 def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> svc.UpdateChannelReadStateResponse:
-    v1_conv.update_channel_read_state(req.channel.value,
-                                      ChannelRead(through=req.through.value if req.HasField("through") else None),
+    v1_conv.update_channel_read_state(req.channel.id,
+                                      ChannelRead(through=req.through.id if req.HasField("through") else None),
                                       w=x.w, p=x.p, c=x.c)
     return svc.UpdateChannelReadStateResponse()
 
@@ -154,14 +154,14 @@ def ListNeedsYou(req: svc.ListNeedsYouRequest, x: Call) -> svc.ListNeedsYouRespo
 
 def ClearNeedsYou(req: svc.ClearNeedsYouRequest, x: Call) -> svc.ClearNeedsYouResponse:
     reason = "dismissed" if req.reason == svc.ClearNeedsYouRequest.REASON_DISMISSED else "complete"
-    v1_conv.done_needs_you(req.post.value, NeedDone(reason=reason), w=x.w, p=x.p, c=x.c)
+    v1_conv.done_needs_you(req.post.id, NeedDone(reason=reason), w=x.w, p=x.p, c=x.c)
     return svc.ClearNeedsYouResponse()
 
 
 def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
     """Today's NeedRecordOut as a NeedRecord; `agents` has the ids of the agents records name, by handle."""
     R = attention_pb2.NeedRecord
-    out = R(id=ids_pb2.NeedRecordId(value=r.id), state=enum(R.State, r.state), version=r.version, alert=r.alert,
+    out = R(id=r.id, state=enum(R.State, r.state), version=r.version, alert=r.alert,
             updated_at=stamp(r.updated_at))
     for name in ("app", "title", "msg", "progress"):
         if getattr(r, name) is not None:
@@ -173,18 +173,18 @@ def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
         if "open" in r.action:
             out.action.open = r.action["open"]
         else:
-            out.action.command.command, out.action.command.machine.value = r.action["command"], r.action["machine"]
+            out.action.command.command, out.action.command.machine.name = r.action["command"], r.action["machine"]
             out.action.command.params.update(r.action.get("params") or {})
     if r.agent and r.agent in agents:
-        out.agent.value = agents[r.agent]
+        out.agent.id = agents[r.agent]
     if r.node:
-        out.node.value = r.node
+        out.node.name = r.node
     if r.thread:
-        out.thread.value = r.thread
+        out.thread.id = r.thread
     if r.post:
-        out.post.value = r.post
+        out.post.id = r.post
     if r.workflow:
-        out.workflow.value = r.workflow
+        out.workflow.id = r.workflow
     return out
 
 
@@ -199,12 +199,12 @@ def ListNeedRecords(req: svc.ListNeedRecordsRequest, x: Call) -> svc.ListNeedRec
 
 
 def AcknowledgeNeedRecord(req: svc.AcknowledgeNeedRecordRequest, x: Call) -> svc.AcknowledgeNeedRecordResponse:
-    v1_needs.record_seen(req.record.value, NeedSeen(version=req.version), w=x.w, p=x.p, c=x.c)
+    v1_needs.record_seen(req.record.id, NeedSeen(version=req.version), w=x.w, p=x.p, c=x.c)
     return svc.AcknowledgeNeedRecordResponse()
 
 
 def DismissNeedRecord(req: svc.DismissNeedRecordRequest, x: Call) -> svc.DismissNeedRecordResponse:
-    v1_needs.record_dismiss(req.record.value, NeedSeen(version=req.version), w=x.w, p=x.p, c=x.c)
+    v1_needs.record_dismiss(req.record.id, NeedSeen(version=req.version), w=x.w, p=x.p, c=x.c)
     return svc.DismissNeedRecordResponse()
 
 
@@ -252,7 +252,7 @@ def ClearNeedRecord(req: svc.ClearNeedRecordRequest, x: Call) -> svc.ClearNeedRe
             decisions.refresh(x.c, sorted(touched))
     except needs.Refused as e:
         raise v1_needs.refused(e) from None
-    return svc.ClearNeedRecordResponse(record=ids_pb2.NeedRecordId(value=rid), cleared=bool(touched))
+    return svc.ClearNeedRecordResponse(record=refs_pb2.NeedRecordRef(id=rid), cleared=bool(touched))
 
 
 # ---------------------------------------------------------------- side threads you follow
@@ -260,11 +260,11 @@ def ClearNeedRecord(req: svc.ClearNeedRecordRequest, x: Call) -> svc.ClearNeedRe
 
 def follow_pb(f) -> attention_pb2.Follow:
     """Today's SideFollowOut as a Follow: its root, newest reply and thread by id, their summaries in Linked."""
-    out = attention_pb2.Follow(post=ids_pb2.PostId(value=f.root.id), thread=ids_pb2.ThreadId(value=f.thread.id),
+    out = attention_pb2.Follow(post=refs_pb2.PostRef(id=f.root.id), thread=refs_pb2.ThreadRef(id=f.thread.id),
                                unread=f.unread, done=f.done, reason=enum(attention_pb2.Follow.Reason, f.reason),
                                followed_at=stamp(f.followed_at))
     if f.latest is not None:
-        out.latest.value = f.latest.id
+        out.latest.id = f.latest.id
     return out
 
 
@@ -274,17 +274,17 @@ def ListFollows(req: svc.ListFollowsRequest, x: Call) -> svc.ListFollowsResponse
 
 
 def CreateFollow(req: svc.CreateFollowRequest, x: Call) -> svc.CreateFollowResponse:
-    follow = follow_pb(v1_conv.follow_post(req.post.value, w=x.w, p=x.p, c=x.c, x=x.ctx))
+    follow = follow_pb(v1_conv.follow_post(req.post.id, w=x.w, p=x.p, c=x.c, x=x.ctx))
     return with_linked(x, svc.CreateFollowResponse(follow=follow))
 
 
 def DeleteFollow(req: svc.DeleteFollowRequest, x: Call) -> svc.DeleteFollowResponse:
-    v1_conv.unfollow_post(req.post.value, w=x.w, p=x.p, c=x.c)
+    v1_conv.unfollow_post(req.post.id, w=x.w, p=x.p, c=x.c)
     return svc.DeleteFollowResponse()
 
 
 def CompleteFollow(req: svc.CompleteFollowRequest, x: Call) -> svc.CompleteFollowResponse:
-    v1_conv.follow_done(req.post.value, w=x.w, p=x.p, c=x.c)
+    v1_conv.follow_done(req.post.id, w=x.w, p=x.p, c=x.c)
     return svc.CompleteFollowResponse()
 
 
@@ -294,15 +294,15 @@ def CompleteFollow(req: svc.CompleteFollowRequest, x: Call) -> svc.CompleteFollo
 def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEngagementResponse:
     E = attention_pb2.Engagement
     if req.WhichOneof("subject") == "thread":
-        subject = req.thread.value
-    elif req.task.WhichOneof("kind") == "ref":
-        subject = req.task.ref
+        subject = req.thread.id
+    elif req.task.name:
+        subject = req.task.name
     else:   # a TaskId's task_412 is today's item_412 (ids get their own prefixes at the switch)
-        subject = "item_" + req.task.id.value.split("_", 1)[1]
+        subject = "item_" + req.task.id.split("_", 1)[1]
     query = req.query if req.HasField("query") else None
     got = v1_engage.open_engagement(EngagementOpen(subject=subject, source=word(E.Source, req.source), query=query),
                                     w=x.w, p=x.p, c=x.c)
-    out = E(id=ids_pb2.EngagementId(value=got.id), source=req.source)
+    out = E(id=got.id, source=req.source)
     if req.WhichOneof("subject") == "thread":
         out.thread.CopyFrom(req.thread)
     else:
@@ -314,7 +314,7 @@ def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEng
 
 def CloseEngagement(req: svc.CloseEngagementRequest, x: Call) -> svc.CloseEngagementResponse:
     dwell = req.dwell.seconds + req.dwell.nanos / 1e9
-    v1_engage.close_engagement(req.engagement.value, EngagementClose(dwell=dwell, read_to_end=req.read_to_end),
+    v1_engage.close_engagement(req.engagement.id, EngagementClose(dwell=dwell, read_to_end=req.read_to_end),
                                w=x.w, p=x.p, c=x.c)
     return svc.CloseEngagementResponse()
 

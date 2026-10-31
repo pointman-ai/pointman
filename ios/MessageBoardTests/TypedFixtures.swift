@@ -6,19 +6,22 @@ import Foundation
 #endif
 
 /// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's typed /v1 writes it. camelCase
-/// keys, each id its own message (`{"value": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each
+/// keys, each id its own message (`{"id": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each
 /// answer its resource with `linked`, the summaries of what it names. Tests build their stand-ins' answers from these,
 /// so every test speaks the same JSON.
 enum Typed {
-    /// `{"value": "post_901"}`
-    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["value": "\(prefix)_\(n)"] }
-    static func id(_ value: String) -> [String: Any] { ["value": value] }
+    /// `{"id": "post_901"}`
+    /// A reference as core sends it (TYPES-20): its id; a name-shaped one (a machine's, `mac-m4`) as its name.
+    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["id": "\(prefix)_\(n)"] }
+    static func id(_ value: String) -> [String: Any] {
+        value.range(of: #"^[a-z]+_[0-9]+$"#, options: .regularExpression) != nil ? ["id": value] : ["name": value]
+    }
 
     static let at = "2026-10-18T04:38:00Z"
 
     /// A member's summary, as Linked carries it.
     static func member(_ n: Int, _ handle: String, name: String? = nil, kind: String = "agent") -> [String: Any] {
-        ["id": id("mem", n), "handle": handle, "name": name ?? handle.capitalized, "kind": "KIND_\(kind.uppercased())"]
+        ["id": "mem_\(n)", "handle": handle, "name": name ?? handle.capitalized, "kind": "KIND_\(kind.uppercased())"]
     }
 
     static let james = member(1, "james", name: "James", kind: "person")
@@ -27,14 +30,14 @@ enum Typed {
     /// A text block.
     static func text(_ markdown: String, block: Int? = nil) -> [String: Any] {
         var b: [String: Any] = ["text": ["markdown": markdown]]
-        if let block { b["id"] = id("block", block) }
+        if let block { b["id"] = "block_\(block)" }
         return b
     }
 
     /// A post: its words as a text block first, then `blocks`; `extra` adds or replaces fields (replyTo, sideOf…).
     static func post(_ n: Int, thread: Int = 900, author: Int = 2, text: String? = "words", blocks: [[String: Any]] = [],
                      at: String = at, extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": id("post", n), "thread": id("thr", thread), "author": id("mem", author), "createdAt": at,
+        var p: [String: Any] = ["id": "post_\(n)", "thread": id("thr", thread), "author": id("mem", author), "createdAt": at,
                                 "blocks": (text.map { [self.text($0, block: n * 100 + 1)] } ?? []) + blocks]
         p.merge(extra) { _, new in new }
         return p
@@ -42,13 +45,13 @@ enum Typed {
 
     /// A thread's summary, as Linked carries it.
     static func threadSummary(_ n: Int = 900, channel: Int = 3, title: String = "UI/UX") -> [String: Any] {
-        ["id": id("thr", n), "channel": id("ch", channel), "title": title]
+        ["id": "thr_\(n)", "channel": id("ch", channel), "title": title]
     }
 
     /// A thread.
     static func thread(_ n: Int = 900, channel: Int = 3, title: String = "UI/UX", replies: Int = 0, startedBy: Int = 1,
                        extra: [String: Any] = [:]) -> [String: Any] {
-        var t: [String: Any] = ["id": id("thr", n), "channel": id("ch", channel), "title": title, "createdAt": at,
+        var t: [String: Any] = ["id": "thr_\(n)", "channel": id("ch", channel), "title": title, "createdAt": at,
                                 "lastPostAt": at, "replies": replies, "startedBy": id("mem", startedBy)]
         t.merge(extra) { _, new in new }
         return t
@@ -56,12 +59,12 @@ enum Typed {
 
     /// A channel's summary, as Linked carries it.
     static func channelSummary(_ n: Int = 3, name: String = "board-eng", kind: String = "channel") -> [String: Any] {
-        ["id": id("ch", n), "name": name, "kind": "KIND_\(kind.uppercased())"]
+        ["id": "ch_\(n)", "name": name, "kind": "KIND_\(kind.uppercased())"]
     }
 
     /// A post's summary, as Linked carries it (a reply's quote, a channel's newest post).
     static func postSummary(_ n: Int, thread: Int = 900, author: Int = 2, preview: String = "words") -> [String: Any] {
-        ["id": id("post", n), "thread": id("thr", thread), "author": id("mem", author), "preview": preview, "createdAt": at]
+        ["id": "post_\(n)", "thread": id("thr", thread), "author": id("mem", author), "preview": preview, "createdAt": at]
     }
 
     /// `Linked`: what an answer names, each list only when given. James, Loupe and thread 900 in #board-eng by default.
@@ -78,8 +81,8 @@ enum Typed {
 
     /// GetMe's answer: James (mem_9 unless `n`), in one workspace with `role`.
     static func me(_ n: Int = 9, role: String = "owner", ws: Int = 1) -> [String: Any] {
-        ["me": ["id": id("mem", n), "handle": "james", "name": "James", "kind": "KIND_PERSON",
-                "workspaces": [["id": id("ws", ws), "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\(role.uppercased())"]]]]
+        ["me": ["id": "mem_\(n)", "handle": "james", "name": "James", "kind": "KIND_PERSON",
+                "workspaces": [["id": "ws_\(ws)", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\(role.uppercased())"]]]]
     }
 
     /// GetMe's path: `/v1/me`, under BoardV1.typed.
@@ -124,7 +127,7 @@ extension Typed {
     static func task(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo", ref: String? = nil,
                      project: Int = 1, rank: String = "a", kind: String = "task", revision: Int = 1,
                      work: [String: Any] = [:], extra: [String: Any] = [:]) -> [String: Any] {
-        var t: [String: Any] = ["id": id("task", n), "ref": ref ?? "MB-\(n)", "project": id("project", project), "rank": rank,
+        var t: [String: Any] = ["id": "task_\(n)", "ref": ref ?? "MB-\(n)", "project": id("project", project), "rank": rank,
                                 "work": self.work(title, state, category, kind: kind, revision: revision, extra: work)]
         t.merge(extra) { _, new in new }
         return t
@@ -133,7 +136,7 @@ extension Typed {
     /// An epic, as a task is.
     static func epic(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo", ref: String? = nil,
                      project: Int = 1, rank: String = "a", work: [String: Any] = [:], extra: [String: Any] = [:]) -> [String: Any] {
-        var e: [String: Any] = ["id": id("epic", n), "ref": ref ?? "MB-\(n)", "project": id("project", project), "rank": rank,
+        var e: [String: Any] = ["id": "epic_\(n)", "ref": ref ?? "MB-\(n)", "project": id("project", project), "rank": rank,
                                 "work": self.work(title, state, category, kind: "epic", extra: work)]
         e.merge(extra) { _, new in new }
         return e
@@ -142,7 +145,7 @@ extension Typed {
     /// A project, by its key.
     static func project(_ n: Int, key: String, title: String, _ state: String = "Active", _ category: String = "active",
                         rank: String = "a", work: [String: Any] = [:], extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": id("project", n), "key": key, "rank": rank,
+        var p: [String: Any] = ["id": "project_\(n)", "key": key, "rank": rank,
                                 "work": self.work(title, state, category, kind: "project", extra: work)]
         p.merge(extra) { _, new in new }
         return p
@@ -151,22 +154,22 @@ extension Typed {
     /// A task's, an epic's and a project's summaries, as Linked carries them.
     static func taskSummary(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo",
                             ref: String? = nil) -> [String: Any] {
-        ["id": id("task", n), "ref": ref ?? "MB-\(n)", "title": title, "state": self.state(state, category)]
+        ["id": "task_\(n)", "ref": ref ?? "MB-\(n)", "title": title, "state": self.state(state, category)]
     }
 
     static func epicSummary(_ n: Int, _ title: String, _ state: String = "Todo", _ category: String = "todo",
                             ref: String? = nil) -> [String: Any] {
-        ["id": id("epic", n), "ref": ref ?? "MB-\(n)", "title": title, "state": self.state(state, category, kind: "epic")]
+        ["id": "epic_\(n)", "ref": ref ?? "MB-\(n)", "title": title, "state": self.state(state, category, kind: "epic")]
     }
 
     static func projectSummary(_ n: Int, key: String, title: String) -> [String: Any] {
-        ["id": id("project", n), "key": key, "title": title]
+        ["id": "project_\(n)", "key": key, "title": title]
     }
 
     /// Task `task`'s move from one state to another (name, category), by member `by`; nil: on evidence.
     static func move(_ n: Int, task: Int, from: (String, String)?, to: (String, String), by: Int? = 1, at: String = at,
                      extra: [String: Any] = [:]) -> [String: Any] {
-        var m: [String: Any] = ["id": id("move", n), "item": ["task": id("task", task)], "toState": state(to.0, to.1), "at": at]
+        var m: [String: Any] = ["id": "move_\(n)", "item": id("task", task), "toState": state(to.0, to.1), "at": at]
         if let from { m["fromState"] = state(from.0, from.1) }
         if let by { m["by"] = id("mem", by) }
         m.merge(extra) { _, new in new }
@@ -193,7 +196,7 @@ extension Typed {
                       thread: Int? = nil) -> [String: Any] {
         let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
         let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-        var e: [String: Any] = ["id": ["value": cursor], "time": at, "workspace": id("ws", 1), key: payload]
+        var e: [String: Any] = ["id": cursor, "time": at, "workspace": id("ws", 1), key: payload]
         if let channel { e["channel"] = id("ch", channel) }
         if let thread { e["thread"] = id("thr", thread) }
         return e

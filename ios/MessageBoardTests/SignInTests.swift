@@ -140,8 +140,8 @@ final class SignInTests: XCTestCase {
                 apps.append(["name": name, "kind": kind])
                 guard let aud = grants.removeValue(forKey: grant), aud.host() == url.host() else { return try fail(401, "grant_expired") }
                 return try reply(201, ["token": "mb_app_\(url.host()!.split(separator: ".")[0])",
-                                       "app": ["id": ["value": "app_9"], "name": name, "current": true, "lastUsedAt": "2026-10-24T05:00:00Z"],
-                                       "member": ["id": ["value": "mem_1"], "handle": "james"], "workspace": ["value": "ws_1"]])
+                                       "app": ["id": "app_9", "name": name, "current": true, "lastUsedAt": "2026-10-24T05:00:00Z"],
+                                       "member": ["id": "mem_1", "handle": "james"], "workspace": ["id": "ws_1"]])
             }
         }
     }

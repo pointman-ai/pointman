@@ -124,8 +124,8 @@ def test_the_owner_makes_the_app_once_from_a_one_time_link(env, fake):  # noqa: 
     assert "app" not in c.get("/v1/github", headers=james).json()["github"]                        # GetGithub
     r = c.post(f"{NEXT}/github/apps:offer", json={"org": "pointman-ai"}, headers=james)             # OfferGithubApp
     assert r.status_code == 200, r.text
-    handles = {m["id"]["value"]: m["handle"] for m in r.json()["linked"]["members"]}
-    assert handles[r.json()["sentTo"]["value"]] == "james"
+    handles = {m["id"]: m["handle"] for m in r.json()["linked"]["members"]}
+    assert handles[r.json()["sentTo"]["id"]] == "james" and r.json()["sentTo"]["name"] == "james"
 
     # only the owner gets the link, in a DM from GitHub
     text = latest_dm_text(env["data"])
@@ -193,7 +193,7 @@ def connect(made) -> None:
 def test_signing_in_to_github_is_installing_the_app(env, fake):  # noqa: F811
     """GitHub as an extension (MB-237): its sign-in is the workspace's App install, from the one route."""
     c, james = env["client"], app_token(env["data"], "james", "iPhone")
-    sign_in = {"extension": {"value": "github"}}                                                     # CreateSignIn
+    sign_in = {"extension": {"id": "github"}}                                                     # CreateSignIn
     r = c.post(f"{NEXT}/signIns", json=sign_in, headers=james)
     assert r.status_code == 503 and "no GitHub App" in r.text
     github_app.save(CONVERSION)
@@ -205,7 +205,7 @@ def test_signing_in_to_github_is_installing_the_app(env, fake):  # noqa: F811
 
     def github() -> dict:                                                                            # ListExtensions
         return next(e for e in c.get(f"{NEXT}/extensions", headers=james).json()["extensions"]
-                    if e["id"] == {"value": "github"})
+                    if e["id"] == "github")
 
     assert github()["signIn"] == {"per": "PER_WORKSPACE"}               # not signed in, on no machines
     assert github()["state"] == "STATE_NEEDS_SIGN_IN"
@@ -233,7 +233,7 @@ def test_installing_connects_only_what_the_person_can_see(made):
     connect(made)
     got = c.get(f"{NEXT}/github/installations", headers=made["james"]).json()["installations"]  # ListGithubInstallations
     assert [(i["id"], i["account"], i["repos"]) for i in got] == [
-        ({"value": "ghi_77"}, "pointman-ai", "REPOS_SELECTED")]
+        ("ghi_77", "pointman-ai", "REPOS_SELECTED")]
     assert fake.revoked == ["user-token", "user-token"]
 
     # a plain sign-in (connect_url) links what the person can see; a used state never works again
@@ -256,7 +256,7 @@ def signed(c, event, payload, secret=HOOK_SECRET, delivery=None):
 def test_deliveries_post_only_where_their_installation_was_connected(made):
     c, env = made["client"], made["env"]
     ch = channel_id(c, env["james"], "general")
-    follow = {"repo": "pointman-ai/message-board", "channel": {"value": f"ch_{ch}"}}
+    follow = {"repo": "pointman-ai/message-board", "channel": {"id": f"ch_{ch}"}}
 
     # before it's installed for this workspace, a channel can't follow the org's repos
     r = c.post(f"{NEXT}/github/follows", json={"follow": follow}, headers=made["james"])          # CreateGithubFollow
@@ -425,6 +425,45 @@ show = ["number", "lines", "state"]
     assert c.get(f"{NEXT}/github/link", params={"url": commit}, headers=made["james"]).json()["link"]["show"] == [
         "PART_SHA", "PART_CHECKS", "PART_LINES"]
     gh = next(e for e in c.get(f"{NEXT}/extensions", headers=made["james"]).json()["extensions"]   # ListExtensions
-              if e["id"] == {"value": "github"})
+              if e["id"] == "github")
     assert gh["links"] == [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}",
                             "show": ["PART_NUMBER", "PART_LINES", "PART_STATE"]}]
+
+
+def test_a_push_through_the_app_starts_a_workflow(made):
+    """FLOW-55 (James, thread 1018 [26903]): a workflow starts on GitHub's events through the workspace's App, with no
+    webhook or secret of its own: only its installation's, as its `where` says, and never a repo webhook's."""
+    c, env = made["client"], made["env"]
+    connect(made)
+    checks = '''name = "Checks"
+on = true
+[trigger]
+kind = "event"
+event = "github.push"
+where = [{ field = "event.branch", is = "main" }]
+[[step]]
+post = { channel = "#general", text = "Pushed {{ event.sha }}" }
+'''
+    r = c.post("/v1/workspaces/ws_1/workflows/checks:save", headers=env["james"], json={"text": checks})
+    assert r.status_code == 200 and r.json()["workflow"]["on"], r.text
+    push = {"ref": "refs/heads/main", "after": "a" * 40, "before": "b" * 40, "installation": {"id": 77},
+            "commits": [{"id": "a" * 40, "message": "never in the event"}]}
+    assert signed(c, "push", push).status_code == 202
+    signed(c, "push", {**push, "ref": "refs/heads/feature"})                  # its where: main only
+    signed(c, "push", {**push, "installation": {"id": 5}})                     # another workspace's installation
+    signed(c, "push", {k: v for k, v in push.items() if k != "installation"})  # a repo webhook's
+    signed(c, "pull_request", {"action": "opened", "pull_request": PR, "installation": {"id": 77}})  # not its event
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        runs = [json.loads(r[0]) for r in conn.execute("SELECT event FROM workflow_runs ORDER BY id").fetchall()]
+        seen = conn.execute("SELECT matched FROM workflow_events ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    assert runs == [{"type": "github.push", "repo": "pointman-ai/message-board", "sender": "jamescalam",
+                     "ref": "refs/heads/main", "branch": "main", "sha": "a" * 40, "before": "b" * 40,
+                     "deleted": False, "forced": False}]
+    assert [bool(m[0]) for m in seen] == [True, False]                          # main, then the feature branch
+    # an event the board doesn't know is refused when it's saved
+    r = c.post("/v1/workspaces/ws_1/workflows/odd:save", headers=env["james"],
+               json={"text": checks.replace("github.push", "github.fork")})
+    assert r.status_code == 422 and "github.push" in r.text, r.text

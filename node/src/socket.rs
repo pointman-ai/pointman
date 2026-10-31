@@ -26,8 +26,9 @@ use crate::socketwire::{self, Line};
 use crate::stream::{clean_kinds, Stream};
 use crate::types::pointman::node::v1::{
     SocketCallAnswer, SocketCallRequest, SocketFailure, SocketHandleRequest, SocketNodeExtensionsAnswer,
-    SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionPromptRequest, SocketSessionReportRequest,
-    SocketSessionStartRequest, SocketUpdateBody, SocketOfferChange,
+    SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionKeysRequest, SocketSessionPromptRequest,
+    SocketSessionReportRequest, SocketSessionScreenRequest, SocketSessionStartRequest, SocketUpdateBody,
+    SocketOfferChange,
 };
 
 /// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
@@ -212,18 +213,30 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         }
     };
     let _ = vault;
-    // a live session in a call (VOICE-33): its `look` is the node's own, listed after core's tools
-    let in_call = ctx.sight.as_ref().zip(headers.get("x-mb-session")).filter(|(s, id)| s.in_call(id).is_some());
-    let rpc = in_call.as_ref().and(body.as_deref()).and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
-    if let (Some((sight, session)), Some(rpc)) = (&in_call, &rpc) {
-        if rpc.method.as_deref() == Some("tools/call") && rpc.params["name"] == crate::call_sight::LOOK {
-            let got = match crate::call_sight::look_args(&rpc.params["arguments"]) {
-                Ok((share, region)) => sight.look_for(session, share, region).await,
-                Err(why) => Err(why),
+    // the node's own tools (TYPES-14, node_tools.rs; a call's `look`, VOICE-33): a session's call to one open to it is
+    // answered here, never sent to core, and its tool list gains them after core's. So are the tools of the extensions
+    // running here ([[tools]], EXT-108, agent_tools.rs), for every session
+    let session = headers.get("x-mb-session").filter(|s| crate::node_tools::any_open(ctx, s));
+    let rpc = body
+        .as_deref()
+        .filter(|b| b.get().contains("\"tools/"))
+        .and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
+    if let Some(rpc) = &rpc {
+        if rpc.method.as_deref() == Some("tools/call") {
+            let name = rpc.params["name"].as_str().unwrap_or_default();
+            let arguments = &rpc.params["arguments"];
+            let mut result = match session {
+                Some(session) => crate::node_tools::call(ctx, session, name, arguments).await,
+                None => None,
             };
-            let answer = serde_json::json!({"jsonrpc": "2.0", "id": rpc.id, "result": crate::call_sight::look_answer(got)});
-            let answer = serde_json::value::to_raw_value(&answer).expect("always encodes");
-            return encode(&req.id, 200, Some(&answer), None);
+            if result.is_none() {
+                result = crate::agent_tools::call(ctx, &headers, name, arguments).await;
+            }
+            if let Some(result) = result {
+                let answer = serde_json::json!({"jsonrpc": "2.0", "id": rpc.id, "result": result});
+                let answer = serde_json::value::to_raw_value(&answer).expect("always encodes");
+                return encode(&req.id, 200, Some(&answer), None);
+            }
         }
     }
     match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, body.as_deref()).await {
@@ -233,7 +246,15 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 None => reply.body,
             };
             let said = match &rpc {
-                Some(rpc) if rpc.method.as_deref() == Some("tools/list") => with_look(said),
+                Some(rpc) if rpc.method.as_deref() == Some("tools/list") => {
+                    let said = match session {
+                        Some(session) => {
+                            crate::node_tools::with_node_tools(said, crate::node_tools::listed(ctx, session))
+                        }
+                        None => said,
+                    };
+                    crate::agent_tools::with_agent_tools(ctx, said)
+                }
                 _ => said,
             };
             encode(&req.id, reply.status, said.as_deref(), None)
@@ -251,15 +272,6 @@ struct Rpc {
     method: Option<String>,
     #[serde(default)]
     params: Value,
-}
-
-/// Core's tool list with `look` after its own (a session in a call); as it is when it isn't a list.
-fn with_look(body: Option<Box<RawValue>>) -> Option<Box<RawValue>> {
-    let Some(mut v) = body.as_deref().and_then(|b| serde_json::from_str::<Value>(b.get()).ok()) else { return body };
-    let Some(tools) = v.pointer_mut("/result/tools").and_then(Value::as_array_mut) else { return body };
-    tools.retain(|t| t["name"] != crate::call_sight::LOOK);
-    tools.push(crate::call_sight::look_tool());
-    serde_json::value::to_raw_value(&v).ok().or(body)
 }
 
 /// A call line, as the node works on it: its id and body as JSON text.
@@ -383,17 +395,26 @@ async fn op_line(op: &str, line: &str, ctx: &Ctx) -> Result<Line, String> {
             match op {
                 "session.status" => {
                     let req = socketwire::read::<SocketHandleRequest>(line).map_err(handle)?;
-                    Ok(socketwire::answer(&ctx.sessions.session_status(&req.handle)?, &["pane"]))
+                    Ok(socketwire::answer(&ctx.sessions.session_status(&req.agent.name)?, &["pane"]))
                 }
                 "session.stop" => {
                     let req = socketwire::read::<SocketHandleRequest>(line).map_err(handle)?;
-                    Ok(socketwire::answer(&ctx.sessions.stop_session(&req.handle).await?, &[]))
+                    Ok(socketwire::answer(&ctx.sessions.stop_session(&req.agent.name).await?, &[]))
                 }
                 _ => {
                     let req = socketwire::read::<SocketSessionPromptRequest>(line).map_err(handle)?;
-                    Ok(socketwire::answer(&ctx.sessions.prompt_session(&req.handle, &req.text).await?, &[]))
+                    Ok(socketwire::answer(&ctx.sessions.prompt_session(&req.agent.name, &req.text).await?, &[]))
                 }
             }
+        }
+        // a person's `pm` on this machine, in an agent's session: its screen and their keys (PT-12)
+        "session.screen" => {
+            let req = socketwire::read::<SocketSessionScreenRequest>(line).map_err(|e| bad("not an op line", e))?;
+            Ok(socketwire::answer(&ctx.sessions.screen_session(&req.pane)?, &[]))
+        }
+        "session.keys" => {
+            let req = socketwire::read::<SocketSessionKeysRequest>(line).map_err(|e| bad("not an op line", e))?;
+            Ok(socketwire::answer(&ctx.sessions.keys_session(&req.pane, &req.keys).await?, &[]))
         }
         other => Err(format!("no op {other:?}")),
     }
@@ -494,21 +515,6 @@ mod tests {
         assert_eq!(v["status"], 503);
     }
 
-    #[test]
-    fn look_goes_after_core_s_tools() {
-        let raw = |v: Value| serde_json::value::to_raw_value(&v).unwrap();
-        let core = raw(serde_json::json!({"jsonrpc": "2.0", "id": 3,
-                                          "result": {"tools": [{"name": "create_post"}, {"name": "look"}]}}));
-        let got: Value = serde_json::from_str(with_look(Some(core)).unwrap().get()).unwrap();
-        let tools = got["result"]["tools"].as_array().unwrap();
-        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["create_post", "look"]);
-        assert_eq!(tools[1], crate::call_sight::look_tool());
-        let error = raw(serde_json::json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -1, "message": "no"}}));
-        assert_eq!(with_look(Some(error.clone())).unwrap().get(), error.get());
-        assert!(with_look(None).is_none());
-    }
-
     #[tokio::test]
     async fn bad_lines_and_down_streams_get_answers() {
         let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
@@ -566,12 +572,12 @@ mod tests {
         let v: Value = serde_json::from_str(&answer(r#"{"id": 7, "op": "session.list"}"#, &ctx).await).unwrap();
         assert_eq!(v, serde_json::json!({"id": 7, "ok": true, "sessions": []}));
         let v: Value = serde_json::from_str(
-            &answer(r#"{"id": 8, "op": "session.status", "handle": "scene", "thread": 3}"#, &ctx).await,
+            &answer(r#"{"id": 8, "op": "session.status", "agent": {"name": "scene"}, "thread": 3}"#, &ctx).await,
         )
         .unwrap();
         assert_eq!(v, serde_json::json!({"id": 8, "ok": true, "pane": null, "state": "missing"}));
         let v: Value = serde_json::from_str(
-            &answer(r#"{"id": 9, "op": "session.status", "handle": "Bad", "thread": 3}"#, &ctx).await,
+            &answer(r#"{"id": 9, "op": "session.status", "agent": {"name": "Bad"}, "thread": 3}"#, &ctx).await,
         )
         .unwrap();
         assert!(v["error"].as_str().unwrap().starts_with("handle"));

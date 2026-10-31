@@ -17,7 +17,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query, Request
 
 from ...typed import jobparams
-from .. import (agent_moves, agent_registry, answer, audit, board, extension_releases, mcp_servers, node_binding,
+from .. import (agent_moves, agent_registry, answer, audit, board, extension_releases, mcp_servers, names, node_binding,
                sessions, spawning, vault, waking)
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
@@ -28,7 +28,8 @@ from .models import (AgentChanges, AgentLimits, AgentMove, AgentOut, AgentRegist
                      RecentOut, RunActivityOut, RunItemEpicOut, RunItemOut, RunOut, UnregisteredAgentOut)
 
 router = APIRouter()
-RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
+RUN_SELECT = f"""SELECT r.*, {names.machine_named('r.machine_id')}, m.handle, m.name, m.kind AS member_kind,
+                c.workspace_id AS run_workspace FROM agent_runs r
                 JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id"""
 REF = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-\d{1,6})\b")       # an item's ref in a post: MB-123
 REGISTER_KIND = "agents.register"       # a node registers agents where they run (a Needs you tap)
@@ -166,7 +167,7 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
                                     (workspace_id, viewer_id))}
     only = f" AND m.id IN ({marks(member_ids)})" if member_ids else ""
     agents = {r["id"]: r for r in c.execute(
-        f"""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+        f"""SELECT m.*, {names.member_machines('m')} FROM members m JOIN workspace_members w ON w.member_id = m.id
             WHERE w.workspace_id = ? AND m.kind = 'agent' AND m.despawned_at IS NULL{only}""",
         (workspace_id, *(member_ids or ())))}
     if not agents:
@@ -218,13 +219,16 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
                                    since=m["created_at"], active_at=m["session_seen"], thread=None)
     if opened:        # when each started, as its machine reported it
         sids = {agents[i]["session_id"]: i for i in opened}
-        for sid, machine, started in c.execute(f"""SELECT session_id, machine, started_at FROM machine_sessions
-                                                   WHERE session_id IN ({marks(sids)})""", list(sids)):
+        for sid, machine, started in c.execute(f"""SELECT s.session_id, mc.name, s.started_at FROM machine_sessions s
+                                                   JOIN machines mc ON mc.id = s.machine_id
+                                                   WHERE s.session_id IN ({marks(sids)})""", list(sids)):
             if started and machine == opened[sids[sid]]["machine"]:
                 opened[sids[sid]]["since"] = started
     by_handle = {m["handle"]: i for i, m in agents.items() if i not in busy}
     if by_handle:
-        panes = [s for s in c.execute(f"SELECT * FROM resident_sessions WHERE handle IN ({marks(by_handle)})",
+        panes = [s for s in c.execute(f"""SELECT r.*, mc.name AS machine, m.handle FROM resident_sessions r
+                                          JOIN machines mc ON mc.id = r.machine_id JOIN members m ON m.id = r.member_id
+                                          WHERE m.handle IN ({marks(by_handle)})""",
                                       list(by_handle)) if s["state"] in RESIDENT_STATE]
         # an agent's one session is in no thread of its own (James, thread 1018 [5655]): where it is, is
         # where it was last seen, else the thread of its latest run
@@ -406,7 +410,7 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
 
 # ---------------------------------------------------------------- the registry (agent_registry.py)
 
-AGENT_SELECT = """SELECT m.id, m.handle, m.name, m.description, m.wake, s.machine, s.folder, s.client, s.model, s.mcp,
+AGENT_SELECT = f"""SELECT m.id, m.handle, m.name, m.description, m.wake, {names.machine_named('s.machine_id')}, s.folder, s.client, s.model, s.mcp,
                          s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.profile, s.notes,
                          s.voice, s.voice_speed, s.source, s.updated_at, e.handle AS editor
                   FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
@@ -509,11 +513,12 @@ def edit_agent(handle: str, body: AgentChanges, request: Request, w: Workspace =
 
 
 def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: int, body: AgentRegistration,
-             said: dict, by) -> AgentOut:
+             said: dict, by, own: bool = False) -> AgentOut:
     """registration's work for both routes: the registry and its wake (agent_registry.register), audited as
     `agent.settings` by `by(action, target, detail)`. With a session (`pointman agents move`, MB-418): refused
     when the handle is another session's member (the wrong pane moved in under a name), else kept as the
-    agent's one session, so core's wakes resume it."""
+    agent's one session, so core's wakes resume it. `own`: the node's route, on its own machine (made when core
+    hasn't met it); a person's names a machine core knows, else 404."""
     if body.session_id:
         own = c.execute("SELECT session_id FROM members WHERE id = ?", (row["id"],)).fetchone()["session_id"]
         if own and own != body.session_id:
@@ -522,7 +527,7 @@ def register(c: sqlite3.Connection, w: Workspace, row: sqlite3.Row, editor_id: i
     try:
         with core_db.transaction(c):
             before, after = agent_registry.register(c, row["id"], w.id, editor_id, body.machine, body.folder,
-                                                    body.client, body.model, body.resident)
+                                                    body.client, body.model, body.resident, own=own)
             if body.session_id:
                 waking.keep_session(c, row["handle"], body.session_id)
             by("agent.settings", encode("member", row["id"]),
@@ -538,7 +543,8 @@ def register_agent(handle: str, body: AgentRegistration, w: Workspace = Depends(
     """Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
     machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
     member too (one that chose a name with update_me). Owners and admins, through an app (`pointman agents
-    register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake."""
+    register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake. 404 for a
+    machine core doesn't know: its node makes it, as it connects."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")
     row = agent_row(c, w, handle, sessions_too=True)
@@ -559,12 +565,14 @@ def agent_session(handle: str, w: Workspace = Depends(workspace), p=Depends(acto
 
 def session_out(c: sqlite3.Connection, row: sqlite3.Row) -> AgentSessionOut:
     """The agent's conversation, where, and whether it's open now, as core knows it (…/session and …/move)."""
-    m = c.execute("SELECT session_id, cwd, machine FROM members WHERE id = ?", (row["id"],)).fetchone()
+    m = c.execute(f"SELECT session_id, cwd, {names.machine_named('machine_id')} FROM members WHERE id = ?",
+                  (row["id"],)).fetchone()
     run = c.execute("""SELECT session_id FROM agent_runs WHERE member_id = ? AND session_id IS NOT NULL
                        ORDER BY id DESC LIMIT 1""", (row["id"],)).fetchone()
     sid = m["session_id"] or waking.session_of(c, row["handle"]) or (run["session_id"] if run else None)
-    seen = c.execute("""SELECT machine, cwd, status FROM machine_sessions WHERE session_id = ?
-                        ORDER BY seen_at DESC LIMIT 1""", (sid,)).fetchone() if sid else None
+    seen = c.execute("""SELECT mc.name AS machine, s.cwd, s.status FROM machine_sessions s
+                        JOIN machines mc ON mc.id = s.machine_id WHERE s.session_id = ?
+                        ORDER BY s.seen_at DESC LIMIT 1""", (sid,)).fetchone() if sid else None
     resident = c.execute(f"""SELECT 1 FROM resident_sessions WHERE session_id = ?
                              AND state IN ({','.join('?' * len(waking.OPEN))})""",
                          (sid, *waking.OPEN)).fetchone() if sid else None
@@ -613,14 +621,15 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
         params |= {"to": to, "to_key": key, "to_folder": body.folder}
     t = core_db.now()
     with core_db.transaction(c):
-        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+                        (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id,
+                         names.known_machine(c, machine), w.id, t, t)).fetchone()[0]
         audit.by(c, p, "agent.move", encode("member", row["id"]),
                  {"handle": row["handle"], "machine": machine, **({"to": to} if to != machine else {}), "job": rid,
                   "dry_run": body.dry_run}, w.id)
-    return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
+    return job_out(c.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone())
 
 
 def owners_job(c: sqlite3.Connection, job: sqlite3.Row, doing: str) -> Workspace:
@@ -673,7 +682,7 @@ def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p
     row = c.execute(f"""SELECT m.handle, s.profile, s.notes, s.voice, s.voice_speed FROM members m
                         JOIN agent_settings s ON s.member_id = m.id
                         WHERE m.handle = ? AND m.kind = 'agent' AND {IN_REGISTRY} AND m.despawned_at IS NULL
-                        AND s.machine = ? AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
+                        AND {names.machine_is('s.machine_id')} AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
                     (handle.lstrip("@").lower(), machine, node_binding.workspace_of_machine(c, machine))).fetchone()
     if row is None:
         raise not_found("agent")
@@ -703,10 +712,10 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
     ws = node_binding.workspace_of_machine(c, machine)
-    agent = c.execute("""SELECT m.id, m.handle, s.voice, s.voice_speed FROM members m
+    agent = c.execute(f"""SELECT m.id, m.handle, s.voice, s.voice_speed FROM members m
                          JOIN agent_settings s ON s.member_id = m.id
                          WHERE m.handle = ? AND m.kind = 'agent' AND s.folder IS NOT NULL AND m.despawned_at IS NULL
-                         AND s.machine = ? AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
+                         AND {names.machine_is('s.machine_id')} AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
                       (handle.lstrip("@").lower(), machine, ws)).fetchone()
     if agent is None:
         raise not_found("agent")
@@ -716,7 +725,7 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                                                "hosted on another one (call): exactly one")
     if body.pane is not None and body.thread is None:
         raise ApiError(422, "invalid_request", "a live session in a call pane names the call's thread")
-    call = c.execute("SELECT * FROM calls WHERE id = ? AND workspace_id = ? AND state = 'live'",
+    call = c.execute(f"{names.CALLS} WHERE id = ? AND workspace_id = ? AND state = 'live'",
                      (int(body.call.removeprefix("call_")), ws)).fetchone() if body.call is not None else None
     if body.call is not None and call is None:
         raise not_found("live call")
@@ -731,7 +740,7 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
             raise ApiError(403, "forbidden", f"{body.call} isn't in thread {body.thread or call['thread_id']}")
         person, where = call["started_by"], body.call
     else:
-        pane = c.execute("""SELECT id, member_id FROM panes WHERE id = ? AND machine = ? AND workspace_id = ?
+        pane = c.execute(f"""SELECT id, member_id FROM panes WHERE id = ? AND {names.machine_is('machine_id')} AND workspace_id = ?
                             AND format = 'call' AND closed_at IS NULL""",
                          (decode("pane", body.pane), machine, ws)).fetchone()
         if pane is None:
@@ -784,7 +793,7 @@ def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(call
         node_binding.check(c, p, machine)
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
-    job = c.execute("SELECT * FROM requests WHERE id = ? AND kind IN (?, ?)",
+    job = c.execute(f"{names.JOBS} WHERE id = ? AND kind IN (?, ?)",
                     (body.job, REGISTER_KIND, MOVE_KIND)).fetchone()
     if job is None or job["status"] != "running" or job["claimed_by"] != p.name or job["machine"] != machine:
         raise ApiError(403, "forbidden", f"job {body.job} isn't an {REGISTER_KIND} or {MOVE_KIND} job this node is "
@@ -806,7 +815,7 @@ def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(call
     w = owners_job(c, job, "register an agent")
     row = agent_row(c, w, h, sessions_too=True)
     return register(c, w, row, job["member_id"], body, {"job": job["id"], "machine": machine},
-                    lambda *a: audit.record(c, job["member_id"], *a, workspace_id=w.id))
+                    lambda *a: audit.record(c, job["member_id"], *a, workspace_id=w.id), own=True)
 
 
 @router.get("/node/agents/{handle}/token", include_in_schema=False)
@@ -817,7 +826,7 @@ def node_agent_token(handle: str, job: int = Query(description="job 2 of a move 
     admin's job. Its old tokens are revoked once the job is done; this one, if it isn't."""
     if not node_binding.is_node(p):
         raise ApiError(403, "forbidden", "this is a node's, with its node's token")
-    row = c.execute("SELECT * FROM requests WHERE id = ? AND kind = ?", (job, MOVE_KIND)).fetchone()
+    row = c.execute(f"{names.JOBS} WHERE id = ? AND kind = ?", (job, MOVE_KIND)).fetchone()
     if row is None or row["status"] != "running" or row["claimed_by"] != p.name:
         raise ApiError(403, "forbidden", f"job {job} isn't an {MOVE_KIND} job this node is doing")
     try:

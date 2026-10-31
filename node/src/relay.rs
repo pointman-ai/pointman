@@ -180,12 +180,16 @@ impl Waiting {
 }
 
 
-/// The tool list core gave, as the cache keeps it: without the node's own (a call's `look`, this session's alone;
-/// VOICE-33). And whether it differs from `cached`, the list the cache had (by their names, in order).
+/// The tool list core gave, as the cache keeps it: without the node's own (node_tools.rs: a call's `look`, this
+/// session's alone while it's in one; VOICE-33). And whether it differs from `cached`, the list the cache had (by
+/// their names, in order).
 fn keep_tools(tools: &[Value], cached: Option<&Value>) -> (Value, bool) {
     let names = |t: &[Value]| t.iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
     let cached = cached.and_then(Value::as_array).map(|c| names(c));
-    let kept: Vec<Value> = tools.iter().filter(|t| t["name"] != crate::call_sight::LOOK).cloned().collect();
+    let ours = |t: &Value| {
+        t["name"].as_str().is_some_and(crate::node_tools::is_node_tool) || crate::agent_tools::is_served(t)
+    };
+    let kept: Vec<Value> = tools.iter().filter(|t| !ours(t)).cloned().collect();
     (Value::Array(kept), cached != Some(names(tools)))
 }
 

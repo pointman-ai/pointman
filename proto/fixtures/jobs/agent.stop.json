@@ -5,7 +5,9 @@
   },
   "typed": {
     "agentStop": {
-      "handle": "scene"
+      "agent": {
+        "name": "scene"
+      }
     }
   },
   "result": {},

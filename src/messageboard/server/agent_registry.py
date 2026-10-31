@@ -13,9 +13,9 @@ it's resident, and its limits.
 - **MCP servers** are the workspace's (mcp_servers.py), each saying which agents it's for. `mcp_servers` here
   holds the claude.ai connectors a person granted it (mcp_access.py), which aren't servers core can describe;
   names granted before the workspace's servers wait there until a server of that name is made, which takes them.
-- **Permissions** (`permissions`, mcp_access.create_permission) are Claude Code permission rules
-  ("Bash(gh pr merge:*)") a person granted it: its node adds them to its runs' allowed tools, unless its
-  node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
+- **Permissions** (`permissions`) are Claude Code permission rules ("Bash(gh pr merge:*)") a person set for it
+  (an agent asks for its machine's settings file instead: permissions.py, MB-722): its node adds them to its runs'
+  allowed tools, unless its node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
 - **Profile** (`profile`) is the id of the agent profile it's from (an extension with `[agent]`;
   docs/dev/extensions.md, "Agent profiles"): a spawn from one seeds it, and owners and admins can set it
   to another in the workspace's catalogue, or clear it. Core sends it with each wake, and the node adds
@@ -37,12 +37,8 @@ from __future__ import annotations
 import re
 
 from ..typed import jobparams
-from . import board, db, sessions
+from . import board, db, names, sessions, extension_releases
 
-CLIENTS = ("claude", "codex")
-# Gemini CLI installs (`pm add gemini`), but no node runs its agents until the ACP host (AGC-21; wave 2, AGC-35): a
-# spawn, a profile or a registry edit naming it is refused at once, in these words, rather than failing on the node
-NO_GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
 MCP_MODES = ("board", "all")
 # each limit is 0 to its top (iobugs, thread 7376): a run of a week, a budget no run comes near, a run a second
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
@@ -54,7 +50,7 @@ VOICE = re.compile(r"^[a-z0-9_]{1,32}$")    # a voice's id in the engine (Kokoro
 VOICE_SPEEDS = (0.5, 2.0)
 # settings no node seeds (from_spawn): editing only these leaves the row's source as it was
 UNSEEDED = ("notes", "voice", "voice_speed")
-MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
+MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/#-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
 MAX_BEHAVIORS = 16
@@ -117,10 +113,8 @@ def check(changes: dict) -> dict:
                         or "\n" in value or len(value) > 500 or "/../" in value + "/":
                     raise Invalid("folder: an absolute path (or ~, or ~/…), without ..")
         elif key == "client":
-            if value == "gemini":
-                raise Invalid(NO_GEMINI)
-            if value not in CLIENTS:
-                raise Invalid(f"client: one of {', '.join(CLIENTS)}")
+            if not isinstance(value, str) or not BEHAVIOR.fullmatch(value):
+                raise Invalid("client: a client extension's id (a-z, 0-9 and _)")
         elif key == "model":
             if value is not None and not MODEL.match(str(value)):
                 raise Invalid("model: a model's name")
@@ -223,21 +217,61 @@ def from_spawn(conn, member_id: int, machine: str, folder: str, client: str, mod
     keep = "agent_settings.resident" if resident is None else "excluded.resident"
     ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
                       "LIMIT 1", (member_id,)).fetchone()
-    conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, model, profile,
+    conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, model, profile,
                                                 resident, source, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'node', ?)
-                    ON CONFLICT(member_id) DO UPDATE SET machine = excluded.machine, folder = excluded.folder,
+                    ON CONFLICT(member_id) DO UPDATE SET machine_id = excluded.machine_id, folder = excluded.folder,
                         client = excluded.client, model = excluded.model, profile = excluded.profile,
                         resident = {keep}, updated_at = excluded.updated_at
                     WHERE agent_settings.source = 'node'""",
-                 (member_id, ws[0] if ws else 1, row["machine"], row["folder"], row["client"], row["model"],
+                 (member_id, ws[0] if ws else 1, names.known_machine(conn, row["machine"]), row["folder"],
+                  row["client"], row["model"],
                   row["profile"], row["resident"], db.now()))
+
+
+def clients(conn, workspace_id: int) -> dict[str, str]:
+    """Coding clients in this workspace's catalogue, by extension id."""
+    return {i: e.manifest.extension.name for i, e in
+            sorted(extension_releases.catalogue(conn, workspace_id=workspace_id).items()) if e.manifest.client is not None}
+
+
+def member_client_columns(alias: str = "m") -> str:
+    """An agent or session's client, read with its member row (never for people or robots)."""
+    return (f"CASE WHEN {alias}.kind = 'agent' THEN COALESCE(cs.client, cps.client, "
+            f"CASE WHEN cs.member_id IS NOT NULL OR cps.member_id IS NOT NULL THEN 'claude' END) "
+            f"END AS client_extension")
+
+
+def member_client_joins(alias: str = "m") -> str:
+    return (f"LEFT JOIN agent_settings cs ON cs.member_id = {alias}.id "
+            f"LEFT JOIN agent_settings cps ON cps.member_id = {alias}.parent_id")
+
+
+def member_clients(conn, ids: list[int]) -> dict[int, str]:
+    """These agents' clients, inheriting the registered parent's for a session's own member."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return {r["id"]: r["client"] for r in conn.execute(
+        f"SELECT m.id, COALESCE(s.client, ps.client, CASE WHEN s.member_id IS NOT NULL "
+        f"OR ps.member_id IS NOT NULL THEN 'claude' END) AS client FROM members m "
+        f"LEFT JOIN agent_settings s ON s.member_id = m.id "
+        f"LEFT JOIN agent_settings ps ON ps.member_id = m.parent_id "
+        f"WHERE m.kind = 'agent' AND m.id IN ({marks})", ids) if r["client"]}
+
+
+def require_client(conn, workspace_id: int, client: str) -> None:
+    if client not in clients(conn, workspace_id):
+        raise Invalid(f"client: {client!r} isn't a client extension in the workspace's catalogue (pm add {client})")
 
 
 def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict) -> tuple[dict, dict]:
     """Change an agent's settings (checked first). Returns (before, after), for the audit."""
     changes = check(changes)
-    old = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
+    if "client" in changes:
+        require_client(conn, workspace_id, changes["client"])
+    old = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                       (member_id,)).fetchone()
     before = {k: old[k] for k in FIELDS} if old else {}
     if changes.get("mcp_servers"):
         # connectors only: any other server is the workspace's, which says its agents (one granted before stays)
@@ -254,10 +288,14 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
                         VALUES (?, ?, ?, ?, ?)""", (member_id, workspace_id, "core" if core or not changes else "node",
                                                     db.now(), editor_id))
     if changes:
-        sets = ", ".join(f"{k} = ?" for k in changes) + (", source = 'core'" if core else "")
+        # its machine by number (TYPES-19): one core knows, else "no machine called X" (register makes one first)
+        cols = {("machine_id" if k == "machine" else k): (names.known_machine(conn, v) if k == "machine" else v)
+                for k, v in changes.items()}
+        sets = ", ".join(f"{k} = ?" for k in cols) + (", source = 'core'" if core else "")
         conn.execute(f"UPDATE agent_settings SET {sets}, updated_at = ?, updated_by = ? "
-                     f"WHERE member_id = ?", (*changes.values(), db.now(), editor_id, member_id))
-    new = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
+                     f"WHERE member_id = ?", (*cols.values(), db.now(), editor_id, member_id))
+    new = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_settings WHERE member_id = ?",
+                       (member_id,)).fetchone()
     return before, {k: new[k] for k in FIELDS}
 
 
@@ -281,17 +319,24 @@ UNREGISTERED_DAYS = 14     # an agent that posted (or was renamed) this recently
 
 
 def register(conn, member_id: int, workspace_id: int, editor_id: int, machine: str, folder: str,
-             client: str | None = None, model: str | None = None, resident: bool | None = None) -> tuple[dict, dict]:
+             client: str | None = None, model: str | None = None, resident: bool | None = None,
+             own: bool = False) -> tuple[dict, dict]:
     """An agent core wakes from now on: its machine and folder in the registry (edit(), checked and audited by
     the caller), and woken on that machine as spawning.ready does for a spawned one. A session's member too: a
     session that chose a name posts under it, and once it's registered a mention wakes it there when its
-    session is closed. Returns (before, after)."""
+    session is closed. `own`: the machine is the caller's own, vouched for by its node (the node's route), so
+    one core hasn't met is made; else it's looked up, names.NotFound for a name no machine has. Returns
+    (before, after)."""
     if not machine or not folder:
         raise Invalid("machine and folder: where it runs")
     changes = {"machine": machine, "folder": folder}
     changes |= {k: v for k, v in (("client", client), ("model", model), ("resident", resident)) if v is not None}
+    # a person or an agent naming another machine: a lookup ("no machine called X"); only a node registering on its
+    # own machine makes one (shipwright, thread 24392 [25253])
+    machine = check(changes)["machine"]
+    number = names.machine_number(conn, machine, make=True) if own else names.known_machine(conn, machine)
     before, after = edit(conn, member_id, workspace_id, editor_id, changes)
-    conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (after["machine"], member_id))
+    conn.execute("UPDATE members SET wake = 1, wake_machine_id = ? WHERE id = ?", (number, member_id))
     return before, after
 
 
@@ -307,13 +352,14 @@ def unregistered(conn, workspace_id: int) -> list[dict]:
     member's own machine and folder, else (an agent's own token) its newest session's or post's machine. Either
     can be None when nothing says."""
     since = db.now() - UNREGISTERED_DAYS * 86400
-    rows = conn.execute("""
-        SELECT m.id, m.handle, m.session_id, m.machine, m.cwd, m.renamed_at, m.session_status, m.wake_machine,
+    rows = conn.execute(f"""
+        SELECT m.id, m.handle, m.session_id, {names.machine_named('m.machine_id')}, m.cwd, m.renamed_at,
+               m.session_status, {names.machine_named('m.wake_machine_id')},
                (SELECT x.created_at FROM messages x WHERE x.id = (SELECT MAX(y.id) FROM messages y
                                                                   WHERE y.author_id = m.id AND y.deleted = 0))
                    AS last_post_at,
-               (SELECT x.machine FROM messages x WHERE x.id = (SELECT MAX(y.id) FROM messages y
-                                                              WHERE y.author_id = m.id AND y.machine IS NOT NULL))
+               (SELECT mc.name FROM messages x JOIN machines mc ON mc.id = x.machine_id
+                WHERE x.id = (SELECT MAX(y.id) FROM messages y WHERE y.author_id = m.id AND y.machine_id IS NOT NULL))
                    AS post_machine
         FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
         WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND s.folder IS NULL
@@ -327,13 +373,15 @@ def unregistered(conn, workspace_id: int) -> list[dict]:
             continue
         machine, folder = None, None
         if r["session_id"]:
-            s = conn.execute("""SELECT machine, cwd FROM machine_sessions WHERE session_id = ? AND handle IS NULL
-                                ORDER BY seen_at DESC LIMIT 1""", (r["session_id"],)).fetchone()
+            s = conn.execute("""SELECT mc.name AS machine, s.cwd FROM machine_sessions s
+                                JOIN machines mc ON mc.id = s.machine_id WHERE s.session_id = ? AND s.member_id IS NULL
+                                ORDER BY s.seen_at DESC LIMIT 1""", (r["session_id"],)).fetchone()
             machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
         else:
             # an agent with a token of its own: the newest session that spoke as it (one of its sessions' members)
-            s = conn.execute("""SELECT machine, cwd FROM members WHERE parent_id = ? AND session_id IS NOT NULL
-                                AND cwd IS NOT NULL ORDER BY COALESCE(session_seen, created_at) DESC LIMIT 1""",
+            s = conn.execute(f"""SELECT {names.machine_named('machine_id')}, cwd FROM members WHERE parent_id = ?
+                                AND session_id IS NOT NULL AND cwd IS NOT NULL
+                                ORDER BY COALESCE(session_seen, created_at) DESC LIMIT 1""",
                              (r["id"],)).fetchone()
             machine, folder = (s["machine"], s["cwd"]) if s else (None, None)
         machine = machine or r["machine"] or r["wake_machine"] or r["post_machine"]

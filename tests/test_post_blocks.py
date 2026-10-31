@@ -99,17 +99,17 @@ def test_a_post_carries_every_display_block(env):
     assert [b["id"] for b in shown(env, f"post_{r.json()['id']}")] == ["h", "row"]
     # a post without them is its words alone
     plain = say(c, scene, t["id"], "no blocks")
-    assert shown(env, plain["id"]["value"]) == []
+    assert shown(env, plain["id"]) == []
 
 
 def test_events_carry_them(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    begin = c.get(f"{W}/events", headers=james).json()["next"]["value"]
+    begin = c.get(f"{W}/events", headers=james).json()["next"]["id"]
     p = post(c, env, t["id"], blocks=REPORT).json()
     events = c.get(f"{W}/events", params={"after": begin}, headers=james).json()["events"]
     created = next(e["postCreated"]["post"] for e in events
-                   if "postCreated" in e and e["postCreated"]["post"]["id"]["value"] == f"post_{p['id']}")
+                   if "postCreated" in e and e["postCreated"]["post"]["id"] == f"post_{p['id']}")
     assert [b.get("name") for b in created["blocks"]] == [None, "h", "row", "checks", "c"]   # words, then blocks
     assert created["blocks"][1]["text"]["heading"]["level"] == 2
 
@@ -255,7 +255,7 @@ def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
     assert "side_of" not in text and "reply_to" not in text
     # a person's reply through the API stays where it says: in the thread unless side or side_of
     p = say(c, james, t["id"], "thanks", reply_to=q["id"])
-    assert "sideOf" not in p and p["replyTo"] == q["id"]
+    assert "sideOf" not in p and p["replyTo"] == {"id": q["id"]}
 
 
 def test_the_wake_prompt_steers_to_blocks_and_side_threads():

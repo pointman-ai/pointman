@@ -73,6 +73,8 @@ A text literal may contain `{{ id.port }}`. Core derives a wire from each ref (f
 
 Every trigger but `trigger.manual` also has `where: any` (literal only): the v1 conditions on the event, as a list of tests. `trigger.canary` gives `channel`, `token_type`, `manage_url` and `additional_data: record` besides the outputs shown. `trigger.manual` (FLOW-22) is started by hand, below. `const.value`, `const.type` and `template.text` are literal only.
 
+`trigger.event`'s `event` is a board event (`post.created`, `item.moved`, …) or one of GitHub's through the workspace's App (FLOW-55; James, thread 1018 [26903]): `github.push`, `github.pull_request`, `github.workflow_run` or `github.release`. A GitHub one fires when the App's delivery is for an installation the workspace has connected, so a workflow on pushes needs no webhook or secret of its own (a repo webhook's delivery starts none: that's `trigger.webhook`). Its `event` is what the delivery says, never its whole payload: `repo`, `sender`, and for a push `ref`, `branch` (null for a tag), `sha`, `before`, `deleted`, `forced`; for a pull request `action`, `number`, `title`, `url`, `head_sha`, `head_ref`, `base_ref`, `merged`; for a workflow run `action`, `name`, `status`, `conclusion`, `head_sha`, `head_branch`, `url`; for a release `action`, `tag`, `name`, `url`. `where` picks the repo and branch: `[{ field = "event.repo", is = "pointman-ai/pointman" }, { field = "event.branch", is = "main" }]`.
+
 ### Actions
 
 | Kind | Data in | Order out | Data out |
@@ -126,7 +128,10 @@ made for it (`CreateMember` with kind robot: no extension, no token), granted va
   checks it all again: the node's token is bound to the job's machine, the job is running and that node took it, a
   run still open waits on it, and the robot may use each item there now. A grant revoked since the step was queued
   fails it there. Each seal opens only with that machine's own key, and each open is in the item's log as the robot's.
-- **Run.** The node runs it with `bash`, or `python3 -I` (no `PYTHON*` variables, no user site-packages), from a fresh
+- **Run.** The node runs it with `bash` from its PATH, or `python3 -I` (no `PYTHON*` variables, no user site-packages)
+  on its own Python: uv's 3.12, the standard library only, the same on every machine whatever it has installed (nixos
+  has no python3; FLOW-53). The first python3 step on a machine waits for uv to install it, before its timeout starts.
+  It runs from a fresh
   empty folder, in its own process group, with only `PATH` (the node's own, so the tools its user has are found),
   `HOME` and `POINTMAN_STATE_DIR` (a folder kept between runs, one per workflow on each machine:
   `~/.local/share/message-board/workflows/flow_N`), `LANG`, `TZ=UTC`, `POINTMAN_WORKFLOW` (`flow_N`), `POINTMAN_RUN`

@@ -15,7 +15,7 @@ def devices(env):
     out = {}
     for name, kind, label in (("James's iPhone", "KIND_MOBILE", "phone"), ("James's Mac mini", "KIND_DESKTOP", "mac")):
         headers = app_token(env["data"], "james", label)
-        r = c.post("/v1/me/devices", headers=headers, json={"device": {"name": name, "key": device_key()[1],
+        r = c.post("/v1/me/devices", headers=headers, json={"device": {"label": name, "key": device_key()[1],
                                                                        "kind": kind}})
         assert r.status_code == 201, r.text
         out[label] = headers
@@ -43,14 +43,14 @@ def test_a_device_reads_app_toml_then_its_kind_then_its_own(env):  # noqa: F811
     r = put(c, d["phone"], {"app.vignette": 0.5}, on="iphone")
     assert r.status_code == 200, r.text
     got = r.json()["config"]
-    assert got["device"] == "iphone" and got["values"]["app.vignette"] == 0.5     # the answer is its view
+    assert got["device"]["name"] == "iphone" and got["values"]["app.vignette"] == 0.5     # the answer is its view
 
     phone = config(c, d["phone"])
-    assert phone["device"] == "iphone"
+    assert phone["device"]["name"] == "iphone"
     assert phone["values"] == {SECTIONS: ["needs_you"], "app.vignette": 0.5}
     assert phone["sources"] == {SECTIONS: "app.mobile.toml", "app.vignette": "app.iphone.toml"}
     mac = config(c, d["mac"])
-    assert mac["device"] == "mac-mini" and mac["values"][SECTIONS] == ["needs_you", "todos", "runs"]
+    assert mac["device"]["name"] == "mac-mini" and mac["values"][SECTIONS] == ["needs_you", "todos", "runs"]
     assert mac["sources"] == {SECTIONS: "app.toml", "app.vignette": "app.toml"}
     cli = config(c, james)                                                  # no device: app.toml's view
     assert "device" not in cli and cli["values"]["app.vignette"] == 0.1
@@ -81,7 +81,10 @@ def test_your_groups_in_their_order(env):  # noqa: F811
     groups = [{"name": "work", "devices": ["mac-mini", "nixos"]}, {"name": "studio", "devices": ["mac-mini", "iphone"]}]
     r = put(c, james, {"groups": groups})
     assert r.status_code == 200, r.text
-    assert r.json()["config"]["groups"] == groups
+    ids = {x["name"]: x["id"] for x in c.get("/v1/me/devices", headers=james).json()["devices"]}
+    # each device by its DeviceRef, both halves; a name none of your devices has (nixos, a machine) by its name alone
+    assert r.json()["config"]["groups"] == [{"name": g["name"], "devices": [
+        {"id": ids[n], "name": n} if n in ids else {"name": n} for n in g["devices"]]} for g in groups]
     assert put(c, james, {"app.vignette": 0.2}, on="work").status_code == 200
     assert put(c, james, {"app.vignette": 0.3}, on="studio").status_code == 200
     mac = config(c, d["mac"])
@@ -113,7 +116,7 @@ def test_your_groups_in_their_order(env):  # noqa: F811
 def test_each_app_hears_its_own_view(env):  # noqa: F811
     c, james = env["client"], env["james"]
     d = devices(env)
-    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["value"] for k, h in d.items()}
+    cursors = {k: c.get("/v1/workspaces/ws_1/events", headers=h).json()["next"]["id"] for k, h in d.items()}
     assert put(c, james, {SECTIONS: ["needs_you"]}, on="mobile").status_code == 200
     seen = {}
     for k, h in d.items():
@@ -121,8 +124,8 @@ def test_each_app_hears_its_own_view(env):  # noqa: F811
         [e] = [e for e in events if "configUpdated" in e]
         seen[k] = e["configUpdated"]["config"]
     assert seen["phone"]["values"] == {SECTIONS: ["needs_you"]}
-    assert seen["phone"]["sources"][SECTIONS] == "app.mobile.toml" and seen["phone"]["device"] == "iphone"
-    assert "values" not in seen["mac"] and seen["mac"]["device"] == "mac-mini"
+    assert seen["phone"]["sources"][SECTIONS] == "app.mobile.toml" and seen["phone"]["device"]["name"] == "iphone"
+    assert "values" not in seen["mac"] and seen["mac"]["device"]["name"] == "mac-mini"
 
 
 def test_a_device_says_its_kind(env):  # noqa: F811
@@ -131,7 +134,7 @@ def test_a_device_says_its_kind(env):  # noqa: F811
     key = device_key()[1]
 
     def create(**kind):
-        return c.post("/v1/me/devices", headers=phone, json={"device": {"name": "Studio", "key": key, **kind}})
+        return c.post("/v1/me/devices", headers=phone, json={"device": {"label": "Studio", "key": key, **kind}})
 
     r = create()
     assert r.status_code == 400 and "kind" in r.json()["error"]["message"], r.text

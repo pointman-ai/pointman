@@ -24,7 +24,7 @@ import threading
 import time
 
 from ..typed import jobparams
-from . import audit, board, db, vault
+from . import audit, board, db, names, vault
 
 CODE_SECONDS = 300
 GIVE_UP = 600
@@ -47,10 +47,11 @@ class SignInError(Exception):
 
 def _queue(conn, kind: str, params: dict, machine: str, member_id: int, handle: str, ws: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(jobparams.params(kind, params)), handle, member_id, machine, ws, t, t)).fetchone()[0]
+                        (kind, db.dumps(jobparams.params(kind, params)), handle, member_id,
+                         names.known_machine(conn, machine), ws, t, t)).fetchone()[0]
 
 
 def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machine: str) -> int:
@@ -65,17 +66,21 @@ def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machin
     if not machine:
         raise SignInError(400, "machine: where the extension runs")
     who = board.member(conn, member_id)
-    sid = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine, ext, form, label, created_at)
+    sid = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine_id, ext, form, label, created_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (ws, member_id, machine, ext, form, label, db.now())).fetchone()[0]
+                       (ws, member_id, names.known_machine(conn, machine), ext, form, label, db.now())).fetchone()[0]
     rid = _queue(conn, START, {"ext": ext, "form": form, "label": label, "person": who["handle"],
                                               "sign_in": f"sgn_{sid}"}, machine, member_id, who["handle"], ws)
     conn.execute("UPDATE sign_ins SET start_request = ? WHERE id = ?", (rid, sid))
     return sid
 
 
+# a sign-in as the code reads it: its machine by name beside its number (TYPES-19)
+ROW = "SELECT s.*, mc.name AS machine FROM sign_ins s JOIN machines mc ON mc.id = s.machine_id"
+
+
 def row(conn, sid: int):
-    return conn.execute("SELECT * FROM sign_ins WHERE id = ?", (sid,)).fetchone()
+    return conn.execute(f"{ROW} WHERE s.id = ?", (sid,)).fetchone()
 
 
 def _req(conn, rid: int | None):
@@ -121,7 +126,7 @@ def state(conn, s) -> dict:
 def started(conn, request_id: int) -> None:
     """Its start's job is done (inside the caller's transaction): one that waits gets its node's
     `credential.wait` now, in the code job's place, since nothing will be pasted."""
-    s = conn.execute("SELECT * FROM sign_ins WHERE start_request = ?", (request_id,)).fetchone()
+    s = conn.execute(f"{ROW} WHERE s.start_request = ?", (request_id,)).fetchone()
     if s is None or s["code_request"] is not None or not waits(conn, s):
         return
     who = board.member(conn, s["member_id"])
@@ -184,4 +189,4 @@ def store(conn, s, name: str, machine: str) -> int:
 
 def made_by(conn, secret_id: int):
     """The sign-in a version came from, if one did."""
-    return conn.execute("SELECT * FROM sign_ins WHERE secret_id = ?", (secret_id,)).fetchone()
+    return conn.execute(f"{ROW} WHERE s.secret_id = ?", (secret_id,)).fetchone()

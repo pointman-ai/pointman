@@ -8,13 +8,13 @@ import XCTest
 func typedEvent(_ cursor: String, _ kind: String, _ payload: [String: Any] = [:], channel: Int? = nil, thread: Int? = nil) throws -> BoardEvent {
     let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
     let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-    var e: [String: Any] = ["id": ["value": cursor], "time": "2026-10-09T18:00:00Z", "workspace": ["value": "ws_1"], key: payload]
-    if let channel { e["channel"] = ["value": "ch_\(channel)"] }
-    if let thread { e["thread"] = ["value": "thr_\(thread)"] }
+    var e: [String: Any] = ["id": cursor, "time": "2026-10-09T18:00:00Z", "workspace": ["id": "ws_1"], key: payload]
+    if let channel { e["channel"] = ["id": "ch_\(channel)"] }
+    if let thread { e["thread"] = ["id": "thr_\(thread)"] }
     let linked: [String: Any] = [
-        "members": [["id": ["value": "mem_4"], "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"],
-                    ["id": ["value": "mem_5"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
-        "threads": [["id": ["value": "thr_9"], "channel": ["value": "ch_3"], "title": "Runs"]]]
+        "members": [["id": "mem_4", "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"],
+                    ["id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+        "threads": [["id": "thr_9", "channel": ["id": "ch_3"], "title": "Runs"]]]
     let page = try BoardV1.decode(Components.Schemas.ListEventsResponse.self,
                                   from: JSONSerialization.data(withJSONObject: ["events": [e], "linked": linked]))
     guard let one = page.events?.first.flatMap({ BoardEvent($0, linked: Linked(page.linked)) }) else { throw URLError(.cannotParseResponse) }
@@ -216,9 +216,9 @@ final class LiveRunsTests: XCTestCase {
     func testARunEventCarriesItsRunSoNothingIsAsked() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://runs-\(UUID().uuidString).example")!, token: "mb_test"))
         func run(_ n: Int, thread: Int?, by: Int) -> [String: Any] {
-            var r: [String: Any] = ["id": ["value": "run_\(n)"], "state": "STATE_RUNNING", "channel": ["value": "ch_3"],
-                                    "startedAt": "2026-10-09T17:59:00Z", "agent": ["value": "mem_\(by)"]]
-            if let thread { r["thread"] = ["value": "thr_\(thread)"] }
+            var r: [String: Any] = ["id": "run_\(n)", "state": "STATE_RUNNING", "channel": ["id": "ch_3"],
+                                    "startedAt": "2026-10-09T17:59:00Z", "agent": ["id": "mem_\(by)"]]
+            if let thread { r["thread"] = ["id": "thr_\(thread)"] }
             return r
         }
         model.apply([try typedEvent("ev_7", "run.updated", ["run": run(5, thread: 9, by: 4)], channel: 3, thread: 9)])

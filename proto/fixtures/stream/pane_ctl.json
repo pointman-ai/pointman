@@ -13,8 +13,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "opened": {
       "format": "PANE_FORMAT_BLOCKS",
@@ -36,8 +36,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "opened": {
       "format": "PANE_FORMAT_PAGE",
@@ -79,8 +79,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "opened": {
       "format": "PANE_FORMAT_VIDEO",
@@ -136,8 +136,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "opened": {
       "format": "PANE_FORMAT_CALL",
@@ -172,8 +172,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "title": {
       "title": "PR 42 · merged"
@@ -191,7 +191,7 @@
     "context": {
      "thread": "thr_4159",
      "item": "MB-321",
-     "agent": "@scene",
+     "agent": "scene",
      "path": "src/a.py",
      "line": 10,
      "end": 12
@@ -199,17 +199,19 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "context": {
       "context": {
        "thread": {
-        "value": "thr_4159"
+        "id": "thr_4159"
        },
-       "item": "MB-321",
+       "item": {
+        "name": "MB-321"
+       },
        "agent": {
-        "handle": "@scene"
+        "name": "scene"
        },
        "path": "src/a.py",
        "line": 10,
@@ -229,8 +231,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "resend": {}
     }
@@ -248,8 +250,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "get": {
       "path": "assets/app.js",
@@ -269,8 +271,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "close": {
       "reason": "closed"
@@ -290,8 +292,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "closed": {
       "reason": "the extension stopped",
@@ -312,8 +314,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "closed": {
       "reason": "node_gone",
@@ -333,8 +335,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "direct": {
       "on": false
@@ -352,21 +354,23 @@
     "until": 1791043600,
     "by": {
      "person": "james",
-     "device": "James's MacBook Pro"
+     "device": "macbook-pro"
     }
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "controlled": {
       "until": "2026-10-03T16:06:40Z",
       "by": {
        "person": {
-        "handle": "james"
+        "name": "james"
        },
-       "device": "James's MacBook Pro"
+       "device": {
+        "name": "macbook-pro"
+       }
       }
      }
     }
@@ -385,8 +389,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "controlled": {
       "reason": "control is off"
@@ -409,8 +413,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "control": {
       "signed": {
@@ -433,8 +437,8 @@
    },
    "typed": {
     "paneCtl": {
-     "id": {
-      "value": "pane_12"
+     "pane": {
+      "id": "pane_12"
      },
      "control": {}
     }
@@ -464,18 +468,18 @@
      "resume": {
       "panes": [
        {
-        "id": {
-         "value": "pane_12"
+        "pane": {
+         "id": "pane_12"
         },
         "extension": {
-         "value": "linear"
+         "id": "linear"
         },
         "open": "board",
         "target": {
          "team": "ENG"
         },
         "person": {
-         "handle": "james"
+         "name": "james"
         },
         "up": "6"
        }

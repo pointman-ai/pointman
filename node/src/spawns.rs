@@ -93,16 +93,16 @@ impl Spawns {
                     Ok(p) => p,
                     Err(e) => return read(e),
                 };
-                let profile = p.profile.as_deref().filter(|id| !id.is_empty());
+                let profile = p.profile.as_option().map(|r| r.id.as_str()).filter(|id| !id.is_empty());
                 let from = profile.map(|id| (id, p.profile_version.as_deref()));
-                self.spawn(cmd.id, &p.handle, p.r#type.as_deref(), &p.dir, from).await
+                self.spawn(cmd.id, &p.agent.name, p.r#type.as_deref(), &p.dir, from).await
             }
             "despawn" => match jobparams::params::<DespawnParams>(&cmd.params) {
-                Ok(p) => self.despawn(&p.handle).await,
+                Ok(p) => self.despawn(&p.agent.name).await,
                 Err(e) => read(e),
             },
             "rename_agent" => match jobparams::params::<RenameAgentParams>(&cmd.params) {
-                Ok(p) => off_runtime(|| self.rename(&p.old, &p.new)),
+                Ok(p) => off_runtime(|| self.rename(&p.agent.name, &p.new)),
                 Err(e) => read(e),
             },
             other => failed(format!("this node doesn't do {other} jobs")),
@@ -122,9 +122,8 @@ impl Spawns {
             return failed(format!("{handle:?} isn't a handle this node runs"));
         }
         let kind = kind.unwrap_or(crate::clientspec::DEFAULT);
-        let runs = clients::runs();
-        if !runs.contains(&kind) {
-            return failed(format!("{} agents don't run on nodes yet: they run {}", label(kind), runs.join(", ")));
+        if let Err(why) = crate::clientspec::runnable(kind) {
+            return failed(why);
         }
         // its profile, as its wakes will read it: none here, and nothing is made
         let from = match profile {
@@ -427,7 +426,7 @@ mod tests {
         let out = s.perform(&job("rename_agent")).await;
         assert_eq!((out.status, out.message.as_str()), ("done", "no @typesjob on this node"));
         // a handle that isn't text isn't the kind's
-        let bad = Command { params: serde_json::json!({"handle": 7}), ..job("despawn") };
+        let bad = Command { params: serde_json::json!({"agent": 7}), ..job("despawn") };
         let message = s.perform(&bad).await.message;
         assert!(message.starts_with("despawn's params: DespawnParams: "), "{message}");
         std::fs::remove_dir_all(&d).ok();

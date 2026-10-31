@@ -80,7 +80,7 @@ struct VoiceChange: Equatable {
         var a = Components.Schemas.Agent(), mask: [String] = []
         if let voice { a.voice = voice; mask.append("voice") }
         if let speed { a.voiceSpeed = speed.map { AgentVoices.decimal($0).doubleValue }; mask.append("voiceSpeed") }
-        return .init(agent: .init(handle: handle), changes: a, updateMask: mask.joined(separator: ","))
+        return .init(agent: .init(handle), changes: a, updateMask: mask.joined(separator: ","))
     }
 }
 

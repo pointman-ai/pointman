@@ -116,6 +116,12 @@ enum MachineTrust {
         trusted(machine).contains(plain(fingerprint))
     }
 
+    /// Confirmed under the machine's id or its name: approvals from before TYPES-20 kept the name, Settings keeps the
+    /// id since, and either is the person's word for that key (TYPES-29).
+    static func isTrusted(_ fingerprint: String, forIdOrName machine: String) -> Bool {
+        isTrusted(fingerprint, for: machine) || isTrusted(fingerprint, for: MachineNames.shared.name(machine))
+    }
+
     /// two fingerprints alike, written however (as core compares them)
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
 
@@ -126,7 +132,10 @@ enum MachineTrust {
     }
 
     /// Forgets every machine (tests; a device being handed on).
-    static func forgetAll() { SecItemDelete(query() as CFDictionary) }
+    static func forgetAll() {
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
+        kept.withLock { $0 = [:] }
+    }
 
     // MARK: the Keychain
 
@@ -134,7 +143,23 @@ enum MachineTrust {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
 
+    /// What the Keychain gave, read once a launch (MB-739): the main thread asked for it at every launch and waited on a
+    /// prompt. Nil until read.
+    private static let kept = Locked<[String: [String]]?>(nil)
+
+    /// Reads the Keychain now (off the main thread, at launch), so `all()` answers from memory.
+    static func preload() { _ = all() }
+
     static func all() -> [String: [String]] {
+        if let held = kept.withLock({ $0 }) { return held }
+        if Keychain.inMemoryOnly { kept.withLock { $0 = [:] }; return [:] }   // a harness or a test: in memory (MB-740)
+        if Thread.isMainThread && NSClassFromString("XCTestCase") == nil { return [:] }   // never a Keychain read on main
+        let found = readKeychain()
+        kept.withLock { $0 = found }
+        return found
+    }
+
+    private static func readKeychain() -> [String: [String]] {
         var q = query()
         q[kSecReturnData as String] = true
         var out: AnyObject?
@@ -144,6 +169,8 @@ enum MachineTrust {
 
     static func save(_ everything: [String: [String]]) {
         guard let data = try? JSONEncoder().encode(everything) else { return }
+        kept.withLock { $0 = everything }
+        if Keychain.inMemoryOnly { return }
         SecItemDelete(query() as CFDictionary)
         var q = query()
         q[kSecValueData as String] = data
@@ -167,17 +194,28 @@ struct MachineKeyCheck: Identifiable {
     var id: String { machine + fingerprint }
 }
 
+extension MachineKey {
+    /// The key listed for `machine`. The list names machines by id since TYPES-20, where a shell may name one by
+    /// hostname (the agents' status, a kept layout): both are read as MachineNames keeps them, once the list has
+    /// taught it each id's name. Matching the text as it came found no key for mac-m4 (TYPES-29).
+    static func listed(_ machine: String, in keys: [MachineKey]) -> MachineKey? {
+        let want = MachineNames.shared.key(stored: machine)
+        return keys.first { MachineNames.shared.key(stored: $0.machine) == want }
+    }
+}
+
 extension AppModel {
     /// The machine's vault key to seal a terminal's or a video pane's key to, as one the person confirmed on
     /// this device (S4: core can't swap it): asked for the first time it's seen. nil when they said no.
     func sealingKey(_ machine: String, v1: BoardV1, ws: String) async throws -> String? {
-        let keys = try await v1.machineKeys(in: ws)
-        guard let key = keys.first(where: { $0.machine == machine })?.key, let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
-            throw TerminalProblem("\(machine)'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
+        let keys = try await v1.machineKeys(in: ws)            // learns each machine's name
+        guard let listed = MachineKey.listed(machine, in: keys), let key = listed.key,
+              let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
+            throw TerminalProblem("\(MachineNames.shared.name(machine))'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
         }
-        if !MachineTrust.isTrusted(fingerprint, for: machine) {
-            guard await confirmMachineKey(machine, fingerprint: fingerprint) else { return nil }
-            MachineTrust.trust(fingerprint, for: machine)
+        if !MachineTrust.isTrusted(fingerprint, forIdOrName: listed.machine) {
+            guard await confirmMachineKey(listed.machine, fingerprint: fingerprint) else { return nil }
+            MachineTrust.trust(fingerprint, for: listed.machine)
         }
         return key
     }
@@ -220,13 +258,13 @@ struct MachineKeyCheckSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.l) {
             VStack(alignment: .leading, spacing: Space.xs) {
-                Text("Check \(check.machine)'s key").font(.title3.weight(.semibold))
-                Text("Before this device seals anything to \(check.machine), make sure the key the board has is the one the machine shows.")
+                Text("Check \(MachineNames.shared.name(check.machine))'s key").font(.title3.weight(.semibold))
+                Text("Before this device seals anything to \(MachineNames.shared.name(check.machine)), make sure the key the board has is the one the machine shows.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("1. On \(check.machine), run").font(.subheadline.weight(.medium))
+                Text("1. On \(MachineNames.shared.name(check.machine)), run").font(.subheadline.weight(.medium))
                 HStack(spacing: Space.s) {
                     Text(Self.command).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1)
                         .minimumScaleFactor(0.7)

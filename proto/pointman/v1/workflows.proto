@@ -10,8 +10,8 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 // What starts a workflow's run: its file's `trigger.kind`.
 enum WorkflowTriggerKind {
@@ -35,15 +35,6 @@ enum WorkflowStepKind {
   WORKFLOW_STEP_KIND_STOP = 7;       // end the run, done or failed
 }
 
-// A workflow named the way people name it: its id, or its name (canary, ci-failed).
-message WorkflowRef {
-  oneof kind {
-    WorkflowId id = 1;
-    // Lowercase letters, digits and -, starting with a letter, up to 48 (workflows.NAME).
-    string name = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,47}$"];
-  }
-}
-
 // One of the workspace's workflows: whether it's on, what starts it, its revisions and its last run. Its file says
 // all of it, so it changes only by saving the file.
 message Workflow {
@@ -51,7 +42,11 @@ message Workflow {
     type: "pointman.ai/Workflow"
     pattern: "workspaces/{workspace}/workflows/{workflow}"
   };
-  WorkflowId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // Its name, given when it's first saved: how people, links and routes name it.
   string name = 2 [(google.api.field_behavior) = IMMUTABLE];
   // What its file calls it (its `name`).
@@ -77,7 +72,7 @@ message Workflow {
   optional WorkflowManualStart manual = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who switched its live revision on (FLOW-28): its runs act as them, an agent's as that agent, never as a person.
   // Unset when it's off.
-  MemberId switched_on_by = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  MemberRef switched_on_by = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
   // When it was archived: off, out of ListWorkflows unless archived ones are asked for, until it's restored. Unset:
   // it isn't.
   optional google.protobuf.Timestamp archived_at = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -88,7 +83,7 @@ message Workflow {
 message WorkflowManualStart {
   repeated Input inputs = 1;
   // Who may start it besides the workspace's owners and admins.
-  repeated MemberId starters = 2;
+  repeated MemberRef starters = 2;
   // You may.
   bool can_start = 3;
 
@@ -111,7 +106,10 @@ message WorkflowManualStart {
 // What a workflow's chip draws (MB-657; James, 22216 [22626]: "linkable with their current state visualised like
 // github links with their state"): its title, on or off, a draft waiting, and its last run.
 message WorkflowSummary {
-  WorkflowId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$"
+  ];
   string name = 2;
   string title = 3;
   bool on = 4;
@@ -124,8 +122,11 @@ message WorkflowSummary {
 
 // What a workflow run's chip draws (MB-657): its workflow, its state, and when it last moved.
 message WorkflowRunSummary {
-  WorkflowRunId id = 1;
-  WorkflowId workflow = 2;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^flowrun_[1-9][0-9]*$"
+  ];
+  WorkflowRef workflow = 2;
   // Its workflow's title.
   string title = 3;
   WorkflowRun.State state = 4;
@@ -139,7 +140,7 @@ message WorkflowFile {
   // The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
   string text = 2 [(buf.validate.field).string.max_bytes = 65536];
   // Who saved this revision.
-  optional MemberId saved_by = 3;
+  optional MemberRef saved_by = 3;
 }
 
 // What a workflow can say, as data, for an editor: each trigger and step, their fields, and what each gives to the
@@ -337,7 +338,7 @@ message WorkflowLayout {
     }
   }];
   // Who moved a node last.
-  optional MemberId updated_by = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef updated_by = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp updated_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   message Point {
@@ -379,12 +380,16 @@ message WorkflowEvent {
     type: "pointman.ai/WorkflowEvent"
     pattern: "workspaces/{workspace}/workflows/{workflow}/events/{event}"
   };
-  WorkflowEventId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^flowevt_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   google.protobuf.Timestamp at = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its trigger's `where` held.
   bool matched = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The run it started; unset when it was off, didn't match, or was over the limit.
-  optional WorkflowRunId run = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional WorkflowRunRef run = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What came, as the file's `{{ event.… }}` reads it: a webhook's body is whatever its sender posted, so it's free
   // JSON here (a board event as the apps get it, a schedule's time).
   google.protobuf.Struct event = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -397,7 +402,11 @@ message WorkflowRun {
     type: "pointman.ai/WorkflowRun"
     pattern: "workspaces/{workspace}/workflows/{workflow}/runs/{run}"
   };
-  WorkflowRunId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^flowrun_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   State state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // How many nodes it has run (a node in a loop counts each time).
   int32 step = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -421,7 +430,7 @@ message WorkflowRun {
   repeated WorkflowGraph.NodeOutcome nodes = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who it acts as (FLOW-28): whoever had its workflow switched on when it was queued, to its end, so a later
   // switch-on lends a queued run none of its authority.
-  MemberId acts_as = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  MemberRef acts_as = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -438,12 +447,12 @@ message WorkflowRun {
     string step = 1;
     oneof on {
       // The answer to the ask in this post, its decision card.
-      PostId ask = 2;
+      PostRef ask = 2;
       // A reply to this post.
-      PostId reply = 3;
+      PostRef reply = 3;
     }
     // A reply from this member only.
-    optional MemberId from = 4;
+    optional MemberRef from = 4;
     // A wait for a time: when it goes on. For a reply: when it stops waiting.
     optional google.protobuf.Timestamp until = 5;
   }

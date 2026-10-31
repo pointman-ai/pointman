@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/signed.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\"_\n\x06Signed\x12\x19\n\x06\x64\x65vice\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x13\x12\x1b\n\x07payload\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80 \x12\x1d\n\tsignature\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/signed.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\"{\n\x06Signed\x12\x35\n\x06\x64\x65vice\x18\x01 \x01(\tB%\xbaH\"r 2\x1e^[0-9A-F]{4}(-[0-9A-F]{4}){3}$\x12\x1b\n\x07payload\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80 \x12\x1d\n\tsignature\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,11 +33,11 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.signed_pb2', _g
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_SIGNED'].fields_by_name['device']._loaded_options = None
-  _globals['_SIGNED'].fields_by_name['device']._serialized_options = b'\272H\006r\004\020\001\030\023'
+  _globals['_SIGNED'].fields_by_name['device']._serialized_options = b'\272H\"r 2\036^[0-9A-F]{4}(-[0-9A-F]{4}){3}$'
   _globals['_SIGNED'].fields_by_name['payload']._loaded_options = None
   _globals['_SIGNED'].fields_by_name['payload']._serialized_options = b'\272H\007r\005\020\001\030\200 '
   _globals['_SIGNED'].fields_by_name['signature']._loaded_options = None
   _globals['_SIGNED'].fields_by_name['signature']._serialized_options = b'\272H\007r\005\020\001\030\310\001'
   _globals['_SIGNED']._serialized_start=70
-  _globals['_SIGNED']._serialized_end=165
+  _globals['_SIGNED']._serialized_end=193
 # @@protoc_insertion_point(module_scope)

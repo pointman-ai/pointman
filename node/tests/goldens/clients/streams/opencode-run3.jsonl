@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1793274352764,"sessionID":"ses_e7884f700fferCTeHweQus2CvV","part":{"id":"prt_1877b147c001BmYayNrofmaFih","sessionID":"ses_e7884f700fferCTeHweQus2CvV","messageID":"msg_1877b0ffe0013tIHUG49fSc3z5","type":"step-start"}}
+{"type":"text","timestamp":1793274353086,"sessionID":"ses_e7884f700fferCTeHweQus2CvV","part":{"id":"prt_1877b0ffe0013tIHUG49fSc3z5_text-0","sessionID":"ses_e7884f700fferCTeHweQus2CvV","messageID":"msg_1877b0ffe0013tIHUG49fSc3z5","type":"text","text":"hi","time":{"start":1793274351626,"end":1793274353086}}}

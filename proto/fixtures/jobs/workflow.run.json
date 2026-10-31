@@ -20,10 +20,10 @@
   "typed": {
     "workflowRun": {
       "workflow": {
-        "value": "flow_5"
+        "id": "flow_5"
       },
       "run": {
-        "value": "flowrun_812"
+        "id": "flowrun_812"
       },
       "node": "refresh",
       "shell": "SHELL_BASH",

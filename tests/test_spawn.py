@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import spawning
+from messageboard.server import names, spawning
 from messageboard.server.app import create_app
 from tests.fake_waker import FakeNode, open_run
 from tests.test_board import call, channel_id, mcp
@@ -50,6 +50,43 @@ def test_parse():
         spawning.parse("/despawn a b")
 
 
+@pytest.mark.parametrize("client", ["vim", "gemini-cli", "newvendor:model"])
+@pytest.mark.parametrize("clients", [[], ["claude", "codex", "gemini"]])
+def test_unknown_client_words_reach_catalogue_validation(client, clients):
+    assert spawning.parse(f"/spawn helper {client} studio ~/work", machines=["studio"],
+                          clients=clients) == (
+        "spawn", "helper", client, "studio", "~/work", None)
+
+
+def test_a_known_machine_still_follows_a_respawn_without_a_client():
+    for machine in ["studio", "M4 Max MacBook"]:
+        assert spawning.parse(f"/spawn helper {machine} ~/work", machines=[machine]) == (
+            "spawn", "helper", None, machine, "~/work", None)
+    assert spawning.parse("/spawn helper ~/work", machines=["studio"]) == (
+        "spawn", "helper", None, None, "~/work", None)
+
+
+def test_catalogue_clients_and_known_models_fill_the_spawn_menu(monkeypatch):
+    import sqlite3
+    from messageboard.server import agent_registry
+
+    c = sqlite3.connect(":memory:")
+    c.executescript("""
+        CREATE TABLE usage (tool TEXT, model TEXT, hour REAL);
+        INSERT INTO usage VALUES ('claude', 'claude-native', 99), ('codex', 'codex-native', 98),
+                                 ('gemini', 'gemini-native', 97), ('missingclient', 'hidden', 96);
+    """)
+    monkeypatch.setattr(agent_registry, 'clients', lambda conn, workspace_id: {
+        'claude': 'Claude Code', 'codex': 'Codex CLI', 'gemini': 'Gemini CLI'})
+    monkeypatch.setattr(spawning.db, 'now', lambda: 100)
+    try:
+        assert spawning.type_choices(c) == [
+            'claude', 'codex', 'gemini', 'claude:fable', 'claude:opus', 'claude:sonnet', 'claude:haiku',
+            'claude:claude-native', 'codex:codex-native', 'gemini:gemini-native']
+    finally:
+        c.close()
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """Core waking agents, and studio's node on the stream (a fake that answers as the Rust node does)."""
@@ -76,7 +113,8 @@ def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
     member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "thumbs")
     assert member["kind"] == "agent"
     # mistakes are errors, not posts
-    for bad, why in (("/spawn thumbs codex", "already exists"), ("/spawn other vim", "one of claude"),
+    for bad, why in (("/spawn thumbs codex", "already exists"),
+                     ("/spawn other vim", "client 'vim' isn't a client extension in the workspace's catalogue"),
                      ("/spawn other codex laptop", "no machine called 'laptop'"), ("/spawn Bad!Name codex", "handle")):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": bad}, headers=james)
         assert r.status_code == 400 and why in r.json()["detail"], bad
@@ -117,8 +155,8 @@ def test_a_spawn_names_its_model(world):
 def spawn_card(text: str, handle: str, label: str) -> bool:
     """A /spawn post as an agent reads it: its spawn card, for that agent's folder, spawning on studio."""
     card = json.loads(next(x for x in text.splitlines() if "] spawn: " in x).split("] spawn: ", 1)[1])
-    return (card["folder"], card["label"], card["machine"], card["state"]) == \
-        (f"~/agents/{handle}", label, {"value": "studio"}, "STATE_SPAWNING")
+    return (card["folder"], card["label"], card["machine"]["name"], card["state"]) == \
+        (f"~/agents/{handle}", label, "studio", "STATE_SPAWNING")
 
 
 def test_spawn_over_mcp(world):
@@ -130,13 +168,11 @@ def test_spawn_over_mcp(world):
     assert (p["handle"], p["client"]) == ("cx", "codex")
 
 
-GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
+GEMINI = "studio doesn't have gemini: `pm add gemini --nodes studio` installs it, then spawn again"
 
 
-def test_gemini_is_refused_at_once_until_the_acp_host(world):
-    """AGC-21: Gemini CLI installs (`pm add gemini`), but no node runs its agents yet (the ACP host brings them,
-    AGC-35), so a /spawn post, `pointman spawn` and MCP's create_post refuse it at once, in core's one sentence,
-    rather than its node failing it later; "/" doesn't offer it, and gemini-cli is no alias of it any more."""
+def test_a_catalogue_client_still_needs_its_node(world):
+    """Any catalogue client is a valid selection; a node without it still gives an install hint."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
     for text in ("/spawn gem gemini", "/spawn gem gemini studio ~/work", "/spawn gem Gemini:pro\nLook around."):
         r = c.post(f"/api/threads/{tid}/posts", json={"body": text}, headers=james)
@@ -144,14 +180,15 @@ def test_gemini_is_refused_at_once_until_the_acp_host(world):
     r = run(c, james, "/spawn gem gemini studio")
     assert r.status_code == 400 and GEMINI in r.text, r.text
     text, err = call(c, james, "create_post", thread=tid, blocks=["/spawn gem gemini"])
-    assert err and GEMINI in text, text
+    assert not err and GEMINI in didnt_run(c, james, tid), text
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
-    assert r.status_code == 400 and "a new agent's type one of claude, codex, or" in r.json()["detail"]
+    assert r.status_code == 400 and r.json()["detail"] == (
+        "client 'gemini-cli' isn't a client extension in the workspace's catalogue (pm add gemini-cli)")
     assert not any(m["handle"] == "gem" for m in c.get("/api/members", headers=james).json()), "no member"
     node.quiet(0.3)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert "gemini" not in cmds["spawn"]["usage"]
-    assert not any(t.startswith("gemini") for t in cmds["spawn"]["args"][1]["choices"])
+    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
+    assert "gemini" in cmds["spawn"]["args"][1]["choices"]
 
 
 def post_id(text: str) -> int:
@@ -191,14 +228,21 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, tid, mid)["meta"]["spawn"]["status"] == "ready"
     # done with it: /despawn, as the agent that spawned it
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert not err and re.search(r'\] spawn: \{"agent":\{"value":"mem_\d+"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
+    assert not err and re.search(r'\] spawn: \{"agent":\{"id":"mem_\d+","name":"helper"\}.*"state":"STATE_DESPAWNED"\}$', text, re.M), text
     card = _post(c, james, tid, post_id(text))
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
     assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
     assert "helper" not in [m["handle"] for m in c.get("/api/members", headers=james).json()]
     assert _post(c, james, tid, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert err and "already been despawned" in text
+    assert not err and "already been despawned" in didnt_run(c, james, tid), text
+
+
+def didnt_run(c, who, tid) -> str:
+    """What @board has said in the thread, "Didn't run: …": a refused command stays as written, with why under it
+    (MB-718)."""
+    posts = c.get(f"/api/threads/{tid}", headers=who).json()["posts"]
+    return "\n".join(p["body"].replace("\u2060", "") for p in posts if p["body"].startswith("Didn't run: "))
 
 
 def test_who_may_despawn(world):
@@ -209,9 +253,9 @@ def test_who_may_despawn(world):
     call(c, scene, "create_post", thread=tid, blocks=["/spawn helper codex"])
     # an agent can't take away what a person spawned, nor another agent's
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn thumbs"])
-    assert err and "only a person can despawn it" in text
+    assert not err and "only a person can despawn it" in didnt_run(c, james, tid), text
     text, err = call(c, editor, "create_post", thread=tid, blocks=["/despawn helper"])
-    assert err and "only @scene or a person" in text
+    assert not err and "only @scene or a person" in didnt_run(c, james, tid), text
     # a person can take away any of them; something never spawned can't be
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james)
     assert r.status_code == 200 and r.json()["kind"] == "spawn" and r.json()["author"]["handle"] == "james"
@@ -261,10 +305,10 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, tid = world["c"], world["james"], world["tid"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
-    # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
-    assert args["type"]["choices"] == ["claude", "codex", "claude:fable", "claude:opus", "claude:sonnet",
+    # every catalogue client, then the clients' model suggestions (full names join once a machine runs them)
+    assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
                                        "claude:haiku"]
     assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
     # last, the agent profile as a flag (thread 7431 [13557]): the workspace's profiles, none here
@@ -359,7 +403,7 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     node.take("despawn")
     # still there, so a /spawn of it brings it back rather than failing
     text, err = call(c, editor, "create_post", thread=tid, blocks=["/spawn thumbs codex"])
-    assert err and "a person can bring it back" in text
+    assert not err and "a person can bring it back" in didnt_run(c, james, tid), text
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/spawn thumbs codex studio ~/Documents/youtube"])
     assert not err, text
     card = _post(c, james, tid, post_id(text))
@@ -369,7 +413,7 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     assert _post(c, james, tid, first)["meta"]["spawn"]["handle"] == "thumbs"          # its history stays
     # one that's still on isn't spawned twice; a person can bring back anyone's
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/spawn thumbs codex"])
-    assert err and "already exists" in text
+    assert not err and "already exists" in didnt_run(c, james, tid), text
     call(c, scene, "create_post", thread=tid, blocks=["/despawn thumbs"])
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     assert r.status_code == 200 and r.json()["body"].startswith("⏳ Bringing **thumbs** back")
@@ -447,8 +491,8 @@ def test_spawn_offers_machines_online_first_and_not_ones_long_gone(world, monkey
     conn = db.connect(world["data"] / "board.db")
     now = db.now()
     for machine, ago in (("Old-Laptop", 13 * 86400), ("nixbox", 86400)):
-        conn.execute("INSERT INTO machine_sessions (machine, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
-                     (machine, f"S-{machine}", now - ago))
+        conn.execute("INSERT INTO machine_sessions (machine_id, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
+                     (names.machine_number(conn, machine), f"S-{machine}", now - ago))
     online = spawning.needs.online_machines
     monkeypatch.setattr(spawning.needs, "online_machines", lambda conn: online(conn) | {"air"})
     known = spawning.machines(conn)
@@ -542,7 +586,7 @@ def test_spawn_suggests_the_models_its_client_knows(world):
     args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
                                    ["commands"]}["spawn"]["args"]}
     assert args["type"]["choices"] == [
-        "claude", "codex", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
+        "claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
         "claude:claude-sonnet-5-5", "claude:claude-haiku-4-5-20251001", "codex:gpt-5-codex"]
     # and each spawns as it's offered
     assert spawning.parse("/spawn scout claude:claude-sonnet-5-5 studio")[2] == "claude:claude-sonnet-5-5"
@@ -645,7 +689,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     (they drew the post's text once they moved to /v1), and it follows the agent: spawning, ready,
     failed, despawned. Other posts have none. Typed: the post's spawn block, its author who asked."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    posts = lambda: {p["id"]["value"]: p for p in c.get(f"{BASE}/posts", params={  # noqa: E731
+    posts = lambda: {p["id"]: p for p in c.get(f"{BASE}/posts", params={  # noqa: E731
         "thread": f"thr_{tid}", "limit": 50}, headers=james).json()["posts"]}
     card = lambda p: next((b["spawn"] for b in p["blocks"] if "spawn" in b), None)  # noqa: E731
     mid = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio ~/work/helper\nwrite the docs"},
@@ -654,16 +698,16 @@ def test_v1_posts_carry_the_spawn_card(world):
     spawn = card(post)
     helper = c.get(f"{BASE}/members/@helper", headers=james).json()["member"]["id"]
     james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
-    assert spawn == {"agent": helper, "client": "codex", "label": spawn["label"], "machine": {"value": "studio"},
+    assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": spawn["machine"],
                      "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
-    assert spawn["label"] and post["author"] == james_id
+    assert spawn["label"] and post["author"] == {"id": james_id, "name": "james"}
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
     node.take("spawn")                                 # studio's node sets it up
     assert card(posts()[f"post_{mid}"])["state"] == "STATE_READY"
     gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
     despawned = posts()[f"post_{gone}"]
     assert (card(despawned)["agent"], card(despawned)["state"], despawned["author"]) == (
-        helper, "STATE_DESPAWNED", james_id)
+        {"id": helper, "name": "helper"}, "STATE_DESPAWNED", {"id": james_id, "name": "james"})
     # a failed one says why
     bad = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
     node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")

@@ -72,8 +72,8 @@ struct TerminalTarget: Hashable, Identifiable {
     /// "@shipwright's session on mac-m4", "Shell on nixos · ~/Documents", "nvim . on nixos · ~/Documents"
     var title: String {
         switch kind {
-        case .session: return "@\(handle ?? "agent")'s session on \(machine)"
-        case .shell: return "\(command ?? "Shell") on \(machine)" + (folder.map { " · \($0)" } ?? "")
+        case .session: return "@\(handle ?? "agent")'s session on \(MachineNames.shared.name(machine))"
+        case .shell: return "\(command ?? "Shell") on \(MachineNames.shared.name(machine))" + (folder.map { " · \($0)" } ?? "")
         }
     }
 
@@ -141,9 +141,10 @@ struct TermCipher {
     static let keyInfo = Data("pointman terminal v1".utf8)
 
     /// What the sealed key is for, as associated data: a key sealed for a session can't open a shell, nor
-    /// one sealed for a video pane (kind `video`; docs/dev/video.md) a terminal.
+    /// one sealed for a video pane (kind `video`; docs/dev/video.md) a terminal. The machine by its name, as
+    /// the node opens it with its own (TYPES-28: the apps keep it by id since TYPES-20).
     static func keyContext(machine: String, kind: String) -> Data {
-        Data("\(machine)\n\(kind)".utf8)
+        Data("\(MachineNames.shared.name(machine))\n\(kind)".utf8)
     }
 
     /// The key sealed to the machine's vault key: the vault's v1 layout (ephemeral key ‖ nonce ‖
@@ -233,12 +234,12 @@ enum TermKey: String, CaseIterable, Identifiable {
 /// `termCtl`, its controls (opened, closed, resize, keys, close…), each by the terminal's id.
 enum TermFrame {
     static func term(_ id: String, seq: UInt64, data: String) -> Frame {
-        Frame(term: .init(data: data, id: .init(value: id), seq: StreamFrames.text(seq)))
+        Frame(term: .init(data: data, seq: StreamFrames.text(seq), terminal: .init(id)))
     }
 
     static func control(_ id: String, _ ctl: Components.Schemas.TermCtlFrame) -> Frame {
         var ctl = ctl
-        ctl.id = .init(value: id)
+        ctl.terminal = .init(id)
         return Frame(termCtl: ctl)
     }
 
@@ -850,10 +851,10 @@ final class TerminalSession: Identifiable {
 
     /// A terminal's frame from core: this one's only.
     private func take(_ frame: Frame, for id: String) {
-        if let term = frame.term, term.id?.value == id {
+        if let term = frame.term, term.terminal?.id == id {
             guard let seq = StreamFrames.number(term.seq), let data = term.data else { return }
             take(FromNode(seq: seq, data: data))
-        } else if let ctl = frame.termCtl, ctl.id?.value == id {
+        } else if let ctl = frame.termCtl, ctl.terminal?.id == id {
             take(ctl)
         }
     }
@@ -886,7 +887,7 @@ final class TerminalSession: Identifiable {
         if let r = ctl.resumed, let n = r.epoch, let epoch = UInt32(exactly: n) { resumed(epoch, screen: r.screen == true) }
         if let d = ctl.driver {                           // the node's word on who types: set, renewed, gone
             let mode = BoardV1.word(d.mode, "DRIVER_MODE_").flatMap(TerminalDriver.Mode.init) ?? .type
-            driver = d.agent?.handle.flatMap { h in d.until.map { TerminalDriver(handle: h, until: $0, mode: mode) } }
+            driver = d.agent?.name.flatMap { h in d.until.map { TerminalDriver(handle: h, until: $0, mode: mode) } }
             return
         }
         if outsideApp != nil {
@@ -1257,10 +1258,10 @@ final class TerminalSession: Identifiable {
     /// A frame from attach, for the node through core: this terminal's only, `term` and `termCtl`.
     func fromOutside(_ frame: Frame) {
         guard phase.isOpen, outside != nil, let id = terminalID else { return }
-        if let term = frame.term, term.id?.value == id {
+        if let term = frame.term, term.terminal?.id == id {
             if let seq = StreamFrames.number(term.seq) { outsideSeq = max(outsideSeq ?? seq, seq) }
             put(frame)
-        } else if let ctl = frame.termCtl, ctl.id?.value == id {
+        } else if let ctl = frame.termCtl, ctl.terminal?.id == id {
             if ctl.close != nil {
                 if let line = DirectLine.line(frame) { link?.send(line) }
                 socket?.send(frame)                      // core's too, so it records it
@@ -1492,8 +1493,8 @@ struct TerminalLiveBanner: View {
     static func line(_ session: TerminalSession, now: Date, why: Bool = true) -> String {
         switch session.phase {
         case .connecting: return "Connecting…"
-        case .away: return "\(session.target.machine) is away · waiting for it"
-        case .opening: return "Opening on \(session.target.machine)…"
+        case .away: return "\(MachineNames.shared.name(session.target.machine)) is away · waiting for it"
+        case .opening: return "Opening on \(MachineNames.shared.name(session.target.machine))…"
         case .live:
             let secs = Int(now.timeIntervalSince(session.openedAt ?? now))
             let clock = secs >= 3600 ? String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
@@ -1515,7 +1516,7 @@ struct TerminalAwayLine: View {
     var body: some View {
         HStack(spacing: Space.s) {
             MarkLoader(scheme: .dark).controlSize(.small)
-            Text(RefLinks.linked("\(machine) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
+            Text(RefLinks.linked("\(MachineNames.shared.name(machine)) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
                 .font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -1773,8 +1774,8 @@ struct OpenTerminalRow: View {
                         .accessibilityIdentifier("open-terminal-\(machine.machine)")
                 }
                 Text(machine.takesTerminals
-                     ? "A shell on \(machine.machine), sealed between this device and it."
-                     : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream.")
+                     ? "A shell on \(MachineNames.shared.name(machine.machine)), sealed between this device and it."
+                     : "\(MachineNames.shared.name(machine.machine))'s node doesn't take terminals yet: it needs the Rust node on the stream.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(.vertical, Space.xs)

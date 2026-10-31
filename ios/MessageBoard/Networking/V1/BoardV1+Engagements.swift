@@ -19,12 +19,12 @@ extension BoardV1 {
         if subject.hasPrefix("thr_") {
             body.thread = .init(subject)
         } else if let n = Self.number(subject), subject.hasPrefix("item_") {
-            body.task = .init(id: .init(n))
+            body.task = .init(n)
         } else {
-            body.task = .init(ref: subject)
+            body.task = .init(name: subject)
         }
-        switch try await client.createEngagement(path: .init(workspace: ws), body: .json(body)) {
-        case .created(let made): return try (try made.body.json.engagement?.id?.value).orThrow()
+        switch try await client.createEngagement(path: .init(workspace_id: ws), body: .json(body)) {
+        case .created(let made): return try (try made.body.json.engagement?.id).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -32,7 +32,7 @@ extension BoardV1 {
     /// The visit ends: seconds on screen, and whether the end was seen. Closing twice is fine.
     func closeEngagement(_ id: String, dwell: Double, readToEnd: Bool, in ws: String) async throws {
         let body = Components.Schemas.CloseEngagementRequest(dwell: Self.duration(seconds: dwell), engagement: .init(id), readToEnd: readToEnd)
-        switch try await client.closeEngagement(path: .init(workspace: ws, engagement: id), body: .json(body)) {
+        switch try await client.closeEngagement(path: .init(workspace_id: ws, engagement_id: id), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

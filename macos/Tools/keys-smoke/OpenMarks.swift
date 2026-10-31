@@ -32,7 +32,7 @@ import SwiftUI
         let last = thread == 7200 ? newest7200.withLock { $0 } : 7119
         let read = readThrough.withLock { $0 }
         let unread = thread == 7200 ? (read + 1...max(read + 1, last)).filter { $0 % 2 == 1 && $0 <= last }.count : 0
-        let t: [String: Any] = ["id": TypedJSON.id("thr", thread), "channel": TypedJSON.id("ch", 3), "title": thread == 7200 ? "Unread" : "Opens",
+        let t: [String: Any] = ["id": "thr_\(thread)", "channel": TypedJSON.id("ch", 3), "title": thread == 7200 ? "Unread" : "Opens",
                                 "createdAt": at(thread), "replies": last - thread, "unread": unread, "lastPostAt": at(last)]
         var activity: [[String: Any]] = []
         if thread == 7100 { activity = [TypedJSON.side(of: 7110, count: 2, lastAt: at(7301), last: 7301, people: [5])] }
@@ -40,7 +40,7 @@ import SwiftUI
     }
     BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_7100"), path.contains("side_of=post_7110") {
             return (200, TypedJSON.data(["posts": [postOut(7110), postOut(7300), postOut(7301)], "linked": linked]))

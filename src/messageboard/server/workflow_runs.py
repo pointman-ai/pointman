@@ -39,7 +39,8 @@ from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 
-from . import audit, board, db, decisions, needs, pane_agents
+from . import audit, board, db, decisions, names, needs, pane_agents
+from . import workflow_graph as graph
 from . import workflows as wf
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,15 @@ EVENT_SHOWN = 3000          # a wake's event, as JSON, at most
 class StepError(Exception):
     """An action that can't be done as it stands (a channel that isn't there): out of its failed exit, or the run
     fails, at once, no retries."""
+
+
+def _machine(conn, machine: str | None) -> int | None:
+    """The machine a step names, by number: a name no machine has (a typo, or its name before a rename) fails the step,
+    "no machine called X", rather than make an empty machine whose job no node takes (TYPES-19, [25179])."""
+    try:
+        return names.known_machine(conn, machine)
+    except names.NotFound as e:
+        raise StepError(str(e)) from None
 
 
 def runnable(conn) -> list[int]:
@@ -302,9 +312,9 @@ def _down(conn, ext_id: str, machine: str | None = None) -> dict[str, str]:
 
     out = {m: s or "starting" for m, s in ext_commands.states(conn, ext_id).items() if s != "running"}
     online = needs.online_machines(conn)
-    for r in conn.execute("""SELECT DISTINCT machine FROM requests WHERE kind = 'extension.install'
-                             AND status IN ('queued', 'running') AND machine IS NOT NULL
-                             AND CAST(params AS jsonb) ->> 'id' = ?""", (ext_id,)):
+    for r in conn.execute("""SELECT DISTINCT mc.name AS machine FROM requests r JOIN machines mc ON mc.id = r.machine_id
+                             WHERE r.kind = 'extension.install' AND r.status IN ('queued', 'running')
+                             AND CAST(r.params AS jsonb) ->> 'id' = ?""", (ext_id,)):
         if r["machine"] in online:
             out.setdefault(r["machine"], "installing")
     return {m: s for m, s in sorted(out.items()) if machine is None or m == machine}
@@ -321,6 +331,7 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     from .v1.jobs import HIDDEN
 
     kind, machine = a.get("kind"), a.get("machine")
+    number = _machine(conn, machine)
     if not isinstance(kind, str) or kind.startswith(HIDDEN + terminals.CORE_KINDS):
         # an extension whose id is one of their prefixes (secret, pane: the manifest reserves only a few) never
         # reaches a node as one of core's own commands, as the person
@@ -348,9 +359,9 @@ def _call(conn, ws: int, person: int | None, a: dict) -> dict:
         raise StepError(f"no machine is running {m.extension.name} now")
     who = board.member(conn, person)
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (kind, db.dumps(params), who["handle"], who["id"], machine, ws, t, t)).fetchone()[0]
+                       (kind, db.dumps(params), who["handle"], who["id"], number, ws, t, t)).fetchone()[0]
     did = f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"
     if not coming:
         return {"wait": {"job": rid, "until": t + a["minutes"] * 60}, "did": did}
@@ -398,6 +409,7 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
     who = board.member(conn, robot)
     if who is None or who["kind"] != "robot":
         raise StepError("a run step runs only as a robot")
+    number = _machine(conn, machine) if isinstance(machine, str) else None
     if not isinstance(machine, str) or machine not in needs.online_machines(conn):
         raise StepError(f"{machine} isn't on now: its node isn't connected, so the script can't run there")
     names = list(a.get("secrets") or [])
@@ -413,9 +425,9 @@ def _script(conn, row, run, node: str, robot: int, a: dict) -> dict:
         "script": script, "secrets": names, "input": given, "timeout_minutes": a["minutes"],
         "revision": run["revision"]})
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id, created_at,
                                                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (RUN_KIND, db.dumps(params), who["handle"], robot, machine, ws, t, t)).fetchone()[0]
+                       (RUN_KIND, db.dumps(params), who["handle"], robot, number, ws, t, t)).fetchone()[0]
     sha = hashlib.sha256(script.encode()).hexdigest()
     # who ran which script where, for which workflow, with which secrets (FLOW-37: the robot, the workflow, the script)
     audit.record(conn, robot, "workflow.script", f"flow_{row['id']}", {
@@ -622,6 +634,52 @@ def board_events(conn, ctx) -> int:
             if row is not None and wf.saw(conn, row, e.model_dump(mode="json", exclude_none=True)) is not None:
                 started += 1
         conn.execute("UPDATE workflow_cursor SET last_event = GREATEST(last_event, ?) WHERE one = 1", (through,))
+    return started
+
+
+def github_record(event: str, payload: dict) -> dict | None:
+    """A GitHub delivery as a workflow's event: what its `where` and steps read, never the whole payload (pushes carry
+    every commit). None for an event no workflow takes."""
+    repo = (payload.get("repository") or {}).get("full_name")
+    if f"github.{event}" not in graph.GITHUB_EVENTS or not repo:
+        return None
+    out = {"type": f"github.{event}", "repo": repo, "sender": (payload.get("sender") or {}).get("login")}
+    if event == "push":
+        ref = payload.get("ref") or ""
+        out |= {"ref": ref, "branch": ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None,
+                "sha": payload.get("after"), "before": payload.get("before"),
+                "deleted": bool(payload.get("deleted")), "forced": bool(payload.get("forced"))}
+    elif event == "pull_request":
+        pr = payload.get("pull_request") or {}
+        out |= {"action": payload.get("action"), "number": pr.get("number"), "title": pr.get("title"),
+                "url": pr.get("html_url"), "head_sha": (pr.get("head") or {}).get("sha"),
+                "head_ref": (pr.get("head") or {}).get("ref"), "base_ref": (pr.get("base") or {}).get("ref"),
+                "merged": bool(pr.get("merged"))}
+    elif event == "workflow_run":
+        run = payload.get("workflow_run") or {}
+        out |= {"action": payload.get("action"), "name": run.get("name"), "status": run.get("status"),
+                "conclusion": run.get("conclusion"), "head_sha": run.get("head_sha"),
+                "head_branch": run.get("head_branch"), "url": run.get("html_url")}
+    else:
+        rel = payload.get("release") or {}
+        out |= {"action": payload.get("action"), "tag": rel.get("tag_name"), "name": rel.get("name"),
+                "url": rel.get("html_url")}
+    return out
+
+
+def github_events(conn, event: str, payload: dict) -> int:
+    """Inside the caller's transaction, once per delivery: a GitHub delivery through the App, given to each switched-on
+    workflow of a workspace that has its installation, whose trigger is `github.<event>` (FLOW-55). A repo webhook's
+    delivery (no installation) starts none: a workflow wanting one has trigger.webhook. How many runs started."""
+    record, installation = github_record(event, payload), (payload.get("installation") or {}).get("id")
+    if record is None or not installation:
+        return 0
+    spaces = {r[0] for r in conn.execute("""SELECT workspace_id FROM github_installations
+                                            WHERE id = ? AND suspended_at IS NULL""", (installation,)).fetchall()}
+    started = 0
+    for row, flow in _enabled(conn, "event"):
+        if row["workspace_id"] in spaces and flow.trigger.get("event") == record["type"]:
+            started += wf.saw(conn, row, record) is not None
     return started
 
 

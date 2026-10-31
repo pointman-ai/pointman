@@ -5,7 +5,7 @@ wake when nothing would."""
 
 import time
 
-from messageboard.server import agent_registry, board, db, sessions, waking
+from messageboard.server import agent_registry, board, db, names, sessions, waking
 from tests.fake_waker import on_node
 from tests.test_board import available, call, channel_id, env, line  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -21,26 +21,26 @@ def ok(r, status=200) -> dict:
 
 def handles(got: dict) -> dict[str, str]:
     """Each member id an answer names, as its handle (from its Linked)."""
-    return {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
 
 
 def availability(c, who) -> dict[str, dict]:
     """ListAvailable's rows by handle."""
     got = ok(c.get(f"{W}/available", headers=who))
     named = handles(got)
-    return {named[m["member"]["value"]]: m for m in got["available"]}
+    return {named[m["member"]["id"]]: m for m in got["available"]}
 
 
 def register(c, who, handle, body):
     """RegisterAgent, from today's registration body ({"machine": "studio", "folder": …})."""
     return c.post(f"{W}/agents/{handle}:register", headers=who,
-                  json={**body, "machine": {"value": body["machine"]}})
+                  json={**body, "machine": {"name": body["machine"]}})
 
 
 def last_audit(c, who) -> dict:
     got = ok(c.get(f"{W}/auditEvents", headers=who, params={"limit": 1}))
     (a,) = got["auditEvents"]
-    return {**a, "by": handles(got).get(a.get("by", {}).get("value"))}
+    return {**a, "by": handles(got).get(a.get("by", {}).get("id"))}
 
 
 def ids(conn, *handles):
@@ -93,7 +93,7 @@ def test_agents_that_post_under_a_name_nothing_wakes_are_listed(env):
 
     listed = ok(c.get(f"{W}/unregistered-agents", headers=james))["agents"]
     assert [(a["handle"], a.get("session", False), a.get("machine")) for a in listed] == [
-        ("scene", False, None), ("shipwright", True, {"value": "studio"})]
+        ("scene", False, None), ("shipwright", True, {"id": f"machine_{names.machine_number(conn, 'studio')}", "name": "studio"})]
     assert listed[1]["folder"] == "/Users/j/message-board" and listed[1]["lastPostAt"]
 
 
@@ -111,15 +111,17 @@ def test_an_owner_registers_one_where_it_runs(env):
     for who in (scene, mac, olive):
         assert register(c, who, "shipwright", body).status_code == 403
     for bad in ({"machine": "studio", "folder": "relative"}, {"machine": "a/b", "folder": "/x"},
-                {**body, "client": "bash"}):
+                {**body, "clientExtension": {"id": "bash"}}):
         r = register(c, james, "shipwright", bad)
-        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", (bad, r.text)
+        # a machine's name breaking MachineRef's pattern is the request's own check (422), as every Ref's is
+        assert r.status_code == (422 if bad["machine"] == "a/b" else 400), (bad, r.text)
+        assert r.json()["error"]["code"] == "invalid_request", (bad, r.text)
     r = register(c, james, "shipwright", body)
     out = ok(r)["agent"]
-    assert (out["machine"], out["folder"], out["client"], out["source"], handles(r.json())[out["updatedBy"]["value"]]) == \
-        ({"value": "studio"}, "/Users/j/message-board", "CLIENT_CLAUDE", "SOURCE_CORE", "james")
+    assert (out["machine"], out["folder"], out["clientExtension"], out["source"], handles(r.json())[out["updatedBy"]["id"]]) == \
+        ({"id": f"machine_{names.machine_number(conn, 'studio')}", "name": "studio"}, "/Users/j/message-board", {"id": "claude"}, "SOURCE_CORE", "james")
     # it wakes from that machine now, as a /spawn's agent does, and it's in the registry like one
-    m = conn.execute("SELECT wake, wake_machine FROM members WHERE id = ?", (ship,)).fetchone()
+    m = conn.execute(f"SELECT wake, {names.machine_named('wake_machine_id')} FROM members WHERE id = ?", (ship,)).fetchone()
     assert (m["wake"], m["wake_machine"]) == (1, "studio")
     assert waking.resident_agents(conn, every=True)[0]["handle"] == "shipwright"
     assert "shipwright" in {a["handle"] for a in ok(c.get(f"{W}/agents", headers=james))["agents"]}
@@ -145,11 +147,11 @@ def test_a_node_registers_for_the_person_who_tapped(env, monkeypatch):
 
     def job(by: int, status: str = "running", machine: str = "studio", folder: str = "/Users/j/message-board") -> int:
         t = time.time()
-        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine,
+        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine_id,
                                workspace_id, created_at, updated_at)
                                VALUES ('agents.register', ?, ?, 'x', 'mac', ?, ?, 1, ?, ?) RETURNING id""",
                             (db.dumps({"handles": ["shipwright"], "folders": {"shipwright": folder}}), status, by,
-                             machine, t, t)).fetchone()[0]
+                             names.machine_number(conn, machine), t, t)).fetchone()[0]
 
     def put(handle: str, j: int, headers=mac, **over):
         body = {"job": j, "machine": "studio", "folder": "/Users/j/message-board", **over}

@@ -15,7 +15,7 @@ from messageboard.server import db, extension_releases, github_app
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_github_app import CONVERSION, FakeGitHub, connect, signed
 from tests.test_server import make_token
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref as machine
 
 SHA = "c0ffee" + "0" * 34
 MANIFEST = """[extension]
@@ -120,7 +120,7 @@ def catalogue(c, headers) -> dict:
     """The catalogue's packages (ListPackages, one page of all), by id."""
     r = c.get("/v1/packages", headers=headers, params={"limit": 200})
     assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
-    return {p["id"]["value"]: p for p in r.json().get("packages", [])}
+    return {p["id"]: p for p in r.json().get("packages", [])}
 
 
 def versions(c, headers, ext: str) -> list[dict]:
@@ -139,7 +139,7 @@ def listed(c, headers) -> dict:
     """The workspace's extensions (ListExtensions), by id."""
     r = c.get("/v1/workspaces/ws_1/extensions", headers=headers)
     assert r.status_code == 200, r.text
-    return {e["id"]["value"]: e for e in r.json()["extensions"]}
+    return {e["id"]: e for e in r.json()["extensions"]}
 
 
 def until(fn, seconds: float = 5.0):
@@ -177,7 +177,8 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
     # machine whose node says it runs the extension (CreateJob checks: typed/jobs.py)
     beat = {"hostname": "studio", "extensions": [{"id": "rota", "version": "0.6.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": beat}, headers=gh["env"]["mac"]).status_code == 200
-    job = c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.status", "machine": {"value": "studio"}}},
+    machine(gh["env"], "studio")                                # as core has heard of it, so a job can name it
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.status", "machine": {"name": "studio"}}},
                  headers=james)
     assert job.status_code == 201, job.text
     assert c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.nope"}}, headers=james).status_code == 400
@@ -231,18 +232,18 @@ def test_a_release_coming_in_tells_the_apps(gh):
         return [e["extensionUpdated"] for e in got.get("events", []) if "extensionUpdated" in e]
 
     def cursor():
-        return c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+        return c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
 
     after = cursor()
     release(c, "pointman-ai/mb-rota", "v0.6.0")
     until(lambda: catalogue(c, james).get("rota"))
-    assert until(lambda: changes(after)) == [{"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}]   # by nobody
+    assert until(lambda: changes(after)) == [{"extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}]   # by nobody
     after = cursor()
     release(c, "pointman-ai/mb-rota", "v0.6.0")                  # delivered twice: kept once, said once
     gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = rota_files("0.7.0")
     release(c, "pointman-ai/mb-rota", "v0.7.0")
     until(lambda: catalogue(c, james)["rota"]["version"] == "0.7.0")
-    assert until(lambda: changes(after)) == [{"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}]
+    assert until(lambda: changes(after)) == [{"extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}]
 
 
 def test_only_released_releases_from_a_connected_installation_come_in(gh):
@@ -364,7 +365,7 @@ def test_pointman_core_ext_lists_and_takes_out(gh):
 
     from messageboard.cli import RemoteAdmin, core_ext
     http = TestClient(gh["env"]["app"], headers=gh["james"])
-    ws = http.get("/v1/me").json()["me"]["workspaces"][0]["id"]["value"]
+    ws = http.get("/v1/me").json()["me"]["workspaces"][0]["id"]
     added = http.post(f"/v1/workspaces/{ws}/extensions", json={"repo": "pointman-ai/mb-rota", "tag": None})
     assert added.status_code < 300 and added.json()["extension"]["source"]["tag"] == "v0.6.0", added.text
     admin = RemoteAdmin("", "", http=http)
@@ -457,7 +458,7 @@ def test_install_on_a_machine_with_a_range(gh):
     c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
     c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac)
-    ask = {"nodes": [{"value": "studio"}], "want": ">=0.1,<1"}
+    ask = {"nodes": [machine(gh["env"], "studio")], "want": ">=0.1,<1"}
     r = c.post("/v1/workspaces/ws_1/extensions/rota:install", json={**ask, "want": "soon"}, headers=james)
     assert r.status_code == 400 and "isn't a version range" in r.json()["error"]["message"]
     r = c.post("/v1/workspaces/ws_1/extensions/rota:install", json=ask, headers=james)
@@ -531,7 +532,7 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
 
     def github():
         r = c.get("/v1/workspaces/ws_1/extensions", headers=james)
-        mine = [e for e in r.json()["extensions"] if e["id"]["value"] == "github"]
+        mine = [e for e in r.json()["extensions"] if e["id"] == "github"]
         assert len(mine) == 1
         return mine[0]
     e = github()
@@ -539,14 +540,14 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     assert "nodes" not in e and "hookUrl" in e["github"]                   # the App's, as before
     c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "extensions": [
         {"id": "github", "version": "0.2.0", "state": "running"}]}})
-    assert [(n["machine"]["value"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
+    assert [(n["machine"]["name"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
 
     # the "/" menu: core's /github with the extension's verbs, once it's on a machine
     r = c.post("/v1/node/health", headers=mac, json={"machine": "studio", "parts": [
         {"id": "extension/github", "kind": "extension", "name": "GitHub", "version": "0.2.0", "state": "ok"}]})
     assert r.status_code < 300, r.text
     menu = [x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()["commands"] if x["name"] == "github"]
-    assert len(menu) == 1 and menu[0]["extension"] == "github"
+    assert len(menu) == 1 and menu[0]["extension"] == {"id": "github"}
     assert [v["name"] for v in menu[0]["verbs"]] == ["get", "add"]       # the API's get (run), the extension's add
     assert menu[0]["verbs"][-1]["form"] == "account"
     assert menu[0]["args"][0]["choices"] == ["get", "add"]
@@ -555,18 +556,22 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     from tests.test_board import channel_id
     general = channel_id(c, gh["env"]["james"], "general")
     thr = c.post("/v1/workspaces/ws_1/threads", headers=james, json={
-        "channel": {"value": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
-    thr = thr["thread"]["id"]["value"]
+        "channel": {"id": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
+    thr = thr["thread"]["id"]
 
     def post(text):
         return c.post("/v1/workspaces/ws_1/posts", headers=james, json={
-            "thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]})
+            "thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]})
     r = post("/github add work")
     assert r.status_code == 201, r.text
     [answer] = [b["extensionAnswer"] for b in r.json()["post"]["blocks"] if "extensionAnswer" in b]
     assert answer["command"] == "github.add", r.text
-    assert "/github takes one of: get, add" in post("/github frob").json()["error"]["message"]
-    assert "/github takes one of: get, add" in post("/github").json()["error"]["message"]
+    for text in ("/github frob", "/github"):
+        r = post(text)
+        assert r.status_code == 201, r.text
+        [reply] = c.get("/v1/workspaces/ws_1/posts", headers=james, params={
+            "thread": thr, "side_of": r.json()["post"]["id"]}).json()["posts"][1:]
+        assert reply["blocks"][0]["text"]["markdown"] == "Didn't run: /github takes one of: get, add"
     assert "run, not posted" in post("/github get").json()["error"]["message"]
     assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"
 
@@ -618,7 +623,7 @@ def test_a_process_with_a_behaviour_keeps_its_skill_and_stays_a_process(gh):
     hb = {"hostname": "studio", "extensions": [{"id": "cutter", "version": "0.5.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=gh["env"]["mac"]).status_code == 200
     got = cutter()
-    assert got["state"] == "STATE_READY" and [n["machine"]["value"] for n in got["nodes"]] == ["studio"]
+    assert got["state"] == "STATE_READY" and [n["machine"]["name"] for n in got["nodes"]] == ["studio"]
     conn = db.connect(gh["env"]["data"] / "board.db")
     try:
         assert "cutter" not in agent_extensions.behaviours(gh["env"]["app"].state.ctx.registry, conn, 1)
@@ -666,10 +671,10 @@ def test_a_release_gives_its_robot_its_face(gh):
         return kept(data, "SELECT avatar_sha FROM members WHERE extension = 'rota'")
 
     def post() -> None:
-        tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+        tid = new_thread(c, james, "Pages", "hi")["id"]
         r = c.post(f"{NEXT}/posts", headers=env["mac"],
-                   json={"thread": {"value": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
-                         "asExtension": {"value": "rota"}})
+                   json={"thread": {"id": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
+                         "asExtension": {"id": "rota"}})
         assert r.status_code == 201, r.text
 
     assert release(c, "pointman-ai/mb-rota", "v0.6.0").status_code == 202

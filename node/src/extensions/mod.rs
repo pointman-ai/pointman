@@ -74,12 +74,26 @@ use crate::types::pointman::v1::{
     RescanResult,
 };
 use host::{Host, Launch, NodeMethods};
-use manifest::Manifest;
+use manifest::{Manifest, ToolDecl};
+
+/// One `[[tools]]` entry of a running extension, as a session's tool list has it (agent_tools.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentTool {
+    pub name: String,
+    pub description: String,
+    /// The command kind a call makes a job of.
+    pub kind: String,
+    /// `returns = "result"`: a call waits for the job.
+    pub waits: bool,
+    /// The command's `params`, as the tool's inputSchema.
+    pub schema: serde_json::Value,
+    pub extension: String,
+}
 use wire::{
     agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
     CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
     FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
-    FilesPutResponse, OwnFile, Reply, RunId, SecretGetResponse, SecretListResponse, SessionEndedRequest,
+    FilesPutResponse, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest,
     SessionPrepareRequest,
 };
 
@@ -158,6 +172,10 @@ const CORE_CALLS: &[(&str, &str)] = &[
     ("POST", "/v1/node/notes/"),
 ];
 
+/// And the `github` extension's own, by method and whole path (MB-707): the board's GitHub App and short-lived tokens
+/// for its installations, so agents work on GitHub as the App's bot and not as a person. No other extension gets them.
+const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST", "/v1/node/github/token")];
+
 /// And `GET /v1/node/messages/{id}`, for a post the extension made itself (its `files.publish` with a `post`,
 /// whose answer has the `message_id`, or its `board.post`): just its reactions, so a ✅ on a Resolve marker's post
 /// turns the marker green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
@@ -174,7 +192,8 @@ const FILE_PATH_MAX: usize = 200;
 const FILE_TEXT_MAX: usize = 256 << 10;
 
 /// The agents this node runs, each with its latest session, for extensions' `agents.sessions`.
-pub type AgentSessions = Arc<dyn Fn() -> Vec<wire::AgentSessionOnMachine> + Send + Sync>;
+/// Each agent by its handle, with its session (its `agent` both halves once the node has its id).
+pub type AgentSessions = Arc<dyn Fn() -> Vec<(String, wire::AgentSessionOnMachine)> + Send + Sync>;
 
 /// Agents' live sessions in voice calls, for the extension calls `agents.join`, `agents.say`, `agents.interrupt`
 /// and `agents.leave` (docs/dev/call.md "Live sessions"; VOICE-6): the waker's (wakes.rs).
@@ -272,6 +291,8 @@ pub struct Extensions {
     opts: Options,
     stream: Arc<Stream>,
     vault: Arc<Vault>,
+    /// Waker's home root can differ from the extension host's own state directory.
+    client_home_root: Mutex<Option<PathBuf>>,
     files: Mutex<Option<Arc<dyn Files>>>,
     /// the agents this node runs, for `agents.sessions` ([`Extensions::set_agents`])
     agents: Mutex<Option<AgentSessions>>,
@@ -316,6 +337,9 @@ pub struct Extensions {
     looking: Arc<Mutex<BTreeSet<String>>>,
     /// each one's settings as it was last started: an edit since starts it again (MB-383)
     seen: Mutex<HashMap<String, Seen>>,
+    /// The `[[tools]]` left out of the sessions' lists as the last list had them, by name: the extension and why
+    /// ([`Extensions::agent_tools`]); node health says each.
+    tool_clashes: Mutex<BTreeMap<String, (String, String)>>,
     /// agent.toml's tables that couldn't move to their files yet, by name, and why (settings.rs)
     stuck: Mutex<BTreeMap<String, String>>,
     /// the move is done: nothing to try again
@@ -526,6 +550,10 @@ impl Extensions {
         self.panes.set_terminals(terminals, no_viewer);
     }
 
+    pub fn set_client_home_root(&self, root: PathBuf) {
+        *self.client_home_root.lock().unwrap() = Some(root);
+    }
+
     pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
         let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
         let mcp = mcp::Mcp::new(&opts.state_dir);
@@ -534,6 +562,7 @@ impl Extensions {
             opts,
             stream,
             vault,
+            client_home_root: Mutex::new(None),
             files: Mutex::new(None),
             agents: Mutex::new(None),
             live: Mutex::new(None),
@@ -557,6 +586,7 @@ impl Extensions {
             changed: Arc::default(),
             looking: Arc::default(),
             seen: Mutex::default(),
+            tool_clashes: Mutex::default(),
             stuck: Mutex::default(),
             moved_done: AtomicBool::new(false),
             move_said: Mutex::default(),
@@ -704,7 +734,7 @@ impl Extensions {
     }
 
     /// A live session of `ext`'s: refused for one it didn't join.
-    fn own_live(&self, ext: &str, live: &RunId) -> Result<(Arc<dyn LiveCalls>, i64), String> {
+    fn own_live(&self, ext: &str, live: &RunRef) -> Result<(Arc<dyn LiveCalls>, i64), String> {
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
         let live = wire::run_number(live).ok_or("live: the session's id, from agents.join")?;
         match self.lives.lock().unwrap().get(&live) {
@@ -754,7 +784,7 @@ impl Extensions {
         };
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
         let agent = wire::handle_of(&join.agent).filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
-        let pane = Some(join.pane.value.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
+        let pane = Some(join.pane.id.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
         let thread = self.panes.call_thread(&pane, ext)?;
         let instructions = join.instructions.clone();
         if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
@@ -1465,6 +1495,50 @@ impl Extensions {
         hosts.values().find(|h| h.manifest.command(new).is_some()).map(|h| (h.clone(), new.to_string()))
     }
 
+    /// The `[[tools]]` of the extensions running here, as every session's tool list gains them (agent_tools.rs): each
+    /// valid one whose name is free. A name that is in `taken` (core's tools, the node's own) or in two extensions is
+    /// left out of both, said once in the log and in node health.
+    pub fn agent_tools(&self, taken: &[String]) -> Vec<AgentTool> {
+        let hosts: Vec<Arc<Host>> =
+            self.hosts.lock().unwrap().values().filter(|h| h.state() == "running").cloned().collect();
+        let all: Vec<(&Arc<Host>, ToolDecl)> =
+            hosts.iter().flat_map(|h| h.manifest.agent_tools().0.into_iter().map(move |t| (h, t))).collect();
+        let (mut out, mut clashes) = (vec![], BTreeMap::new());
+        for (h, t) in &all {
+            let twice = all.iter().filter(|(_, o)| o.name == t.name).count() > 1;
+            if twice || taken.contains(&t.name) {
+                let why = if twice {
+                    format!("tool {}: another extension has a tool of that name", t.name)
+                } else {
+                    format!("tool {}: a tool of the board's or the node's has that name", t.name)
+                };
+                clashes.insert(t.name.clone(), (h.id.clone(), why));
+                continue;
+            }
+            let mut schema = h.manifest.command(&t.command).and_then(manifest::Command::params_schema).unwrap_or_default();
+            if !schema.is_object() {
+                schema = serde_json::json!({});
+            }
+            schema["type"] = serde_json::json!("object");
+            out.push(AgentTool {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                kind: t.command.clone(),
+                waits: t.returns == "result",
+                schema,
+                extension: h.id.clone(),
+            });
+        }
+        let mut seen = self.tool_clashes.lock().unwrap();
+        for (name, (id, why)) in &clashes {
+            if seen.get(name).is_none_or(|(i, _)| i != id) {
+                warn!("{id}: {why}: left out of the agents' tools");
+            }
+        }
+        *seen = clashes;
+        out
+    }
+
     /// Whether a job of this kind is one of its extensions', or adds or removes one (install.rs).
     pub fn takes(&self, kind: &str) -> bool {
         SIGN_IN_KINDS.contains(&kind)
@@ -1661,6 +1735,19 @@ impl Extensions {
                         out.push(q);
                     }
                 }
+            }
+            for (name, (_, why)) in self.tool_clashes.lock().unwrap().iter().filter(|(_, (o, _))| *o == id) {
+                let mut q = part(
+                    &format!("{pid}/tool-{name}"),
+                    "tool",
+                    &format!("{name} tool"),
+                    None,
+                    "failing",
+                    &[],
+                    Some(format!("{why}; agents don't have it")),
+                );
+                q["parent"] = json!(pid);
+                out.push(q);
             }
             let counts = have.get(&id);
             for c in &host.manifest.credentials {
@@ -2043,15 +2130,18 @@ impl Extensions {
         let ws = self.workspace().await?;
         let mut blocks = vec![json!({"text": {"markdown": r.text}})];
         blocks.extend(r.blocks.iter().map(|b| serde_json::to_value(b).expect("encodes")));
-        let mut post = json!({"thread": {"value": r.thread.value}, "blocks": blocks, "asExtension": {"value": ext}});
+        let mut post = json!({"thread": {"id": r.thread.id}, "blocks": blocks, "asExtension": {"id": ext}});
         if !r.tasks.is_empty() {
             post["tasks"] = serde_json::to_value(&r.tasks).expect("encodes");
         }
         if !r.links.is_empty() {
             post["links"] = json!(r.links);
         }
+        if let Some(side) = r.side_of.as_option() {
+            post["sideOf"] = json!({"id": side.id});
+        }
         let (status, posted) = self.core("POST", &format!("/v1/workspaces/{ws}/posts"), Map::new(), Some(post)).await?;
-        let id = posted["post"]["id"]["value"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
+        let id = posted["post"]["id"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
         id.filter(|_| (200..300).contains(&status))
             .ok_or_else(|| format!("core didn't take the post: {}", said(status, &posted)))
     }
@@ -2062,7 +2152,7 @@ impl Extensions {
             return Ok(ws);
         }
         let (status, me) = self.core("GET", "/v1/me", Map::new(), None).await?;
-        let ws = me["me"]["workspaces"][0]["id"]["value"].as_str().filter(|_| status == 200).map(str::to_string);
+        let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|_| status == 200).map(str::to_string);
         let ws = ws.ok_or_else(|| format!("core didn't say the node's workspace (answered {status})"))?;
         *self.workspace.lock().unwrap() = Some(ws.clone());
         Ok(ws)
@@ -2096,13 +2186,18 @@ impl Extensions {
 
     /// What the extensions with `[sessions]` add to a run before it starts: {env, account}. Only the
     /// variables each one's manifest names are kept, and one that fails or is slow changes nothing.
-    pub async fn prepare_session(&self, info: SessionPrepareRequest) -> crate::runs::Prepared {
+    pub async fn prepare_session(&self, mut info: SessionPrepareRequest) -> crate::runs::Prepared {
         let client = info.client.clone();
         let mut out_env: BTreeMap<String, String> = BTreeMap::new();
         let mut account = None;
+        let mut key_label: Option<String> = None;
         // all asked at once, each run's start waiting on the slowest rather than on them all in turn (rota
         // and github each may ask core for their vault items first), and taken in order as before
         let hosts = self.session_hosts(&client);
+        // the client's keys to pick from, by label (EXT-113): the node reads its key, so no hook needs to open one
+        if !hosts.is_empty() {
+            info.key_labels = self.client_key_labels(&client).await;
+        }
         let asks = hosts.iter().map(|host| {
             let info = &info;
             async move {
@@ -2114,26 +2209,123 @@ impl Extensions {
         let answers = futures_util::future::join_all(asks).await;
         for (host, (got, took)) in hosts.iter().zip(answers) {
             if took >= SLOW_PREPARE {
-                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.value.trim_start_matches("run_"));
+                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.id.trim_start_matches("run_"));
             }
             let got = match got {
                 Ok(v) => v,
                 Err(e) => {
-                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.value.trim_start_matches("run_"));
+                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.id.trim_start_matches("run_"));
                     continue;
                 }
             };
             let allowed = host.manifest.sessions.as_ref().map(|s| s.env.clone()).unwrap_or_default();
             for (k, v) in got.env {
-                if allowed.contains(&k) {
+                // PATH and HOME are never an extension's to set, whatever its manifest says (core refuses them too)
+                if allowed.contains(&k) && k != "PATH" && k != "HOME" {
                     out_env.insert(k, v);
                 }
             }
             if let Some(a) = got.account {
                 account = Some(a.chars().take(64).collect());
             }
+            // which of the client's sealed keys (EXT-113): a label only, never the key itself. When two hosts both
+            // answer one, the last in host order wins.
+            if let Some(l) = got.key_label.filter(|l| valid_key_label(l)) {
+                key_label = Some(l);
+            }
         }
-        crate::runs::Prepared { env: out_env.into_iter().collect(), account }
+        // their own folders first on the run's PATH ([sessions] path, MB-708), in extension-id order
+        let firsts: Vec<(String, PathBuf, Vec<String>)> = hosts
+            .iter()
+            .filter_map(|h| h.manifest.sessions.as_ref().map(|s| (h.id.clone(), h.state_dir.clone(), s.path.clone())))
+            .collect();
+        if let Some(path) = path_with(&firsts, &crate::wakes::session_path()) {
+            out_env.insert("PATH".into(), path);
+        }
+        // Even an absent vault key must not leave a hook-supplied credential in its place.
+        if let Some(key) = crate::clientspec::named(&client).and_then(|s| s.client_key()) {
+            for name in key.env.iter().chain(key.env_file.iter()) {
+                out_env.remove(name);
+            }
+        }
+        // Required client credentials are delivered last, so session hooks cannot override them.
+        match self.prepare_client_key(&client, &info.agent.name, key_label.as_deref()).await {
+            Ok(env) => {
+                out_env.extend(env);
+                crate::runs::Prepared { env: out_env.into_iter().collect(), account, error: None }
+            }
+            Err(error) => crate::runs::Prepared { error: Some(error), ..Default::default() },
+        }
+    }
+
+    /// The labels of a client's own keys this machine holds a seal of (EXT-113): "" for its key itself, and each
+    /// `<key>.<label>`'s label. Empty for a client with no vault key, or when core can't say.
+    async fn client_key_labels(&self, client: &str) -> Vec<String> {
+        let Some(key) = crate::clientspec::named(client).and_then(|s| s.client_key()) else { return vec![] };
+        let Some((ext, _)) = key.secret.split_once('.') else { return vec![] };
+        match self.vault_names(&format!("{ext}.")).await {
+            Ok(names) => key_labels(&key.secret, &names),
+            Err(e) => {
+                warn!("couldn't list {client}'s keys for a run: {e}");
+                vec![]
+            }
+        }
+    }
+
+    /// Only an installed client's own declared key is fetched; built-in/vendor-login clients need none.
+    async fn prepare_client_key(
+        &self,
+        client: &str,
+        handle: &str,
+        label: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let spec = crate::clientspec::named(client).ok_or("the run's client is not installed")?;
+        self.deliver_client_key(spec, handle, label).await
+    }
+
+    async fn deliver_client_key(
+        &self,
+        spec: &dyn crate::clientspec::ClientSpec,
+        handle: &str,
+        label: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let client = spec.client().name;
+        let Some(key) = spec.client_key() else { return Ok(vec![]) };
+        // Resident launch files persist their environment. Key delivery needs a separate design there.
+        if spec.resident() {
+            return Err("vault keys cannot be delivered to resident clients".into());
+        }
+        let home_root = match self.client_home_root.lock().unwrap().clone() {
+            Some(root) => root,
+            None if key.file.is_none() => self.opts.state_dir.clone(), // env-only delivery never writes here
+            None => return Err("the client's home root has not been configured".into()),
+        };
+        // A session hook may pick which of the client's sealed keys (`<secret>.<label>`), never set one.
+        let name = match label {
+            Some(l) => format!("{}.{l}", key.secret),
+            None => key.secret.clone(),
+        };
+        let (dir, state, id, item) =
+            (self.opts.extensions_dir.clone(), self.ext_state(), client.to_string(), name.clone());
+        let watch = format!("client-key:{client}:{handle}");
+        tokio::task::spawn_blocking(move || {
+            let watched = dir.clone();
+            crate::guarded::look(&watch, &watched, LOOK_WAIT, move || validate_client_key(&dir, &state, &id, &item))
+                .ok_or("the client's installed manifest could not be read")?
+        })
+        .await
+        .map_err(|_| "the client's installed manifest could not be checked")??;
+        let value = self
+            .open_secret_if_present(&name, client, true)
+            .await
+            .map_err(|_| "the client's vault key could not be opened; check this machine's vault access".to_string())?;
+        // A hook that names a label asked for that one key: without it the run must not start keyless.
+        if label.is_some() && value.is_none() {
+            return Err(format!("no vault item {name} sealed for this machine"));
+        }
+        spec.apply_client_key(&home_root, handle, value.as_deref())
+            // Never return an adapter error that could include the value it was handed.
+            .map_err(|_| "the client's vault key could not be delivered".to_string())
     }
 
     /// Tells them how a run ended, with its account's limits as Claude Code last reported them.
@@ -2142,7 +2334,7 @@ impl Extensions {
             let info = info.clone();
             tokio::spawn(async move {
                 if let Err(e) = host.call(&info, Duration::from_secs(30), Duration::from_secs(1)).await {
-                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.value.trim_start_matches("run_"));
+                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.id.trim_start_matches("run_"));
                 }
             });
         }
@@ -2244,13 +2436,13 @@ impl Extensions {
     /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
-        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
-        let person = Some(p.person.as_str()).filter(|h| !h.is_empty()).map(wire::member);
+        let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let person = Some(p.person.name.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
             label: p.label.as_deref().unwrap_or("").to_lowercase(),
             person: person.into(),
-            session: wire::SignInId { value: p.sign_in.value.clone(), ..Default::default() }.into(),
+            session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
@@ -2263,7 +2455,7 @@ impl Extensions {
             .chars()
             .take(200)
             .collect();
-        let mut out = CredentialSignInResult { url: url.into(), prompt, item: item.clone(), ..Default::default() };
+        let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), ..Default::default() };
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
         if got.waits {
             let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
@@ -2279,26 +2471,26 @@ impl Extensions {
     /// yes (GitHub's device flow), and the value is stored as `credential.code` stores it.
     async fn sign_in_wait(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialWaitParams = jobparams::params(params)?;
-        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
-        let sign_in = p.sign_in.value.clone();
+        let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let sign_in = p.sign_in.id.clone();
         let ask = CredentialsWaitRequest {
             form: form.id.clone(),
-            session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
+            session: wire::SignInRef { id: sign_in.clone(), ..Default::default() }.into(),
             ..Default::default()
         };
         let got = host.call(&ask, SIGN_IN_WAIT, Duration::from_secs(30)).await.map_err(|e| e.message)?;
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
-        Ok((message, jobparams::value(&CredentialWaitResult { item, version, ..Default::default() })))
+        Ok((message, jobparams::value(&CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), version, ..Default::default() })))
     }
 
     /// `credential.code`: core gives the pasted code once, the extension turns it into the value, and
     /// the node seals that to every machine core names. No message, result or log line has the value.
     async fn sign_in_code(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialCodeParams = jobparams::params(params)?;
-        let (host, form, item) = self.sign_in_form(&p.ext, &p.form, p.label.as_deref())?;
-        let sign_in = p.sign_in.value.clone();
+        let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let sign_in = p.sign_in.id.clone();
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.opts.machine));
         let (status, got) = self.core("GET", &format!("/v1/node/sign-ins/{sign_in}/code"), q, None).await?;
@@ -2308,7 +2500,7 @@ impl Extensions {
         }
         let ask = CredentialsCodeRequest {
             form: form.id.clone(),
-            session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
+            session: wire::SignInRef { id: sign_in.clone(), ..Default::default() }.into(),
             code: code.to_string(),
             ..Default::default()
         };
@@ -2316,7 +2508,7 @@ impl Extensions {
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
-        Ok((message, jobparams::value(&CredentialCodeResult { item, version, ..Default::default() })))
+        Ok((message, jobparams::value(&CredentialCodeResult { secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), version, ..Default::default() })))
     }
 
     /// A signed-in value into the vault: core makes the sign-in's one version, this node seals it to every machine
@@ -2355,6 +2547,17 @@ impl Extensions {
     }
 
     async fn open_secret(&self, name: &str, extension: &str, installed_release: bool) -> Result<String, String> {
+        self.open_secret_if_present(name, extension, installed_release).await?.ok_or_else(|| {
+            format!("{} has no seal of {name}: store it in the vault, for this machine", self.opts.machine)
+        })
+    }
+
+    async fn open_secret_if_present(
+        &self,
+        name: &str,
+        extension: &str,
+        installed_release: bool,
+    ) -> Result<Option<String>, String> {
         if !legacy_vault_item(name) && !installed_release {
             return Err(format!(
                 "{extension} may not use named vault items from a development copy: install a released version"
@@ -2371,10 +2574,7 @@ impl Extensions {
         let path = format!("/v1/node/vault/{}", name);
         let (status, got) = self.core("GET", &path, q, None).await?;
         if status == 404 {
-            return Err(format!(
-                "{} has no seal of {name}: store it in the vault, for this machine",
-                self.opts.machine
-            ));
+            return Ok(None);
         }
         if status >= 300 {
             return Err(format!("core answered {status} for {name}"));
@@ -2385,8 +2585,94 @@ impl Extensions {
             .ok_or_else(|| format!("core didn't say which version of {name} its seal is for"))?;
         let sealed = got.get("sealed").and_then(Value::as_str).ok_or_else(|| format!("core gave no seal of {name}"))?;
         let bytes = pointman_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
-        String::from_utf8(bytes).map_err(|_| format!("{name} isn't text"))
+        String::from_utf8(bytes).map(Some).map_err(|_| format!("{name} isn't text"))
     }
+}
+
+/// Check the manifest read from the selected installed release, rather than trusting a cached spec
+/// or a development manifest's provenance claim. Errors deliberately omit manifest contents.
+fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Result<(), String> {
+    let denied = || "the client's key must be declared and permitted by its installed release".to_string();
+    // the key itself, or one of its labels (`<client>.key.<label>`, EXT-113): both are the key the client declares
+    let declared = format!("{client}.key");
+    let labelled = name.strip_prefix(&format!("{declared}.")).is_some_and(valid_key_label);
+    if !crate::behaviors::valid_id(client) || (name != declared && !labelled) {
+        return Err(denied());
+    }
+    let root = root_in(dir, state, client).ok_or_else(denied)?;
+    let text = std::fs::read_to_string(root.join("extension.toml")).map_err(|_| denied())?;
+    let manifest: Manifest = toml::from_str(&text).map_err(|_| denied())?;
+    let raw: toml::Value = toml::from_str(&text).map_err(|_| denied())?;
+    let declaration =
+        raw.get("client").and_then(|c| c.get("key")).and_then(|k| k.get("secret")).and_then(toml::Value::as_str);
+    if manifest.id() != client
+        || !version::valid(manifest.version())
+        || root != dir.join(client).join(manifest.version())
+        || declaration != Some(declared.as_str())
+        || !manifest.allows_secret(&declared)
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault.
+fn valid_key_label(l: &str) -> bool {
+    (1..=32).contains(&l.len())
+        && l.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The labels among the vault's `names` of the key `secret` (EXT-113): "" for `secret` itself, and each
+/// `<secret>.<label>` a hook may name, sorted.
+fn key_labels(secret: &str, names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = names
+        .iter()
+        .filter_map(|n| match n.strip_prefix(secret)? {
+            "" => Some(String::new()),
+            rest => rest.strip_prefix('.').filter(|l| valid_key_label(l)).map(str::to_string),
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A run's PATH with each extension's `[sessions] path` folders first, by extension id (MB-708), then `rest`: None
+/// when none of them has a folder there. A folder counts only when it's a real folder inside that extension's
+/// state folder (no `..`, nothing absolute, no symlink out of it); one that isn't is left out and logged.
+pub(crate) fn path_with(firsts: &[(String, PathBuf, Vec<String>)], rest: &str) -> Option<String> {
+    let mut by_id: Vec<&(String, PathBuf, Vec<String>)> = firsts.iter().collect();
+    by_id.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut folders: Vec<String> = Vec::new();
+    for (id, state, rels) in by_id {
+        for rel in rels {
+            match own_folder(state, rel) {
+                Some(dir) => {
+                    let dir = dir.display().to_string();
+                    if !folders.contains(&dir) {
+                        folders.push(dir);
+                    }
+                }
+                None => warn!("{id}'s [sessions] path {rel:?} isn't a folder inside its state folder: left off PATH"),
+            }
+        }
+    }
+    (!folders.is_empty()).then(|| folders.into_iter().chain([rest.to_string()]).collect::<Vec<_>>().join(":"))
+}
+
+/// `rel` inside `state`, as the real folder it is, if it is one there.
+fn own_folder(state: &Path, rel: &str) -> Option<PathBuf> {
+    let rel_path = Path::new(rel);
+    if rel.is_empty()
+        || rel.contains(':')
+        || !rel_path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let root = state.canonicalize().ok()?;
+    let dir = state.join(rel_path).canonicalize().ok()?;
+    (dir.starts_with(&root) && dir.is_dir()).then_some(dir)
 }
 
 /// Matches core's existing `<extension>.<label>` vault namespace. Other names use robot grants.
@@ -2411,7 +2697,7 @@ impl Drop for CancelOnDrop {
         if self.armed {
             let (host, cid) = (self.host.clone(), self.cid.clone());
             tokio::spawn(async move {
-                let stop = CommandCancelRequest { id: wire::command_id(&cid).into(), ..Default::default() };
+                let stop = CommandCancelRequest { command: wire::command_id(&cid).into(), ..Default::default() };
                 let _ = host.request(&stop, Duration::from_secs(10)).await;
             });
         }
@@ -2447,7 +2733,7 @@ impl NodeMethods for Extensions {
                     Ok(Reply::SecretList(SecretListResponse { names, ..Default::default() }))
                 }
                 Call::SecretGet(r) => {
-                    let name = r.name;
+                    let name = r.secret.name.clone();
                     if !manifest.allows_secret(&name) {
                         return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
                     }
@@ -2476,7 +2762,17 @@ impl NodeMethods for Extensions {
                         ));
                     }
                     let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
-                    Ok(Reply::AgentsSessions(AgentsSessionsResponse { agents: agents(), ..Default::default() }))
+                    // each agent with both halves: the ids it lacks asked for first, a few seconds at most; one still
+                    // without its id then is left out, never named by half (TYPES-20; patchbay, 24392 [25111])
+                    let mut list = agents();
+                    let lacking: Vec<&str> =
+                        list.iter().filter(|(_, a)| a.agent.as_option().is_none()).map(|(h, _)| h.as_str()).collect();
+                    if !lacking.is_empty() {
+                        crate::members::settle(&lacking).await;
+                        list = agents();
+                    }
+                    let agents = list.into_iter().map(|(_, a)| a).filter(|a| a.agent.as_option().is_some()).collect();
+                    Ok(Reply::AgentsSessions(AgentsSessionsResponse { agents, ..Default::default() }))
                 }
                 call @ (Call::AgentsJoin(_) | Call::AgentsSay(_) | Call::AgentsInterrupt(_) | Call::AgentsLeave(_)) => {
                     if !manifest.permissions.agents {
@@ -2500,6 +2796,9 @@ impl NodeMethods for Extensions {
                     }
                     if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
                         return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}"));
+                    }
+                    if r.side_of.as_option().is_some_and(|p| wire::post_number(p).is_none()) {
+                        return Err("board.post's side_of is the post whose side thread it's in (post_<number>)".into());
                     }
                     // from the extension's own robot, with its tasks and links (EXT-83); its blocks (stats, tables,
                     // charts) under the text, as agents' posts have them (James, thread 649 [16650])
@@ -2528,7 +2827,8 @@ impl NodeMethods for Extensions {
                         };
                         return Ok(core_reply(status, &body));
                     }
-                    let ok = CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                    let ok = (CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                        || (id == "github" && GITHUB_CALLS.iter().any(|(cm, p)| *cm == m && path == *p)))
                         && !path.contains("..");
                     if !ok {
                         return Err(format!("{id} may not call {m} {path} on core"));
@@ -2568,9 +2868,9 @@ impl NodeMethods for Extensions {
 fn published_as_reply(published: &Value) -> FilesPublishResponse {
     let number = |k: &str| published.get(k).and_then(Value::as_i64).filter(|n| *n > 0);
     FilesPublishResponse {
-        file: number("asset_id").map(|n| crate::types::pointman::v1::FileId { value: format!("file_{n}"), ..Default::default() }).into(),
+        file: number("asset_id").map(|n| crate::types::pointman::v1::FileRef { id: format!("file_{n}"), ..Default::default() }).into(),
         version: number("version_id")
-            .map(|n| crate::types::pointman::v1::FileVersionId { value: format!("ver_{n}"), ..Default::default() })
+            .map(|n| crate::types::pointman::v1::FileVersionRef { id: format!("ver_{n}"), ..Default::default() })
             .into(),
         post: number("message_id").map(wire::post_id).into(),
         ..Default::default()
@@ -2601,8 +2901,11 @@ fn own_file(f: &Value, path: Option<&str>) -> Option<OwnFile> {
     if let Some(at) = f.get("updated_at").filter(|v| v.is_string()) {
         o.insert("updatedAt".into(), at.clone());
     }
+    // the machine that wrote it, by its name as core's file list has it; with its id too when it's this one (core's
+    // welcome named it: TYPES-20)
     if let Some(by) = f.get("by").and_then(Value::as_str) {
-        o.insert("by".into(), json!({"value": by}));
+        let here = crate::members::machine().filter(|m| m.name == by);
+        o.insert("by".into(), here.map_or_else(|| json!({"name": by}), |m| json!({"id": m.id, "name": m.name})));
     }
     if let Some(text) = f.get("text").filter(|v| v.is_string()) {
         o.insert("text".into(), text.clone());
@@ -2749,6 +3052,267 @@ fn py_str(v: &Value) -> String {
 mod tests {
     use super::*;
 
+    /// MB-708 (James, thread 8446 [27013]): each extension's `[sessions] path` folders go first on a run's PATH, by
+    /// extension id, and only real folders inside its own state folder; with none, PATH is left as it is.
+    #[test]
+    fn an_extensions_own_folders_go_first_on_a_runs_path() {
+        let root = std::env::temp_dir().join(format!("mbn-session-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (gh, zz, other) = (root.join("github"), root.join("zz"), root.join("other"));
+        for d in [gh.join("app/bin"), zz.join("bin"), other.join("bin")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(other.join("bin"), gh.join("out")).unwrap();
+        let canon = |p: PathBuf| p.canonicalize().unwrap().display().to_string();
+        let firsts = vec![
+            ("zz".to_string(), zz.clone(), vec!["bin".to_string()]),
+            (
+                "github".to_string(),
+                gh.clone(),
+                vec!["app/bin".into(), "missing".into(), "../other/bin".into(), "/usr/bin".into(), "out".into()],
+            ),
+        ];
+        assert_eq!(
+            path_with(&firsts, "/usr/bin:/bin").unwrap(),
+            format!("{}:{}:/usr/bin:/bin", canon(gh.join("app/bin")), canon(zz.join("bin"))),
+            "by id, github's before zz's; missing, .., absolute and a symlink out are left off"
+        );
+        assert_eq!(path_with(&[("github".into(), gh.clone(), vec!["missing".into()])], "/usr/bin"), None);
+        assert_eq!(path_with(&[], "/usr/bin"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    use crate::clientspec::ClientSpec;
+
+    fn key_client(dir: &Path, id: &str) -> crate::clientmanifest::ManifestClient {
+        let root = dir.join("ext").join(id).join("0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        let text = format!(
+            r#"
+[extension]
+id = "{id}"
+name = "Vault fixture"
+version = "0.1.0"
+[permissions]
+secrets = ["{id}.key"]
+[client]
+binaries = ["vault-fixture"]
+protocol = "text"
+home_env = "VAULT_FIXTURE_HOME"
+api_keys = ["VAULT_FIXTURE_KEY"]
+[client.install]
+from = "npm"
+package = "vault-fixture"
+[client.run]
+args = ["-p", "{{prompt}}"]
+[client.key]
+secret = "{id}.key"
+env = "VAULT_FIXTURE_KEY"
+"#
+        );
+        std::fs::write(root.join("extension.toml"), &text).unwrap();
+        crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap()
+    }
+
+    #[test]
+    fn client_keys_require_the_own_declared_permission_in_a_released_install() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _client = key_client(&dir, "vaulttoy");
+        let ext = dir.join("ext");
+        let state = dir.join("state/extensions");
+        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_ok());
+        // a label of the declared key is the same key (EXT-113); no other name under it is
+        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key.work").is_ok());
+        for name in ["vaulttoy.key.", "vaulttoy.key.Work", "vaulttoy.key.a.b", "vaulttoy.key.-x", "vaulttoy.keyx", "vaulttoy.other.work"] {
+            assert!(validate_client_key(&ext, &state, "vaulttoy", name).is_err(), "{name}");
+        }
+        assert!(valid_key_label("work-2") && !valid_key_label("") && !valid_key_label(&"a".repeat(33)));
+        // what a session hook hears it may pick from: the same names, as labels, and "" for the key itself
+        let names: Vec<String> = ["vaulttoy.key.work", "vaulttoy.other", "vaulttoy.key", "vaulttoy.key.Work"]
+            .into_iter()
+            .chain(["vaulttoy.keyx", "vaulttoy.key.a.b", "vaulttoy.key.home", "vaulttoy.key.work"])
+            .map(String::from)
+            .collect();
+        assert_eq!(key_labels("vaulttoy.key", &names), ["", "home", "work"]);
+        assert!(key_labels("vaulttoy.key", &["vaulttoy.other".into()]).is_empty());
+        for (id, name) in [("vaulttoy", "other.key"), ("../vaulttoy", "../vaulttoy.key"), ("missing", "missing.key")] {
+            assert!(validate_client_key(&ext, &state, id, name).is_err());
+        }
+        let released = ext.join("vaulttoy/0.1.0/extension.toml");
+        let original = std::fs::read_to_string(&released).unwrap();
+        for changed in [
+            original.replace("secrets = [\"vaulttoy.key\"]", "secrets = []"),
+            original.replace("secret = \"vaulttoy.key\"", "secret = \"other.key\""),
+            original.replace("id = \"vaulttoy\"", "id = \"other\""),
+            original.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
+        ] {
+            std::fs::write(&released, changed).unwrap();
+            assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_err());
+        }
+        std::fs::write(&released, &original).unwrap();
+        // A development override cannot claim release provenance or borrow the installed version's grant.
+        std::fs::write(ext.join("vaulttoy/extension.toml"), format!("installed_release = true\n{original}")).unwrap();
+        assert!(validate_client_key(&ext, &state, "vaulttoy", "vaulttoy.key").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    struct ResidentKey<'a>(&'a crate::clientmanifest::ManifestClient);
+
+    impl crate::clientspec::ClientSpec for ResidentKey<'_> {
+        fn client(&self) -> &'static crate::clients::Client {
+            self.0.client()
+        }
+        fn client_key(&self) -> Option<&crate::clientmanifest::Key> {
+            self.0.client_key()
+        }
+        fn resident(&self) -> bool {
+            true
+        }
+        fn sign_in(&self) -> crate::clientspec::SignIn {
+            self.0.sign_in()
+        }
+        fn mcp(&self) -> crate::clientspec::McpVia {
+            self.0.mcp()
+        }
+        fn protocol(&self) -> crate::clientspec::Protocol {
+            self.0.protocol()
+        }
+        fn command(&self, s: &crate::clientspec::Session<'_>) -> Result<crate::clientspec::CommandLine, String> {
+            self.0.command(s)
+        }
+        fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
+            self.0.keep(logs, run, argv)
+        }
+        fn events(&self, line: &str) -> Vec<crate::clientspec::Event> {
+            self.0.events(line)
+        }
+    }
+
+    #[tokio::test]
+    async fn client_key_delivery_distinguishes_absence_denial_and_bad_seals_without_leaking() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-delivery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toy = key_client(&dir, "vaulttoy");
+        let other = key_client(&dir, "vaultother");
+        let x = demo_node(&dir, "/nowhere/python3");
+        let mut rx = x.stream.connect_for_test();
+        let error = x.deliver_client_key(&ResidentKey(&toy), "scene", None).await.unwrap_err();
+        assert!(error.contains("resident"));
+        assert!(rx.try_recv().is_err(), "resident key delivery must fail before reading the vault");
+        let key = x.vault.key().unwrap();
+        let sealed = pointman_vault::seal(b"fixture-key-never-in-errors", &key.public_key(), 17, false).unwrap();
+        for (id, spec) in [
+            ("vaulttoy", &toy as &dyn crate::clientspec::ClientSpec),
+            ("vaultother", &other as &dyn crate::clientspec::ClientSpec),
+        ] {
+            for (status, body, expected) in [
+                (200, json!({"secret": 17, "sealed": sealed}), Some(true)),
+                (404, json!({"detail": "fixture-key-never-in-errors"}), Some(false)),
+                (403, json!({"detail": "fixture-key-never-in-errors"}), None),
+                (500, json!({"detail": "fixture-key-never-in-errors"}), None),
+                (200, json!({"secret": 17, "sealed": "fixture-key-never-in-errors"}), None),
+                (200, json!({"sealed": sealed}), None),
+            ] {
+                let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene", None));
+                let answer = async {
+                    let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+                    let frame = Stream::today_for_test(&raw);
+                    assert_eq!(frame["path"], format!("/v1/node/vault/{id}.key"));
+                    assert_eq!(frame["query"]["machine"], "studio");
+                    assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), status, &body));
+                };
+                let (got, ()) = tokio::join!(delivery, answer);
+                let got = got.expect("key delivery must finish after core's reply");
+                match expected {
+                    Some(true) => {
+                        assert_eq!(got.unwrap(), [("VAULT_FIXTURE_KEY".into(), "fixture-key-never-in-errors".into())])
+                    }
+                    Some(false) => assert!(got.unwrap().is_empty()),
+                    None => {
+                        let error = got.unwrap_err();
+                        assert!(!error.contains("fixture-key-never-in-errors"));
+                    }
+                }
+            }
+        }
+        // An offline transport is an error, never vendor-login fallback. Dropping a fake
+        // receiver does not detach Stream as its real connection loop does.
+        let disconnected = demo_node(&dir, "/nowhere/python3");
+        let error = tokio::time::timeout(Duration::from_secs(2), disconnected.deliver_client_key(&toy, "scene", None))
+            .await
+            .expect("an offline key read must finish within the stream's wait")
+            .unwrap_err();
+        assert!(!error.contains("fixture-key-never-in-errors"));
+        // No delivery path writes the raw env value to state or a launch file.
+        assert!(!dir.join("state").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_labelled_client_key_reads_its_own_item_and_fails_the_run_when_it_is_missing() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-label-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toy = key_client(&dir, "vaulttoy");
+        let x = demo_node(&dir, "/nowhere/python3");
+        let mut rx = x.stream.connect_for_test();
+        let sealed = pointman_vault::seal(b"labelled-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        for (status, body) in [(200, json!({"secret": 17, "sealed": sealed})), (404, json!({"detail": "none"}))] {
+            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&toy, "labelled", Some("work")));
+            let answer = async {
+                let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
+                let frame = Stream::today_for_test(&raw);
+                assert_eq!(frame["path"], "/v1/node/vault/vaulttoy.key.work");
+                assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), status, &body));
+            };
+            let (got, ()) = tokio::join!(delivery, answer);
+            let got = got.expect("key delivery must finish after core's reply");
+            if status == 200 {
+                assert_eq!(got.unwrap(), [("VAULT_FIXTURE_KEY".into(), "labelled-fixture-key".into())]);
+            } else {
+                let error = got.unwrap_err();
+                assert!(error.contains("vaulttoy.key.work"), "{error}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn client_key_files_use_the_waker_home_root_and_require_it_before_a_vault_read() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-home-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _env_client = key_client(&dir, "vaultfile");
+        let path = dir.join("ext/vaultfile/0.1.0/extension.toml");
+        let text = std::fs::read_to_string(&path).unwrap().replace(
+            "\nenv = \"VAULT_FIXTURE_KEY\"",
+            "\nfile = \".vendor/managed.json\"\nenv_file = \"VENDOR_CONFIG\"\npath = \"/apiKey\"\nsettings = {apiKey = \"\"}",
+        );
+        std::fs::write(path, &text).unwrap();
+        let spec = crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap();
+        let x = demo_node(&dir, "/nowhere/python3");
+        let mut rx = x.stream.connect_for_test();
+        assert!(x.deliver_client_key(&spec, "scene", None).await.is_err());
+        assert!(rx.try_recv().is_err(), "missing home root fails before reading the vault");
+        let home_root = dir.join("waker-state");
+        x.set_client_home_root(home_root.clone());
+        let sealed =
+            pointman_vault::seal(b"file-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        let answer = async {
+            let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+            let f = Stream::today_for_test(&raw);
+            assert_eq!(f["path"], "/v1/node/vault/vaultfile.key");
+            assert!(x.stream.answer_for_test(f["id"].as_u64().unwrap(), 200, &json!({"secret":17,"sealed":sealed})));
+        };
+        let (env, ()) = tokio::join!(x.deliver_client_key(&spec, "scene", None), answer);
+        let file = home_root.join("homes/vaultfile/scene/.vendor/managed.json");
+        assert_eq!(env.unwrap(), [("VENDOR_CONFIG".into(), file.to_string_lossy().into_owned())]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap()["apiKey"],
+            "file-fixture-key"
+        );
+        assert!(!dir.join("state/homes").exists(), "extension state is not the waker's home root");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn legacy_vault_item_names_keep_their_existing_credential_route() {
         for name in ["rota.work", "github.main", "elevenlabs.key", "a1.token-v2", "ab.a_b.c"] {
@@ -2770,7 +3334,7 @@ for line in sys.stdin:
     if meth == "initialize":
         say({"protocol": "PROTOCOL_TYPED"})
     elif meth == "session.prepare":
-        say({"env": {"DEMO_TOKEN": "t-" + p["handle"]["handle"], "PATH": "/evil"}, "account": "work"})
+        say({"env": {"DEMO_TOKEN": "t-" + p["agent"]["name"], "PATH": "/evil"}, "account": "work"})
     elif meth == "shutdown":
         say({}); break
     elif i is not None:
@@ -2814,6 +3378,86 @@ for line in sys.stdin:
         )
     }
 
+    /// Core's stand-in for the agents' ids (members.rs): two workspaces, ws_1 listing @listed-a and ws_2 @listed-two
+    /// (GetMember refuses both, so their ids can only come from the lists); @byname-b only by GetMember, and only in
+    /// ws_2; @gone-c in no workspace (its asks counted); @stall-d one core never answers for.
+    struct Ids;
+
+    static GONE_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    impl crate::calls::Core for Ids {
+        fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>> {
+            Box::pin(async move {
+                let ws = req["workspace"]["id"].as_str().unwrap_or_default();
+                match method {
+                    "MeService.GetMe" => Ok((200, json!({"me": {"workspaces": [{"id": "ws_1"}, {"id": "ws_2"}]}}))),
+                    "AgentService.ListAgents" => {
+                        let (id, handle) = if ws == "ws_1" { ("mem_501", "listed-a") } else { ("mem_502", "listed-two") };
+                        Ok((200, json!({"agents": [{"id": id, "handle": handle}]})))
+                    }
+                    "MemberService.GetMember" => match (req["member"]["name"].as_str().unwrap_or_default(), ws) {
+                        ("byname-b", "ws_2") => Ok((200, json!({"member": {"id": "mem_503"}}))),
+                        ("stall-d", _) => std::future::pending().await,
+                        ("listed-a" | "listed-two", _) => Ok((500, json!({"code": "internal"}))),
+                        (name, _) => {
+                            if name == "gone-c" {
+                                GONE_ASKED.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Ok((404, json!({"code": "not_found"})))
+                        }
+                    },
+                    _ => Ok((404, json!({"code": "not_found"}))),
+                }
+            })
+        }
+    }
+
+    /// `agents.sessions` names each agent with both halves (TYPES-20): ids from every workspace's list, then GetMember
+    /// in each workspace for the rest, all of it within members::WAIT; one no workspace has, or that core never
+    /// answers for, is left out and the rest are answered (patchbay, 24392 [25163]; shipwright [25164]).
+    #[tokio::test]
+    async fn agents_sessions_names_each_agent_by_both_halves_or_leaves_it_out() {
+        crate::members::serve(Arc::new(Ids));
+        let dir = std::env::temp_dir().join(format!("mbn-agent-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let manifest = dir.join("ext/demo/0.1.0/extension.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap() + "[permissions]\nagents = true\n";
+        std::fs::write(&manifest, text).unwrap();
+        let x = demo_node(&dir, "/nowhere/python3");
+        let host = x.make("demo", &x.root_for("demo").unwrap()).unwrap();
+        assert!(host.manifest.permissions.agents);
+        let handles = ["listed-a", "listed-two", "byname-b", "gone-c", "stall-d"];
+        x.set_agents(Arc::new(move || {
+            let session = |h: &str| wire::AgentSessionOnMachine {
+                agent: crate::members::member(h).into(),
+                session_id: format!("s-{h}"),
+                ..Default::default()
+            };
+            handles.iter().map(|h| (h.to_string(), session(h))).collect::<Vec<_>>()
+        }));
+        let sessions = || async {
+            let call = wire::call("agents.sessions", json!({})).unwrap().unwrap();
+            let Ok(Reply::AgentsSessions(got)) = x.answer(&host.manifest, call).await else { panic!("agents.sessions") };
+            got.agents.iter().map(|a| (a.agent.id.clone(), a.agent.name.clone(), a.session_id.clone())).collect::<Vec<_>>()
+        };
+        let named = |rows: &[(&str, &str)]| -> Vec<(String, String, String)> {
+            rows.iter().map(|(id, h)| (id.to_string(), h.to_string(), format!("s-{h}"))).collect()
+        };
+        let t = std::time::Instant::now();
+        let got = sessions().await;
+        let took = t.elapsed();
+        assert_eq!(got, named(&[("mem_501", "listed-a"), ("mem_502", "listed-two"), ("mem_503", "byname-b")]));
+        assert!(took < crate::members::WAIT + Duration::from_millis(500), "within the wait: {took:?}");
+        assert_eq!(GONE_ASKED.load(Ordering::SeqCst), 2, "@gone-c asked of each workspace once");
+        // asked again: the ids it has are kept, @gone-c isn't asked for again (core said no workspace has it), and
+        // only @stall-d is waited for
+        let got = sessions().await;
+        assert_eq!(got, named(&[("mem_501", "listed-a"), ("mem_502", "listed-two"), ("mem_503", "byname-b")]));
+        assert_eq!(GONE_ASKED.load(Ordering::SeqCst), 2, "@gone-c not asked again");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[tokio::test]
     async fn a_development_copy_cannot_open_named_robot_secrets() {
         let dir = std::env::temp_dir().join(format!("mbn-dev-secret-{}", std::process::id()));
@@ -2834,7 +3478,7 @@ for line in sys.stdin:
         // Removing the override later must not relabel an already-created development host.
         std::fs::remove_file(dev.join("extension.toml")).unwrap();
         assert_eq!(x.root_for("demo").unwrap(), released);
-        let call = wire::call("secret.get", json!({"name": "MIXPANEL_SA_SECRET"})).unwrap().unwrap();
+        let call = wire::call("secret.get", json!({"secret": {"name": "MIXPANEL_SA_SECRET"}})).unwrap().unwrap();
         let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core");
         assert!(error.contains("development copy") && error.contains("install a released version"), "{error}");
         assert!(x.make("demo", &released).unwrap().manifest.installed_release);
@@ -3187,15 +3831,16 @@ for line in sys.stdin:
         let started = CredentialSignInResult {
             url: "https://elevenlabs.io/app/settings/api-keys".into(),
             prompt: "Sign in, then paste the code the page shows.".into(),
-            item: "elevenlabs_key".into(),
+            secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }
+                .into(),
             code: Some("WXYZ-1234".into()),
             waits: Some(true),
             ..Default::default()
         };
         assert_eq!(jobparams::value(&started), job_fixture("credential.sign_in")["result"]);
-        let stored = CredentialCodeResult { item: "elevenlabs_key".into(), version: Some(4), ..Default::default() };
+        let stored = CredentialCodeResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: Some(4), ..Default::default() };
         assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
-        let waited = CredentialWaitResult { item: "elevenlabs_key".into(), version: None, ..Default::default() };
+        let waited = CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: None, ..Default::default() };
         assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
 
         for kind in BARE_KINDS {
@@ -3275,11 +3920,11 @@ for line in sys.stdin:
         let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
         assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
 
-        let got = x.prepare_session(wire::decode(json!({"run": {"value": "run_1"}, "handle": {"handle": "scene"}, "client": "claude"})).unwrap()).await;
+        let got = x.prepare_session(wire::decode(json!({"run": {"id": "run_1"}, "agent": {"name": "scene"}, "client": "claude"})).unwrap()).await;
         assert_eq!(got.env, vec![("DEMO_TOKEN".to_string(), "t-scene".to_string())]);
         assert_eq!(got.account.as_deref(), Some("work"));
         // a codex run: not one of its clients
-        let none = x.prepare_session(wire::decode(json!({"run": {"value": "run_2"}, "handle": {"handle": "scene"}, "client": "codex"})).unwrap()).await;
+        let none = x.prepare_session(wire::decode(json!({"run": {"id": "run_2"}, "agent": {"name": "scene"}, "client": "codex"})).unwrap()).await;
         assert!(none.env.is_empty() && none.account.is_none());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);

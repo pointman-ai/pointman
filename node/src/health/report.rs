@@ -86,6 +86,10 @@ pub struct Options {
     /// Where the clients, brew and npm are found, and nowhere else (tests: no real claude runs).
     pub tools: Option<PathBuf>,
     pub claude_json: PathBuf,
+    /// Codex's config.toml and Gemini's settings.json, whose MCP servers are parts too (tests: a scratch folder's, never
+    /// the machine's own, MB-710).
+    pub codex_config: PathBuf,
+    pub gemini_settings: PathBuf,
     /// Core's address and the node's token, to fetch core's build of the node for an update.
     pub server: String,
     pub token: String,
@@ -100,6 +104,8 @@ pub struct Options {
     pub workspace_mcp: Option<WorkspaceMcp>,
     /// fseventsd's watch, on a Mac (fseventsd.rs): part `fseventsd`, from its last reading.
     pub fseventsd: Option<Arc<super::fseventsd::Watch>>,
+    /// The disk home is on (disk.rs): part `disk`, from its last reading.
+    pub disk: Option<Arc<super::disk::Watch>>,
     /// Folders that haven't answered a read (guarded.rs, MB-612): part `folders` while any is out.
     pub folders: Option<Arc<crate::guarded::Watch>>,
     /// node.keep_awake, followed (awake.rs): part `node/awake` while it's on.
@@ -273,7 +279,6 @@ impl Health {
 
     fn env(&self) -> Env {
         let home = crate::config::home();
-        let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
         let (h, tools) = (home.clone(), self.o.tools.clone());
         let claude = match &self.o.tools {
             Some(t) => Some(t.join("claude")).filter(|p| p.exists()),
@@ -289,8 +294,8 @@ impl Health {
                 None => common::find_cli(n, &h),
             }),
             claude_json: self.o.claude_json.clone(),
-            codex_config: codex.join("config.toml"),
-            gemini_settings: home.join(".gemini/settings.json"),
+            codex_config: self.o.codex_config.clone(),
+            gemini_settings: self.o.gemini_settings.clone(),
             folders: vec![], // agent_folders(), off the runtime's threads
             runner: self.runner.clone(),
             registry: self.registry.clone(),
@@ -327,6 +332,7 @@ impl Health {
                 .map(|p| crate::socketwire::answer(p, &super::PART_NULLS).to_value()),
         );
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
+        out.extend(self.o.disk.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.folders.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
         out.extend(self.o.relay.as_ref().and_then(|r| r.part()).map(|p| p.value()));
@@ -536,7 +542,7 @@ impl Health {
             Ok(p) => p,
             Err(e) => return failed(e),
         };
-        let person = p.person.as_deref().or(cmd.created_by.as_deref()).map(str::to_string);
+        let person = p.person.as_option().map(|m| m.name.as_str()).filter(|n| !n.is_empty()).or(cmd.created_by.as_deref()).map(str::to_string);
         let force = p.force.unwrap_or(false);
         let out = self.fix(&p.part, action_word(p.action.as_known()), force, person.as_deref(), Some(cmd.id)).await;
         if p.part != "node" {
@@ -1070,6 +1076,8 @@ mod tests {
                 claude: None,
                 tools: Some(tools),
                 claude_json: d.join(".claude.json"),
+                codex_config: d.join(".codex/config.toml"),
+                gemini_settings: d.join(".gemini/settings.json"),
                 server: "http://127.0.0.1:9".into(),
                 token: "t".into(),
                 exe,
@@ -1077,6 +1085,7 @@ mod tests {
                 other_accounts: None,
                 workspace_mcp: None,
                 fseventsd,
+                disk: None,
                 folders: None,
                 awake,
                 relay: None,

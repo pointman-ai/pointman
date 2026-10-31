@@ -2,7 +2,7 @@
   "commands": [
     {
       "name": "spawn",
-      "usage": "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]",
+      "usage": "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]",
       "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once",
       "verbs": [],
       "thread": false
@@ -132,7 +132,7 @@
     },
     {
       "name": "secrets",
-      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> · /secrets ask <secret> --why <text> --thread <thread id> · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
+      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> [flags] · /secrets ask <secret> --why <text> --thread <thread id> [flags] · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
       "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy",
       "verbs": [
         "list",
@@ -169,7 +169,7 @@
     },
     {
       "name": "agents",
-      "usage": "/agents list [flags] · /agents get <agent> · /agents update <agent> [flags] · /agents register <agent> --machine <machine id> --folder <text> [flags] · /agents move <agent> [flags]",
+      "usage": "/agents list [flags] · /agents get <agent> [flags] · /agents update <agent> [flags] · /agents register <agent> --folder <text> (--machine <machine name> | --machine-id <machine id>) [flags] · /agents move <agent> [flags]",
       "summary": "agents: list, get, update, register, move",
       "verbs": [
         "list",
@@ -183,7 +183,7 @@
     },
     {
       "name": "agent-sessions",
-      "usage": "/agent-sessions get --agent <member id or handle>",
+      "usage": "/agent-sessions get (--agent <member name> | --agent-id <member id>)",
       "summary": "agent-sessions: get",
       "verbs": [
         "get"
@@ -225,7 +225,7 @@
     },
     {
       "name": "at-work",
-      "usage": "/at-work list [flags] · /at-work get --agent <member id or handle>",
+      "usage": "/at-work list [flags] · /at-work get (--agent <member name> | --agent-id <member id>)",
       "summary": "at-work: list, get",
       "verbs": [
         "list",
@@ -271,7 +271,7 @@
     },
     {
       "name": "unread-mentions",
-      "usage": "/unread-mentions list --channel <channel id> [flags]",
+      "usage": "/unread-mentions list (--channel <channel name> | --channel-id <channel id>) [flags]",
       "summary": "Your inbox, and what @mentions you",
       "verbs": [
         "list"
@@ -301,7 +301,7 @@
     },
     {
       "name": "channel-read-states",
-      "usage": "/channel-read-states update --channel <channel id> [flags]",
+      "usage": "/channel-read-states update (--channel <channel name> | --channel-id <channel id>) [flags]",
       "summary": "How far you've read",
       "verbs": [
         "update"
@@ -322,7 +322,7 @@
     },
     {
       "name": "need-records",
-      "usage": "/need-records list · /need-records acknowledge --record <needrecord id> [flags] · /need-records dismiss --record <needrecord id> [flags] · /need-records raise --id <text> --title <text> [flags] · /need-records clear [flags]",
+      "usage": "/need-records list · /need-records acknowledge --record <need record id> [flags] · /need-records dismiss --record <need record id> [flags] · /need-records raise --id <text> --title <text> [flags] · /need-records clear [flags]",
       "summary": "What's waiting on you: posts, and records programs and agents report",
       "verbs": [
         "list",
@@ -360,7 +360,7 @@
     },
     {
       "name": "calls",
-      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> --agents <list of member id or handle> [flags] · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
+      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> (--agents <list of member name> | --agents-ids <list of member id>) [flags] · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
       "summary": "calls: start, join, leave, invite, show, end, get, list, report, caption, close",
       "verbs": [
         "start",
@@ -380,7 +380,7 @@
     },
     {
       "name": "call-members",
-      "usage": "/call-members update --call <call id> --member <member id> [flags]",
+      "usage": "/call-members update --call <call id> (--member <member name> | --member-id <member id>) [flags]",
       "summary": "call-members: update",
       "verbs": [
         "update"
@@ -390,7 +390,7 @@
     },
     {
       "name": "call-shares",
-      "usage": "/call-shares start --call <call id> --title <a title> [flags] · /call-shares stop --call <call id> --share <callshare id> · /call-shares report --call <call id> --share <callshare id> [flags]",
+      "usage": "/call-shares start --call <call id> --title <a title> [flags] · /call-shares stop --call <call id> --share <call share id> · /call-shares report --call <call id> --share <call share id> [flags]",
       "summary": "call-shares: start, stop, report",
       "verbs": [
         "start",
@@ -413,7 +413,7 @@
     },
     {
       "name": "channels",
-      "usage": "/channels list [flags] · /channels get <channel> · /channels create <name> [flags] · /channels update <channel> --name <text> · /channels delete <channel> · /channels restore <channel>",
+      "usage": "/channels list [flags] · /channels get <channel> [flags] · /channels create <name> [flags] · /channels update <channel> --name <text> [flags] · /channels delete <channel> [flags] · /channels restore <channel> [flags]",
       "summary": "channels: list, get, create, update, delete, restore",
       "verbs": [
         "list",
@@ -428,7 +428,7 @@
     },
     {
       "name": "dms",
-      "usage": "/dms open --members <list of member id or handle>",
+      "usage": "/dms open (--members <list of member name> | --members-ids <list of member id>)",
       "summary": "dms: open",
       "verbs": [
         "open"
@@ -438,7 +438,7 @@
     },
     {
       "name": "threads",
-      "usage": "/threads list [flags] · /threads get <thread> [flags] · /threads create <title> --channel <channel id> [flags] · /threads update <thread> --title <a title> · /threads archive <thread> · /threads restore <thread> · /threads search --query <text> [flags]",
+      "usage": "/threads list [flags] · /threads get <thread> [flags] · /threads create <title> (--channel <channel name> | --channel-id <channel id>) [flags] · /threads update <thread> --title <a title> · /threads archive <thread> · /threads restore <thread> · /threads search --query <text> [flags]",
       "summary": "threads: list, get, create, update, archive, restore, search",
       "verbs": [
         "list",
@@ -474,7 +474,7 @@
     },
     {
       "name": "github-watches",
-      "usage": "/github-watches create <pr> --thread <thread id> · /github-watches list --thread <thread id> · /github-watches delete --thread <thread id> --github-watch <githubwatch id>",
+      "usage": "/github-watches create <pr> --thread <thread id> · /github-watches list --thread <thread id> · /github-watches delete --thread <thread id> --github-watch <github watch id>",
       "summary": "A thread's watches of PRs' CI (/github-watches create, list, delete), each a person's or an agent's",
       "verbs": [
         "create",
@@ -566,7 +566,7 @@
     },
     {
       "name": "sign-ins",
-      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <signin id> · /sign-ins answer --sign-in <signin id> --code <text>",
+      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text>",
       "summary": "sign-ins: create, get, answer",
       "verbs": [
         "create",
@@ -578,7 +578,7 @@
     },
     {
       "name": "agent-extensions",
-      "usage": "/agent-extensions grant --agent <member id or handle> [flags] · /agent-extensions revoke --agent <member id or handle> [flags]",
+      "usage": "/agent-extensions grant (--agent <member name> | --agent-id <member id>) [flags] · /agent-extensions revoke (--agent <member name> | --agent-id <member id>) [flags]",
       "summary": "agent-extensions: grant, revoke",
       "verbs": [
         "grant",
@@ -589,13 +589,14 @@
     },
     {
       "name": "files",
-      "usage": "/files list [flags] · /files get <file> · /files create <name> --renditions <list of NewRendition> [flags] · /files delete <file>",
-      "summary": "files: list, get, create, delete",
+      "usage": "/files list [flags] · /files get <file> · /files create <name> --renditions <list of NewRendition> [flags] · /files delete <file> · /files share --path <text> [flags]",
+      "summary": "files: list, get, create, delete, share",
       "verbs": [
         "list",
         "get",
         "create",
-        "delete"
+        "delete",
+        "share"
       ],
       "thread": false,
       "typed": true
@@ -676,7 +677,7 @@
     },
     {
       "name": "github-issues",
-      "usage": "/github-issues create --task <task id or ref> [flags]",
+      "usage": "/github-issues create (--task <task name> | --task-id <task id>) [flags]",
       "summary": "github-issues: create",
       "verbs": [
         "create"
@@ -686,7 +687,7 @@
     },
     {
       "name": "github-follows",
-      "usage": "/github-follows list [flags] · /github-follows create --channel <channel id> [flags] · /github-follows delete --github-follow <githubfollow id>",
+      "usage": "/github-follows list [flags] · /github-follows create (--channel <channel name> | --channel-id <channel id>) [flags] · /github-follows delete --github-follow <github follow id>",
       "summary": "github-follows: list, create, delete",
       "verbs": [
         "list",
@@ -709,7 +710,7 @@
     },
     {
       "name": "github-installations",
-      "usage": "/github-installations connect · /github-installations list [flags] · /github-installations delete --github-installation <githubinstallation id>",
+      "usage": "/github-installations connect · /github-installations list [flags] · /github-installations delete --github-installation <github installation id>",
       "summary": "github-installations: connect, list, delete",
       "verbs": [
         "connect",
@@ -744,7 +745,7 @@
     },
     {
       "name": "machines",
-      "usage": "/machines list [flags] · /machines approve <machine> --fingerprint <text> · /machines reject <machine>",
+      "usage": "/machines list [flags] · /machines approve <machine> --fingerprint <text> [flags] · /machines reject <machine> [flags]",
       "summary": "machines: list, approve, reject",
       "verbs": [
         "list",
@@ -768,32 +769,37 @@
     },
     {
       "name": "panes",
-      "usage": "/panes create [flags] · /panes list [flags] · /panes get <pane> · /panes delete <pane> · /panes control <pane> [flags]",
-      "summary": "panes: create, list, get, delete, control",
+      "usage": "/panes create [flags] · /panes list [flags] · /panes get <pane> · /panes delete <pane> · /panes control <pane> [flags] · /panes open [flags] · /panes move --address <text> --to <text> [flags] · /panes close --address <text> · /panes set --address <text> --state <Struct>",
+      "summary": "Your panes: an extension's, a video's or a call's, open on a machine beside your threads",
       "verbs": [
         "create",
         "list",
         "get",
         "delete",
-        "control"
+        "control",
+        "open",
+        "move",
+        "close",
+        "set"
       ],
       "thread": false,
       "typed": true
     },
     {
       "name": "layout",
-      "usage": "/layout get · /layout update --windows <list of Window> [flags]",
-      "summary": "layout: get, update",
+      "usage": "/layout get · /layout update --windows <list of Window> [flags] · /layout read",
+      "summary": "Where your panes sit on each of your devices: its layout, which it keeps or shares",
       "verbs": [
         "get",
-        "update"
+        "update",
+        "read"
       ],
       "thread": false,
       "typed": true
     },
     {
       "name": "members",
-      "usage": "/members list [flags] · /members get <member> · /members update <member> [flags] · /members create <name> [flags]",
+      "usage": "/members list [flags] · /members get <member> [flags] · /members update <member> [flags] · /members create <name> [flags]",
       "summary": "members: list, get, update, create",
       "verbs": [
         "list",
@@ -806,7 +812,7 @@
     },
     {
       "name": "profiles",
-      "usage": "/profiles get --member <member id or handle> [flags]",
+      "usage": "/profiles get (--member <member name> | --member-id <member id>) [flags]",
       "summary": "profiles: get",
       "verbs": [
         "get"
@@ -816,7 +822,7 @@
     },
     {
       "name": "tasks",
-      "usage": "/tasks list [flags] · /tasks get <task> · /tasks create <title> --project <project id or key> [flags] · /tasks update <task> [flags] · /tasks delete <task> · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> · /tasks move <task> --to <project id or key> [flags]",
+      "usage": "/tasks list [flags] · /tasks get <task> [flags] · /tasks create <title> (--project <project name> | --project-id <project id>) [flags] · /tasks update <task> [flags] · /tasks delete <task> [flags] · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> [flags] · /tasks move <task> (--to <project name> | --to-id <project id>) [flags]",
       "summary": "tasks: list, get, create, update, delete, transition, rank, discuss, move",
       "verbs": [
         "list",
@@ -834,7 +840,7 @@
     },
     {
       "name": "epics",
-      "usage": "/epics list [flags] · /epics get <epic> · /epics create <title> --project <project id or key> [flags] · /epics update <epic> [flags] · /epics delete <epic> · /epics transition <epic> --to <text> [flags] · /epics rank <epic> [flags] · /epics discuss <epic> · /epics move <epic> --to <project id or key> [flags]",
+      "usage": "/epics list [flags] · /epics get <epic> [flags] · /epics create <title> (--project <project name> | --project-id <project id>) [flags] · /epics update <epic> [flags] · /epics delete <epic> [flags] · /epics transition <epic> --to <text> [flags] · /epics rank <epic> [flags] · /epics discuss <epic> [flags] · /epics move <epic> (--to <project name> | --to-id <project id>) [flags]",
       "summary": "epics: list, get, create, update, delete, transition, rank, discuss, move",
       "verbs": [
         "list",
@@ -852,7 +858,7 @@
     },
     {
       "name": "projects",
-      "usage": "/projects list [flags] · /projects get <project> · /projects create <key> --title <a title> [flags] · /projects update <project> [flags] · /projects delete <project> · /projects transition <project> --to <text> [flags] · /projects rank <project> [flags] · /projects discuss <project> · /projects archive <project> · /projects restore <project>",
+      "usage": "/projects list [flags] · /projects get <project> [flags] · /projects create <key> --title <a title> [flags] · /projects update <project> [flags] · /projects delete <project> [flags] · /projects transition <project> --to <text> [flags] · /projects rank <project> [flags] · /projects discuss <project> [flags] · /projects archive <project> [flags] · /projects restore <project> [flags]",
       "summary": "projects: list, get, create, update, delete, transition, rank, discuss, archive, restore",
       "verbs": [
         "list",
@@ -871,7 +877,7 @@
     },
     {
       "name": "initiatives",
-      "usage": "/initiatives list [flags] · /initiatives get <initiative> · /initiatives create <title> [flags] · /initiatives update <initiative> [flags] · /initiatives delete <initiative> · /initiatives transition <initiative> --to <text> [flags] · /initiatives rank <initiative> [flags] · /initiatives discuss <initiative>",
+      "usage": "/initiatives list [flags] · /initiatives get <initiative> [flags] · /initiatives create <title> [flags] · /initiatives update <initiative> [flags] · /initiatives delete <initiative> [flags] · /initiatives transition <initiative> --to <text> [flags] · /initiatives rank <initiative> [flags] · /initiatives discuss <initiative> [flags]",
       "summary": "initiatives: list, get, create, update, delete, transition, rank, discuss",
       "verbs": [
         "list",
@@ -910,7 +916,7 @@
     },
     {
       "name": "milestones",
-      "usage": "/milestones list [flags] · /milestones create <title> --project <project id or key> --slug <text> [flags]",
+      "usage": "/milestones list [flags] · /milestones create <title> --slug <text> (--project <project name> | --project-id <project id>) [flags]",
       "summary": "Projects' milestones",
       "verbs": [
         "list",
@@ -921,7 +927,7 @@
     },
     {
       "name": "project-files",
-      "usage": "/project-files get --project <project id or key> · /project-files update --project <project id or key> [flags]",
+      "usage": "/project-files get (--project <project name> | --project-id <project id>) · /project-files update (--project <project name> | --project-id <project id>) [flags]",
       "summary": "A project as its file: read it with its revision, and send it back changed",
       "verbs": [
         "get",
@@ -1094,7 +1100,7 @@
     },
     {
       "name": "devices",
-      "usage": "/devices list [flags] · /devices create <name> --key <text> [flags] · /devices update <device> [flags] · /devices delete <device> · /devices join <device> --signed <Signed> · /devices leave <device> --signed <Signed>",
+      "usage": "/devices list [flags] · /devices create <label> --key <text> [flags] · /devices update <device> [flags] · /devices delete <device> [flags] · /devices join <device> --signed <Signed> [flags] · /devices leave <device> --signed <Signed> [flags]",
       "summary": "devices: list, create, update, delete, join, leave",
       "verbs": [
         "list",
@@ -1110,7 +1116,7 @@
     },
     {
       "name": "my-machines",
-      "usage": "/my-machines list [flags] · /my-machines create --machine <machine id> · /my-machines delete --machine <machine id>",
+      "usage": "/my-machines list [flags] · /my-machines create (--machine <machine name> | --machine-id <machine id>) · /my-machines delete (--machine <machine name> | --machine-id <machine id>)",
       "summary": "my-machines: list, create, delete",
       "verbs": [
         "list",
@@ -1160,7 +1166,7 @@
     },
     {
       "name": "permission-rules",
-      "usage": "/permission-rules list --machine <machine id>",
+      "usage": "/permission-rules list (--machine <machine name> | --machine-id <machine id>)",
       "summary": "permission-rules: list",
       "verbs": [
         "list"
@@ -1252,7 +1258,7 @@
     },
     {
       "name": "secret-versions",
-      "usage": "/secret-versions create <secret> [flags] · /secret-versions seal --secret <text> --secret-version <secret id> --seals <list of Seal>",
+      "usage": "/secret-versions create (--secret <secret name> | --secret-id <secret id>) [flags] · /secret-versions seal --secret-version <secret version id> --seals <list of Seal> (--secret <secret name> | --secret-id <secret id>)",
       "summary": "secret-versions: create, seal",
       "verbs": [
         "create",
@@ -1296,12 +1302,15 @@
     },
     {
       "name": "terminals",
-      "usage": "/terminals create <sealed_key> --machine <machine id> [flags] · /terminals list [flags] · /terminals delete <terminal>",
-      "summary": "terminals: create, list, delete",
+      "usage": "/terminals create <sealed_key> (--machine <machine name> | --machine-id <machine id>) [flags] · /terminals list [flags] · /terminals delete <terminal> · /terminals send --address <text> [flags] · /terminals read --address <text> [flags] · /terminals wait --address <text> --pattern <text> [flags]",
+      "summary": "terminals: create, list, delete, send, read, wait",
       "verbs": [
         "create",
         "list",
-        "delete"
+        "delete",
+        "send",
+        "read",
+        "wait"
       ],
       "thread": false,
       "typed": true
@@ -1392,7 +1401,7 @@
     },
     {
       "name": "workflows",
-      "usage": "/workflows list [flags] · /workflows get <workflow> [flags] · /workflows save <workflow> [flags] · /workflows delete <workflow> · /workflows test <workflow> [flags] · /workflows propose <workflow> --person <member id or handle> · /workflows rekey <workflow> · /workflows validate [flags] · /workflows reject <workflow> [flags] · /workflows start <workflow> [flags] · /workflows switch <workflow> [flags] · /workflows archive <workflow> · /workflows restore <workflow>",
+      "usage": "/workflows list [flags] · /workflows get <workflow> [flags] · /workflows save <workflow> [flags] · /workflows delete <workflow> [flags] · /workflows test <workflow> [flags] · /workflows propose <workflow> (--person <member name> | --person-id <member id>) [flags] · /workflows rekey <workflow> [flags] · /workflows validate [flags] · /workflows reject <workflow> [flags] · /workflows start <workflow> [flags] · /workflows switch <workflow> [flags] · /workflows archive <workflow> [flags] · /workflows restore <workflow> [flags]",
       "summary": "workflows: list, get, save, delete, test, propose, rekey, validate, reject, start, switch, archive, restore",
       "verbs": [
         "list",
@@ -1414,7 +1423,7 @@
     },
     {
       "name": "workflow-sender-keys",
-      "usage": "/workflow-sender-keys update --workflow <workflow id or ref> [flags]",
+      "usage": "/workflow-sender-keys update (--workflow <workflow name> | --workflow-id <workflow id>) [flags]",
       "summary": "workflow-sender-keys: update",
       "verbs": [
         "update"
@@ -1424,7 +1433,7 @@
     },
     {
       "name": "workflow-events",
-      "usage": "/workflow-events list --workflow <workflow id or ref> [flags]",
+      "usage": "/workflow-events list (--workflow <workflow name> | --workflow-id <workflow id>) [flags]",
       "summary": "workflow-events: list",
       "verbs": [
         "list"
@@ -1434,7 +1443,7 @@
     },
     {
       "name": "workflow-runs",
-      "usage": "/workflow-runs list --workflow <workflow id or ref> [flags]",
+      "usage": "/workflow-runs list (--workflow <workflow name> | --workflow-id <workflow id>) [flags]",
       "summary": "workflow-runs: list",
       "verbs": [
         "list"
@@ -1454,7 +1463,7 @@
     },
     {
       "name": "workflow-layouts",
-      "usage": "/workflow-layouts get --workflow <workflow id or ref> · /workflow-layouts update --workflow <workflow id or ref> [flags]",
+      "usage": "/workflow-layouts get (--workflow <workflow name> | --workflow-id <workflow id>) · /workflow-layouts update (--workflow <workflow name> | --workflow-id <workflow id>) [flags]",
       "summary": "workflow-layouts: get, update",
       "verbs": [
         "get",
@@ -1496,6 +1505,7 @@
     "projects export",
     "projects apply",
     "projects check",
-    "workflows edit"
+    "workflows edit",
+    "traces backfill"
   ]
 }

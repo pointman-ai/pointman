@@ -37,6 +37,24 @@ pub fn named(name: &str) -> Option<&'static dyn ClientSpec> {
         .or_else(|| crate::clientmanifest::installed().into_iter().find(|s| s.client().name == name))
 }
 
+/// Resolve an installed client extension or a built-in spec. Unknown ids name the command that adds them.
+pub fn resolve(name: &str) -> Result<&'static dyn ClientSpec, String> {
+    named(name).ok_or_else(|| format!("no client called {name} here: `pm add {name}`"))
+}
+
+/// A spawn or wake needs a spec whose protocol this node can run.
+pub fn runnable(name: &str) -> Result<&'static dyn ClientSpec, String> {
+    let spec = resolve(name)?;
+    if !spec.runs() {
+        return Err(format!(
+            "{} agents don't run on nodes yet: they run {}",
+            spec.client().label,
+            crate::clients::runs().join(", ")
+        ));
+    }
+    Ok(spec)
+}
+
 /// How a client's runs talk, which is code in the node: the rest of a client can be data (clientmanifest.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,8 +65,59 @@ pub enum Protocol {
     CodexExec,
     /// plain text out: what it says is its answer, its exit code whether it failed
     Text,
+    /// Grok Build headless NDJSON, with its prompt in argv.
+    GrokStream,
+    /// ZCode headless NDJSON, with its prompt in argv.
+    ZcodeStream,
+    /// OpenCode `run --format json`, with its prompt in argv.
+    OpencodeStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
+}
+
+impl Protocol {
+    /// Pointman stores UUIDs; OpenCode v2's Session.ID schema requires a `ses` prefix.
+    pub fn native_session(self, id: &str) -> String {
+        if self == Self::OpencodeStream {
+            format!("ses_{id}")
+        } else {
+            id.to_string()
+        }
+    }
+
+    /// Only our reversible UUID spelling is translated; other native ids stay visible as given.
+    pub fn core_session(self, id: &str) -> String {
+        if self == Self::OpencodeStream {
+            if let Some(uuid) = id.strip_prefix("ses_").filter(|s| {
+                s.len() == 36
+                    && s.bytes().enumerate().all(|(i, c)| {
+                        if matches!(i, 8 | 13 | 18 | 23) {
+                            c == b'-'
+                        } else {
+                            c.is_ascii_hexdigit()
+                        }
+                    })
+            }) {
+                return uuid.to_string();
+            }
+        }
+        id.to_string()
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::Protocol;
+    #[test]
+    fn opencode_native_session_is_stable_and_reversible_without_changing_other_clients() {
+        let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
+        let native = Protocol::OpencodeStream.native_session(id);
+        assert_eq!(native, format!("ses_{id}"));
+        assert_eq!(Protocol::OpencodeStream.core_session(&native), id);
+        assert_eq!(Protocol::OpencodeStream.core_session("ses_unrelated"), "ses_unrelated");
+        assert_eq!(Protocol::GrokStream.native_session(id), id);
+        assert_eq!(Protocol::ZcodeStream.core_session(&native), native);
+    }
 }
 
 /// How MCP servers reach a client's sessions.
@@ -180,6 +249,19 @@ pub trait ClientSpec: Sync {
     /// Its name (the agent type, and its program's), npm's package for it, what it's called and where the node
     /// gets it (clients.rs).
     fn client(&self) -> &'static Client;
+
+    /// A client-owned key, opened at each run start. Values never belong in saved launch metadata.
+    fn client_key(&self) -> Option<&crate::clientmanifest::Key> {
+        None
+    }
+    fn apply_client_key(
+        &self,
+        _state: &Path,
+        _handle: &str,
+        _value: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
 
     /// The program the node was given for it (`--claude-bin`), looked for before any other.
     fn given(&self, _search: &Search) -> Option<PathBuf> {

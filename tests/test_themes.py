@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from messageboard.server import db, stream, themes
+from messageboard.server import db, names, stream, themes
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -58,7 +58,7 @@ def listed(c, headers) -> dict:
 
 
 def ids(c, headers) -> list[str]:
-    return [t["id"]["value"] for t in listed(c, headers).get("themes", [])]
+    return [t["id"] for t in listed(c, headers).get("themes", [])]
 
 
 def put(c, headers, theme_id: str, version: int, toml: str):
@@ -73,15 +73,15 @@ def test_themes_are_put_checked_versioned_and_reach_only_their_own_apps(env, bui
     c, james = env["client"], env["james"]
     none = listed(c, james)
     assert not {"themes", "version", "updatedAt", "updatedBy"} & set(none), none     # version 0, none yet
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     r = put(c, james, "mine", 0, MINE)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["version"] == 1 and got["theme"]["id"] == {"value": "mine"} and got["theme"]["toml"] == MINE
+    assert got["version"] == 1 and got["theme"]["id"] == "mine" and got["theme"]["toml"] == MINE
     assert got["theme"]["updatedAt"]
     now = listed(c, james)
-    assert [(t["id"]["value"], t["toml"]) for t in now["themes"]] == [("mine", MINE)] and now["version"] == 1
-    assert now["updatedBy"] == {m["handle"]: m["id"] for m in now["linked"]["members"]}["james"]
+    assert [(t["id"], t["toml"]) for t in now["themes"]] == [("mine", MINE)] and now["version"] == 1
+    assert now["updatedBy"] == {"id": {m["handle"]: m["id"] for m in now["linked"]["members"]}["james"], "name": "james"}
     # another device with the old version: 409, with what's there now
     stale = put(c, james, "mine", 0, MINE.replace("Mine", "Ours"))
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "conflict"
@@ -152,11 +152,12 @@ def test_a_file_that_isnt_a_theme_is_a_400_naming_the_problem(env, builtins):  #
 
 def bind(conn, token_name: str, machine: str, approved_by: str | None):
     token_id = conn.execute("SELECT id FROM tokens WHERE name = ?", (token_name,)).fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?)",
-                 (token_id, machine, time.time()))
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by,
+    n = names.machine_number(conn, machine)
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)",
+                 (token_id, n, time.time()))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key, approved_by,
                                               approved_token_name)
-                    VALUES (?, 'k', ?, ?, 'k', ?, ?)""", (machine, token_name, time.time(), approved_by, token_name))
+                    VALUES (?, 'k', ?, ?, 'k', ?, ?)""", (n, token_name, time.time(), approved_by, token_name))
 
 
 def test_a_node_keeps_the_themes_of_who_approved_its_machine(env, builtins):  # noqa: F811
@@ -178,7 +179,7 @@ def test_a_node_keeps_the_themes_of_who_approved_its_machine(env, builtins):  # 
     assert listed(c, james)["version"] == 2
     assert not any(p.startswith("/v1/node") for p in c.get("/v1/openapi.json").json()["paths"])
     spec = c.get("/v1/openapi.json").json()["paths"]
-    assert {"get"} <= set(spec["/v1/me/themes"]) and {"patch", "delete"} <= set(spec["/v1/me/themes/{theme}"])
+    assert {"get"} <= set(spec["/v1/me/themes"]) and {"patch", "delete"} <= set(spec["/v1/me/themes/{theme.id}"])
 
 
 def test_a_change_is_a_frame_to_the_nodes_of_their_machines_only(env, builtins):  # noqa: F811
@@ -223,7 +224,8 @@ def test_only_the_token_that_sent_a_machines_key_speaks_for_its_person(env, buil
     conn = db.connect(env["data"] / "board.db")
     bind(conn, "mac", "studio", "james")
     token_id = conn.execute("SELECT id FROM tokens WHERE name = 'intruder'").fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, 'studio', ?)", (token_id, time.time()))
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)",
+                 (token_id, names.machine_number(conn, "studio"), time.time()))
     assert put(c, james, "mine", 0, MINE).status_code == 200
     for method, path, body in (("GET", "/v1/node/themes", None),
                                ("PUT", "/v1/node/themes/ours", {"version": 1, "toml": MINE.replace('"mine"', '"ours"')}),
@@ -383,7 +385,7 @@ def test_a_key_sent_with_another_token_needs_approving_again(env, builtins):  # 
     send(mac, key)
     with db.transaction(conn):
         vault.reject(conn, "studio")
-    assert conn.execute("SELECT token_name FROM machine_keys WHERE machine = 'studio'").fetchone()[0] == "intruder"
+    assert conn.execute("SELECT token_name FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')").fetchone()[0] == "intruder"
 
 
 def test_the_old_column_goes(env, builtins):  # noqa: F811

@@ -44,13 +44,13 @@ def save_as(c, who, name, text) -> dict:
 
 def propose(c, who, name, person):
     """ProposeWorkflow: a card asking `person` (a handle) to switch it on."""
-    return c.post(f"{URL}/{name}:propose", headers=who, json={"person": {"handle": person}})
+    return c.post(f"{URL}/{name}:propose", headers=who, json={"person": {"name": person}})
 
 
 def card_of(r) -> int:
     """The card's post, from ProposeWorkflow's answer."""
     assert r.status_code == 200, r.text
-    return int(r.json()["post"]["value"].split("_")[1])
+    return int(r.json()["post"]["id"].split("_")[1])
 
 
 def fire(env, name, event: dict) -> int:
@@ -392,7 +392,7 @@ def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(e
     assert board.mentioned_handles(body) == {"james"} and "4. " in body and "(cut short)" in body
     assert post(env, two)["thread_id"] == one
     assert json.loads(post(env, one)["meta"])["decision"]["status"] == "settled"
-    # only a member is asked, and only a file that says on = true
-    assert propose(c, scene, "canary", "nobody").status_code == 422
+    # only a member is asked (a name none has is a 404: TYPES-20), and only a file that says on = true
+    assert propose(c, scene, "canary", "nobody").status_code == 404
     save_as(c, scene, "off", CANARY.replace("on = true", "on = false"))
     assert propose(c, scene, "off", "james").status_code == 422

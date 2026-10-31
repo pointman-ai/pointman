@@ -58,8 +58,8 @@ karpathy = {{ version = ">=0.3", optional = true }}
 [permissions]
 rules = ["Bash(xcodebuild:*)"]
 """
-# AGC-21: no node runs Gemini CLI's agents until the ACP host (AGC-35)
-GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
+# The fake node has no Gemini install; core accepts the catalogue entry, the machine must have it.
+GEMINI = "studio doesn't have gemini: `pm add gemini --nodes studio` installs it, then spawn again"
 
 
 def png(colour=(200, 40, 40)) -> bytes:
@@ -111,7 +111,7 @@ def test_a_profile_is_an_extension_with_an_agent_table():
     (('persona = "AGENT.md"\n', ""), "persona"),
     (('persona = "AGENT.md"', 'persona = "../AGENT.md"'), "persona"),
     (('clients = ["claude", "codex"]', 'clients = []'), "clients"),
-    (('clients = ["claude", "codex"]', 'clients = ["cursor"]'), "clients"),
+    (('clients = ["claude", "codex"]', 'clients = ["../cursor"]'), "clients"),
     (('clients = ["claude", "codex"]', 'clients = ["claude", "claude"]'), "appears twice"),
     (('model = "opus"', 'model = "opus"\nclient = "gemini"'), "must be one of its clients"),
     (('description = "Designer', 'description = "' + "x" * 600), "description"),
@@ -245,16 +245,16 @@ def test_spawn_from_a_profile(world):
     assert kept(data, "SELECT avatar_sha FROM members WHERE handle = 'ux2'") == hashlib.sha256(face).hexdigest()
     # the registry has the profile, and each wake sends it to the node, which adds the persona
     got = agent(c, james, "ux2")
-    assert (got["profile"], got["client"], got["model"], got["folder"], got.get("resident", False)) == (
-        {"value": "loupe"}, "CLIENT_CLAUDE", "opus", "~/agents/ux2", False)
+    assert (got["profile"], got["clientExtension"], got["model"], got["folder"], got.get("resident", False)) == (
+        {"id": "loupe"}, {"id": "claude"}, "opus", "~/agents/ux2", False)
     wake = node.take("agent.wake")["params"]
     assert (wake["handle"], wake["profile"], wake["model"]) == ("ux2", "loupe", "opus")
     assert "Review the new settings screen." in wake["prompt"]
     # Settings › Extensions: a profile, and the agents spawned from it
-    exts = {e["id"]["value"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
+    exts = {e["id"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
     assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runsIn"]) == (
         "KIND_PROFILE", ["ADDS_AGENT"], "RUNS_IN_NODE")
-    assert exts["loupe"]["agents"] == [got["id"]] and exts["loupe"]["state"] == "STATE_READY"
+    assert exts["loupe"]["agents"] == [{"id": got["id"], "name": "ux2"}] and exts["loupe"]["state"] == "STATE_READY"
     # and "/" offers it after --profile (thread 7431 [13557]), not as a type: /api's menu and ListCommands
     for cmds, optional in (({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
                             "optional"),
@@ -279,21 +279,19 @@ def test_a_profiles_folder_client_and_residence(world):
     assert (p["type"], "model" in p, p["dir"], p["profile_version"], p["resident"]) == (
         "codex", False, "~/design/ux3", "0.4.0", True)
     got = agent(c, james, "ux3")
-    assert (got["client"], got.get("model"), got["resident"], got["profile"]) == (
-        "CLIENT_CODEX", None, True, {"value": "loupe"})
+    assert (got["clientExtension"], got.get("model"), got["resident"], got["profile"]) == (
+        {"id": "codex"}, None, True, {"id": "loupe"})
     # a folder the /spawn gives wins, and so does a model with the client
     say(c, james, tid, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
     p = node.take("spawn")["params"]
     assert (p["type"], p["model"], p["dir"]) == ("codex", "o4-mini", "~/work/site")
-    # gemini, which no node runs yet (AGC-21), is refused before what the profile is written for
+    # The catalogue's Gemini client is valid, but this profile isn't written for it.
     r = say(c, james, tid, "/spawn ux5 gemini --profile loupe")
-    assert r.status_code == 400 and r.json()["detail"] == GEMINI
+    assert r.status_code == 400 and "profile is written for claude, codex, not gemini" in r.json()["detail"]
 
 
-def test_a_profile_for_gemini_is_refused_at_once(world):
-    """AGC-21: a profile's manifest may name gemini (for the ACP host, AGC-35), but no node runs its agents yet, so
-    a spawn on it is refused at once, in /spawn gemini's words; the profile still spawns on its other clients. And
-    an agent's client can't be set to gemini in the registry either."""
+def test_a_profiles_client_needs_its_node_and_enum_inputs_are_refused(world):
+    """Catalogue clients are open; the node still needs its install and enum input is no longer accepted."""
     c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
     to_catalogue(data, profile_files(LOUPE.format(more="").replace('clients = ["claude", "codex"]',
                                                                    'clients = ["gemini", "claude"]')
@@ -311,12 +309,12 @@ def test_a_profile_for_gemini_is_refused_at_once(world):
     assert node.take("spawn")["params"]["type"] == "claude"
     woke(node)
     # (a typed client is claude or codex: gemini isn't one to send)
-    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"client": "CLIENT_GEMINI"}}, headers=james)
-    assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
-    r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"value": "studio"}, "folder": "~/agents/ux2",
-                                                     "client": "CLIENT_GEMINI"}, headers=james)
-    assert r.status_code == 400 and "CLIENT_GEMINI" in r.json()["error"]["message"], r.text
-    assert agent(c, james, "ux2")["client"] == "CLIENT_CLAUDE"
+    r = c.patch(f"{BASE}/agents/ux2", json={"changes": {"clientExtension": "CLIENT_GEMINI"}}, headers=james)
+    assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
+    r = c.post(f"{BASE}/agents/ux2:register", json={"machine": {"name": "studio"}, "folder": "~/agents/ux2",
+                                                     "clientExtension": "CLIENT_GEMINI"}, headers=james)
+    assert r.status_code == 400 and "client" in r.json()["error"]["message"], r.text
+    assert agent(c, james, "ux2")["clientExtension"] == {"id": "claude"}
 
 
 def test_spawn_with_just_the_profiles_name(world):
@@ -341,7 +339,7 @@ def test_spawn_with_just_the_profiles_name(world):
                             "working in `~/agents/loupe`.")
     p = node.take("spawn")["params"]
     assert (p["profile"], p["type"], p["model"], p["dir"]) == ("loupe", "claude", "opus", "~/agents/loupe")
-    assert agent(c, james, "loupe")["profile"] == {"value": "loupe"}
+    assert agent(c, james, "loupe")["profile"] == {"id": "loupe"}
     woke(node)
     # brought back as a plain agent: its client named, no profile
     say(c, james, tid, "/despawn loupe")
@@ -395,14 +393,16 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     installed(c, off, "offbox")
     post = say(c, james, tid, "/spawn ux3 --profile loupe offbox").json()
     assert post["meta"]["spawn"]["status"] == "spawning" and post["meta"]["spawn"]["machine"] == "offbox"
-    job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine = 'offbox' AND status = 'queued'")
+    job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'offbox') AND status = 'queued'")
     assert json.loads(job)["profile"] == "loupe"
-    # a word that's neither a client nor a profile is the machine, and a new agent needs a type
-    for text in ("/spawn nope", "/spawn ux2 nope"):
-        r = say(c, james, tid, text)
-        assert r.status_code == 400 and "a new agent's type one of claude, codex, or --profile and an agent " \
-            "profile" in \
-            r.json()["detail"], text
+    # a new agent needs a type: alone it gets the usage, and a word that's no machine here is taken as its client,
+    # refused unless the workspace's catalogue has that client
+    r = say(c, james, tid, "/spawn nope")
+    assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or --profile and an agent " \
+        "profile" in r.json()["detail"]
+    r = say(c, james, tid, "/spawn ux2 nope")
+    assert r.status_code == 400 and "client 'nope' isn't a client extension in the workspace's catalogue" in \
+        r.json()["detail"]
     node.quiet(0.3)
 
 
@@ -443,13 +443,13 @@ def test_owners_set_and_clear_an_agents_profile(world):
     node.take("spawn")
     woke(node)
     url = f"{BASE}/agents/plain"
-    profile = lambda name, who=james: c.patch(url, json={"changes": {"profile": {"value": name}}},  # noqa: E731
+    profile = lambda name, who=james: c.patch(url, json={"changes": {"profile": {"id": name}}},  # noqa: E731
                                               headers=who)
     r = profile("loupe")
-    assert r.status_code == 200 and r.json()["agent"]["profile"] == {"value": "loupe"} and \
+    assert r.status_code == 200 and r.json()["agent"]["profile"] == {"id": "loupe"} and \
         r.json()["agent"]["source"] == "SOURCE_CORE"
     for bad, status, why in (("blender", 400, "isn't an agent profile"), ("nothing", 400, "isn't an agent profile"),
-                             ("Bad!", 422, "changes.profile.value")):
+                             ("Bad!", 422, "changes.profile.id")):
         r = profile(bad)
         assert r.status_code == status and why in r.json()["error"]["message"], (bad, r.text)
     audit = kept(data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1")
@@ -536,7 +536,7 @@ def test_a_node_reads_the_profile_of_an_agent_it_opens(world):
                                                                                              "profile": None,
                                                                                              "notes": None, **unvoiced}
     # a PATCH shows at once
-    assert c.patch(f"{BASE}/agents/plain", json={"changes": {"profile": {"value": "loupe"}}},
+    assert c.patch(f"{BASE}/agents/plain", json={"changes": {"profile": {"id": "loupe"}}},
                    headers=james).status_code == 200
     assert c.get(url.format("plain"), params={"machine": "studio"}, headers=mac).json()["profile"] == "loupe"
     # a person's token is refused; another machine's node, or another machine named, finds no such agent

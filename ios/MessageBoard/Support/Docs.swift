@@ -282,7 +282,7 @@ struct DocPageView: View {
 /// that far: its pages wait for Load, and one that loads clears it.
 @MainActor enum PageLoads {
     private static let mark = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-        .appending(path: PairedBoard.usable ? "Pointman/pages-loading" : "Pointman/pages-loading.tests")   // tests share the app's container
+        .appending(path: PairedBoard.folder() + (PairedBoard.usable ? "/pages-loading" : "/pages-loading.tests"))   // tests share the app's container
     /// pages load by themselves: the last launch left no mark, or this one has since got through a page
     private(set) static var automatic: Bool = mark.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
     private static var marked = false

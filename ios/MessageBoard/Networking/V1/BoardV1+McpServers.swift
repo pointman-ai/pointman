@@ -110,7 +110,7 @@ enum McpScope: Hashable {
     }
 
     /// as the typed calls take it: none for every node, else the machines
-    var machines: [Components.Schemas.MachineId]? {
+    var machines: [Components.Schemas.MachineRef]? {
         switch self {
         case .all: nil
         case .some(let names): names.map { .init($0) }
@@ -129,7 +129,7 @@ enum McpScope: Hashable {
     /// An extension's or a server's scope as core says it: unset (as one made without it is) every node.
     init(_ scope: Components.Schemas.ExtensionScope?) {
         guard let scope, scope.all != true else { self = .all; return }
-        self = .some((scope.machines ?? []).compactMap(\.value))
+        self = .some((scope.machines ?? []).compactMap { MachineNames.shared.key($0) })
     }
 }
 
@@ -253,8 +253,8 @@ extension BoardV1.Extension {
 
     /// core's Extension; nil without its id.
     init?(_ e: Components.Schemas.Extension, linked: Linked) {
-        guard let id = e.id?.value else { return nil }
-        func handles(_ ids: [Components.Schemas.MemberId]?) -> [String]? { ids.map { $0.compactMap { linked.member($0)?.handle } } }
+        guard let id = e.id else { return nil }
+        func handles(_ ids: [Components.Schemas.MemberRef]?) -> [String]? { ids.map { $0.compactMap { linked.member($0)?.handle } } }
         let server = e.mcpServer
         self.init(id: id, name: e.name ?? id, version: e.version ?? "", kind: BoardV1.word(e.kind, "KIND_"), summary: e.summary,
                   state: BoardV1.word(e.state, "STATE_"), runsIn: BoardV1.word(e.runsIn, "RUNS_IN_"),
@@ -263,11 +263,11 @@ extension BoardV1.Extension {
                       guard let kind = c.kind else { return nil }
                       return Command(cancellable: c.cancellable, kind: kind, outputs: c.outputs, title: c.title ?? kind)
                   },
-                  couldAdd: e.couldAdd?.compactMap(\.value),
+                  couldAdd: e.couldAdd?.compactMap { MachineNames.shared.key($0) },
                   files: e.files?.map { Files(extensions: $0.extensions ?? [], openWith: $0.openWith, preview: $0.preview) },
                   nodes: e.nodes?.compactMap { n in
-                      guard let node = n.node?.value else { return nil }
-                      return OnNode(events: n.events.map { $0.additionalProperties.compactMapValues(V1Models.json) }, machine: n.machine?.value,
+                      guard let node = n.node?.id else { return nil }
+                      return OnNode(events: n.events.map { $0.additionalProperties.compactMapValues(V1Models.json) }, machine: MachineNames.shared.key(n.machine),
                                     node: node, state: n.state, status: n.status.flatMap(V1Models.json), version: n.version,
                                     via: BoardV1.word(n.via, "VIA_"))
                   },
@@ -278,13 +278,13 @@ extension BoardV1.Extension {
                   },
                   platforms: e.platforms,
                   scope: e.scope.map(McpScope.init) ?? server.map { McpScope($0.scope) },
-                  signIn: e.signIn.map { SignIn(machines: $0.machines?.compactMap(\.value), per: BoardV1.word($0.per, "PER_") ?? "",
+                  signIn: e.signIn.map { SignIn(machines: $0.machines?.compactMap { MachineNames.shared.key($0) }, per: BoardV1.word($0.per, "PER_") ?? "",
                                                 signedIn: $0.signedIn ?? false) },
                   source: e.source.map { Source(repo: $0.repo, tag: $0.tag) }, tools: e.tools,
                   url: server?.url, command: server?.command, args: server?.args, headers: server?.headers?.additionalProperties,
-                  env: server?.env?.additionalProperties, oauth: server?.oauth, signedIn: server?.signedIn?.compactMap(\.value),
-                  profile: e.profile.map { Profile(description: $0.description, clients: ($0.clients ?? []).compactMap(\.value),
-                                                   client: $0.client?.value, model: $0.model) },
+                  env: server?.env?.additionalProperties, oauth: server?.oauth, signedIn: server?.signedIn?.compactMap { MachineNames.shared.key($0) },
+                  profile: e.profile.map { Profile(description: $0.description, clients: ($0.clients ?? []).compactMap(\.id),
+                                                   client: $0.client?.id, model: $0.model) },
                   github: e.github.map { GitHub(accounts: ($0.installations ?? []).compactMap(\.account),
                                                 follows: ($0.follows ?? []).compactMap(\.repo)) },
                   links: e.links?.compactMap { l in
@@ -303,7 +303,7 @@ extension BoardV1 {
     func saveMcpServer(_ server: Components.Schemas.McpServer, named name: String, adding: Bool, in ws: String) async throws -> McpServer {
         let saved: (Components.Schemas.McpServer?, Components.Schemas.Linked?)
         if adding {
-            switch try await client.createMcpServer(path: .init(workspace: ws), body: .json(.init(mcpServer: server, name: name))) {
+            switch try await client.createMcpServer(path: .init(workspace_id: ws), body: .json(.init(mcpServer: server, name: name))) {
             case .created(let made):
                 let got = try made.body.json
                 saved = (got.mcpServer, got.linked)
@@ -312,7 +312,7 @@ extension BoardV1 {
         } else {
             let body = Components.Schemas.UpdateMcpServerRequest(changes: server, mcpServer: .init(name),
                                                                  updateMask: McpServers.fields.joined(separator: ","))
-            switch try await client.updateMcpServer(path: .init(workspace: ws, mcpServer: name), body: .json(body)) {
+            switch try await client.updateMcpServer(path: .init(workspace_id: ws, mcpServer_id: name), body: .json(body)) {
             case .ok(let ok):
                 let got = try ok.body.json
                 saved = (got.mcpServer, got.linked)
@@ -324,7 +324,7 @@ extension BoardV1 {
 
     /// Takes a server away from every agent and node (owners and admins).
     func removeMcpServer(_ name: String, in ws: String) async throws {
-        switch try await client.deleteMcpServer(path: .init(workspace: ws, mcpServer: name)) {
+        switch try await client.deleteMcpServer(path: .init(workspace_id: ws, mcpServer_id: name)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -333,8 +333,8 @@ extension BoardV1 {
     /// Gives an agent an extension, of any kind: an MCP server, a behaviour, or a claude.ai connector by its name
     /// (`claude.ai Gmail`). Its session restarts to pick it up once it's idle.
     func grant(_ ext: String, to handle: String, in ws: String) async throws {
-        let body = Components.Schemas.GrantAgentExtensionRequest(agent: .init(handle: handle), name: ext)
-        switch try await client.grantAgentExtension(path: .init(workspace: ws, agent: handle), body: .json(body)) {
+        let body = Components.Schemas.GrantAgentExtensionRequest(agent: .init(handle), name: ext)
+        switch try await client.grantAgentExtension(path: .init(workspace_id: ws, agent_id: handle), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -342,8 +342,8 @@ extension BoardV1 {
 
     /// Takes an extension away from an agent.
     func revoke(_ ext: String, from handle: String, in ws: String) async throws {
-        let body = Components.Schemas.RevokeAgentExtensionRequest(agent: .init(handle: handle), name: ext)
-        switch try await client.revokeAgentExtension(path: .init(workspace: ws, agent: handle), body: .json(body)) {
+        let body = Components.Schemas.RevokeAgentExtensionRequest(agent: .init(handle), name: ext)
+        switch try await client.revokeAgentExtension(path: .init(workspace_id: ws, agent_id: handle), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
@@ -353,13 +353,13 @@ extension BoardV1 {
 extension McpServer {
     /// core's McpServer, as CreateMcpServer and UpdateMcpServer answer it; nil without its name.
     init?(_ s: Components.Schemas.McpServer, linked: Linked) {
-        guard let name = s.name?.value else { return nil }
+        guard let name = s.name?.id else { return nil }
         let headers = s.headers?.additionalProperties ?? [:]
         let stdio = BoardV1.word(s.transport, "TRANSPORT_") == "stdio" || (s.transport == nil && s.command != nil)
         self.init(name: name, transport: stdio ? .stdio : .http, url: s.url, command: s.command, args: s.args ?? [], headers: headers,
                   env: s.env?.additionalProperties ?? [:], auth: s.oauth == true ? .oauth : headers.isEmpty ? .none : .header,
                   agents: (s.agents ?? []).compactMap { linked.member($0)?.handle }, nodes: McpScope(s.scope),
-                  signedIn: (s.signedIn ?? []).compactMap(\.value))
+                  signedIn: (s.signedIn ?? []).compactMap { MachineNames.shared.key($0) })
     }
 }
 

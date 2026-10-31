@@ -24,7 +24,7 @@ enum ArchivedThreadsCore {
 
     static func typed(_ id: Int, _ t: Thread) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -t.ago))
-        var out: [String: Any] = ["id": TypedJSON.id("thr", id), "channel": TypedJSON.id("ch", 3), "title": t.title, "createdAt": at,
+        var out: [String: Any] = ["id": "thr_\(id)", "channel": TypedJSON.id("ch", 3), "title": t.title, "createdAt": at,
                                   "lastPostAt": at, "replies": 12, "startedBy": TypedJSON.id("mem", 9),
                                   "preview": "Where the reply box was: who archived it, and Unarchive"]
         if let by = t.archivedBy {

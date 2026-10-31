@@ -77,7 +77,7 @@ final class PaneFramesTests: XCTestCase {
         try assertWire(link.frames.last, is: editors, "context")
         pane.context(PaneContext())
         XCTAssertEqual(PaneFrames.json(try XCTUnwrap(link.frames.last)) as NSDictionary,
-                       ["paneCtl": ["id": ["value": "pane_12"], "context": [:]]] as NSDictionary, "looking at nothing: none said")
+                       ["paneCtl": ["pane": ["id": "pane_12"], "context": [:]]] as NSDictionary, "looking at nothing: none said")
     }
 
     /// panes_held, from the hub: the ids it holds, and none as no field at all.
@@ -160,7 +160,7 @@ final class PaneFramesTests: XCTestCase {
         control.controlled(try XCTUnwrap(try Self.frame("pane_ctl.json", "controlled").paneCtl?.controlled),
                            now: Date(timeIntervalSince1970: 1791040000))
         XCTAssertEqual(control.grant?.person, "james")
-        XCTAssertEqual(control.grant?.device, "James's MacBook Pro")
+        XCTAssertEqual(control.grant?.device, "macbook-pro", "the device as core names it")
         XCTAssertEqual(control.grant?.until, Date(timeIntervalSince1970: 1791043600))
         control.controlled(try XCTUnwrap(try Self.frame("pane_ctl.json", "controlled: nobody").paneCtl?.controlled))
         XCTAssertNil(control.grant)

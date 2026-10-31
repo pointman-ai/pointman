@@ -295,6 +295,25 @@ final class TerminalTests: XCTestCase {
         XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
     }
 
+    /// TYPES-28: since TYPES-20 a target keeps its machine by id (`machine_1`); the open signs its name and seals the key
+    /// for it, as the node checks and opens them with its own name. mac-m4's node refused a calls panel signed for
+    /// `machine_1` ("signed is for another machine, not mac-m4").
+    func testAnOpenForAMachineKeptByIdSignsAndSealsForItsName() throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is studio only here
+        MachineNames.shared.learn(id: "machine_1", name: "studio")
+        let sealed = "3/d4l4tZuq5Hv7Em9Dfkr6/Lq50ST3Fmw2VazxFi/EEEYjNkfNEWpAI+bJRpp2D5mHpyk7XYCtBY3WqECJv63KJUoQ/50kd90e3XlMPlts7ACDPy5VV7kFgaTxw="
+        let open = try TerminalSigning.openPayload(.session("scene", on: "machine_1"), ws: "ws_1", sealedKey: sealed,
+                                                   openID: "open_1234567890abcdef", now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
+        XCTAssertEqual(open, #"{"folder":null,"handle":"scene","kind":"session","machine":"studio","nonce":"n","op":"terminal.open","open_id":"open_1234567890abcdef","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","ts":1791340800,"ws":"ws_1"}"#)
+        let call = try TerminalSigning.callOpenPayload(call: "call_3", target: [:], machine: "machine_1", ws: "ws_1",
+                                                       sealedKey: sealed, openID: "o", nonce: "n")
+        XCTAssertTrue(call.contains(#""machine":"studio""#) && !call.contains("machine_1"), call)
+
+        let cipher = TermCipher()
+        let key = try cipher.sealed(to: Self.pub, for: .session("scene", on: "machine_1"))
+        XCTAssertEqual(try Self.unsealTerminalKey(key, machine: "studio", kind: "session"), cipher.raw)
+    }
+
     // MARK: - a shell that starts a program (EXT-16)
 
     /// The line goes in the payload beside the folder, and in the body exactly as signed; a shell without one
@@ -466,7 +485,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertTrue(back["handle"] is NSNull, "null takes it back")
         XCTAssertFalse(wire.sent.contains { $0.termCtl?.driver != nil }, "never in the clear")
 
-        wire.push(TermFrame.control("term_13", .init(driver: .init(agent: .init(handle: "panels"), mode: "DRIVER_MODE_TYPE",
+        wire.push(TermFrame.control("term_13", .init(driver: .init(agent: .init(id: "mem_9", name: "panels"), mode: "DRIVER_MODE_TYPE",
                                                                     until: Date(timeIntervalSince1970: 1791344400)))))
         try await waitFor { session.driver != nil }
         XCTAssertEqual(session.driver, TerminalDriver(handle: "panels", until: Date(timeIntervalSince1970: 1791344400), mode: .type))
@@ -588,7 +607,7 @@ final class TerminalTests: XCTestCase {
         first.close()                                                   // the stream drops; back after 1 s
         try await waitFor({ second.sent.contains { $0.termCtl?.reattach != nil } }, seconds: 4)
         let ask = try XCTUnwrap(second.sent.first { $0.termCtl?.reattach != nil })
-        XCTAssertEqual(ask.termCtl?.id?.value, "term_21")
+        XCTAssertEqual(ask.termCtl?.terminal?.id, "term_21")
         session.send(Data("ls\r".utf8))
         XCTAssertFalse(second.sent.contains { $0.term != nil }, "typing waits for the node's word")
 
@@ -668,21 +687,41 @@ final class TerminalTests: XCTestCase {
         XCTAssertNil(UserDefaults.standard.object(forKey: "trustedMachineKeys"), "in the Keychain, not where agents can write")
     }
 
+    /// TYPES-29: the key list names a machine by id since TYPES-20, and a shell opened from the machines list names it
+    /// by hostname; it's the same machine, so its approved key is found ("mac-m4's vault key isn't approved yet" was
+    /// all a shell on mac-m4 or nixos got). A key the person confirmed under its name before still counts.
+    func testAShellNamedByHostnameFindsTheKeyListedById() {
+        let saved = MachineTrust.all()
+        defer { MachineTrust.save(saved); MachineNames.shared.forget() }
+        MachineTrust.forgetAll()
+        MachineNames.shared.learn(id: "machine_1", name: "studio")     // as machineKeys learns it from {id, name}
+        let keys = [MachineKey(machine: "machine_2", status: "approved", fingerprint: "", approvedFingerprint: nil, sentAt: 0,
+                               approvedAt: nil, approvedBy: nil, key: "other"),
+                    MachineKey(machine: "machine_1", status: "approved", fingerprint: "7574-198E-FEE4-9ADE",
+                               approvedFingerprint: nil, sentAt: 0, approvedAt: nil, approvedBy: nil, key: Self.pub)]
+        XCTAssertEqual(MachineKey.listed("studio", in: keys)?.key, Self.pub, "by hostname")
+        XCTAssertEqual(MachineKey.listed("machine_1", in: keys)?.key, Self.pub, "by id")
+        XCTAssertNil(MachineKey.listed("nixos", in: keys), "a machine with no key listed")
+        MachineTrust.trust("7574-198E-FEE4-9ADE", for: "studio")       // approved under its name, before TYPES-20
+        XCTAssertTrue(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", forIdOrName: "machine_1"))
+        XCTAssertFalse(MachineTrust.isTrusted("0000-198E-FEE4-9ADE", forIdOrName: "machine_1"), "only that key")
+    }
+
     // MARK: - the question card's data
 
     func testAQuestionComesWithItsPost() throws {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: Data(#"""
-        {"id": {"value": "post_3850"}, "thread": {"value": "thr_868"}, "author": {"value": "mem_4"}, "createdAt": "2026-10-07T10:00:00Z",
-         "blocks": [{"ask": {"asker": {"value": "mem_4"}, "state": "STATE_ANSWERED",
-                             "question": {"id": {"value": "q_12"}, "kind": "KIND_PERMISSION", "machine": {"value": "mac-m4"},
+        {"id": "post_3850", "thread": {"id": "thr_868"}, "author": {"id": "mem_4"}, "createdAt": "2026-10-07T10:00:00Z",
+         "blocks": [{"ask": {"asker": {"id": "mem_4"}, "state": "STATE_ANSWERED",
+                             "question": {"id": "q_12", "kind": "KIND_PERMISSION", "machine": {"name": "mac-m4"},
                                           "text": "Bash command\n  rm -rf build\nDo you want to proceed?",
                                           "options": [{"key": "1", "label": "Yes"}, {"key": "3", "label": "No"}]},
-                             "answer": {"by": {"value": "mem_1"}, "text": "1", "at": "2026-10-07T10:01:00Z"}}}]}
+                             "answer": {"by": {"id": "mem_1"}, "text": "1", "at": "2026-10-07T10:01:00Z"}}}]}
         """#.utf8))
         let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: Data(#"""
-        {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"},
-                     {"id": {"value": "mem_4"}, "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"}],
-         "threads": [{"id": {"value": "thr_868"}, "channel": {"value": "ch_5"}, "title": "Architecture"}]}
+        {"members": [{"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON"},
+                     {"id": "mem_4", "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"}],
+         "threads": [{"id": "thr_868", "channel": {"id": "ch_5"}, "title": "Architecture"}]}
         """#.utf8))
         let m = try XCTUnwrap(V1Models.message(post, activity: nil, linked: Linked(linked)))
         let q = try XCTUnwrap(m.question)

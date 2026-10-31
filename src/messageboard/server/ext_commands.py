@@ -32,7 +32,7 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
-from . import board, charts, db, extension_releases
+from . import board, charts, db, extension_releases, names
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
@@ -56,11 +56,19 @@ def kinds(registry, conn, workspace_id: int) -> set[str]:
 
 
 def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
-    """The machines whose node last reported the extension installed (node health)."""
-    rows = conn.execute("SELECT machine, parts FROM node_health WHERE workspace_id = ? ORDER BY machine",
-                        (workspace_id,)).fetchall()
-    return [r["machine"] for r in rows
-            if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
+    """Where health reports this extension, or a catalogue-recognized client, installed."""
+    rows = conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                           WHERE h.workspace_id = ? ORDER BY mc.name""", (workspace_id,)).fetchall()
+    parts = [(r["machine"], {x["id"] for x in db.loads(r["parts"], []) or []
+                             if isinstance(x, dict) and isinstance(x.get("id"), str)}) for r in rows]
+    # A client has no extension host. Its health namespace counts only when the workspace's catalogue
+    # agrees it is a client: client/rota must never grant access to rota's extension vault.
+    client = False
+    if any(f"client/{ext_id}" in ids for _, ids in parts):
+        entry = extension_releases.catalogue(conn, workspace_id=workspace_id).get(ext_id)
+        client = entry is not None and entry.manifest.client is not None
+    return [machine for machine, ids in parts
+            if f"extension/{ext_id}" in ids or (client and f"client/{ext_id}" in ids)]
 
 
 # each machine on the stream now and what it says of its extensions, (machine, {id: state}): app.py sets it to the
@@ -105,8 +113,8 @@ def first_online(conn, machines: list[str]) -> str:
 def machine_member(conn, machine: str) -> int | None:
     """The member a machine's node posts as (@mac): its node token's, as bound (node_binding)."""
     row = conn.execute("""SELECT t.member_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                          WHERE n.machine = ? AND t.member_id IS NOT NULL ORDER BY n.bound_at DESC LIMIT 1""",
-                       (machine,)).fetchone()
+                          WHERE n.machine_id = ? AND t.member_id IS NOT NULL ORDER BY n.bound_at DESC LIMIT 1""",
+                       (names.machine_number(conn, machine, make=False),)).fetchone()
     return row[0] if row else None
 
 
@@ -212,10 +220,11 @@ def _params(ext_id: str, cmd, words: list[str]) -> dict:
 
 def _request(conn, kind: str, params: dict, p, machine: str, workspace_id: int, post_id: int) -> int:
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at, post_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, db.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t,
+                        (kind, db.dumps(params), p.handle, p.member_id, names.known_machine(conn, machine),
+                         workspace_id, t, t,
                          post_id)).fetchone()[0]
 
 
@@ -255,6 +264,9 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
         machines[0] if len(machines) == 1 else first_online(conn, machines) if cmd.machines == "any" else None
     if machine is None:
         raise board.BoardError(f"/{ext_id} {cmd.slash}: which machine? It's on {', '.join(machines)}")
+    if cmd.form and m.client is not None and m.run is None:
+        raise board.BoardError(f"Open /{ext_id} {cmd.slash} in the app to fill in {cmd.form}; "
+                               "its value is sealed into the vault")
     params = _params(ext_id, cmd, rest)
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,

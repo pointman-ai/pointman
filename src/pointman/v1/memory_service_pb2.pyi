@@ -1,8 +1,8 @@
 from buf.validate import validate_pb2 as _validate_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import memory_pb2 as _memory_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -16,10 +16,10 @@ class ListMemoriesRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     kind: _memory_pb2.Memory.Kind
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., kind: _Optional[_Union[_memory_pb2.Memory.Kind, str]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., kind: _Optional[_Union[_memory_pb2.Memory.Kind, str]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListMemoriesResponse(_message.Message):
     __slots__ = ("memories", "linked", "page")
@@ -37,11 +37,11 @@ class CreateMemoryRequest(_message.Message):
     TEXT_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     POSTS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     text: str
     kind: _memory_pb2.Memory.Kind
-    posts: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PostId]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[_memory_pb2.Memory.Kind, str]] = ..., posts: _Optional[_Iterable[_Union[_ids_pb2.PostId, _Mapping]]] = ...) -> None: ...
+    posts: _containers.RepeatedCompositeFieldContainer[_refs_pb2.PostRef]
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[_memory_pb2.Memory.Kind, str]] = ..., posts: _Optional[_Iterable[_Union[_refs_pb2.PostRef, _Mapping]]] = ...) -> None: ...
 
 class CreateMemoryResponse(_message.Message):
     __slots__ = ("memory", "linked")
@@ -59,13 +59,13 @@ class UpdateMemoryRequest(_message.Message):
     KIND_FIELD_NUMBER: _ClassVar[int]
     POSTS_ADD_FIELD_NUMBER: _ClassVar[int]
     POSTS_REMOVE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    memory: _ids_pb2.MemoryId
+    workspace: _refs_pb2.WorkspaceRef
+    memory: _refs_pb2.MemoryRef
     text: str
     kind: _memory_pb2.Memory.Kind
-    posts_add: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PostId]
-    posts_remove: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PostId]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., memory: _Optional[_Union[_ids_pb2.MemoryId, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[_memory_pb2.Memory.Kind, str]] = ..., posts_add: _Optional[_Iterable[_Union[_ids_pb2.PostId, _Mapping]]] = ..., posts_remove: _Optional[_Iterable[_Union[_ids_pb2.PostId, _Mapping]]] = ...) -> None: ...
+    posts_add: _containers.RepeatedCompositeFieldContainer[_refs_pb2.PostRef]
+    posts_remove: _containers.RepeatedCompositeFieldContainer[_refs_pb2.PostRef]
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., memory: _Optional[_Union[_refs_pb2.MemoryRef, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[_memory_pb2.Memory.Kind, str]] = ..., posts_add: _Optional[_Iterable[_Union[_refs_pb2.PostRef, _Mapping]]] = ..., posts_remove: _Optional[_Iterable[_Union[_refs_pb2.PostRef, _Mapping]]] = ...) -> None: ...
 
 class UpdateMemoryResponse(_message.Message):
     __slots__ = ("memory", "linked")
@@ -79,9 +79,9 @@ class DeleteMemoryRequest(_message.Message):
     __slots__ = ("workspace", "memory")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MEMORY_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    memory: _ids_pb2.MemoryId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., memory: _Optional[_Union[_ids_pb2.MemoryId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    memory: _refs_pb2.MemoryRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., memory: _Optional[_Union[_refs_pb2.MemoryRef, _Mapping]] = ...) -> None: ...
 
 class DeleteMemoryResponse(_message.Message):
     __slots__ = ()
@@ -93,11 +93,11 @@ class RecallMemoriesRequest(_message.Message):
     QUERY_FIELD_NUMBER: _ClassVar[int]
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     query: str
     scope: _memory_pb2.RecallScope
     limit: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., query: _Optional[str] = ..., scope: _Optional[_Union[_memory_pb2.RecallScope, str]] = ..., limit: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., query: _Optional[str] = ..., scope: _Optional[_Union[_memory_pb2.RecallScope, str]] = ..., limit: _Optional[int] = ...) -> None: ...
 
 class RecallMemoriesResponse(_message.Message):
     __slots__ = ("notes", "hits", "unanswered", "linked")

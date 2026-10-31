@@ -97,7 +97,7 @@ final class ApprovalsTests: XCTestCase {
 
     /// core's Approval, as the generated client decodes it, becomes the card
     func testCoreShapeMaps() throws {
-        let json = #"{"approval": {"id": {"value": "apr_3"}, "kind": "KIND_COMMAND", "person": {"value": "mem_9"}, "machine": "nixos", "askedBy": "nixos", "command": "pm grant linear a b", "summary": "Grant linear to a and b", "routes": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/*"}], "limit": 2, "requestSha256": "ab", "state": "STATE_DONE", "createdAt": "2026-10-15T07:20:00Z", "expiresAt": "2026-10-15T07:30:00Z", "approvedAt": "2026-10-15T07:21:00Z", "endsAt": "2026-10-15T07:23:00Z", "decidedByDevice": "4269-8894-31E3-1319", "calls": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/a", "status": 200, "at": "2026-10-15T07:21:01Z"}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/b", "at": "2026-10-15T07:21:02Z"}]}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
+        let json = #"{"approval": {"id": "apr_3", "kind": "KIND_COMMAND", "person": {"id": "mem_9"}, "machines": [{"name": "nixos"}], "askedBy": "nixos", "command": "pm grant linear a b", "summary": "Grant linear to a and b", "routes": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/*"}], "limit": 2, "requestSha256": "ab", "state": "STATE_DONE", "createdAt": "2026-10-15T07:20:00Z", "expiresAt": "2026-10-15T07:30:00Z", "approvedAt": "2026-10-15T07:21:00Z", "endsAt": "2026-10-15T07:23:00Z", "decidedByDevice": "4269-8894-31E3-1319", "calls": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/a", "status": 200, "at": "2026-10-15T07:21:01Z"}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/b", "at": "2026-10-15T07:21:02Z"}]}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
         let a = try Self.served(json)
         XCTAssertEqual(a.askedBy, "nixos")
         XCTAssertEqual(a.limit, 2)
@@ -271,7 +271,7 @@ final class ApprovalsTests: XCTestCase {
         try await model.deny(a)
         XCTAssertTrue(core.hits.contains("POST \(Typed.path("/approvals/apr_12:deny"))"))
         let denied = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(core.denyBody)) as? [String: Any])
-        XCTAssertEqual(denied as? [String: [String: String]], ["approval": ["value": "apr_12"]], "the card's id alone: nothing signed")
+        XCTAssertEqual(denied as? [String: [String: String]], ["approval": ["id": "apr_12"]], "the card's id alone: nothing signed")
         XCTAssertEqual(model.approvals.first?.state, "denied")
         XCTAssertEqual(ApprovalCard.outcome(model.approvals[0]), "Denied: nothing ran")
     }
@@ -478,7 +478,7 @@ final class ApprovalsTests: XCTestCase {
     /// core's ApprovalOut for a read card, through the generated client: its `lasts` and `kind` are read, and its
     /// hash matches.
     func testReadCardThroughTheClient() throws {
-        let json = #"{"approval": {"id": {"value": "apr_20"}, "kind": "KIND_READ", "person": {"value": "mem_9"}, "machine": "mac-m4", "askedBy": "mac-m4", "command": "pm", "summary": "\#(ReadVector.summary)", "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needs-you"}, {"method": "GET", "path": "/v1/workspaces/ws_1/events"}, {"method": "GET", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}], "requestSha256": "\#(ReadVector.sha)", "state": "STATE_PENDING", "createdAt": "2026-10-21T08:30:00Z", "expiresAt": "2026-10-21T08:40:00Z", "lasts": "43200s"}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
+        let json = #"{"approval": {"id": "apr_20", "kind": "KIND_READ", "person": {"id": "mem_9"}, "machines": [{"name": "mac-m4"}], "askedBy": "mac-m4", "command": "pm", "summary": "\#(ReadVector.summary)", "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needs-you"}, {"method": "GET", "path": "/v1/workspaces/ws_1/events"}, {"method": "GET", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}], "requestSha256": "\#(ReadVector.sha)", "state": "STATE_PENDING", "createdAt": "2026-10-21T08:30:00Z", "expiresAt": "2026-10-21T08:40:00Z", "lasts": "43200s"}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#
         let a = try Self.served(json)
         XCTAssertEqual(a.kind, "read")
         XCTAssertEqual(a.lasts, 43200)
@@ -700,7 +700,7 @@ final class ApprovalsTests: XCTestCase {
 
     /// A card as typed /v1 serves it (protobuf's JSON): its person mem_9, @james in `linked`.
     nonisolated static func json(_ a: Approval) -> [String: Any] {
-        var out: [String: Any] = ["id": ["value": a.id], "person": ["value": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
+        var out: [String: Any] = ["id": a.id, "person": ["id": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
                                   "command": a.command, "summary": a.summary,
                                   "routes": a.routes.map { ["method": $0.method, "path": $0.path] }, "limit": a.limit,
                                   "requestSha256": a.requestSHA256, "state": BoardV1.enumValue(a.state, "STATE_"),
@@ -722,7 +722,7 @@ final class ApprovalsTests: XCTestCase {
     }
 
     /// The members an answer names: @james, whose cards they are.
-    nonisolated static let linked: [String: Any] = ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James",
+    nonisolated static let linked: [String: Any] = ["members": [["id": "mem_9", "handle": "james", "name": "James",
                                                                  "kind": "KIND_PERSON"]]]
 }
 

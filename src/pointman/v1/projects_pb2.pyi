@@ -7,7 +7,7 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.type import date_pb2 as _date_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import text_pb2 as _text_pb2
 from google.protobuf.internal import containers as _containers
@@ -120,42 +120,6 @@ class State(_message.Message):
     category: Category
     def __init__(self, kind: _Optional[str] = ..., name: _Optional[str] = ..., category: _Optional[_Union[Category, str]] = ...) -> None: ...
 
-class ItemRef(_message.Message):
-    __slots__ = ("initiative", "project", "epic", "task")
-    INITIATIVE_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_FIELD_NUMBER: _ClassVar[int]
-    EPIC_FIELD_NUMBER: _ClassVar[int]
-    TASK_FIELD_NUMBER: _ClassVar[int]
-    initiative: _ids_pb2.InitiativeId
-    project: _ids_pb2.ProjectId
-    epic: _ids_pb2.EpicId
-    task: _ids_pb2.TaskId
-    def __init__(self, initiative: _Optional[_Union[_ids_pb2.InitiativeId, _Mapping]] = ..., project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., epic: _Optional[_Union[_ids_pb2.EpicId, _Mapping]] = ..., task: _Optional[_Union[_ids_pb2.TaskId, _Mapping]] = ...) -> None: ...
-
-class TaskRef(_message.Message):
-    __slots__ = ("id", "ref")
-    ID_FIELD_NUMBER: _ClassVar[int]
-    REF_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TaskId
-    ref: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TaskId, _Mapping]] = ..., ref: _Optional[str] = ...) -> None: ...
-
-class EpicRef(_message.Message):
-    __slots__ = ("id", "ref")
-    ID_FIELD_NUMBER: _ClassVar[int]
-    REF_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.EpicId
-    ref: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.EpicId, _Mapping]] = ..., ref: _Optional[str] = ...) -> None: ...
-
-class ProjectRef(_message.Message):
-    __slots__ = ("id", "key")
-    ID_FIELD_NUMBER: _ClassVar[int]
-    KEY_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ProjectId
-    key: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., key: _Optional[str] = ...) -> None: ...
-
 class Work(_message.Message):
     __slots__ = ("title", "body", "kind", "state", "outcome", "owner", "doers", "reviewers", "labels", "needs", "relates", "links", "done_when", "start", "target", "deadline", "why", "created_at", "updated_at", "closed_at", "thread", "revision", "held", "slug", "appetite", "hill", "x", "attention", "ready", "working", "post_count", "started_at", "body_refs")
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -196,12 +160,12 @@ class Work(_message.Message):
     kind: str
     state: State
     outcome: Outcome
-    owner: _ids_pb2.MemberId
-    doers: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
-    reviewers: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    owner: _refs_pb2.MemberRef
+    doers: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    reviewers: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     labels: _containers.RepeatedScalarFieldContainer[str]
-    needs: _containers.RepeatedCompositeFieldContainer[ItemRef]
-    relates: _containers.RepeatedCompositeFieldContainer[ItemRef]
+    needs: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ItemRef]
+    relates: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ItemRef]
     links: _containers.RepeatedScalarFieldContainer[str]
     done_when: _containers.RepeatedScalarFieldContainer[str]
     start: _date_pb2.Date
@@ -211,7 +175,7 @@ class Work(_message.Message):
     created_at: _timestamp_pb2.Timestamp
     updated_at: _timestamp_pb2.Timestamp
     closed_at: _timestamp_pb2.Timestamp
-    thread: _ids_pb2.ThreadId
+    thread: _refs_pb2.ThreadRef
     revision: int
     held: str
     slug: str
@@ -220,11 +184,11 @@ class Work(_message.Message):
     x: _struct_pb2.Struct
     attention: _containers.RepeatedScalarFieldContainer[Attention]
     ready: bool
-    working: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    working: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     post_count: int
     started_at: _timestamp_pb2.Timestamp
     body_refs: _containers.RepeatedCompositeFieldContainer[_text_pb2.TextRef]
-    def __init__(self, title: _Optional[str] = ..., body: _Optional[str] = ..., kind: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ..., outcome: _Optional[_Union[Outcome, str]] = ..., owner: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., doers: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., reviewers: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., labels: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[_Union[ItemRef, _Mapping]]] = ..., relates: _Optional[_Iterable[_Union[ItemRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., done_when: _Optional[_Iterable[str]] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., why: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., revision: _Optional[int] = ..., held: _Optional[str] = ..., slug: _Optional[str] = ..., appetite: _Optional[str] = ..., hill: _Optional[_Union[Hill, str]] = ..., x: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., attention: _Optional[_Iterable[_Union[Attention, str]]] = ..., ready: _Optional[bool] = ..., working: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., post_count: _Optional[int] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., body_refs: _Optional[_Iterable[_Union[_text_pb2.TextRef, _Mapping]]] = ...) -> None: ...
+    def __init__(self, title: _Optional[str] = ..., body: _Optional[str] = ..., kind: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ..., outcome: _Optional[_Union[Outcome, str]] = ..., owner: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., doers: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., reviewers: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., labels: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., relates: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., done_when: _Optional[_Iterable[str]] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., why: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., revision: _Optional[int] = ..., held: _Optional[str] = ..., slug: _Optional[str] = ..., appetite: _Optional[str] = ..., hill: _Optional[_Union[Hill, str]] = ..., x: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., attention: _Optional[_Iterable[_Union[Attention, str]]] = ..., ready: _Optional[bool] = ..., working: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., post_count: _Optional[int] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., body_refs: _Optional[_Iterable[_Union[_text_pb2.TextRef, _Mapping]]] = ...) -> None: ...
 
 class Progress(_message.Message):
     __slots__ = ("triage", "backlog", "todo", "active", "review", "done", "dropped")
@@ -253,14 +217,14 @@ class Initiative(_message.Message):
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     RANK_FIELD_NUMBER: _ClassVar[int]
     PROGRESS_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.InitiativeId
+    id: str
     work: Work
-    projects: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ProjectId]
+    projects: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ProjectRef]
     goal: str
     priority: Task.Priority
     rank: str
     progress: Progress
-    def __init__(self, id: _Optional[_Union[_ids_pb2.InitiativeId, _Mapping]] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., projects: _Optional[_Iterable[_Union[_ids_pb2.ProjectId, _Mapping]]] = ..., goal: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., projects: _Optional[_Iterable[_Union[_refs_pb2.ProjectRef, _Mapping]]] = ..., goal: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ...) -> None: ...
 
 class Project(_message.Message):
     __slots__ = ("id", "key", "work", "lead", "channel", "goal", "auto", "initiative", "archived_at", "team", "priority", "rank", "progress", "source")
@@ -278,31 +242,31 @@ class Project(_message.Message):
     RANK_FIELD_NUMBER: _ClassVar[int]
     PROGRESS_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ProjectId
+    id: str
     key: str
     work: Work
-    lead: _ids_pb2.MemberId
-    channel: _ids_pb2.ChannelId
+    lead: _refs_pb2.MemberRef
+    channel: _refs_pb2.ChannelRef
     goal: str
     auto: bool
-    initiative: _ids_pb2.InitiativeId
+    initiative: _refs_pb2.InitiativeRef
     archived_at: _timestamp_pb2.Timestamp
     team: str
     priority: Task.Priority
     rank: str
     progress: Progress
     source: ProjectSource
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., key: _Optional[str] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., lead: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., goal: _Optional[str] = ..., auto: _Optional[bool] = ..., initiative: _Optional[_Union[_ids_pb2.InitiativeId, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., team: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., source: _Optional[_Union[ProjectSource, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., key: _Optional[str] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., lead: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., goal: _Optional[str] = ..., auto: _Optional[bool] = ..., initiative: _Optional[_Union[_refs_pb2.InitiativeRef, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., team: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., source: _Optional[_Union[ProjectSource, _Mapping]] = ...) -> None: ...
 
 class ProjectSource(_message.Message):
     __slots__ = ("extension", "open", "target")
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     OPEN_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
-    extension: str
+    extension: _refs_pb2.ExtensionRef
     open: str
     target: _struct_pb2.Struct
-    def __init__(self, extension: _Optional[str] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class ProjectSummary(_message.Message):
     __slots__ = ("id", "key", "title", "archived")
@@ -310,11 +274,11 @@ class ProjectSummary(_message.Message):
     KEY_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     ARCHIVED_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ProjectId
+    id: str
     key: str
     title: str
     archived: bool
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., key: _Optional[str] = ..., title: _Optional[str] = ..., archived: _Optional[bool] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., key: _Optional[str] = ..., title: _Optional[str] = ..., archived: _Optional[bool] = ...) -> None: ...
 
 class InitiativeSummary(_message.Message):
     __slots__ = ("id", "ref", "title", "state")
@@ -322,11 +286,11 @@ class InitiativeSummary(_message.Message):
     REF_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.InitiativeId
+    id: str
     ref: str
     title: str
     state: State
-    def __init__(self, id: _Optional[_Union[_ids_pb2.InitiativeId, _Mapping]] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
 
 class MilestoneSummary(_message.Message):
     __slots__ = ("id", "project", "title", "target", "deadline")
@@ -335,12 +299,12 @@ class MilestoneSummary(_message.Message):
     TITLE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.MilestoneId
-    project: _ids_pb2.ProjectId
+    id: str
+    project: _refs_pb2.ProjectRef
     title: str
     target: _date_pb2.Date
     deadline: _date_pb2.Date
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MilestoneId, _Mapping]] = ..., project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., title: _Optional[str] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., title: _Optional[str] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ...) -> None: ...
 
 class SprintSummary(_message.Message):
     __slots__ = ("id", "name", "start", "finish")
@@ -348,11 +312,11 @@ class SprintSummary(_message.Message):
     NAME_FIELD_NUMBER: _ClassVar[int]
     START_FIELD_NUMBER: _ClassVar[int]
     FINISH_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.SprintId
+    id: str
     name: str
     start: _date_pb2.Date
     finish: _date_pb2.Date
-    def __init__(self, id: _Optional[_Union[_ids_pb2.SprintId, _Mapping]] = ..., name: _Optional[str] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., finish: _Optional[_Union[_date_pb2.Date, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., finish: _Optional[_Union[_date_pb2.Date, _Mapping]] = ...) -> None: ...
 
 class Epic(_message.Message):
     __slots__ = ("id", "ref", "past_refs", "project", "work", "milestone", "parent_epic", "sprint", "priority", "estimate", "rank", "progress")
@@ -368,19 +332,19 @@ class Epic(_message.Message):
     ESTIMATE_FIELD_NUMBER: _ClassVar[int]
     RANK_FIELD_NUMBER: _ClassVar[int]
     PROGRESS_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.EpicId
+    id: str
     ref: str
     past_refs: _containers.RepeatedScalarFieldContainer[str]
-    project: _ids_pb2.ProjectId
+    project: _refs_pb2.ProjectRef
     work: Work
-    milestone: _ids_pb2.MilestoneId
-    parent_epic: _ids_pb2.EpicId
-    sprint: _ids_pb2.SprintId
+    milestone: _refs_pb2.MilestoneRef
+    parent_epic: _refs_pb2.EpicRef
+    sprint: _refs_pb2.SprintRef
     priority: Task.Priority
     estimate: float
     rank: str
     progress: Progress
-    def __init__(self, id: _Optional[_Union[_ids_pb2.EpicId, _Mapping]] = ..., ref: _Optional[str] = ..., past_refs: _Optional[_Iterable[str]] = ..., project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., milestone: _Optional[_Union[_ids_pb2.MilestoneId, _Mapping]] = ..., parent_epic: _Optional[_Union[_ids_pb2.EpicId, _Mapping]] = ..., sprint: _Optional[_Union[_ids_pb2.SprintId, _Mapping]] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., estimate: _Optional[float] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., ref: _Optional[str] = ..., past_refs: _Optional[_Iterable[str]] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., milestone: _Optional[_Union[_refs_pb2.MilestoneRef, _Mapping]] = ..., parent_epic: _Optional[_Union[_refs_pb2.EpicRef, _Mapping]] = ..., sprint: _Optional[_Union[_refs_pb2.SprintRef, _Mapping]] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., estimate: _Optional[float] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ...) -> None: ...
 
 class EpicSummary(_message.Message):
     __slots__ = ("id", "ref", "title", "state")
@@ -388,11 +352,11 @@ class EpicSummary(_message.Message):
     REF_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.EpicId
+    id: str
     ref: str
     title: str
     state: State
-    def __init__(self, id: _Optional[_Union[_ids_pb2.EpicId, _Mapping]] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
 
 class Task(_message.Message):
     __slots__ = ("id", "ref", "past_refs", "project", "epic", "work", "sprint", "milestone", "duplicate_of", "priority", "estimate", "rank", "parent_task")
@@ -421,20 +385,20 @@ class Task(_message.Message):
     ESTIMATE_FIELD_NUMBER: _ClassVar[int]
     RANK_FIELD_NUMBER: _ClassVar[int]
     PARENT_TASK_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TaskId
+    id: str
     ref: str
     past_refs: _containers.RepeatedScalarFieldContainer[str]
-    project: _ids_pb2.ProjectId
-    epic: _ids_pb2.EpicId
+    project: _refs_pb2.ProjectRef
+    epic: _refs_pb2.EpicRef
     work: Work
-    sprint: _ids_pb2.SprintId
-    milestone: _ids_pb2.MilestoneId
-    duplicate_of: _ids_pb2.TaskId
+    sprint: _refs_pb2.SprintRef
+    milestone: _refs_pb2.MilestoneRef
+    duplicate_of: _refs_pb2.TaskRef
     priority: Task.Priority
     estimate: float
     rank: str
-    parent_task: _ids_pb2.TaskId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TaskId, _Mapping]] = ..., ref: _Optional[str] = ..., past_refs: _Optional[_Iterable[str]] = ..., project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., epic: _Optional[_Union[_ids_pb2.EpicId, _Mapping]] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., sprint: _Optional[_Union[_ids_pb2.SprintId, _Mapping]] = ..., milestone: _Optional[_Union[_ids_pb2.MilestoneId, _Mapping]] = ..., duplicate_of: _Optional[_Union[_ids_pb2.TaskId, _Mapping]] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., estimate: _Optional[float] = ..., rank: _Optional[str] = ..., parent_task: _Optional[_Union[_ids_pb2.TaskId, _Mapping]] = ...) -> None: ...
+    parent_task: _refs_pb2.TaskRef
+    def __init__(self, id: _Optional[str] = ..., ref: _Optional[str] = ..., past_refs: _Optional[_Iterable[str]] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., epic: _Optional[_Union[_refs_pb2.EpicRef, _Mapping]] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., sprint: _Optional[_Union[_refs_pb2.SprintRef, _Mapping]] = ..., milestone: _Optional[_Union[_refs_pb2.MilestoneRef, _Mapping]] = ..., duplicate_of: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., estimate: _Optional[float] = ..., rank: _Optional[str] = ..., parent_task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ...) -> None: ...
 
 class TaskSummary(_message.Message):
     __slots__ = ("id", "ref", "title", "state")
@@ -442,11 +406,11 @@ class TaskSummary(_message.Message):
     REF_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TaskId
+    id: str
     ref: str
     title: str
     state: State
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TaskId, _Mapping]] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
 
 class Milestone(_message.Message):
     __slots__ = ("id", "project", "title", "target", "deadline", "slug", "why", "body")
@@ -458,15 +422,15 @@ class Milestone(_message.Message):
     SLUG_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.MilestoneId
-    project: _ids_pb2.ProjectId
+    id: str
+    project: _refs_pb2.ProjectRef
     title: str
     target: _date_pb2.Date
     deadline: _date_pb2.Date
     slug: str
     why: str
     body: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MilestoneId, _Mapping]] = ..., project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., title: _Optional[str] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., slug: _Optional[str] = ..., why: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., title: _Optional[str] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., slug: _Optional[str] = ..., why: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
 
 class Sprint(_message.Message):
     __slots__ = ("id", "name", "start", "finish", "team")
@@ -475,12 +439,12 @@ class Sprint(_message.Message):
     START_FIELD_NUMBER: _ClassVar[int]
     FINISH_FIELD_NUMBER: _ClassVar[int]
     TEAM_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.SprintId
+    id: str
     name: str
     start: _date_pb2.Date
     finish: _date_pb2.Date
     team: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.SprintId, _Mapping]] = ..., name: _Optional[str] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., finish: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., team: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., finish: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., team: _Optional[str] = ...) -> None: ...
 
 class Move(_message.Message):
     __slots__ = ("id", "item", "from_state", "to_state", "from_project", "to_project", "old_ref", "by", "reason", "evidence", "at", "undo_of", "undone_at", "event", "detail")
@@ -499,22 +463,22 @@ class Move(_message.Message):
     UNDONE_AT_FIELD_NUMBER: _ClassVar[int]
     EVENT_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.MoveId
-    item: ItemRef
+    id: str
+    item: _refs_pb2.ItemRef
     from_state: State
     to_state: State
-    from_project: _ids_pb2.ProjectId
-    to_project: _ids_pb2.ProjectId
+    from_project: _refs_pb2.ProjectRef
+    to_project: _refs_pb2.ProjectRef
     old_ref: str
-    by: _ids_pb2.MemberId
+    by: _refs_pb2.MemberRef
     reason: str
     evidence: str
     at: _timestamp_pb2.Timestamp
-    undo_of: _ids_pb2.MoveId
+    undo_of: _refs_pb2.MoveRef
     undone_at: _timestamp_pb2.Timestamp
     event: str
     detail: _struct_pb2.Struct
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MoveId, _Mapping]] = ..., item: _Optional[_Union[ItemRef, _Mapping]] = ..., from_state: _Optional[_Union[State, _Mapping]] = ..., to_state: _Optional[_Union[State, _Mapping]] = ..., from_project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., to_project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., old_ref: _Optional[str] = ..., by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., reason: _Optional[str] = ..., evidence: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., undo_of: _Optional[_Union[_ids_pb2.MoveId, _Mapping]] = ..., undone_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., event: _Optional[str] = ..., detail: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., item: _Optional[_Union[_refs_pb2.ItemRef, _Mapping]] = ..., from_state: _Optional[_Union[State, _Mapping]] = ..., to_state: _Optional[_Union[State, _Mapping]] = ..., from_project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., to_project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., old_ref: _Optional[str] = ..., by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., reason: _Optional[str] = ..., evidence: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., undo_of: _Optional[_Union[_refs_pb2.MoveRef, _Mapping]] = ..., undone_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., event: _Optional[str] = ..., detail: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class ProjectFile(_message.Message):
     __slots__ = ("key", "text", "revision")

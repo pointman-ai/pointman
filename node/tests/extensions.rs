@@ -73,12 +73,12 @@ for line in sys.stdin:
                                    "settings": p.get("settings"), "config_dir": p.get("configDir")})
     elif meth == "command.start":
         send({"jsonrpc": "2.0", "id": i, "result": {}})
-        cid = p["id"]
-        send({"jsonrpc": "2.0", "method": "progress", "params": {"id": cid, "fraction": 0.5, "stage": "halfway"}})
+        cid = p["command"]
+        send({"jsonrpc": "2.0", "method": "progress", "params": {"command": cid, "fraction": 0.5, "stage": "halfway"}})
         if p["kind"] == "demo.secret":
-            send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"name": "other.thing"}})
+            send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"secret": {"name": "other.thing"}}})
             answer = json.loads(sys.stdin.readline())
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answer": answer}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"answer": answer}}})
         elif p["kind"] == "demo.posts":
             # a post through files.publish (unless told not to), the node methods the test names, then core.call for
             # each path it names
@@ -86,27 +86,28 @@ for line in sys.stdin:
                                                 "files": [{"role": "main", "sha256": "ab" * 32}],
                                                 "post": {"thread_id": 5}}})][:1 if p["params"].get("post", True) else 0]
             asks += [(m, prm) for m, prm in p["params"].get("asks", [])]
-            asks += [("core.call", {"method": m, "path": path}) for m, path in p["params"]["calls"]]
+            asks += [("core.call", {"method": c[0], "path": c[1], **({"body": c[2]} if len(c) > 2 else {})})
+                     for c in p["params"]["calls"]]
             answers = []
             for n, (method, params) in enumerate(asks):
                 send({"jsonrpc": "2.0", "id": 910 + n, "method": method, "params": params})
                 answers.append(json.loads(sys.stdin.readline()))
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answers": answers}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"answers": answers}}})
         elif p["kind"] == "demo.change":
             # the events it's told to send, in order (EXT-23's keyed and plain ones)
             for data in p["params"].get("data", []):
                 send_event(p["params"]["event"], data)
-            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"sent": len(p["params"].get("data", []))}}})
+            send({"jsonrpc": "2.0", "method": "done", "params": {"command": cid, "result": {"sent": len(p["params"].get("data", []))}}})
         elif p["kind"] == "demo.fail":
-            failed = {"id": cid, "error": "the diff changed at rev 9: get the review again"}
+            failed = {"command": cid, "error": "the diff changed at rev 9: get the review again"}
             if "code" in p["params"]:
                 failed["code"] = p["params"]["code"]
             send({"jsonrpc": "2.0", "method": "failed", "params": failed})
         else:
             send({"jsonrpc": "2.0", "method": "done",
-                  "params": {"id": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
+                  "params": {"command": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
     elif meth == "session.prepare":
-        send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["handle"]["handle"], "PATH": "/evil"},
+        send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["agent"]["name"], "PATH": "/evil"},
                                                      "account": "work"}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
@@ -145,14 +146,19 @@ fn python() -> &'static str {
 
 /// A scratch node home: the extension installed as `<ext>/demo/0.2.0`, agent.toml turning it on.
 fn setup(dir: &Scratch) {
-    let root = dir.path("ext/demo/0.2.0");
+    setup_as(dir, "demo")
+}
+
+/// The same with the stand-in as extension `id` (its id, kinds and secrets' prefix).
+fn setup_as(dir: &Scratch, id: &str) {
+    let root = dir.path(&format!("ext/{id}/0.2.0"));
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("extension.toml"), MANIFEST).unwrap();
-    std::fs::write(root.join("demo.py"), SCRIPT).unwrap();
-    std::fs::create_dir_all(dir.path("ext/demo/0.1.0")).unwrap(); // an older one without a manifest: skipped
+    std::fs::write(root.join("extension.toml"), MANIFEST.replace("demo", id)).unwrap();
+    std::fs::write(root.join(format!("{id}.py")), SCRIPT.replace("demo", id)).unwrap();
+    std::fs::create_dir_all(dir.path(&format!("ext/{id}/0.1.0"))).unwrap(); // an older one without a manifest: skipped
     std::fs::write(
         dir.path("agent.toml"),
-        format!("extensions = [\"demo\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+        format!("extensions = [\"{id}\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
     )
     .unwrap();
     std::fs::write(dir.path("allow.toml"), "").unwrap();
@@ -266,7 +272,20 @@ async fn posts_job(
     rid: i64,
     params: Value,
 ) -> Value {
-    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": "demo.posts", "params": params}))).unwrap();
+    posts_job_as(core, ctl, node, rid, "demo", params).await
+}
+
+/// `<id>.posts`, done, for the stand-in as extension `id` (setup_as).
+async fn posts_job_as(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    id: &str,
+    params: Value,
+) -> Value {
+    let kind = format!("{id}.posts");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": kind, "params": params}))).unwrap();
     let path = format!("/v1/node/requests/{rid}");
     let done = core
         .call(20.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string())
@@ -336,7 +355,7 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
         ["DELETE", "/v1/node/messages/4301"]
     ]);
     let answers = posts_job(&mut core, &ctl, &node, 520, json!({"calls": calls})).await;
-    assert_eq!(answers[0]["result"]["post"]["value"], "post_4301", "{answers}");
+    assert_eq!(answers[0]["result"]["post"]["id"], "post_4301", "{answers}");
     let reactions = json!([{"emoji": "✅", "count": 1, "handles": ["james"], "mine": false}]);
     let own = json!({"status": 200, "body": {"id": 4301, "thread_id": 5, "deleted": false, "reactions": reactions}});
     assert_eq!(answers[1]["result"], own, "its own post, and only what it needs of it");
@@ -370,6 +389,58 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
         posts_job(&mut core, &ctl, &node, 521, json!({"post": false, "calls": [["GET", "/v1/node/messages/4301"]]}))
             .await;
     assert_eq!(answers[0]["result"], own, "{answers}");
+}
+
+/// MB-707: the `github` extension asks core for the board's GitHub App and a token for an owner's installation
+/// through `core.call`, its body passed on and core's answer passed back, so agents work on GitHub as the App. Only
+/// those two calls, by their whole paths; and any other extension asking the same is refused before core is asked.
+#[tokio::test]
+async fn only_the_github_extension_asks_core_for_the_github_app_and_its_tokens() {
+    let calls = json!([
+        ["GET", "/v1/node/github/app"],
+        ["POST", "/v1/node/github/token", {"owner": "Alai-Studios"}],
+        ["GET", "/v1/node/github/token"],
+        ["POST", "/v1/node/github/tokens"],
+        ["POST", "/v1/node/github/app/../token"],
+        ["GET", "/v1/node/github/app/"]
+    ]);
+    for id in ["github", "demo"] {
+        let dir = Scratch::new(&format!("gh-{id}"));
+        setup_as(&dir, id);
+        let mut core = Mock::start(Opts::default()).await;
+        let node = start(&dir, &core);
+        let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+        let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+        running.unwrap_or_else(|| panic!("{id} never ran:\n{}", node.log_text()));
+
+        let answers = posts_job_as(&mut core, &ctl, &node, 560, id, json!({"post": false, "calls": calls})).await;
+        let asked: Vec<Value> = core
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/github")))
+            .map(|f| json!([f["method"], f["path"], f["body"]]))
+            .collect();
+        let refused_from = if id == "github" {
+            assert_eq!(answers[0]["result"]["status"], 200, "{answers}");
+            assert_eq!(answers[0]["result"]["body"]["bot"]["name"], "pointman-app[bot]", "{answers}");
+            let token = json!({"status": 200, "body": {"owner": "Alai-Studios", "token": "ghs_mock",
+                                                       "expires_at": "2099-01-01T00:00:00.000Z"}});
+            assert_eq!(answers[1]["result"], token, "{answers}");
+            let want = json!([["GET", "/v1/node/github/app", null],
+                              ["POST", "/v1/node/github/token", {"owner": "Alai-Studios"}]]);
+            assert_eq!(Value::from(asked), want, "core is asked those two alone");
+            2
+        } else {
+            assert!(asked.is_empty(), "core never asked for another extension: {asked:?}");
+            0
+        };
+        for n in refused_from..6 {
+            let refused = answers[n]["error"]["message"].as_str().unwrap_or("");
+            assert!(refused.starts_with(&format!("{id} may not call")), "{n}: {answers}");
+        }
+    }
 }
 
 /// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs
@@ -427,7 +498,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
             ],
         )
     };
-    let thr = |n: i64| json!({"value": format!("thr_{n}")});
+    let thr = |n: i64| json!({"id": format!("thr_{n}")});
     let post = |thread: Value, text: &str| json!(["board.post", {"thread": thread, "text": text}]);
     let stats = json!([{"name": "t", "chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[12.0]]}}}]);
     let posted_in_core = |core: &Mock| -> Vec<Value> {
@@ -474,46 +545,56 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         post(thr(5), "  "),
         json!(["board.post", {"thread": thr(5), "text": "Nightly: all green", "blocks": stats}]),
         json!(["board.post", {"thread": thr(5), "text": "Nightly", "blocks": {"name": "stat"}}]),
-        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"ref": "EXT-83"}],
+        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"name": "EXT-83"}],
                               "links": ["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]}]),
         json!(["board.post", {"thread": thr(5), "text": "x", "links": ["http://example.com"]}]),
+        json!(["board.post", {"thread": thr(5), "text": "Another comment on it", "sideOf": {"id": "post_4400"}}]),
+        json!(["board.post", {"thread": thr(5), "text": "x", "sideOf": {"id": "4400"}}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
-        {"handle": {"handle": "editor"}, "client": "codex", "sessionId": editor},
-        {"handle": {"handle": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"value": "thr_2141"}, "folder": "/tmp/foreman"},
-        {"handle": {"handle": "scene"}, "client": "claude", "sessionId": scene, "thread": {"value": "thr_1229"}, "folder": "/tmp/scene"},
-        {"handle": {"handle": "scout"}, "sessionId": scout},
+        // each agent with both halves, its id from core's agent list (TYPES-20; the stand-in's AGENTS)
+        {"agent": {"id": "mem_108", "name": "editor"}, "client": "codex", "sessionId": editor},
+        {"agent": {"id": "mem_110", "name": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"id": "thr_2141"}, "folder": "/tmp/foreman"},
+        {"agent": {"id": "mem_100", "name": "scene"}, "client": "claude", "sessionId": scene, "thread": {"id": "thr_1229"}, "folder": "/tmp/scene"},
+        {"agent": {"id": "mem_101", "name": "scout"}, "sessionId": scout},
     ]});
     assert_eq!(answers[0]["result"], agents, "{answers}");
-    assert_eq!(answers[1]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert_eq!(answers[1]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
     assert_eq!(refused(2), "board.post posts text, never a slash command");
     assert_eq!(refused(3), "core didn't take the post: no such thread");
     assert_eq!(refused(4), "board.post needs the thread to post in (thr_<number>)");
     assert_eq!(refused(5), "board.post needs the text to post");
     // with blocks under its text (James, thread 649 [16650]): passed to core, which checks them
-    assert_eq!(answers[6]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert_eq!(answers[6]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert!(refused(7).starts_with("board.post: "), "blocks that aren't a list of blocks: {}", refused(7));
     // what it links and the tasks it's about (EXT-83); an http link is refused before core is asked
-    assert_eq!(answers[8]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert_eq!(answers[8]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
+    assert_eq!(answers[10]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
+    assert_eq!(refused(11), "board.post's side_of is the post whose side thread it's in (post_<number>)");
     // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
-    assert_eq!(posted.len(), 4, "{posted:?}");
+    assert_eq!(posted.len(), 5, "{posted:?}");
     assert!(posted.iter().all(|p| p["method"] == "POST" && p["path"] == "/v1/workspaces/ws_1/posts"), "{posted:?}");
     let words = |t: &str| json!([{"text": {"markdown": t}}]);
-    assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"value": "demo"}}));
+    assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"id": "demo"}}));
     let mut with_stats = words("Nightly: all green");
     with_stats.as_array_mut().unwrap().extend(stats.as_array().unwrap().iter().cloned());
     assert_eq!(posted[2]["body"]["blocks"], with_stats);
-    assert_eq!(posted[3]["body"]["tasks"], json!([{"ref": "EXT-83"}]));
+    assert_eq!(posted[3]["body"]["tasks"], json!([{"name": "EXT-83"}]));
     assert_eq!(posted[3]["body"]["links"], json!(["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]));
+    assert_eq!(
+        posted[4]["body"],
+        json!({"thread": thr(5), "blocks": words("Another comment on it"),
+        "asExtension": {"id": "demo"}, "sideOf": {"id": "post_4400"}})
+    );
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
-    assert_eq!(answers[10]["result"]["status"], 200, "{answers}");
-    assert_eq!(answers[10]["result"]["body"]["id"], 4401, "{answers}");
+    assert_eq!(answers[12]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[12]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,
@@ -559,14 +640,14 @@ async fn an_extension_keeps_its_own_files_and_reads_them_back() {
     assert_eq!(answers[0]["result"], json!({"path": "impacts/mb-607.json", "version": 1}), "{answers}");
     assert_eq!(answers[1]["result"], json!({"path": "impacts/mb-607.json", "version": 2}), "{answers}");
     assert_eq!(answers[2]["result"], json!({"path": "recent.md", "version": 1}), "{answers}");
-    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": {"value": machine},
+    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": {"id": "machine_1", "name": machine},
                                     "updatedAt": "2026-10-22T08:00:01Z"}]});
     assert_eq!(answers[3]["result"], impacts, "{answers}");
     let every: Vec<&str> =
         answers[4]["result"]["files"].as_array().unwrap().iter().filter_map(|f| f["path"].as_str()).collect();
     assert_eq!(every, ["impacts/mb-607.json", "recent.md"]);
     let newest = json!({"file": {"path": "impacts/mb-607.json", "version": 2, "text": "{\"status\": \"fixed\"}",
-                                 "by": {"value": machine}, "updatedAt": "2026-10-22T08:00:01Z"}});
+                                 "by": {"id": "machine_1", "name": machine}, "updatedAt": "2026-10-22T08:00:01Z"}});
     assert_eq!(answers[5]["result"], newest, "{answers}");
     assert_eq!(answers[6]["result"]["file"]["text"], "{\"status\": \"open\"}", "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
@@ -651,9 +732,9 @@ description = "A tick: {rev}"
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
     let sock = node.socket.clone();
-    let call = |id: u64, kind: &str, params: Value| json!({"id": id, "op": "ext.call", "extension": "demo", "kind": kind, "params": params});
+    let call = |id: u64, kind: &str, params: Value| json!({"id": id, "op": "ext.call", "extension": {"id": "demo"}, "kind": kind, "params": params});
     let wait = |id: u64, event: &str, key: Option<&str>, since: u64, timeout: u64| {
-        let mut w = json!({"id": id, "op": "ext.wait", "extension": "demo", "event": event, "since": since, "timeout": timeout});
+        let mut w = json!({"id": id, "op": "ext.wait", "extension": {"id": "demo"}, "event": event, "since": since, "timeout": timeout});
         if let Some(k) = key {
             w["key"] = json!(k);
         }
@@ -680,9 +761,9 @@ description = "A tick: {rev}"
     // what isn't there
     let got = socket_op(&sock, call(8, "demo.nope", json!({}))).await;
     assert_eq!(got, json!({"error": "demo.nope isn't a command of demo", "code": "not_found", "id": 8}));
-    let got = socket_op(&sock, json!({"id": 9, "op": "ext.call", "extension": "nope", "kind": "nope.x"})).await;
+    let got = socket_op(&sock, json!({"id": 9, "op": "ext.call", "extension": {"id": "nope"}, "kind": "nope.x"})).await;
     assert_eq!(got, json!({"error": "no extension nope runs here", "code": "not_found", "id": 9}));
-    let got = socket_op(&sock, json!({"id": 10, "op": "ext.call", "extension": "demo"})).await;
+    let got = socket_op(&sock, json!({"id": 10, "op": "ext.call", "extension": {"id": "demo"}})).await;
     assert_eq!(got, json!({"error": "say which kind", "code": "invalid", "id": 10}));
 
     // a wait with nothing sent yet: null at its timeout
@@ -716,7 +797,7 @@ description = "A tick: {rev}"
     assert_eq!(got, json!({"error": "demo.tick has no key", "code": "invalid", "id": 19}));
     let got = socket_op(&sock, wait(20, "demo.nope", None, 0, 1)).await;
     assert_eq!(got, json!({"error": "demo has no event demo.nope", "code": "not_found", "id": 20}));
-    let got = socket_op(&sock, json!({"id": 21, "op": "ext.wait", "extension": "demo", "event": "demo.tick"})).await;
+    let got = socket_op(&sock, json!({"id": 21, "op": "ext.wait", "extension": {"id": "demo"}, "event": "demo.tick"})).await;
     assert_eq!(got, json!({"error": "say since which rev", "code": "invalid", "id": 21}));
 
     // keyed events are the node's alone: what it reports of the extension has the plain one, never a keyed one
@@ -733,6 +814,157 @@ description = "A tick: {rev}"
     // and nothing of it went to core: no request for any of these calls (the socket's calls are local)
     let history = core.history.lock().unwrap();
     assert!(!history.iter().any(|f| f.to_string().contains("demo.changed")), "{history:?}");
+}
+
+/// One session line on the node's socket, as the relay sends it: a JSON-RPC call to the board's MCP server, the
+/// node's answer (status and body).
+async fn session_rpc(path: &Path, id: u64, method: &str, params: Value) -> Value {
+    let line = json!({"id": id, "headers": {"authorization": "Bearer agent-token", "x-mb-session": "sess-1"},
+                      "body": {"jsonrpc": "2.0", "id": id, "method": method, "params": params}});
+    socket_op(path, line).await
+}
+
+fn tool_names(answer: &Value) -> Vec<&str> {
+    answer["body"]["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect()
+}
+
+/// EXT-108: the `[[tools]]` of an extension running here are every agent's tools of the board's server: listed after
+/// core's, left out when the extension stops or the name is core's, and a call is core's create_job for this machine as
+/// the agent, answered with the job's result, its failure, or (accepted) its id.
+#[tokio::test]
+async fn a_running_extensions_tools_are_every_agents_tools() {
+    let dir = Scratch::new("tools");
+    setup(&dir);
+    let extra = r#"
+[[commands]]
+kind = "demo.fail"
+title = "Fail with a code"
+params = { type = "object" }
+
+[[tools]]
+name = "demo_echo"
+command = "demo.echo"
+description = "Echo what it is given"
+returns = "result"
+
+[[tools]]
+name = "demo_fail"
+command = "demo.fail"
+description = "Fail with a reason"
+returns = "result"
+
+[[tools]]
+name = "demo_publish"
+command = "demo.publish"
+description = "Publish, and say when it's queued"
+
+[[tools]]
+name = "demo_taken"
+command = "demo.echo"
+description = "Takes the name of one of core's tools"
+"#;
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), format!("{MANIFEST}{extra}")).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let sock = node.socket.clone();
+
+    // listed after core's, whatever the session (this one has no x-mb-session of the node's own kind either)
+    let listed = session_rpc(&sock, 1, "tools/list", json!({})).await;
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken", "demo_echo", "demo_fail", "demo_publish"], "{listed}");
+    let tools = listed["body"]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools[1]["description"], "A core tool a demo_ name could clash with", "core's demo_taken stays");
+    assert_eq!(tools[2]["description"], "Echo what it is given");
+    assert_eq!(tools[2]["inputSchema"], json!({"type": "object"}));
+    let bare = socket_op(
+        &sock,
+        json!({"id": 2, "headers": {"authorization": "Bearer agent-token"},
+               "body": {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}}),
+    )
+    .await;
+    assert_eq!(tool_names(&bare), ["echo", "demo_taken", "demo_echo", "demo_fail", "demo_publish"], "{bare}");
+    // the clash is in node health, and in the log
+    let health = socket_op(&sock, json!({"id": 3, "op": "node.health"})).await;
+    let part = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension/demo/tool-demo_taken");
+    let part = part.unwrap_or_else(|| panic!("{health}"));
+    assert_eq!(part["state"], "failing", "{part}");
+    assert!(part["why"].as_str().unwrap().contains("a tool of the board's or the node's has that name"), "{part}");
+    assert!(node.log_text().contains("tool demo_taken: a tool of the board's or the node's has that name"));
+
+    // a call with `result` is core's create_job for this machine, as the agent, then waits for the job
+    let waiting = tokio::spawn({
+        let sock = sock.clone();
+        async move {
+            session_rpc(&sock, 4, "tools/call", json!({"name": "demo_echo", "arguments": {"x": 1, "job": 701}})).await
+        }
+    });
+    let made = core
+        .call(10.0, |f| f["path"] == "/mcp" && f["body"]["params"]["name"] == "create_job")
+        .await
+        .unwrap_or_else(|| panic!("no create_job:\n{}", node.log_text()));
+    let ask = &made["body"]["params"]["arguments"];
+    assert_eq!(ask["kind"], "demo.echo");
+    assert_eq!(ask["params"], json!({"extension": {"x": 1, "job": 701}}));
+    assert!(ask["machine"].as_str().is_some_and(|m| !m.is_empty()), "{ask}");
+    assert_eq!(made["headers"]["authorization"], "Bearer agent-token", "the agent's own token");
+    assert_eq!(made["headers"]["x-mb-session"], "sess-1");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waiting.is_finished(), "it waits for the job");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 701, "kind": "demo.echo", "params": {"x": 1, "job": 701}})))
+        .unwrap();
+    let got = waiting.await.unwrap();
+    assert_eq!(got["status"], 200, "{got}");
+    assert_eq!(got["body"]["id"], 4);
+    assert_eq!(got["body"]["result"], json!({"content": [{"type": "text", "text": "echo"}], "isError": false}), "{got}");
+
+    // a job that fails answers with why, as an error
+    let waiting = tokio::spawn({
+        let sock = sock.clone();
+        async move { session_rpc(&sock, 5, "tools/call", json!({"name": "demo_fail", "arguments": {"job": 702}})).await }
+    });
+    core.call(10.0, |f| f["body"]["params"]["arguments"]["params"]["extension"]["job"] == 702).await.unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 702, "kind": "demo.fail", "params": {"job": 702}}))).unwrap();
+    let got = waiting.await.unwrap();
+    let result = &got["body"]["result"];
+    assert_eq!(result["isError"], true, "{got}");
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("job_702") && text.contains("the diff changed at rev 9"), "{text}");
+
+    // a job that ended before the call looked for it is found all the same
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 703, "kind": "demo.echo", "params": {"job": 703}}))).unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/requests/703" && f["body"]["status"] == "done").await.unwrap();
+    let got = session_rpc(&sock, 6, "tools/call", json!({"name": "demo_echo", "arguments": {"job": 703}})).await;
+    assert_eq!(got["body"]["result"]["content"][0]["text"], "echo", "{got}");
+
+    // `accepted`: the job's id at once, with nothing waited for
+    let got = session_rpc(&sock, 7, "tools/call", json!({"name": "demo_publish", "arguments": {"job": 720}})).await;
+    let result = &got["body"]["result"];
+    assert_eq!(result["isError"], false, "{got}");
+    assert!(result["content"][0]["text"].as_str().unwrap().contains("job_720"), "{got}");
+
+    // what core refuses, said as it says it
+    let got = session_rpc(&sock, 8, "tools/call", json!({"name": "demo_echo", "arguments": {"refuse": true}})).await;
+    let result = &got["body"]["result"];
+    assert_eq!(result["isError"], true, "{got}");
+    assert!(result["content"][0]["text"].as_str().unwrap().contains("isn't running Demo right now"), "{got}");
+
+    // a name that isn't one of the extension's is core's
+    let got = session_rpc(&sock, 9, "tools/call", json!({"name": "demo_taken", "arguments": {"text": "hi"}})).await;
+    assert_eq!(got["body"]["result"]["content"][0]["text"], "hi", "core's demo_taken answered, not a job: {got}");
+
+    // stopped (no longer one it runs): no tools of its own in the list
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = []\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    let fix =
+        socket_op(&sock, json!({"id": 10, "op": "node.fix", "part": "extension/demo", "action": "restart"})).await;
+    assert_eq!(fix["ok"], true, "{fix}");
+    let listed = session_rpc(&sock, 11, "tools/list", json!({})).await;
+    assert_eq!(tool_names(&listed), ["echo", "demo_taken"], "{listed}");
 }
 
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer

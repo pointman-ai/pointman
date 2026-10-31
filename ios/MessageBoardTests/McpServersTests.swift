@@ -17,12 +17,12 @@ final class McpServersTests: XCTestCase {
     func testServersComeFromTheExtensionsList() throws {
         let list = try extensions("""
         {"extensions": [
-          {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}], "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "scope": {"machines": [{"value": "mac-m4"}]}, "agents": [{"value": "mem_16"}]}},
-          {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}, {"value": "mem_15"}], "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "agents": [{"value": "mem_16"}, {"value": "mem_15"}], "signedIn": [{"value": "mac-m4"}]}},
-          {"id": {"value": "memory"}, "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_KEY": "secret:MEMORY_KEY"}}},
-          {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_AVAILABLE", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"value": "mac-m4"}]}},
-          {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}]}],
-         "linked": {"members": [{"id": {"value": "mem_15"}, "handle": "cairn", "name": "Cairn", "kind": "KIND_AGENT"}, {"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
+          {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"name": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}], "agents": [{"id": "mem_16"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "scope": {"machines": [{"name": "mac-m4"}]}, "agents": [{"id": "mem_16"}]}},
+          {"id": "notion", "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}, {"id": "mem_15"}], "mcpServer": {"name": {"id": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "agents": [{"id": "mem_16"}, {"id": "mem_15"}], "signedIn": [{"name": "mac-m4"}]}},
+          {"id": "memory", "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_KEY": "secret:MEMORY_KEY"}}},
+          {"id": "spacesheep", "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_AVAILABLE", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"name": "mac-m4"}]}},
+          {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}]}],
+         "linked": {"members": [{"id": "mem_15", "handle": "cairn", "name": "Cairn", "kind": "KIND_AGENT"}, {"id": "mem_16", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
         """)
         let servers = list.compactMap(McpServer.init)
         XCTAssertEqual(servers.map(\.name), ["linear", "notion", "memory"], "only kind mcp")
@@ -224,8 +224,8 @@ final class McpServersTests: XCTestCase {
     func testWhereANodeDoesntRunIt() throws {
         let health = try PendingProfileTests.machines("""
         {"health": [
-          {"machine": {"value": "mac-m4"}, "reportedAt": "2026-10-15T01:00:00Z", "parts": [{"id": "mcp-server/memory", "kind": "mcp", "state": "STATE_OK"}, {"id": "mcp-server/linear", "kind": "mcp", "state": "STATE_FAILING", "why": "LINEAR_TOKEN isn't sealed to mac-m4 yet"}], "summary": "ok"},
-          {"machine": {"value": "nixos"}, "reportedAt": "2026-10-15T01:00:00Z", "parts": [{"id": "mcp-server/memory", "kind": "mcp", "state": "STATE_STOPPED", "why": "it's a command, and stdio servers are off on nixos: `pointman allow --mcp-stdio on` there"}, {"id": "mcp/memory", "kind": "mcp", "state": "STATE_FAILING", "why": "Claude Code's own, not core's"}], "summary": "ok"}]}
+          {"machine": {"name": "mac-m4"}, "reportedAt": "2026-10-15T01:00:00Z", "parts": [{"id": "mcp-server/memory", "kind": "mcp", "state": "STATE_OK"}, {"id": "mcp-server/linear", "kind": "mcp", "state": "STATE_FAILING", "why": "LINEAR_TOKEN isn't sealed to mac-m4 yet"}], "summary": "ok"},
+          {"machine": {"name": "nixos"}, "reportedAt": "2026-10-15T01:00:00Z", "parts": [{"id": "mcp-server/memory", "kind": "mcp", "state": "STATE_STOPPED", "why": "it's a command, and stdio servers are off on nixos: `pointman allow --mcp-stdio on` there"}, {"id": "mcp/memory", "kind": "mcp", "state": "STATE_FAILING", "why": "Claude Code's own, not core's"}], "summary": "ok"}]}
         """)
         let memory = McpText.notRunning(McpServer(name: "memory", transport: .stdio, command: "npx"), health: health)
         XCTAssertEqual(memory.map(\.text), ["Not on nixos: it's a command, and stdio servers are off on nixos: `pointman allow --mcp-stdio on` there"])
@@ -252,7 +252,7 @@ final class McpServersTests: XCTestCase {
     func testAnInstallGoesToEveryMachine() throws {
         let list = try extensions("""
         {"extensions": [
-          {"id": {"value": "rota"}, "name": "Rota", "version": "0.11.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "n2"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "state": "starting"}]}]}
+          {"id": "rota", "name": "Rota", "version": "0.11.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"id": "n1"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"id": "n2"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "state": "starting"}]}]}
         """)
         let rota = list[0]
         XCTAssertFalse(ExtensionList.done(.add(.all), rota, machines: ["mac-m4", "nixos"]), "not running on nixos yet")
@@ -268,12 +268,12 @@ final class McpServersTests: XCTestCase {
     func testAnAgentsExtensions() throws {
         let list = try extensions("""
         {"extensions": [
-          {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}]},
-          {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
-          {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp"}},
-          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
-          {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}],
-         "linked": {"members": [{"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
+          {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}]},
+          {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
+          {"id": "notion", "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp"}},
+          {"id": "github", "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
+          {"id": "spacesheep", "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}],
+         "linked": {"members": [{"id": "mem_16", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
         """)
         XCTAssertEqual(AgentExtensions.granted(to: "loupe", in: list).map(\.id), ["linear", "karpathy"])
         XCTAssertEqual(AgentExtensions.offered(to: "loupe", in: list).map(\.id), ["notion", "spacesheep"])
@@ -346,7 +346,7 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(signIn.url, "https://mcp.linear.app/authorize?state=all")
         XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/signIns"))")
         let started = try XCTUnwrap(core.asked.last?.body as? [String: Any])
-        XCTAssertEqual(started["extension"] as? [String: String], ["value": "linear"])
+        XCTAssertEqual(started["extension"] as? [String: String], ["id": "linear"])
         XCTAssertNil(started["nodes"], "once, for every node: no machine")
 
         // an account's sign-in (`/rota add`'s form) names its one machine as its nodes
@@ -355,7 +355,7 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(account.id, "sgn_12")
         XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/signIns"))")
         let asked = try XCTUnwrap(core.asked.last?.body as? [String: Any])
-        XCTAssertEqual(asked["nodes"] as? [[String: String]], [["value": "mac-m4"]])
+        XCTAssertEqual(asked["nodes"] as? [[String: String]], [["name": "mac-m4"]])
         XCTAssertEqual(asked["form"] as? String, "account")
         XCTAssertEqual(asked["label"] as? String, "work")
         XCTAssertNil(asked["machine"], "no machine any more")
@@ -366,7 +366,7 @@ final class McpServersTests: XCTestCase {
         XCTAssertNil((core.asked.last?.body as? [String: Any])?["nodes"], "every machine by default")
         try await v1.remove("spacesheep", from: .some(["nixos"]), in: "ws_7")
         XCTAssertEqual(core.asked.last?.line, "POST \(Typed.v1("/workspaces/ws_7/extensions/spacesheep:uninstall"))")
-        XCTAssertEqual((core.asked.last?.body as? [String: Any])?["nodes"] as? [[String: String]], [["value": "nixos"]])
+        XCTAssertEqual((core.asked.last?.body as? [String: Any])?["nodes"] as? [[String: String]], [["name": "nixos"]])
 
         try await api.removeMcpServer("linear")
         XCTAssertEqual(core.asked.last?.line, "DELETE \(Typed.v1("/workspaces/ws_7/mcp-servers/linear"))")
@@ -470,18 +470,37 @@ final class McpServersTests: XCTestCase {
         defer { core.stop() }
         let api = API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "mb_owner_\(core.port)")
         let model = AppModel(api: api)
-        let updated = try Typed.boardEvent(Typed.event("ev_2", "extension.updated", ["extension": ["value": "linear"]]))
+        let updated = try Typed.boardEvent(Typed.event("ev_2", "extension.updated", ["extension": ["id": "linear"]]))
         model.apply([updated])
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(core.asked.contains { $0.line.hasSuffix("/extensions") }, "nothing shows the list yet")
 
         await model.refreshExtensions()
         XCTAssertEqual(model.mcpServers, [])
-        core.seed(["id": ["value": "linear"], "name": "linear", "kind": "KIND_MCP",
-                   "mcpServer": ["name": ["value": "linear"], "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"]])   // added by `pointman add`
+        core.seed(["id": "linear", "name": "linear", "kind": "KIND_MCP",
+                   "mcpServer": ["name": ["id": "linear"], "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"]])   // added by `pointman add`
         model.apply([updated])
         for _ in 0..<50 where model.mcpServers.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(model.mcpServers.map(\.name), ["linear"])
+    }
+
+    /// A node that moves ten extensions sends ten `extension.updated`: the list is read once, not ten times (MB-713: 68 reads
+    /// of it in 70 minutes, in bursts of ten at 4 s each).
+    func testAManyExtensionUpdatedEventsReadTheListOnce() async throws {
+        let core: McpCore
+        do { core = try await McpCore.start() } catch let error as NWError where error == .posix(.EPERM) {
+            throw XCTSkip("This test host can't listen on 127.0.0.1.")
+        }
+        defer { core.stop() }
+        let api = API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "mb_owner_\(core.port)")
+        let model = AppModel(api: api)
+        await model.refreshExtensions()
+        let reads = { core.asked.filter { $0.line.components(separatedBy: "?")[0].hasSuffix("/extensions") }.count }
+        let before = reads()
+        let updates = try (0..<10).map { try Typed.boardEvent(Typed.event("ev_\($0 + 2)", "extension.updated", ["extension": ["id": "ext\($0)"]])) }
+        model.apply(updates)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(reads() - before, 1, "ten events in a burst, one read of the list")
     }
 
     // MARK: renders
@@ -498,10 +517,10 @@ final class McpServersTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.hasSuffix("/agents/loupe") {
-                return (200, Data(#"{"agent": {"id": {"value": "mem_5"}, "handle": "loupe", "name": "Loupe", "machine": {"value": "mac-m4"}, "folder": "~/Documents/message-board", "client": "CLIENT_CLAUDE", "tools": "TOOLS_BOARD", "resident": true, "mcpServers": ["claude.ai Gmail"], "voiceSpeed": 1.0, "source": "SOURCE_CORE", "wakes": true, "updatedAt": "2026-10-15T00:40:00Z", "updatedBy": {"value": "mem_9"}}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#.utf8))
+                return (200, Data(#"{"agent": {"id": "mem_5", "handle": "loupe", "name": "Loupe", "machine": {"name": "mac-m4"}, "folder": "~/Documents/message-board", "clientExtension": {"id": "claude"}, "tools": "TOOLS_BOARD", "resident": true, "mcpServers": ["claude.ai Gmail"], "voiceSpeed": 1.0, "source": "SOURCE_CORE", "wakes": true, "updatedAt": "2026-10-15T00:40:00Z", "updatedBy": {"id": "mem_9"}}, "linked": {"members": [{"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, fixtures) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -567,14 +586,14 @@ final class McpCore: @unchecked Sendable {
     /// The renders' list: servers of each kind among a packaged extension, a behaviour and GitHub (ListExtensions).
     static let fixtures = """
     {"extensions": [
-      {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "Repos' issues, pull requests and releases in channels", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_READY"},
-      {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"value": "mem_6"}, {"value": "mem_5"}, {"value": "mem_7"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "agents": [{"value": "mem_6"}, {"value": "mem_5"}, {"value": "mem_7"}]}},
-      {"id": {"value": "memory"}, "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"value": "mem_6"}, {"value": "mem_5"}], "mcpServer": {"name": {"value": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_FILE_KEY": "secret:MEMORY_FILE_KEY"}, "scope": {"machines": [{"value": "mac-m4"}]}, "agents": [{"value": "mem_6"}, {"value": "mem_5"}]}},
-      {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_NEEDS_SIGN_IN", "agents": [{"value": "mem_7"}], "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "agents": [{"value": "mem_7"}]}},
-      {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "summary": "Think before coding; simplicity first", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_READY", "agents": [{"value": "mem_5"}]},
-      {"id": {"value": "rota"}, "name": "Rota", "version": "0.11.0", "summary": "Codex accounts, used in turn", "kind": "KIND_EXTENSION", "scope": {}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"], "state": "STATE_AVAILABLE"},
-      {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.6.0", "summary": "Pages and sites at a URL", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_READY", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"value": "mac-m4"}]}, "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}],
-     "linked": {"members": [{"id": {"value": "mem_6"}, "handle": "cairn", "name": "Cairn", "kind": "KIND_AGENT"}, {"id": {"value": "mem_5"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}, {"id": {"value": "mem_7"}, "handle": "shipwright", "name": "Shipwright", "kind": "KIND_AGENT"}]}}
+      {"id": "github", "name": "GitHub", "version": "1", "summary": "Repos' issues, pull requests and releases in channels", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_READY"},
+      {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"id": "mem_6"}, {"id": "mem_5"}, {"id": "mem_7"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_TOKEN"}, "agents": [{"id": "mem_6"}, {"id": "mem_5"}, {"id": "mem_7"}]}},
+      {"id": "memory", "name": "memory", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"name": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_READY", "agents": [{"id": "mem_6"}, {"id": "mem_5"}], "mcpServer": {"name": {"id": "memory"}, "transport": "TRANSPORT_STDIO", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "env": {"MEMORY_FILE_KEY": "secret:MEMORY_FILE_KEY"}, "scope": {"machines": [{"name": "mac-m4"}]}, "agents": [{"id": "mem_6"}, {"id": "mem_5"}]}},
+      {"id": "notion", "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP"], "state": "STATE_NEEDS_SIGN_IN", "agents": [{"id": "mem_7"}], "mcpServer": {"name": {"id": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "agents": [{"id": "mem_7"}]}},
+      {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "summary": "Think before coding; simplicity first", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_READY", "agents": [{"id": "mem_5"}]},
+      {"id": "rota", "name": "Rota", "version": "0.11.0", "summary": "Codex accounts, used in turn", "kind": "KIND_EXTENSION", "scope": {}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"], "state": "STATE_AVAILABLE"},
+      {"id": "spacesheep", "name": "Spacesheep", "version": "0.6.0", "summary": "Pages and sites at a URL", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_READY", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"name": "mac-m4"}]}, "nodes": [{"node": {"id": "n1"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}],
+     "linked": {"members": [{"id": "mem_6", "handle": "cairn", "name": "Cairn", "kind": "KIND_AGENT"}, {"id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}, {"id": "mem_7", "handle": "shipwright", "name": "Shipwright", "kind": "KIND_AGENT"}]}}
     """
 
     /// the agents a grant names, as members (`linked`)
@@ -584,7 +603,7 @@ final class McpCore: @unchecked Sendable {
     private let lock = NSLock()
     /// each extension as core lists it, but its agents: handles in `grants`
     private var extensions: [String: [String: Any]] = [
-        "spacesheep": ["id": ["value": "spacesheep"], "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "adds": ["ADDS_MCP"]],
+        "spacesheep": ["id": "spacesheep", "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "adds": ["ADDS_MCP"]],
     ]
     private var grants: [String: Set<String>] = [:]
     private var log: [Asked] = []
@@ -600,15 +619,15 @@ final class McpCore: @unchecked Sendable {
 
     /// An extension made elsewhere (`pointman add`), as core would list it.
     func seed(_ record: [String: Any]) {
-        lock.withLock { extensions[(record["id"] as? [String: String])?["value"] ?? ""] = record }
+        lock.withLock { extensions[record["id"] as? String ?? ""] = record }
     }
 
     /// An MCP server as core keeps it: what was sent, under its name, its machines as the extension's scope.
     private static func record(_ name: String, _ server: [String: Any]) -> [String: Any] {
         var s = server
-        s["name"] = ["value": name]
+        s["name"] = ["id": name]
         s["agents"] = nil
-        return ["id": ["value": name], "name": name, "version": "1", "kind": "KIND_MCP", "adds": ["ADDS_MCP"],
+        return ["id": name, "name": name, "version": "1", "kind": "KIND_MCP", "adds": ["ADDS_MCP"],
                 "scope": s["scope"] ?? ["all": true], "mcpServer": s]
     }
 
@@ -620,7 +639,7 @@ final class McpCore: @unchecked Sendable {
             let agents = (grants[id] ?? []).sorted()
             named.formUnion(agents)
             if !agents.isEmpty {
-                let ids = agents.map { ["value": "mem_\(Self.members[$0] ?? 99)"] }
+                let ids = agents.map { ["id": "mem_\(Self.members[$0] ?? 99)"] }
                 e["agents"] = ids
                 if var server = e["mcpServer"] as? [String: Any] {
                     server["agents"] = ids
@@ -629,7 +648,7 @@ final class McpCore: @unchecked Sendable {
             }
             return e
         }
-        let members = named.sorted().map { ["id": ["value": "mem_\(Self.members[$0] ?? 99)"], "handle": $0, "name": $0, "kind": "KIND_AGENT"] }
+        let members = named.sorted().map { ["id": "mem_\(Self.members[$0] ?? 99)", "handle": $0, "name": $0, "kind": "KIND_AGENT"] }
         return ["extensions": list, "linked": ["members": members]]
     }
 
@@ -722,8 +741,8 @@ final class McpCore: @unchecked Sendable {
                 let (name, action) = verb(rest[0])
                 guard action == "install" || action == "uninstall" else { break }
                 let nodes = fields["nodes"] as? [[String: String]] ?? []
-                return (200, ["extension": ["value": name], "scope": nodes.isEmpty ? ["all": true] : ["machines": nodes],
-                              "jobs": [["machine": ["value": "mac-m4"], "job": ["value": "job_4"]]]])
+                return (200, ["extension": ["id": name], "scope": nodes.isEmpty ? ["all": true] : ["machines": nodes],
+                              "jobs": [["machine": ["name": "mac-m4"], "job": ["id": "job_4"]]]])
             case ("POST", "mcp-servers", 0):
                 let name = fields["name"] as? String ?? ""
                 if let old = extensions[name] {
@@ -758,10 +777,10 @@ final class McpCore: @unchecked Sendable {
                 return (200, ["extension": ["kind": "KIND_MCP_SERVER", "name": name], "linked": [String: Any]()])
             case ("POST", "signIns", 0) where fields["form"] != nil:
                 guard (fields["nodes"] as? [Any])?.count == 1 else { return fail(400, "invalid_request", "an account signs in on one machine") }
-                return (201, ["signIn": ["id": ["value": "sgn_12"], "state": "STATE_STARTING"], "linked": [String: Any]()])
+                return (201, ["signIn": ["id": "sgn_12", "state": "STATE_STARTING"], "linked": [String: Any]()])
             case ("POST", "signIns", 0):
                 let nodes = fields["nodes"] == nil ? "all" : "some"
-                return (201, ["signIn": ["state": "STATE_OPEN", "url": "https://mcp.linear.app/authorize?state=\(nodes)", "job": ["value": "job_3"]],
+                return (201, ["signIn": ["state": "STATE_OPEN", "url": "https://mcp.linear.app/authorize?state=\(nodes)", "job": ["id": "job_3"]],
                               "linked": [String: Any]()])
             default:
                 break
@@ -778,12 +797,12 @@ final class McpCore: @unchecked Sendable {
 final class ExtensionKindsTests: XCTestCase {
     static let list = """
     {"extensions": [
-      {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"value": "mem_16"}]}},
-      {"id": {"value": "warp"}, "name": "Warp Drive", "version": "2.0.0", "kind": "KIND_TELEPORTER", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "beaming"}]},
-      {"id": {"value": "codex"}, "name": "Codex CLI", "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "installed", "how": "cask", "status": {"how": "cask"}}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.154.0", "state": "installed", "how": "pointman", "status": {"how": "pointman"}}]},
-      {"id": {"value": "gemini"}, "name": "Gemini CLI", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
-      {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}]}],
-     "linked": {"members": [{"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
+      {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}], "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "agents": [{"id": "mem_16"}]}},
+      {"id": "warp", "name": "Warp Drive", "version": "2.0.0", "kind": "KIND_TELEPORTER", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS"], "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "beaming"}]},
+      {"id": "codex", "name": "Codex CLI", "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "installed", "how": "cask", "status": {"how": "cask"}}, {"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.154.0", "state": "installed", "how": "pointman", "status": {"how": "pointman"}}]},
+      {"id": "gemini", "name": "Gemini CLI", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
+      {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_AVAILABLE", "agents": [{"id": "mem_16"}]}],
+     "linked": {"members": [{"id": "mem_16", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
     """
 
     private func extensions(_ json: String = list) throws -> [BoardV1.Extension] { try AgentProfilesTests.extensions(json) }
@@ -804,7 +823,7 @@ final class ExtensionKindsTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_kinds")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -842,7 +861,7 @@ final class ExtensionKindsTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

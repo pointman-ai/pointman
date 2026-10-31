@@ -21,7 +21,9 @@
     "docsPublish": {
       "repo": "pointman-ai/pointman",
       "commit": "main",
-      "person": "james",
+      "person": {
+        "name": "james"
+      },
       "pages": {
         "types": {
           "url": "https://spacesheep.dev/@james/types",

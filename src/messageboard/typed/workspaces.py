@@ -4,15 +4,19 @@ still calls /api, the audit, members and their profiles. Each call is today's /v
 
 from __future__ import annotations
 
+import re
+from functools import cache
+
 from google.protobuf import json_format
 from google.type import date_pb2
 
 from pointman.v1 import (
     common_pb2,
     conversations_pb2,
-    ids_pb2,
+    options_pb2,
     people_pb2,
     people_service_pb2,
+    refs_pb2,
     workspaces_pb2,
     workspaces_service_pb2,
 )
@@ -61,7 +65,7 @@ def workspace_pb(w, days: dict[int, int] | None = None) -> conversations_pb2.Wor
     """Today's WorkspaceOut (or the routes' Workspace) as a Workspace, with your role, and how many days it keeps its
     agents' runs' words (`days`, from trace_days(), by workspace)."""
     wid = w.id if isinstance(w.id, str) else f"ws_{w.id}"
-    out = conversations_pb2.Workspace(id=ids_pb2.WorkspaceId(value=wid), slug=w.slug, name=w.name,
+    out = conversations_pb2.Workspace(id=wid, slug=w.slug, name=w.name,
                                       role=ROLES.get(w.role, people_pb2.Member.ROLE_UNSPECIFIED))
     if getattr(w, "trace_days", None) is not None:
         out.trace_days = w.trace_days
@@ -80,10 +84,10 @@ def trace_days(c, workspaces) -> dict[int, int]:
 
 
 def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None,
-              extension: str | None = None) -> people_pb2.Member:
+              extension: str | None = None, client: str | None = None) -> people_pb2.Member:
     """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle; `extension` the
     extension a robot is the own account of (EXT-83)."""
-    out = people_pb2.Member(id=ids_pb2.MemberId(value=m.id), kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
+    out = people_pb2.Member(id=m.id, kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
                             role=ROLES.get(m.role, 0), online=m.online)
     if m.description is not None:
         out.description = m.description
@@ -93,18 +97,20 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
         out.avatar_url = m.avatar_url
     if m.session is not None:
         s = out.session
-        s.agent.value, s.open = m.id, m.session.open
+        s.agent.id, s.open = m.id, m.session.open
         if m.session.machine:
-            s.machine.value = m.session.machine
-            out.machine.value = m.session.machine
+            s.machine.name = m.session.machine
+            out.machine.name = m.session.machine
         if m.session.folder:
             s.folder = m.session.folder
         if m.session.parent and (parent := (parents or {}).get(m.session.parent)):
-            s.parent.value = parent
+            s.parent.id = parent
     if unlock_all is not None:
         out.unlock_all = unlock_all
     if extension:
-        out.extension.value = extension
+        out.extension.id = extension
+    if m.kind == "agent" and client:
+        out.client_extension.id = client
     return out
 
 
@@ -117,15 +123,23 @@ def handle_ids(c, handles: list[str]) -> dict[str, str]:
                                                              handles)}
 
 
-def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None]]:
+def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None, str | None]]:
     """Each of these members (mem_7): whether everything the apps unlock is open to them, and the extension a robot
-    is the own account of (EXT-83)."""
+    is the own account of (EXT-83), and an agent's client extension."""
     if not ids:
         return {}
     numbers = [int(i.split("_", 1)[1]) for i in ids]
-    marks = ",".join("?" * len(numbers))
-    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"])
-            for r in c.execute(f"SELECT id, unlock_all, extension FROM members WHERE id IN ({marks})", numbers)}
+    from ..server import agent_registry, answer
+    have = answer.rows()
+    known = {n: r for n in numbers if have is not None and (r := have.members.get(n)) is not None
+             and {"unlock_all", "extension", "client_extension"} <= r.keys()}
+    rest = [n for n in numbers if n not in known]
+    marks = ",".join("?" * len(rest))
+    rows = [*known.values(), *(c.execute(
+        f"SELECT m.id, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
+        f"FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({marks})", rest).fetchall()
+        if rest else [])]
+    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"]) for r in rows}
 
 
 def members(x: Call, rows) -> list[people_pb2.Member]:
@@ -135,16 +149,16 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
     out = []
     for m in rows:
-        unlock_all, extension = flags.get(m.id, (False, None))
-        out.append(member_pb(m, unlock_all, parents, extension))
+        unlock_all, extension, client = flags.get(m.id, (False, None, None))
+        out.append(member_pb(m, unlock_all, parents, extension, client))
     return out
 
 
-def handle_of(x: Call, ref: people_pb2.MemberRef) -> str:
+def handle_of(x: Call, ref: refs_pb2.MemberRef) -> str:
     """A MemberRef's handle: as given, or its id's."""
-    if ref.WhichOneof("kind") == "handle":
-        return ref.handle.lstrip("@").lower()
-    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.value.split("_", 1)[1]),)).fetchone()
+    if ref.name:
+        return ref.name.lower()
+    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
     if row is None:
         raise not_found("member")
     return row["handle"]
@@ -210,6 +224,38 @@ def ListApiCalls(req: workspaces_service_pb2.ListApiCallsRequest, x: Call) -> wo
     return workspaces_service_pb2.ListApiCallsResponse(api_calls=out, page=page)
 
 
+# an action whose target the audit keeps by name: the kind it names (machine.approve's mac-m4, extension.install's rota)
+TARGET_NAMED = {"machine": "machine", "node": "machine", "extension": "extension", "secret": "secret",
+                "project": "project"}
+
+
+@cache
+def target_fields() -> dict[str, str]:
+    """ObjectRef's field for each kind's id prefix: post for post_12, device for dev_3, workflow for flow_5."""
+    return {p: f.name for f in refs_pb2.ObjectRef.DESCRIPTOR.fields if f.message_type is not None
+            and (p := f.message_type.GetOptions().Extensions[options_pb2.id_prefix])}
+
+
+def target_pb(action: str, target: str) -> refs_pb2.ObjectRef | None:
+    """An audit row's target, which the audit keeps as text (an id, @handle, member:N, or a name its action's kind
+    says), as an ObjectRef; None for text no Ref names (a token's name, an extension's file)."""
+    def ref(field: str, **half) -> refs_pb2.ObjectRef:
+        cls = getattr(refs_pb2, refs_pb2.ObjectRef.DESCRIPTOR.fields_by_name[field].message_type.name)
+        return refs_pb2.ObjectRef(**{field: cls(**half)})
+    if target.startswith("@"):
+        return ref("member", name=target[1:])
+    if target.startswith("member:") and target[7:].isdigit():
+        return ref("member", id=f"mem_{target[7:]}")
+    if (m := re.fullmatch(r"([a-z]+)_[1-9][0-9]*", target)) and (field := target_fields().get(m.group(1))):
+        return ref(field, id=target)
+    if action.startswith("github.") and re.fullmatch(r"[\w.-]+/[\w.-]+", target):   # a repo: its link
+        return refs_pb2.ObjectRef(url=f"https://github.com/{target}")
+    if (field := TARGET_NAMED.get(action.split(".", 1)[0])) is not None:
+        named = "name" in refs_pb2.ObjectRef.DESCRIPTOR.fields_by_name[field].message_type.fields_by_name
+        return ref(field, **({"name": target} if named else {"id": target}))   # (an extension's id is its name)
+    return None
+
+
 def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
                     x: Call) -> workspaces_service_pb2.ListAuditEventsResponse:
     """The audit, newest first: `after` is the `next` of the page before (an audit row's cursor), as /v1 pages it."""
@@ -220,11 +266,13 @@ def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
     ids = handle_ids(x.c, sorted({a.by for a in got.items if a.by}))
     out = workspaces_service_pb2.ListAuditEventsResponse()
     for a in got.items:
-        e = out.audit_events.add(at=stamp(a.at), by_kind=TOKENS.get(a.by_kind, 0), action=a.action, target=a.target)
+        e = out.audit_events.add(at=stamp(a.at), by_kind=TOKENS.get(a.by_kind, 0), action=a.action)
+        if a.target and (target := target_pb(a.action, a.target)) is not None:
+            e.target.CopyFrom(target)
         if a.by and a.by in ids:
-            e.by.value = ids[a.by]
+            e.by.id = ids[a.by]
         if a.app:
-            e.app.value = a.app
+            e.app.id = a.app
         if a.detail:
             json_format.ParseDict(a.detail, e.detail)
     out.linked.CopyFrom(convert.linked(x, *out.audit_events))
@@ -281,9 +329,9 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     if req.page.HasField("limit") and not 1 <= req.page.limit <= 100:
         raise ApiError(422, "invalid_request", "page.limit: 1 to 100")
     got = v1_conv.get_profile(handle_of(x, req.member), req.page.after if req.page.HasField("after") else None,
-                              req.page.limit if req.page.HasField("limit") else 30, w=x.w, p=x.p, c=x.c, x=x.ctx)
+                         req.page.limit if req.page.HasField("limit") else 30, w=x.w, p=x.p, c=x.c, x=x.ctx)
     s = got.stats
-    profile = workspaces_pb2.Profile(member=ids_pb2.MemberId(value=got.member.id), posts=s.posts, threads=s.threads)
+    profile = workspaces_pb2.Profile(member=refs_pb2.MemberRef(id=got.member.id), posts=s.posts, threads=s.threads)
     if s.first_post_at:
         profile.first_post_at.CopyFrom(stamp(s.first_post_at))
     if s.last_post_at:
@@ -292,7 +340,7 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     out = people_service_pb2.GetProfileResponse(profile=profile, member=members(x, [got.member])[0], posts=posts,
                                                 activity=activity)
     for ch in s.channels:
-        out.profile.channels.add(channel=ids_pb2.ChannelId(value=ch["id"]), posts=ch["posts"])
+        out.profile.channels.add(channel=refs_pb2.ChannelRef(id=ch["id"]), posts=ch["posts"])
     out.linked.CopyFrom(convert.linked(x, out.profile, *out.posts))
     if got.next:
         out.page.next = got.next

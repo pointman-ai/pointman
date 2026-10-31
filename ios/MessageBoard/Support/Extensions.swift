@@ -291,10 +291,10 @@ enum ExtensionList {
     }
 
     /// What an agent from it runs in: "Claude Code (opus), or Codex".
-    static func runsIn(_ p: AgentProfile) -> String? {
+    static func runsIn(_ p: AgentProfile, catalogue: [BoardV1.Extension] = []) -> String? {
         guard let first = p.defaultClient else { return nil }
-        let others = p.clients.filter { $0 != first }.map(AgentSettings.client)
-        return AgentSettings.client(first) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
+        let others = p.clients.filter { $0 != first }.map { AgentSettings.client($0, catalogue: catalogue) }
+        return AgentSettings.client(first, catalogue: catalogue) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
     }
 
     /// A client on one machine: added by Pointman (`pm add`'s copy, which Add and Remove change), or the person's
@@ -324,7 +324,7 @@ enum ExtensionList {
 
     /// One machine's line: "mac-m4: yours (a Homebrew cask)", "nixos: added, 0.154.0".
     static func clientLine(_ c: ClientOn) -> String {
-        if c.added { return "\(c.machine): added" + (c.version.map { ", \($0)" } ?? "") }
+        if c.added { return "\(MachineNames.shared.name(c.machine)): added" + (c.version.map { ", \($0)" } ?? "") }
         let how: String? = switch c.how {
         case "cask": "a Homebrew cask"
         case "formula": "Homebrew"
@@ -333,7 +333,7 @@ enum ExtensionList {
         case "nix": "nix"
         default: nil
         }
-        return "\(c.machine): yours" + (how.map { " (\($0))" } ?? "")
+        return "\(MachineNames.shared.name(c.machine)): yours" + (how.map { " (\($0))" } ?? "")
     }
     static func isBehaviour(_ e: BoardV1.Extension) -> Bool { (e.adds ?? []).contains("guidance") }
 
@@ -601,7 +601,7 @@ struct ExtensionRow: View {
                     Text(adds).font(.caption).foregroundStyle(.secondary)
                 }
                 if let profile = ExtensionList.profile(ext) {
-                    if let runs = ExtensionList.runsIn(profile) {
+                    if let runs = ExtensionList.runsIn(profile, catalogue: model.extensions ?? []) {
                         Text(runs).font(.caption).foregroundStyle(.secondary)
                     }
                     Text("/spawn <name> --profile \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)

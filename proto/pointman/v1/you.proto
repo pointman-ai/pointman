@@ -9,13 +9,17 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 
 // Who this token is: a person, an agent or a node's member, with the workspaces they're in and the app it's from.
 message Me {
   option (google.api.resource) = { type: "pointman.ai/Me" pattern: "me" singular: "me" plural: "me" };
-  MemberId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   Member.Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a
   // day, and your old posts follow it.
@@ -114,7 +118,11 @@ message MyProgress {
 // An app signed in as you: the iPhone, iPad or Mac app, or the CLI. Each signs in, and out, on its own.
 message App {
   option (google.api.resource) = { type: "pointman.ai/App" pattern: "me/apps/{app}" };
-  AppId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^app_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What it's called, as Settings › Apps shows it.
   string name = 2 [
     (google.api.field_behavior) = IMMUTABLE,
@@ -134,14 +142,14 @@ message App {
 // A machine you added from one of your devices (the Mac app setting up its node): yours, with its node's own token.
 message MyMachine {
   option (google.api.resource) = { type: "pointman.ai/MyMachine" pattern: "me/machines/{machine}" };
-  // Its name, as `--nodes` takes it. Core names machines by name, across workspaces, and never `all`.
-  MachineId machine = 1 [
+  // The machine. Its name is what `--nodes` takes, the same across workspaces, and never `all`.
+  MachineRef machine = 1 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE
   ];
   google.protobuf.Timestamp created_at = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The app that added it; unset once that app is signed out.
-  optional AppId app = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional AppRef app = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // When its node last called core.
   optional google.protobuf.Timestamp last_seen_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

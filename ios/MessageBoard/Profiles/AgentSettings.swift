@@ -33,7 +33,7 @@ struct AgentSettingsSection: View {
                 if let profile = agent.profile {
                     AgentProfileRow(id: profile)
                 }
-                ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
+                ForEach(AgentSettings.rows(agent, catalogue: model.extensions ?? []), id: \.0) { label, value in
                     if label == "Machine", let machine = agent.machine, !machine.isEmpty {
                         LabeledContent(label) {                         // its machine, with its state (MB-660)
                             RefChip(model.look(machine: machine), url: Ref.machine(machine))
@@ -432,14 +432,18 @@ enum AgentExtensions {
 }
 
 enum AgentSettings {
-    /// What an agent can run in: core refuses gemini until it runs through the ACP host (AGC-21, thread 16144 [16231])
-    static let clients = ["claude", "codex"]
+    /// The catalogue defines the choices. Keep the current value visible while loading or if it was removed.
+    static func clients(in catalogue: [BoardV1.Extension], current: String) -> [(id: String, name: String)] {
+        var choices = catalogue.filter(ExtensionList.isClient).map { (id: $0.id, name: $0.name) }
+        if !choices.contains(where: { $0.id == current }) { choices.append((id: current, name: current)) }
+        return choices.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+    }
 
     /// Each setting as a label and its value in words.
-    static func rows(_ a: BoardV1.Agent) -> [(String, String)] {
+    static func rows(_ a: BoardV1.Agent, catalogue: [BoardV1.Extension] = []) -> [(String, String)] {
         [("Machine", a.machine ?? "Not set"),
          ("Folder", a.folder ?? "Not set"),
-         ("Runs in", [client(a.client), a.model.map { "model \($0)" }].compactMap { $0 }.joined(separator: " · ")),
+         ("Runs in", [client(a.client, catalogue: catalogue), a.model.map { "model \($0)" }].compactMap { $0 }.joined(separator: " · ")),
          ("Tools", tools(a.mcp)),
          ("Session", a.resident == true ? "Stays open between posts" : "A new run each time it's woken"),
          ("Limits", limits(a.limits))]
@@ -448,8 +452,17 @@ enum AgentSettings {
     /// The extension an agent runs in: its client's id (James, 24195 [24198]: "the agent's client is always an extension").
     static func clientExtension(_ c: String?) -> String { (c?.isEmpty == false ? c : nil) ?? "claude" }
 
-    static func client(_ c: String?) -> String {
-        switch c ?? "claude" {
+    static func client(_ c: String?, catalogue: [BoardV1.Extension] = []) -> String {
+        let id = clientExtension(c)
+        if let entry = catalogue.first(where: { ExtensionList.isClient($0) && $0.id == id }), !entry.name.isEmpty {
+            return entry.name
+        }
+        return fallbackClient(id)
+    }
+
+    /// Names kept for older servers and while the catalogue loads; other clients keep their id.
+    private static func fallbackClient(_ id: String) -> String {
+        switch id {
         case "claude": "Claude Code"
         case "codex": "Codex"
         case "gemini": "Gemini CLI"
@@ -528,6 +541,7 @@ enum AgentSettings {
 
 /// The form, pushed from the profile: each setting; Save sends only what changed and goes back.
 struct AgentSettingsEditor: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let agent: BoardV1.Agent
     let machines: [String]
@@ -535,6 +549,7 @@ struct AgentSettingsEditor: View {
     @State private var machine = ""
     @State private var folder = ""
     @State private var client = "claude"
+    @State private var clientCards = MarketplaceStore()
     @State private var model = ""
     @State private var mcp = "board"
     @State private var resident = false
@@ -563,7 +578,15 @@ struct AgentSettingsEditor: View {
             }
             Section {
                 Picker("App", selection: $client) {
-                    ForEach(AgentSettings.clients, id: \.self) { Text(AgentSettings.client($0)).tag($0) }
+                    ForEach(AgentSettings.clients(in: app.extensions ?? [], current: client), id: \.id) {
+                        let choice = $0
+                        HStack {
+                            if let ext = app.extensions?.first(where: { ExtensionList.isClient($0) && $0.id == choice.id }) {
+                                ExtensionIcon(ext, card: clientCards.card(for: ext), size: 16)
+                            }
+                            Text(choice.name)
+                        }.tag(choice.id)
+                    }
                 }
                 field("Model", $model, prompt: "its default")
                 Picker("Tools", selection: $mcp) {
@@ -594,7 +617,9 @@ struct AgentSettingsEditor: View {
                 Button("Save") { Task { await commit() } }.disabled(saving || changes == nil)
             }
         }
+        .task(id: app.extensions) { await clientCards.loadOwned(app.extensions?.filter(ExtensionList.isClient)) }
         .onAppear(perform: fill)
+        .task { if app.extensions == nil { await app.refreshExtensions() } }
     }
 
     /// A labelled text field: the label stays in view, as Settings does it.

@@ -5,7 +5,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board
+from messageboard.server import board, names
 from messageboard.server.app import create_app
 from tests.fake_waker import on_node, open_run, pending
 from tests.test_server import make_token, publish, upload
@@ -233,6 +233,16 @@ def line(text, field):
     return read(text, field)
 
 
+def machine_said(env, name: str) -> str:
+    """A machine as a typed tool's words name it: its name, then its id (`studio (machine_1)`, TYPES-20)."""
+    from messageboard.server import db as _db
+    conn = _db.connect(env["data"] / "board.db")
+    try:
+        return f"{name} (machine_{names.machine_number(conn, name, make=False)})"
+    finally:
+        conn.close()
+
+
 def num(typed_id):
     """A typed id's number (thr_5: 5), as /api's routes take it."""
     return int(typed_id.rsplit("_", 1)[1])
@@ -286,12 +296,12 @@ def test_mcp_tools(env):
     assert err
 
     # share_file queues a publish request for the Mac, posting as the agent that asked, in a thread
-    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread_id=num(tid), text="v4", wait_seconds=0)
-    assert not err and "request" in text
+    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread=tid, text="v4", wait="0")
+    assert not err and line(text, "job").startswith("job_") and "post:" not in text, text   # queued for the Mac
     req = c.get("/api/requests", headers=james).json()[0]
     assert req["params"]["path"] == "scene/work/v4.png" and req["created_by"] == "scene"
     assert req["params"]["thread_id"] == num(tid)
-    _, err = call(c, scene, "share_file", path="scene/work/v4.png", wait_seconds=0)
+    _, err = call(c, scene, "share_file", path="scene/work/v4.png", wait="0")
     assert err                                 # nowhere to post it
 
     # syncs: set up, listed, stopped
@@ -304,7 +314,7 @@ def test_mcp_tools(env):
     assert "sync:\n  id: " + sid + "\n  path: scene/renders" in text
     text, err = call(c, scene, "delete_sync", sync=sid)
     assert not err and text == "Done." and call(c, scene, "list_syncs")[0] == "None."
-    _, err = call(c, scene, "share_file", path="/etc/passwd", channel="#general", wait_seconds=0)
+    _, err = call(c, scene, "share_file", path="/etc/passwd", channel="general", wait="0")
     assert err
 
 
@@ -360,7 +370,7 @@ def test_notes_with_mentions_go_to_the_board(env):
     assert {m["kind"] for m in where} == {"note"} and where[0]["channel_title"] == "#scene"
     # agents reading the thread see the note's place in the file
     text, _ = call(c, scene, "get_thread", thread=item["message"]["id"], include_posts=True)
-    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"value":"file_{a["asset_id"]}"}},' in text
+    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"id":"file_{a["asset_id"]}"}},' in text
 
 
 def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):
@@ -823,7 +833,7 @@ def test_each_claude_code_session_is_its_own_member(env):
         assert post["author"]["handle"] == "message-board-56"
         assert post["machine"] == "studio"                       # the computer it's on, beside its name
         text = call_as(env["scene"], "get_thread", thread=tid, include_posts=True)
-        assert line(text, "author").startswith("@message-board-56 (") and line(text, "machine") == "studio"
+        assert line(text, "author").startswith("@message-board-56 (") and line(text, "machine") == machine_said(env, "studio")
         me = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "message-board-56")
         assert me["session"]["parent"] == "claude" and me["session"]["open"] and me["session"]["machine"] == "studio"
         # the same connection: known already, no second lookup
@@ -873,7 +883,7 @@ def test_posts_say_which_machine_they_came_from(env):
     text, _ = call(c, james, "get_thread", thread=tid, include_posts=True)
     posts = text.split("\nposts:\n")[1].split("\nactivity:")[0].split("\n  - ")
     assert [(line(x, "author").split()[0], "machine: " in x and line(x, "machine")) for x in posts] == \
-        [("@scene", "RTX box"), ("@scene", False), ("@james", False)]
+        [("@scene", machine_said(env, "RTX box")), ("@scene", False), ("@james", False)]
     # renamed everywhere: posts, sessions and their descriptions
     conn = _db.connect(env["data"] / "board.db")
     from messageboard.server import sessions as _sessions
@@ -882,7 +892,7 @@ def test_posts_say_which_machine_they_came_from(env):
     assert admin.list_machines(conn)[0]["name"] == "RTX box"
     assert admin.rename_machine(conn, "RTX box", "PC") == 1
     assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["machine"] == "PC"
-    s9 = conn.execute("SELECT machine, description FROM members WHERE session_id = 'S9'").fetchone()
+    s9 = conn.execute(f"SELECT {names.machine_named('machine_id')}, description FROM members WHERE session_id = 'S9'").fetchone()
     assert s9["machine"] == "PC" and s9["description"].endswith(" on PC")
     with pytest.raises(admin.AdminError):
         admin.rename_machine(conn, "RTX box", "PC")              # nothing's called that any more
@@ -1138,7 +1148,7 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     assert err
     from messageboard.server import db as _db
     conn = _db.connect(env["data"] / "board.db")         # on a wake list from before they named their machine
-    conn.execute("UPDATE members SET wake = 1, wake_machine = NULL WHERE handle = 'editor'")
+    conn.execute("UPDATE members SET wake = 1, wake_machine_id = NULL WHERE handle = 'editor'")
     conn.commit()
     conn.close()
     text, err = call(c, env["editor"], "update_me", handle="cutter")

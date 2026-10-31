@@ -9,8 +9,8 @@ final class AppConfigTests: XCTestCase {
     func testTheSettingsAsCoreSendsThem() throws {
         let got = try BoardV1.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
         {"config": {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
-                    "app.panes.terminal.on_exit": "retry"}, "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": {"value": "mem_1"}},
-         "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+                    "app.panes.terminal.on_exit": "retry"}, "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": {"id": "mem_1"}},
+         "linked": {"members": [{"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
         """#.utf8))
         let c = AppConfig(try XCTUnwrap(got.config), linked: Linked(got.linked))
         XCTAssertEqual(c.version, 3)
@@ -22,7 +22,7 @@ final class AppConfigTests: XCTestCase {
         // a config.updated event carries the same settings, read the same way
         let e = try typedEvent("evt_1", "config.updated", ["config": [
             "version": 3, "values": ["app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"], "app.panes.terminal.on_exit": "retry"],
-            "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": ["value": "mem_5"]]])
+            "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": ["id": "mem_5"]]])
         var byLoupe = c
         byLoupe.updatedBy = "loupe"
         XCTAssertEqual(e.config, byLoupe)

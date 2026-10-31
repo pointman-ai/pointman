@@ -15,8 +15,8 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/usage.proto";
 
 service UsageService {
@@ -70,7 +70,7 @@ service TimingService {
 }
 
 message GetUsageRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // How many days, today the last: 7 unless you say.
   optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 90}];
   // Your time zone: minutes east of UTC.
@@ -83,7 +83,7 @@ message GetUsageResponse {
 }
 
 message GetTelemetryRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // How many days, today the last: 7 unless you say.
   optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 90}];
   // Your time zone: minutes east of UTC.
@@ -97,7 +97,7 @@ message GetTelemetryResponse {
 }
 
 message UpdateTelemetryLayoutRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The panels, in order: none for the default.
   repeated PanelPlace panels = 2 [(buf.validate.field).repeated.max_items = 60];
 }
@@ -107,7 +107,7 @@ message UpdateTelemetryLayoutResponse {
 }
 
 message ListTelemetryEventsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Which panel's: its drill, like agents.
   string events = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   // The first day.
@@ -124,7 +124,7 @@ message ListTelemetryEventsResponse {
 }
 
 message RecordTimingsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The device's name, like James's iPhone.
   string device = 2 [(buf.validate.field).string.max_len = 200];
   TimingApp app = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
@@ -145,7 +145,7 @@ message RecordTimingsRequest {
 message RecordTimingsResponse {}
 
 message ListTimingsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this one, like thread.
   optional string name = 2 [(buf.validate.field).string.max_len = 32];
   // Only those timed at or after it.

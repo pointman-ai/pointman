@@ -22,8 +22,8 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
 `permissions add|remove` (this machine's settings file), `config edit` and `themes check` (files here),
 `config list` (every setting, from the list built in), `config set|unset` (this machine's `node.*` keys, which core
-never sees), `projects export|apply|check` and `workflows edit` (TOML files here), and plain `pm` (the view, on this
-terminal).
+never sees), `projects export|apply|check` and `workflows edit` (TOML files here), `traces backfill` (this
+machine's run logs, sent as its node), and plain `pm` (the view, on this terminal).
 
 **Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
 `/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to
@@ -198,14 +198,22 @@ pointman init --server https://james.pointman.network --token mb_… --node stud
 Plain `pm` (or `pointman`) in a terminal opens a live view of your network, a screen at a time (PT-1; its page:
 https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
 
-- **Screens:** Overview, Agents, Runs, Needs you, Projects, Activity and Machines. <kbd>Tab</kbd> moves to the
+- **Screens:** Overview, Agents, Chat, Runs, Needs you, Projects, Activity and Machines. <kbd>Tab</kbd> moves to the
   next, <kbd>Shift</kbd>+<kbd>Tab</kbd> back. <kbd>j</kbd> <kbd>k</kbd> or the arrows move in a list, <kbd>?</kbd>
   shows the keys and <kbd>q</kbd> quits.
 - **What it shows today:** what this machine's node may read. That's every machine, whether it's up, its version,
-  free disk (red under 20 GB) and extensions, and each agent's session and the memory it uses. It asks again every
-  5 seconds.
-- **Coming:** runs, projects and activity, once core lets a node read what an agent reads (PT-3, PT-6). Your
-  own Needs you and DMs will ask your phone once, read-only, when you open them. Keys that act come with PT-7.
+  free disk (red under 20 GB) and extensions; and every agent in the registry on its machine (PT-13), each running
+  (a run going on, with what it's doing), in its resident session, or woken on a mention (with when it was last
+  active), and the memory it uses. Despawned agents are left out, and those not active in 7 days fold into one line:
+  <kbd>a</kbd> shows them or folds them again. Chat lists this machine's agents: Enter opens one with a session
+  (PT-12); the rest have none to open. It asks for the machines every 5 seconds; what the agents are up to every 30
+  seconds, and only while Overview, Agents or Chat shows them (the registry itself each minute).
+- **Runs, Activity and Projects** (PT-6) read as an agent does, with the node's own token (PT-3): the runs at work
+  and the newest 30, each with where it is, what it's on and what woke it; what happened, newest first, from about a
+  quarter of an hour before the view opened (presence, statuses and runs left out); and each project's tasks in
+  progress and in review. Each is asked only while a screen shows it: runs every 30 seconds, what happened every 10
+  (from a cursor), projects each minute.
+- **Coming:** your own Needs you and DMs, once it's settled how the machine reads them. Keys that act come with PT-7.
 - **Only for people at a terminal:** `pm` opens the view only when its input and output are both a terminal.
   Through a pipe or in a script it prints help, as before. The node sets `POINTMAN_VIEW=off` in every agent's
   session and run, so an agent's plain `pm` prints help even in a terminal of its own.
@@ -872,6 +880,8 @@ extension again within 2 s of the file changing. The file lists every key, with 
 **This machine's node** (MB-577, [config.md](config.md#this-machines-node-settings-nodetoml)): `node.keep_awake`, in
 `~/.config/pointman/node.toml`, keeps a Mac awake while its node runs. `pointman config set node.keep_awake true`
 (or `on`), and `unset`; `list node` lists it before the extensions' keys. The node looks at the file every 2 s.
+`node.disk_warn_gb` (50) and `node.disk_fail_gb` (20) are where node health's `disk` part warns and fails
+(MB-746): `pointman config set node.disk_warn_gb 30` on a small disk.
 The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes new|check`

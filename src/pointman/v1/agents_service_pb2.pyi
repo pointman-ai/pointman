@@ -5,10 +5,10 @@ from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import agents_pb2 as _agents_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import jobs_pb2 as _jobs_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -22,9 +22,9 @@ class ListAgentsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAgentsResponse(_message.Message):
     __slots__ = ("agents", "linked", "page")
@@ -40,9 +40,9 @@ class GetAgentRequest(_message.Message):
     __slots__ = ("workspace", "agent")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class GetAgentResponse(_message.Message):
     __slots__ = ("agent", "linked")
@@ -60,13 +60,13 @@ class UpdateAgentRequest(_message.Message):
     UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
     PERMISSIONS_ADD_FIELD_NUMBER: _ClassVar[int]
     PERMISSIONS_REMOVE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
     changes: _agents_pb2.Agent
     update_mask: _field_mask_pb2.FieldMask
     permissions_add: _containers.RepeatedScalarFieldContainer[str]
     permissions_remove: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., changes: _Optional[_Union[_agents_pb2.Agent, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ..., permissions_add: _Optional[_Iterable[str]] = ..., permissions_remove: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., changes: _Optional[_Union[_agents_pb2.Agent, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ..., permissions_add: _Optional[_Iterable[str]] = ..., permissions_remove: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class UpdateAgentResponse(_message.Message):
     __slots__ = ("agent", "linked")
@@ -77,24 +77,24 @@ class UpdateAgentResponse(_message.Message):
     def __init__(self, agent: _Optional[_Union[_agents_pb2.Agent, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class RegisterAgentRequest(_message.Message):
-    __slots__ = ("workspace", "agent", "machine", "folder", "client", "model", "resident", "session_id")
+    __slots__ = ("workspace", "agent", "machine", "folder", "client_extension", "model", "resident", "session_id")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
-    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_EXTENSION_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     RESIDENT_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
-    machine: _ids_pb2.MachineId
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
+    machine: _refs_pb2.MachineRef
     folder: str
-    client: _agents_pb2.Client
+    client_extension: _refs_pb2.ExtensionRef
     model: str
     resident: bool
     session_id: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[_Union[_agents_pb2.Client, str]] = ..., model: _Optional[str] = ..., resident: _Optional[bool] = ..., session_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., client_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., model: _Optional[str] = ..., resident: _Optional[bool] = ..., session_id: _Optional[str] = ...) -> None: ...
 
 class RegisterAgentResponse(_message.Message):
     __slots__ = ("agent", "linked")
@@ -113,14 +113,14 @@ class MoveAgentRequest(_message.Message):
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     DRY_RUN_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
-    from_machine: _ids_pb2.MachineId
-    to_machine: _ids_pb2.MachineId
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
+    from_machine: _refs_pb2.MachineRef
+    to_machine: _refs_pb2.MachineRef
     folder: str
     dry_run: bool
     signed: _signed_pb2.Signed
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., from_machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., to_machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., dry_run: _Optional[bool] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., from_machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., to_machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., dry_run: _Optional[bool] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class MoveAgentResponse(_message.Message):
     __slots__ = ("job", "linked")
@@ -134,9 +134,9 @@ class GetAgentSessionRequest(_message.Message):
     __slots__ = ("workspace", "agent")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class GetAgentSessionResponse(_message.Message):
     __slots__ = ("session", "linked")
@@ -150,9 +150,9 @@ class ListUnregisteredAgentsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListUnregisteredAgentsResponse(_message.Message):
     __slots__ = ("agents", "page")
@@ -170,13 +170,13 @@ class ListRunsRequest(_message.Message):
     AGENT_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     active: bool
-    channel: _ids_pb2.ChannelId
-    agent: _people_pb2.MemberRef
+    channel: _refs_pb2.ChannelRef
+    agent: _refs_pb2.MemberRef
     since: _timestamp_pb2.Timestamp
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., active: _Optional[bool] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., active: _Optional[bool] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListRunsResponse(_message.Message):
     __slots__ = ("runs", "linked", "page")
@@ -192,9 +192,9 @@ class GetRunRequest(_message.Message):
     __slots__ = ("workspace", "run")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    run: _ids_pb2.RunId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    run: _refs_pb2.RunRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ...) -> None: ...
 
 class GetRunResponse(_message.Message):
     __slots__ = ("run", "linked")
@@ -208,9 +208,9 @@ class StopRunRequest(_message.Message):
     __slots__ = ("workspace", "run")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    run: _ids_pb2.RunId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    run: _refs_pb2.RunRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ...) -> None: ...
 
 class StopRunResponse(_message.Message):
     __slots__ = ("run", "linked")
@@ -225,10 +225,10 @@ class ListRunActivityRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    run: _ids_pb2.RunId
+    workspace: _refs_pb2.WorkspaceRef
+    run: _refs_pb2.RunRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListRunActivityResponse(_message.Message):
     __slots__ = ("activity", "page")
@@ -242,9 +242,9 @@ class ListAtWorkRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAtWorkResponse(_message.Message):
     __slots__ = ("at_work", "linked", "page")
@@ -260,9 +260,9 @@ class GetAtWorkRequest(_message.Message):
     __slots__ = ("workspace", "agent")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class GetAtWorkResponse(_message.Message):
     __slots__ = ("at_work", "linked")
@@ -278,11 +278,11 @@ class ListAvailableRequest(_message.Message):
     THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    thread: _ids_pb2.ThreadId
-    channel: _ids_pb2.ChannelId
+    workspace: _refs_pb2.WorkspaceRef
+    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAvailableResponse(_message.Message):
     __slots__ = ("available", "linked", "page")

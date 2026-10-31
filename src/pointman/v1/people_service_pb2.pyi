@@ -2,9 +2,9 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import workspaces_pb2 as _workspaces_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -19,10 +19,10 @@ class ListMembersRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     kind: _people_pb2.Member.Kind
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListMembersResponse(_message.Message):
     __slots__ = ("members", "page", "linked")
@@ -38,9 +38,9 @@ class GetMemberRequest(_message.Message):
     __slots__ = ("workspace", "member")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MEMBER_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    member: _people_pb2.MemberRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., member: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    member: _refs_pb2.MemberRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class GetMemberResponse(_message.Message):
     __slots__ = ("member", "linked")
@@ -56,11 +56,11 @@ class UpdateMemberRequest(_message.Message):
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     CHANGES_FIELD_NUMBER: _ClassVar[int]
     UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    member: _people_pb2.MemberRef
+    workspace: _refs_pb2.WorkspaceRef
+    member: _refs_pb2.MemberRef
     changes: _people_pb2.Member
     update_mask: _field_mask_pb2.FieldMask
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., member: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., changes: _Optional[_Union[_people_pb2.Member, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., changes: _Optional[_Union[_people_pb2.Member, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
 
 class UpdateMemberResponse(_message.Message):
     __slots__ = ("member",)
@@ -74,11 +74,11 @@ class CreateMemberRequest(_message.Message):
     HANDLE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     handle: str
     name: str
     kind: _people_pb2.Member.Kind
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., kind: _Optional[_Union[_people_pb2.Member.Kind, str]] = ...) -> None: ...
 
 class CreateMemberResponse(_message.Message):
     __slots__ = ("member",)
@@ -91,10 +91,10 @@ class GetProfileRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    member: _people_pb2.MemberRef
+    workspace: _refs_pb2.WorkspaceRef
+    member: _refs_pb2.MemberRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., member: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class GetProfileResponse(_message.Message):
     __slots__ = ("profile", "member", "posts", "activity", "linked", "page")

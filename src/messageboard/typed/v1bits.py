@@ -8,7 +8,7 @@ import sqlite3
 import pydantic
 from google.protobuf import json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import ids_pb2, people_pb2
+from pointman.v1 import refs_pb2, people_pb2
 
 from ..server import answer
 from ..server.v1.common import ApiError
@@ -50,22 +50,28 @@ def value(enum_type, word_: str | None, prefix: str = "KIND_") -> int:
     return enum_type.Value(name) if name in enum_type.keys() else 0
 
 
-def members(c: sqlite3.Connection, handles) -> tuple[dict[str, ids_pb2.MemberId], list[people_pb2.MemberSummary]]:
+def members(c: sqlite3.Connection, handles) -> tuple[dict[str, refs_pb2.MemberRef], list[people_pb2.MemberSummary]]:
     """Members by handle (/v1 names people by handle; the types by MemberId), with what a pill draws of each."""
     wanted = sorted({h.lstrip("@") for h in handles if h})
     if not wanted:
         return {}, []
     have = answer.rows()     # those the answer read already (answer.py)
-    known = have.by_handle(wanted) if have else {}
+    known = {h: r for h, r in (have.by_handle(wanted) if have else {}).items()
+             if r["kind"] != "agent" or "client_extension" in r.keys()}
+    from ..server import agent_registry
     rest = [h for h in wanted if h not in known]
-    rows = [*known.values(), *(c.execute(f"SELECT id, handle, name, kind FROM members WHERE handle IN "
-                                          f"({','.join('?' * len(rest))})", rest).fetchall() if rest else [])]
+    rows = [*known.values(), *(c.execute(
+        f"SELECT m.id, m.handle, m.name, m.kind, {agent_registry.member_client_columns()} FROM members m "
+        f"{agent_registry.member_client_joins()} WHERE m.handle IN ({','.join('?' * len(rest))})",
+        rest).fetchall() if rest else [])]
     ids, out = {}, []
     for r in rows:
-        mid = ids_pb2.MemberId(value=f"mem_{r['id']}")
+        mid = refs_pb2.MemberRef(id=f"mem_{r['id']}")
         ids[r["handle"]] = mid
-        out.append(people_pb2.MemberSummary(id=mid, handle=r["handle"], name=r["name"] or r["handle"],
+        out.append(people_pb2.MemberSummary(id=mid.id, handle=r["handle"], name=r["name"] or r["handle"],
                                             kind=member_kind(r["kind"])))
+        if r["kind"] == "agent" and (client := r["client_extension"]):
+            out[-1].client_extension.id = client
     return ids, out
 
 
@@ -81,11 +87,10 @@ def checked(model, **fields):
 
 def handle_of(c: sqlite3.Connection, ref) -> str | None:
     """A MemberRef as /v1's handle: its handle, or its id's; None when unset or no one has that id."""
-    kind = ref.WhichOneof("kind")
-    if kind == "handle":
-        return ref.handle.lstrip("@").lower()
-    if kind == "id":
-        row = c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.value.split("_", 1)[1]),)).fetchone()
+    if ref.name:
+        return ref.name.lower()
+    if ref.id:
+        row = c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
         return row["handle"] if row else None
     return None
 
@@ -147,3 +152,4 @@ def link(x, resp):
         from .convert import linked
         resp.linked.CopyFrom(linked(x, resp))
     return resp
+

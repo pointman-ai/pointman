@@ -140,7 +140,7 @@ enum Jump {
         for m in model.machines {
             if let s = score(m.machine, q) {
                 let look = model.look(machine: m.machine)
-                out.append((s, JumpItem(id: "machine-\(m.machine)", title: m.machine,
+                out.append((s, JumpItem(id: "machine-\(MachineNames.shared.name(m.machine))", title: m.machine,
                                         detail: ["machine", look.says ? look.state : nil].compactMap { $0 }.joined(separator: " · "),
                                         icon: "desktopcomputer", target: .link(Ref.machine(m.machine)))))
             }

@@ -1,4 +1,4 @@
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -28,11 +28,11 @@ class TextRef(_message.Message):
     OBJECT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
-    block: _ids_pb2.BlockId
+    block: _refs_pb2.BlockRef
     start: int
     end: int
     written: str
-    object: _ids_pb2.ObjectId
+    object: _refs_pb2.ObjectRef
     state: TextRef.State
     label: str
-    def __init__(self, block: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., start: _Optional[int] = ..., end: _Optional[int] = ..., written: _Optional[str] = ..., object: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., state: _Optional[_Union[TextRef.State, str]] = ..., label: _Optional[str] = ...) -> None: ...
+    def __init__(self, block: _Optional[_Union[_refs_pb2.BlockRef, _Mapping]] = ..., start: _Optional[int] = ..., end: _Optional[int] = ..., written: _Optional[str] = ..., object: _Optional[_Union[_refs_pb2.ObjectRef, _Mapping]] = ..., state: _Optional[_Union[TextRef.State, str]] = ..., label: _Optional[str] = ...) -> None: ...

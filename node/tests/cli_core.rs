@@ -123,7 +123,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
+    (200, json!({"me": {"handle": "james", "workspaces": [{"id": "ws_1"}]}}))
 }
 
 /// `ext list` reads the catalogue as this machine; `ext remove` is yours, approved on your device.
@@ -135,12 +135,12 @@ fn the_catalogue_is_listed_here_and_one_removed_as_you() {
         (
             200,
             json!({"extensions": [
-                {"id": {"value": "rota"}, "name": "Rota", "version": "0.9.1", "runsIn": "RUNS_IN_NODE",
+                {"id": "rota", "name": "Rota", "version": "0.9.1", "runsIn": "RUNS_IN_NODE",
                  "state": "STATE_READY",
                  "source": {"repo": "pointman-ai/mb-rota", "tag": "v0.9.1", "commit": "0123456789abcdef"},
-                 "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "state": "running"},
-                           {"node": {"value": "node_2"}, "state": "running"}]},
-                {"id": {"value": "github"}, "name": "GitHub", "version": "1.0.0", "runsIn": "RUNS_IN_CORE",
+                 "nodes": [{"node": {"id": "node_1"}, "machine": {"name": "mac-m4"}, "state": "running"},
+                           {"node": {"id": "node_2"}, "state": "running"}]},
+                {"id": "github", "name": "GitHub", "version": "1.0.0", "runsIn": "RUNS_IN_CORE",
                  "state": "STATE_READY"}
             ]}),
         ),

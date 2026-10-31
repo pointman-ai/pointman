@@ -4,7 +4,7 @@ clock makes thread.status events and reminds an agent once its promised time has
 
 import pytest
 
-from messageboard.server import board, db, thread_status
+from messageboard.server import board, db, names, thread_status
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -21,9 +21,9 @@ def setup(env):
 def thread(c, james, root):
     """GetThread's status lines, with each one's member and whom it waits on by handle (from the members it links)."""
     got = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    return [{**line, "member": handles[line["member"]["value"]],
-             "waitingOn": [handles[w["value"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**line, "member": handles[line["member"]["id"]],
+             "waitingOn": [handles[w["id"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
 
 
 def run(conn, member, root, *, activity="running UI tests", ago=0):
@@ -59,7 +59,7 @@ def test_a_run_is_working_then_quiet(env):
     rid = run(conn, ids["scene"], root)
     line = thread(c, james, root)[0]
     assert line["member"] == "scene" and line["state"] == "STATE_WORKING"
-    assert line["doing"] == "running UI tests" and line["run"] == {"value": f"run_{rid}"}
+    assert line["doing"] == "running UI tests" and line["run"] == {"id": f"run_{rid}"}
     conn.execute("UPDATE agent_runs SET activity_at = activity_at - 20 * 60 WHERE id = ?", (rid,))
     assert thread(c, james, root)[0]["state"] == "STATE_QUIET"    # nothing for 15 min: maybe stuck
 
@@ -126,7 +126,7 @@ def test_a_run_going_or_a_helper_at_work_isnt_overdue(env):
 def test_offline_when_the_agents_node_is_gone(env):
     c, james, conn, ids, root = setup(env)
     run(conn, ids["scene"], root)
-    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE id = ?", (ids["scene"],))
+    conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE id = ?", (ids["scene"],))
     conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
     line = thread(c, james, root)[0]
     assert line["state"] == "STATE_OFFLINE"
@@ -152,7 +152,7 @@ def test_an_items_thread_shows_its_people_at_work_elsewhere(env):
     lines = {x["member"]: x for x in thread(c, james, root)}
     assert lines["scene"]["state"] == "STATE_WAITING" and lines["scene"]["waitingOn"] == ["gantt"]
     assert lines["gantt"]["state"] == "STATE_WORKING" and lines["gantt"]["doing"] == "running the iPad UI tests"
-    assert lines["gantt"]["thread"] == {"value": f"thr_{elsewhere}"}      # where it's at work
+    assert lines["gantt"]["thread"] == {"id": f"thr_{elsewhere}"}      # where it's at work
     assert thread_status.refresh(conn) >= 1                                # the clock watches the item's thread
     conn.execute("UPDATE items SET category = 'done' WHERE id = ?", (task,))
     assert thread(c, james, root) == []                                   # done: nothing to show
@@ -160,7 +160,7 @@ def test_an_items_thread_shows_its_people_at_work_elsewhere(env):
 
 def test_the_clock_says_when_a_threads_status_changes(env):
     c, james, conn, ids, root = setup(env)
-    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     rid = run(conn, ids["scene"], root)
     assert thread_status.refresh(conn) == 1 and thread_status.refresh(conn) == 0      # unchanged: no event
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
@@ -168,7 +168,7 @@ def test_the_clock_says_when_a_threads_status_changes(env):
     events = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": after}, headers=james).json()["events"]
               if "threadStatus" in e]
     # each event carries the status as it is when read, like thread.present: the run has finished now
-    assert len(events) == 2 and events[0]["thread"] == {"value": f"thr_{root}"}
+    assert len(events) == 2 and events[0]["thread"] == {"id": f"thr_{root}"}
     assert events[1]["threadStatus"].get("status", []) == []
 
 
@@ -202,7 +202,7 @@ def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
     c, james, conn, ids, root = setup(env)
 
     def needs():
-        return [(x["kind"], x["post"]["id"]["value"])
+        return [(x["kind"], x["post"]["id"])
                 for x in c.get("/v1/workspaces/ws_1/needsYou", headers=james).json().get("items", [])]
 
     rid = run(conn, ids["scene"], root)
@@ -211,7 +211,7 @@ def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
     assert needs() == [("KIND_STUCK", f"post_{root}")]
     conn.execute("UPDATE agent_runs SET activity_at = ? WHERE id = ?", (db.now(), rid))    # it moved again
     assert needs() == []
-    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE id = ?", (ids["scene"],))
+    conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE id = ?", (ids["scene"],))
     conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
     assert needs() == [("KIND_OFFLINE", f"post_{root}")]
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))

@@ -25,7 +25,7 @@ def gh(env, monkeypatch):  # noqa: F811
     james = app_token(env["data"], "james", "iPhone")
     ch = channel_id(c, env["james"], "general")
     r = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {   # CreateGithubFollow
-        "repo": "jamescalam/message-board", "channel": {"value": f"ch_{ch}"}}})
+        "repo": "jamescalam/message-board", "channel": {"id": f"ch_{ch}"}}})
     assert r.status_code == 201, r.text
     deliveries = iter(range(1, 1000))
 
@@ -138,14 +138,14 @@ def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811
 def test_follows(gh):
     c, james = gh["client"], gh["james"]
     follows = c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()["follows"]       # ListGithubFollows
-    channel = {"value": f"ch_{gh['channel']}"}
+    channel = {"id": f"ch_{gh['channel']}", "name": "general"}
     assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", channel)]
     bad = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {"repo": "not a repo",
                                                                                "channel": channel}})
     assert bad.status_code == 422 and bad.json()["error"]["violations"][0]["field"] == "follow.repo", bad.text
     status = c.get("/v1/github", headers=james).json()["github"]                                 # GetGithub
     assert status["connected"] and status["hookUrl"].endswith("/v1/hooks/github") and "workflow_run" in status["events"]
-    r = c.delete(f"/v1/workspaces/ws_1/github/follows/{follows[0]['id']['value']}", headers=james)
+    r = c.delete(f"/v1/workspaces/ws_1/github/follows/{follows[0]['id']}", headers=james)
     assert r.status_code == 200, r.text                                                        # DeleteGithubFollow
     assert "follows" not in c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()
 

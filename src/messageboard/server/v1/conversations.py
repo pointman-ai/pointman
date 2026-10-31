@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
+from .. import agent_registry, agent_extensions, alerts, answer, audit, board, commands as table, db as core_db, decisions, ext_commands, names, pins, post_pins, projects, refs as refs_, replies, search as core_search, secret_access, secret_requests, spawning, text_refs, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -116,8 +116,9 @@ def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
     ids = list(set(ids))
     if not ids:
         return {}
-    rows = c.execute(f"SELECT id, handle, name, kind, session_id, machine, avatar_sha FROM members "
-                     f"WHERE id IN ({marks(ids)})", ids).fetchall()
+    rows = c.execute(f"SELECT m.id, m.handle, m.name, m.kind, m.session_id, {names.machine_named('m.machine_id')}, "
+                     f"m.avatar_sha, {agent_registry.member_client_columns()} FROM members m "
+                     f"{agent_registry.member_client_joins()} WHERE m.id IN ({marks(ids)})", ids).fetchall()
     answer.members(rows)
     return {r["id"]: r for r in rows}
 
@@ -205,6 +206,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     ids = [r["id"] for r in rows]
     quoted = replies.quotes(c, rows)
     sides = replies.sides(c, me, rows)
+    machines = names.machine_names(c, [r["machine_id"] for r in rows])
     authors = authors_of(c, [r["author_id"] for r in rows] + [q["author_id"] for q in quoted.values()])
     files = attached(c, ctx, ids)
     reactions: dict[int, list[ReactionOut]] = {}
@@ -275,7 +277,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
-                           machine=r["machine"] or (a["machine"] if a["session_id"] else None),
+                           machine=machines.get(r["machine_id"]) or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), links=links.get(r["id"], []),
                            call=f"call_{calls[r['id']]}" if r["id"] in calls else None,
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
@@ -344,6 +346,51 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
     return [(file_row(c, request.app.state.ctx, w, p, f)["id"], None) for f in dict.fromkeys(files)]
 
 
+def unposted(text: str) -> None:
+    """ApiError 400 for a command that's run, not posted (a private one, a typed verb)."""
+    first = (text or "").strip().split(maxsplit=2)[:2]
+    name = first[0][1:].lower() if first and first[0].startswith("/") else ""
+    typed = name in table.TYPED and len(first) > 1 and first[1].lower() in table.TYPED[name]["verbs"]
+    shared = name in ext_commands.CORE_VERBS or name == "secrets"     # (/secrets: its sealed add and share are posts)
+    if typed or not shared and table.BY_NAME.get(name, {}).get("private"):
+        raise ApiError(400, "invalid_request", f"/{name} is run, not posted: the apps run it from the \"/\" menu, "
+                                               f"and `pointman {table.BY_NAME[name].get('cli', name)}` is the same")
+
+
+def attempt(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int, **kw) -> tuple[int | None, str | None]:
+    """command(), but a handler's refusal doesn't lose the post (MB-718; James, thread 26911 [26961]: agents must see
+    a failed command in the chat): (the post, None), (None, None) for an ordinary post, or (None, why) once the
+    handler's work is rolled back, for the caller to post the words as written and `refused` under them. Left to
+    raise: a command that's run, not posted, the 403s (guests, permissions) and a sealed /secrets, whose words may
+    hold a value and so are never kept."""
+    unposted(text)
+    word = (text or "").split(maxsplit=1)[:1]
+    if word and word[0].lower() == "/secrets":          # (the name's case doesn't matter, as in command())
+        return command(c, p, text, thread_id, channel_id, **kw), None
+    c.execute("SAVEPOINT command")
+    try:
+        mid = command(c, p, text, thread_id, channel_id, **kw)
+    except (ApiError, board.BoardError) as e:
+        if isinstance(e, ApiError) and not 400 <= e.status < 500 or isinstance(e, ApiError) and e.status == 403:
+            raise
+        c.execute("ROLLBACK TO SAVEPOINT command")
+        c.execute("RELEASE SAVEPOINT command")
+        return None, e.message if isinstance(e, ApiError) else str(e)
+    c.execute("RELEASE SAVEPOINT command")
+    return mid, None
+
+
+def refused(c: sqlite3.Connection, post_id: int, why: str) -> None:
+    """@board's "Didn't run: …" under a post, in its side thread, so the agents in the thread see what the sender's
+    screen shows as "Not sent". Its @s are broken so the words wake no one."""
+    me = thread_status.board_member(c)
+    if me is None:
+        return
+    post = board.message(c, post_id)
+    board.post(c, post["channel_id"], me, f"Didn't run: {why}".replace("@", "@\u2060"),
+               thread_id=post["thread_id"] or post["id"], reply_to=post_id, side=True)
+
+
 def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int, *, registry=None,
             workspace_id: int | None = None, ctx=None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
@@ -355,11 +402,7 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
     ordinary post. Inside the caller's transaction."""
     first = (text or "").strip().split(maxsplit=2)[:2]
     name = first[0][1:].lower() if first and first[0].startswith("/") else ""
-    typed = name in table.TYPED and len(first) > 1 and first[1].lower() in table.TYPED[name]["verbs"]
-    shared = name in ext_commands.CORE_VERBS or name == "secrets"     # (/secrets: its sealed add and share are posts)
-    if typed or not shared and table.BY_NAME.get(name, {}).get("private"):
-        raise ApiError(400, "invalid_request", f"/{name} is run, not posted: the apps run it from the \"/\" menu, "
-                                               f"and `pointman {table.BY_NAME[name].get('cli', name)}` is the same")
+    unposted(text)
     if spawning.parse_quietly(text) is not None:
         return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id, ctx=ctx)
     if pins.parse(text) is not None:
@@ -583,13 +626,15 @@ def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str
     made: list[int] = []
 
     def make():
-        mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
-                      ctx=request.app.state.ctx)
+        mid, why = attempt(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
+                           ctx=request.app.state.ctx)
         if mid is None:
             mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments,
                              item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
                 then(mid)
+            if why:
+                refused(c, mid, why)
         made.append(mid)
         root = board.message(c, mid)
         return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
@@ -773,7 +818,8 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
                then=None, author: int | None = None):
     """reply's work. A typed post gives its files as `attachments`, checked, its blocks as `rows` (board.post writes
     them), and `then(post id)`, which writes what else it has in the same transaction once an ordinary post is made
-    (not a command's). `author`: another member it's from, an extension's robot posted by the node that runs it
+    (not a command's). A command its handler refused is kept as a post, and the answer carries `refused`: why.
+    `author`: another member it's from, an extension's robot posted by the node that runs it
     (EXT-83), whose words never run as a command; the caller's access to the thread is what's checked."""
     root = thread_row(c, w, p, thr)
     board.writable(c, root["id"])   # (a slash command in it too)
@@ -784,17 +830,20 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
     made: list[int] = []
 
     def make():
-        mid = None if author is not None else command(c, p, body.text, root["id"], root["channel_id"],
-                                                      registry=_registry(request), workspace_id=w.id,
-                                                      ctx=request.app.state.ctx)
+        mid, why = (None, None) if author is not None else attempt(
+            c, p, body.text, root["id"], root["channel_id"], registry=_registry(request), workspace_id=w.id,
+            ctx=request.app.state.ctx)
         if mid is None:
             mid = board.post(c, root["channel_id"], author or p.member_id, body.text, thread_id=root["id"],
                              attachments=attachments, reply_to=reply_to, side_of=side_of, side=body.side,
                              also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
                 then(mid)
+            if why:
+                refused(c, mid, why)
         made.append(mid)
-        return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
+        out = posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
+        return {**out, "refused": why} if why else out          # (CreatePost's `refused`; the REST answer drops it)
     try:
         return once(c, p, idempotency_key, make, post=lambda: made[0])
     except replies.Misplaced as e:

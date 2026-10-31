@@ -9,7 +9,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board, db, needs, workflow_runs
+from messageboard.server import board, db, names, needs, workflow_runs
 from messageboard.server import workflow_graph as graph
 from messageboard.server import workflows as wf
 from messageboard.server.app import create_app
@@ -343,7 +343,7 @@ def test_a_wait_for_a_reply_or_a_time_goes_on_by_its_exits(env):
     [w] = waits(env, rid)
     assert w["node"] == "w" and run_of(env, rid)["resume_at"] == w["until"]
     asked = run_of(env, rid)["gave"]["say"]["post"]
-    m = env["conn"].execute("SELECT * FROM messages WHERE id = ?", (asked,)).fetchone()
+    m = env["conn"].execute("SELECT *, (SELECT name FROM machines WHERE id = messages.machine_id) AS machine FROM messages WHERE id = ?", (asked,)).fetchone()
     with db.transaction(env["conn"]):
         reply = board.post(env["conn"], m["channel_id"], board.member_by_handle(env["conn"], "james")["id"], "seen",
                            thread_id=m["thread_id"] or m["id"], reply_to=asked)
@@ -398,7 +398,7 @@ def test_a_post_named_by_hand_must_be_this_workspaces_and_a_title_stays_a_title(
     run = run_of(env, fire(env, "refs", {}))
     assert run["state"] == "done", run["error"]
     conn = env["conn"]
-    p, q, r = (dict(conn.execute("SELECT * FROM messages WHERE id = ?", (run["gave"][k]["post"],)).fetchone())
+    p, q, r = (dict(conn.execute("SELECT *, (SELECT name FROM machines WHERE id = messages.machine_id) AS machine FROM messages WHERE id = ?", (run["gave"][k]["post"],)).fetchone())
                for k in ("p", "q", "r"))
     assert p["title"] == "2026" and p["thread_id"] is None                  # "2026" is a thread's title, not post 2026
     assert q["reply_to"] is None and q["thread_id"] is None                 # no such post here: not a reply
@@ -467,7 +467,9 @@ def cve(env):
 
 
 def beat(env, machine: str = "studio", ext: str = "cve", state: str = "running"):
-    """The node on `machine` says it's running the extension, or what state it's in (its heartbeat)."""
+    """The node on `machine` says it's running the extension, or what state it's in (its heartbeat); core knows the
+    machine, as its node's first report made it (TYPES-19: a heartbeat alone makes none)."""
+    names.machine_number(env["conn"], machine)
     info = {"hostname": machine, "extensions": [{"id": ext, "version": "0.1.0", "state": state}]}
     assert env["c"].post("/api/agent/heartbeat", json={"info": info}, headers=env["mac"]).status_code == 200
 
@@ -499,7 +501,7 @@ def later(env, rid: int, seconds: float):
 
 def job_of(env, rid: int) -> dict:
     [w] = waits(env, rid)
-    return dict(env["conn"].execute("SELECT * FROM requests WHERE id = ?", (w["job"],)).fetchone())
+    return dict(env["conn"].execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE id = ?", (w["job"],)).fetchone())
 
 
 def jobs_end(env):
@@ -696,6 +698,7 @@ def test_a_call_with_no_answer_in_time_fails_and_its_job_is_cancelled(cve):
 
 
 def test_a_call_to_a_machine_thats_off_fails_at_once_queueing_nothing(cve):
+    names.machine_number(cve["conn"], "air")      # (a machine core knows, as its node's report made it: TYPES-19)
     save(cve, "scan", scan(machine="air"))
     rid = fire(cve, "scan", {})
     run = run_of(cve, rid)

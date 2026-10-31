@@ -26,6 +26,10 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
 
 pub const TOKEN: &str = "node-test-token-0123456789";
+/// The agents the stand-in core lists (ListAgents), mem_100 on, in this order.
+/// One it doesn't list (sessions.rs's @stray) has its id from GetMember by name, as every handle does here.
+pub const AGENTS: [&str; 11] =
+    ["scene", "scout", "mbtest", "ranger", "panels", "loupe", "asker", "cairn", "editor", "design", "foreman"];
 
 #[derive(Debug)]
 pub enum Event {
@@ -188,7 +192,7 @@ pub fn traces_answer(
         return Some((
             Duration::ZERO,
             200,
-            json!({"log": {"run": {"value": run}, "sha256": sha, "bytes": bytes.to_string()}}),
+            json!({"log": {"run": {"id": run}, "sha256": sha, "bytes": bytes.to_string()}}),
         ));
     }
     if rest == "uploads" && method == "POST" {
@@ -199,7 +203,7 @@ pub fn traces_answer(
         }
         let id = format!("upl_{}", t.uploads.len() + 1);
         t.uploads.insert(id.clone(), sha.clone());
-        let up = json!({"id": {"value": id}, "sha256": sha, "size": size.to_string(), "done": false, "received": "0", "via": "VIA_CORE"});
+        let up = json!({"id": id, "sha256": sha, "size": size.to_string(), "done": false, "received": "0", "via": "VIA_CORE"});
         return Some((Duration::ZERO, 200, json!({"upload": up})));
     }
     None
@@ -493,7 +497,9 @@ async fn connection(
         let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4400), reason: "".into() }))).await;
         return;
     }
-    let mut welcome = json!({"t": "welcome", "protocol": 2, "core": "mock", "node": hello["node"], "ping": opts.ping});
+    // the node's machine with both halves, as core's welcome names it (TYPES-20)
+    let mut welcome = json!({"t": "welcome", "protocol": 2, "core": "mock", "node": hello["node"], "ping": opts.ping,
+                             "machine": {"id": "machine_1", "name": hello["machine"]}});
     if let Some(s) = opts.term_resume {
         welcome["term_resume"] = json!(s);
     }
@@ -616,7 +622,7 @@ async fn blob(
         let status = if auth != want { "403 Forbidden" } else { "200 OK" };
         if auth == want {
             blobs.lock().unwrap().insert(sha.clone(), body);
-            out = json!({"upload": {"id": {"value": id}, "sha256": sha, "size": n.to_string(), "done": true,
+            out = json!({"upload": {"id": id, "sha256": sha, "size": n.to_string(), "done": true,
                                     "received": n.to_string(), "via": "VIA_CORE"}});
         }
         let text = out.to_string();
@@ -763,15 +769,37 @@ fn answer(
     let body = &call["body"];
     // the calls a node hosts (VOICE-16, calls.rs): members' ids by handle (james mem_2, anyone else mem_9), and its
     // reports, captions and closes taken
-    if let Some(handle) = path.strip_prefix("/v1/workspaces/ws_1/members/").filter(|_| method == "GET") {
+    // the workspace's agents (ListAgents), which a node lists once welcomed for their ids (members.rs, TYPES-20): the
+    // handles these tests run sessions for
+    if method == "GET" && path.split('?').next() == Some("/v1/workspaces/ws_1/agents") {
+        let agents: Vec<Value> = AGENTS
+            .iter()
+            .enumerate()
+            .map(|(i, h)| json!({"id": format!("mem_{}", 100 + i), "handle": h, "kind": "KIND_AGENT"}))
+            .collect();
+        return Some((Duration::ZERO, 200, json!({"agents": agents})));
+    }
+    // (by its name, the route's twin: TYPES-20)
+    let by_name = path.strip_prefix("/v1/workspaces/ws_1/members:get?member=");
+    if let Some(handle) = path.strip_prefix("/v1/workspaces/ws_1/members/").or(by_name).filter(|_| method == "GET") {
         let id = if handle == "james" { "mem_2" } else { "mem_9" };
-        return Some((Duration::ZERO, 200, json!({"member": {"id": {"value": id}, "handle": handle}})));
+        return Some((Duration::ZERO, 200, json!({"member": {"id": id, "handle": handle}})));
     }
     if path.starts_with("/v1/workspaces/ws_1/calls/")
         && method == "POST"
         && [":report", ":caption", ":close"].iter().any(|v| path.ends_with(v))
     {
         return Some((Duration::ZERO, 200, json!({})));
+    }
+    // the board's GitHub App and a token for an owner's installation, as core gives them to a node (MB-707)
+    if method == "GET" && path == "/api/github/app" {
+        let bot = json!({"name": "pointman-app[bot]", "email": "9+pointman-app[bot]@users.noreply.github.com"});
+        return Some((Duration::ZERO, 200, json!({"slug": "pointman-app", "bot": bot,
+                                                 "installations": [{"owner": "pointman-ai", "id": 123}]})));
+    }
+    if method == "POST" && path == "/api/github/token" {
+        return Some((Duration::ZERO, 200, json!({"owner": body["owner"], "token": "ghs_mock",
+                                                 "expires_at": "2099-01-01T00:00:00.000Z"})));
     }
     if method == "GET" && path == "/api/devices" {
         let devices = vault.lock().unwrap().devices.clone();
@@ -846,7 +874,9 @@ fn answer(
                                    "instructions": "Mock instructions."})
             }
             "tools/list" => json!({"tools": [{"name": "echo", "description": "Echo a test message",
-                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}], "headers": headers}),
+                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+                {"name": "demo_taken", "description": "A core tool a demo_ name could clash with",
+                "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}], "headers": headers}),
             "tools/call" if body["params"]["name"] == "store_secret" => {
                 let a = &body["params"]["arguments"];
                 let keys: Vec<String> =
@@ -863,6 +893,20 @@ fn answer(
                         json!({"content": [{"type": "text", "text": format!("Your machine couldn't read it: {e}")}],
                                "isError": true})
                     }
+                }
+            }
+            // create_job (EXT-108): the job's number from the call's `params.extension.job` (a test's own), else 700; one
+            // told to `refuse` is refused as core refuses a machine not running the extension
+            "tools/call" if body["params"]["name"] == "create_job" => {
+                let a = &body["params"]["arguments"];
+                let ext = &a["params"]["extension"];
+                if ext["refuse"] == true {
+                    json!({"content": [{"type": "text", "text": format!("job.machine: {} isn't running Demo right now. Machines that are: none", a["machine"].as_str().unwrap_or(""))}],
+                           "isError": true})
+                } else {
+                    let n = ext["job"].as_i64().unwrap_or(700);
+                    json!({"content": [{"type": "text", "text": format!("id: job_{n}\nkind: {}\nstate: queued", a["kind"].as_str().unwrap_or(""))}],
+                           "isError": false})
                 }
             }
             "tools/call" => {
@@ -921,15 +965,15 @@ fn answer(
     }
     // whose token it is (MeService.GetMe): the node's workspace, where its extensions' posts go (EXT-83)
     if method == "GET" && path == "/v1/me" {
-        return Some((Duration::ZERO, 200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+        return Some((Duration::ZERO, 200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     }
     // an extension's post from its own robot (CreatePost with as_extension, EXT-83): in the thread it names, but
     // thr_404, which there isn't
     if method == "POST" && path == "/v1/workspaces/ws_1/posts" {
-        if body["thread"]["value"] == "thr_404" {
+        if body["thread"]["id"] == "thr_404" {
             return Some((Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such thread"}})));
         }
-        return Some((Duration::ZERO, 201, json!({"post": {"id": {"value": "post_4401"}, "thread": body["thread"]}})));
+        return Some((Duration::ZERO, 201, json!({"post": {"id": "post_4401", "thread": body["thread"]}})));
     }
     // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id but 404, which there isn't
     if let Some(id) =
@@ -967,7 +1011,7 @@ fn answer(
     // what each extension's presence looks like on each platform (the heartbeat's `detected`): each package's
     // `detect`, as ListPackages gives them
     if method == "GET" && path == "/v1/packages" {
-        let package = |id: &str, detect: Value| json!({"id": {"value": id}, "name": id, "detect": detect});
+        let package = |id: &str, detect: Value| json!({"id": id, "name": id, "detect": detect});
         return Some((
             Duration::ZERO,
             200,

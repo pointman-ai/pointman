@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 import secrets
 
-from . import db, devices
+from . import db, devices, names
 from .admin import hash_token
 
 MAX = 5                                 # a person's machines at once
@@ -32,21 +32,12 @@ ALL = "all"                             # `--nodes all` is every node (node/src/
 
 # where a machine is named. CLAIMS bind, key, trust or name it; THERE is what runs on it, or did. A machine its owner
 # removed keeps what ran there, so only its CLAIMS are checked when they add it again
-CLAIMS = ("SELECT 1 FROM node_machines WHERE lower(machine) = ?",
-          "SELECT 1 FROM machine_keys WHERE lower(machine) = ?",
-          "SELECT 1 FROM machine_devices WHERE lower(machine) = ?",
+CLAIMS = ("SELECT 1 FROM node_machines n JOIN machines mc ON mc.id = n.machine_id WHERE lower(mc.name) = ?",
+          "SELECT 1 FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id WHERE lower(mc.name) = ?",
+          "SELECT 1 FROM machine_devices d JOIN machines mc ON mc.id = d.machine_id WHERE lower(mc.name) = ?",
           f"SELECT 1 FROM devices WHERE kind = '{devices.MACHINE}' AND lower(name) = ?",
           "SELECT 1 FROM tokens WHERE lower(name) = ?")
-THERE = ("SELECT 1 FROM members WHERE lower(machine) = ? OR lower(spawned_machine) = ? OR lower(wake_machine) = ?",
-         "SELECT 1 FROM resident_sessions WHERE lower(machine) = ?",
-         "SELECT 1 FROM machine_sessions WHERE lower(machine) = ?",
-         "SELECT 1 FROM agent_settings WHERE lower(machine) = ?",
-         "SELECT 1 FROM requests WHERE lower(machine) = ?",
-         "SELECT 1 FROM secrets WHERE lower(machine) = ?",
-         "SELECT 1 FROM terminals WHERE lower(machine) = ?",
-         "SELECT 1 FROM panes WHERE lower(machine) = ?",
-         "SELECT 1 FROM node_health WHERE lower(machine) = ?",
-         "SELECT 1 FROM machine_metrics WHERE lower(machine) = ?")
+THERE = ("SELECT 1 FROM machines WHERE lower(name) = ?",)     # (every name stored anywhere is one: TYPES-19)
 
 
 class Refused(Exception):
@@ -58,8 +49,8 @@ class Refused(Exception):
 def of(conn, member_id: int) -> list[dict]:
     """This person's machines, oldest first, each with its node's member and token."""
     return [dict(r) for r in conn.execute(
-        """SELECT o.*, t.last_used FROM owned_machines o JOIN tokens t ON t.id = o.token_id
-           WHERE o.member_id = ? ORDER BY o.created_at, o.machine""", (member_id,))]
+        """SELECT o.*, mc.name AS machine, t.last_used FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
+           JOIN tokens t ON t.id = o.token_id WHERE o.member_id = ? ORDER BY o.created_at, mc.name""", (member_id,))]
 
 
 def owned(conn, token_id: int | None) -> bool:
@@ -90,7 +81,8 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
                         (member_id,)).fetchone()[0]
     if mine >= MAX:
         raise Refused("machine_limit", f"you have {mine} machines, the most you can: remove one first")
-    row = conn.execute("SELECT * FROM owned_machines WHERE lower(machine) = ?", (name.lower(),)).fetchone()
+    row = conn.execute("""SELECT o.*, mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
+                          WHERE lower(mc.name) = ?""", (name.lower(),)).fetchone()
     again = dict(row) if row is not None and row["member_id"] == member_id and row["token_id"] is None \
         and row["machine"] == name else None
     if (row is not None and again is None) or taken(conn, name, online, again):
@@ -108,21 +100,24 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
     token_id = conn.execute("""INSERT INTO tokens (name, role, token_hash, member_id, created_at, kind)
                                VALUES (?, 'daemon', ?, ?, ?, 'node') RETURNING id""",
                             (name, hash_token(token), node_id, t)).fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?)", (token_id, name, t))
-    out = conn.execute("""INSERT INTO owned_machines (machine, workspace_id, member_id, node_id, token_id, asked_by,
+    n = names.machine_number(conn, name, make=True)
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)", (token_id, n, t))
+    out = conn.execute("""INSERT INTO owned_machines (machine_id, workspace_id, member_id, node_id, token_id, asked_by,
                                                       created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-                          ON CONFLICT (machine) DO UPDATE SET workspace_id = excluded.workspace_id,
+                          ON CONFLICT (machine_id) DO UPDATE SET workspace_id = excluded.workspace_id,
                           token_id = excluded.token_id, asked_by = excluded.asked_by, created_at = excluded.created_at
-                          RETURNING *""", (name, workspace_id, member_id, node_id, token_id, asked_by, t)).fetchone()
-    return token, dict(out)
+                          RETURNING *""", (n, workspace_id, member_id, node_id, token_id, asked_by, t)).fetchone()
+    return token, {**dict(out), "machine": name}
 
 
 def remove(conn, member_id: int, machine: str) -> dict | None:
     """Take one of this person's machines away: its token, and what the token made the machine's (above). The
     machine's row (before), with `left`, the fingerprints of devices whose joins hung from its key; None when it
     isn't one of theirs. Inside a transaction."""
-    row = conn.execute("SELECT * FROM owned_machines WHERE machine = ? AND member_id = ? AND token_id IS NOT NULL",
-                       (machine, member_id)).fetchone()
+    n = names.machine_number(conn, machine, make=False)
+    row = conn.execute("""SELECT o.*, mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id
+                          WHERE o.machine_id = ? AND o.member_id = ? AND o.token_id IS NOT NULL""",
+                       (n, member_id)).fetchone()
     if row is None:
         return None
     token_id = row["token_id"]
@@ -134,9 +129,9 @@ def remove(conn, member_id: int, machine: str) -> dict | None:
         devices.unjoin(conn, [g["id"] for g in gone])
         conn.execute("DELETE FROM devices WHERE id = ?", (d["id"],))
         left += [g["fingerprint"] for g in gone]
-    conn.execute("DELETE FROM machine_devices WHERE machine = ?", (machine,))
-    conn.execute("DELETE FROM machine_keys WHERE machine = ? AND (token_name = ? OR approved_token_name = ?)",
-                 (machine, token_name, token_name))
+    conn.execute("DELETE FROM machine_devices WHERE machine_id = ?", (n,))
+    conn.execute("DELETE FROM machine_keys WHERE machine_id = ? AND (token_name = ? OR approved_token_name = ?)",
+                 (n, token_name, token_name))
     conn.execute("DELETE FROM node_machines WHERE token_id = ?", (token_id,))
     conn.execute("DELETE FROM tokens WHERE id = ?", (token_id,))       # (owned_machines.token_id goes NULL)
     return {**dict(row), "left": left}

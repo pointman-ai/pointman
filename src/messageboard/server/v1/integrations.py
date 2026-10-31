@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ...typed import jobparams
 from .. import db as core_db
+from .. import names
 from . import extensions
 from .common import ApiError, Workspace, caller, conn, encode, person, workspace
 
@@ -50,12 +51,13 @@ async def sign_in(extension: str, body: SignIn, request: Request, w: Workspace =
             oauth.check_extension(extension)
             t = core_db.now()
             with core_db.transaction(c):
-                return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                           created_at, updated_at)
                                     VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                                  (core_db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
                                                                                 "started_by": p.handle})),
-                                  p.handle, p.member_id, body.machine, w.id, t, t)).fetchone()[0]
+                                  p.handle, p.member_id, names.known_machine(c,
+                                                                              body.machine), w.id, t, t)).fetchone()[0]
         finally:
             c.close()
 

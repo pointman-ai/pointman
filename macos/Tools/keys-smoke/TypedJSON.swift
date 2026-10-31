@@ -1,13 +1,13 @@
 import Foundation
 
 /// Answers as the typed calls send them (TYPES-11), for the checks' stand-in cores: protobuf's JSON, camelCase, each id
-/// its own message (`{"value": "post_7110"}`), kinds as prefixed enums, and what an answer names in its `linked`.
+/// its own message (`{"id": "post_7110"}`), kinds as prefixed enums, and what an answer names in its `linked`.
 enum TypedJSON {
-    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["value": "\(prefix)_\(n)"] }
+    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["id": "\(prefix)_\(n)"] }
 
     /// A member's summary, as Linked carries it.
     static func member(_ n: Int, _ handle: String, _ name: String, person: Bool = false) -> [String: Any] {
-        ["id": id("mem", n), "handle": handle, "name": name, "kind": person ? "KIND_PERSON" : "KIND_AGENT"]
+        ["id": "mem_\(n)", "handle": handle, "name": name, "kind": person ? "KIND_PERSON" : "KIND_AGENT"]
     }
 
     static let james = member(9, "james", "James Briggs", person: true)
@@ -17,7 +17,7 @@ enum TypedJSON {
     /// A post: its words as its one text block; in a side thread (answering its root) when `sideOf`.
     static func post(_ n: Int, thread: Int, by: Int, _ text: String, at: String, sideOf: Int? = nil,
                      extra: [String: Any] = [:]) -> [String: Any] {
-        var p: [String: Any] = ["id": id("post", n), "thread": id("thr", thread), "author": id("mem", by), "createdAt": at,
+        var p: [String: Any] = ["id": "post_\(n)", "thread": id("thr", thread), "author": id("mem", by), "createdAt": at,
                                 "blocks": [["text": ["markdown": text]]]]
         if let sideOf {
             p["sideOf"] = id("post", sideOf)
@@ -29,7 +29,7 @@ enum TypedJSON {
 
     /// A thread's summary, as Linked carries it.
     static func threadSummary(_ n: Int, channel: Int = 3, title: String) -> [String: Any] {
-        ["id": id("thr", n), "channel": id("ch", channel), "title": title]
+        ["id": "thr_\(n)", "channel": id("ch", channel), "title": title]
     }
 
     /// What's around a root: its side thread's line.
@@ -38,8 +38,8 @@ enum TypedJSON {
     }
 
     /// GetMe's answer: James, owner of ws_1.
-    static let me: [String: Any] = ["me": ["id": id("mem", 9), "handle": "james", "name": "James", "kind": "KIND_PERSON",
-                                           "workspaces": [["id": id("ws", 1), "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"]]]]
+    static let me: [String: Any] = ["me": ["id": "mem_\(9)", "handle": "james", "name": "James", "kind": "KIND_PERSON",
+                                           "workspaces": [["id": "ws_\(1)", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"]]]]
 
     static func data(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 }
@@ -51,7 +51,7 @@ extension TypedJSON {
                       linked: [String: Any] = [:]) -> BoardEvent? {
         let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
         let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-        var e: [String: Any] = ["id": ["value": cursor], "time": "2026-10-22T07:00:00Z", "workspace": id("ws", 1), key: payload]
+        var e: [String: Any] = ["id": cursor, "time": "2026-10-22T07:00:00Z", "workspace": id("ws", 1), key: payload]
         if let channel { e["channel"] = id("ch", channel) }
         if let thread { e["thread"] = id("thr", thread) }
         guard let page = try? BoardV1.decode(Components.Schemas.ListEventsResponse.self, from: data(["events": [e], "linked": linked]))

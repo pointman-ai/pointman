@@ -132,9 +132,13 @@ enum DeviceKey {
 
     /// `blob` is this device's key from now on, in the old one's place.
     static func adopt(_ blob: Data) throws {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
+        kept.withLock { $0 = nil }
         try store(blob, needs: signsUnasked)
     }
+
+    /// Reads the kept key's item now (off the main thread, at launch), so the first use answers from memory (MB-739).
+    static func preload() { _ = try? stored() }
 
     /// The public half as core and the nodes take it: X9.63, base64.
     static func publicKey() throws -> String { try key().publicKeyX963.base64EncodedString() }
@@ -161,18 +165,32 @@ enum DeviceKey {
     /// Tests on the simulator: `raw`, a stand-in key, kept as this device's, as made to ask for `needs` (nil:
     /// one made before that was written down), so a replacement can be run.
     static func keepForTests(_ raw: Data, needs: String?) throws {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
+        kept.withLock { $0 = nil }
         try store(raw, needs: needs)
     }
     #endif
 
     /// Forgets the key (a reset, or one the enclave voided): the next use makes a new one.
     static func forget() {
-        SecItemDelete(query() as CFDictionary)
+        if !Keychain.inMemoryOnly { SecItemDelete(query() as CFDictionary) }
+        kept.withLock { $0 = nil }
         UserDefaults.standard.removeObject(forKey: DeviceRegistration.registeredKey)
     }
 
     // MARK: - the Keychain
+
+    /// What the Keychain gave for the key, kept for the app's life (MB-720): every signature read the item again, and
+    /// on the Mac a read of an item that trusts only another build's signature asks for the login password each time
+    /// (James, 1018 [27041]: "I had to allow maybe 20 times over and over"). Read once a launch now; it holds only the
+    /// enclave's handle, which no other device can use. Nil until read, and when there's none.
+    private static let kept = Locked<(blob: Data, needs: String?)?>(nil)
+    #if DEBUG
+    /// how many times the Keychain itself was read for the key, for tests
+    nonisolated(unsafe) static var keychainReads = 0
+    /// Tests: the next use reads the Keychain again.
+    static func dropKeptForTests() { kept.withLock { $0 = nil } }
+    #endif
 
     private static func query() -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
@@ -181,6 +199,11 @@ enum DeviceKey {
 
     /// the key's blob, and what it was made to ask for (nil for one made before that was kept)
     private static func stored() throws -> (blob: Data, needs: String?)? {
+        if let held = kept.withLock({ $0 }) { return held }
+        if Keychain.inMemoryOnly { return nil }           // a harness or a test: a key of its own, in memory (MB-740)
+        #if DEBUG
+        keychainReads += 1
+        #endif
         var q = query()
         q[kSecReturnData as String] = true
         q[kSecReturnAttributes as String] = true
@@ -191,16 +214,21 @@ enum DeviceKey {
         guard let item = out as? [String: Any], let blob = item[kSecValueData as String] as? Data else {
             throw Problem.keychain(errSecDecode)
         }
-        return (blob, item[kSecAttrDescription as String] as? String)
+        let found = (blob: blob, needs: item[kSecAttrDescription as String] as? String)
+        kept.withLock { $0 = found }
+        return found
     }
 
     private static func store(_ blob: Data, needs: String?) throws {
+        if Keychain.inMemoryOnly { kept.withLock { $0 = (blob: blob, needs: needs) }; return }
         var q = query()
         q[kSecValueData as String] = blob
         q[kSecAttrDescription as String] = needs
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else { throw Problem.keychain(status) }
+        // a duplicate: what's kept is another's, so the next use reads it rather than trust this one
+        kept.withLock { $0 = status == errSecSuccess ? (blob: blob, needs: needs) : nil }
     }
 }
 
@@ -208,12 +236,14 @@ enum DeviceKey {
 enum SignedPayload {
     /// `fields` plus `ws`, `machine`, `ts` (whole seconds) and a fresh 32-hex `nonce`. A nil field
     /// goes as JSON null. With no `machine` (a join or a leave, which hold on every machine) it's left out.
+    /// The machine is signed by its name, which core and the nodes check (permissions.md, terminals-signing.md),
+    /// though since TYPES-20 the apps keep it by id: signing `machine_1` refused every Approve and open (TYPES-28).
     static func make(ws: String, machine: String?, _ fields: [String: Any?], now: Date = Date(),
                      nonce: String = SignedPayload.nonce()) throws -> String {
         var all: [String: Any] = [:]
         for (k, v) in fields { all[k] = v ?? NSNull() }
         all["ws"] = ws
-        if let machine { all["machine"] = machine }
+        if let machine { all["machine"] = MachineNames.shared.name(machine) }
         all["ts"] = Int(now.timeIntervalSince1970)
         all["nonce"] = nonce
         let data = try JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .withoutEscapingSlashes])

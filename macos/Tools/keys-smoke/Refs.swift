@@ -14,21 +14,28 @@ import SwiftUI
     guard let api = model.api else { check("refs: an API", false); return }
     let act = MacActions(model: model, nav: nav)
     func asked() -> RefSelection.Entry? { RefSelection.shared.asked }
+    var fieldWaits = 0                                          // the last picker's, for each check's line
     func said() -> String {
         "asked \(asked().map { "\($0.title): \($0.targets.map(\.title))" } ?? "none"), keys in \(String(describing: nav.keysIn)), "
             + "path \(nav.detailPath), thread \(String(describing: nav.thread)), sidebar \(String(describing: nav.sidebar)), "
             + "notice \(model.notice ?? "none"), posts focus asked \(nav.postsFocus), "
-            + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")"
+            + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), "
+            + "sheet \(window.attachedSheet.map { "up, its keys in \($0.firstResponder.map { String(describing: type(of: $0)) } ?? "none")" } ?? "none"), "
+            + "picker's field took the keys after \(fieldWaits) waits of 0.25 s"
     }
     /// keys into the sheet when one's up (the picker's field), else the window
     @MainActor func send(_ keys: String..., gap: Double = 0.3) async {
         for k in keys { await press(k, window: window.attachedSheet ?? window, gap: gap) }
     }
-    /// ⌥⌘L: whether its picker came up, and for what
+    /// ⌥⌘L: whether its picker came up, and for what. Up means its field has the keys, as a person sees its cursor: the
+    /// field takes them a beat after the sheet shows (KeyPicker's onAppear and task), and a Return sent before that can go
+    /// nowhere: likely why the header step failed now and then (MB-702: main and ddc83b8f failed it, 0969296b passed)
     @MainActor func openPicker() async -> RefSelection.Entry? {
         await press("opt+cmd+l", window: window, gap: 0.9)
-        for _ in 0..<8 where window.attachedSheet == nil { await settle(0.25) }
-        return window.attachedSheet == nil ? nil : asked()
+        func typing() -> Bool { window.attachedSheet?.firstResponder is NSTextView }
+        fieldWaits = 0
+        for _ in 0..<12 where !typing() { await settle(0.25); fieldWaits += 1 }
+        return typing() ? asked() : nil
     }
     @MainActor func backOut() async {
         if window.attachedSheet != nil { await send("escape", gap: 0.6) }
@@ -76,29 +83,29 @@ import SwiftUI
     // the thread Relay, as the typed GetThread answers it: Loupe's post from the machine studio, about PFE-12 and PFE-13
     func post(_ id: Int, _ text: String, by: Int, extra: [String: Any] = [:]) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
-        var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_160"], "author": ["value": "mem_\(by)"],
+        var p: [String: Any] = ["id": "post_\(id)", "thread": ["id": "thr_160"], "author": ["id": "mem_\(by)"],
                                 "createdAt": at, "blocks": [["text": ["markdown": text]]]]
         p.merge(extra) { _, new in new }
         return p
     }
     let head: [String: Any] = [
-        "thread": ["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 2],
+        "thread": ["id": "thr_160", "channel": ["id": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 2],
         "posts": [post(1600, "The relay's plan, for the board's traffic in Asia.", by: 9),
                   post(1601, "Its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: 6,
-                       extra: ["machine": ["value": "studio"], "tasks": [["value": "task_12"], ["value": "task_13"]]]),
+                       extra: ["machine": ["name": "studio"], "tasks": [["id": "task_12"], ["id": "task_13"]]]),
                   post(1602, "Thanks, switching it over.", by: 9)],
-        "linked": ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
-                               ["id": ["value": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
-                   "threads": [["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay"]],
-                   "tasks": [["id": ["value": "task_12"], "ref": "PFE-12", "title": "Ship the relay",
+        "linked": ["members": [["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                               ["id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+                   "threads": [["id": "thr_160", "channel": ["id": "ch_3"], "title": "Relay"]],
+                   "tasks": [["id": "task_12", "ref": "PFE-12", "title": "Ship the relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]],
-                             ["id": ["value": "task_13"], "ref": "PFE-13", "title": "Relay numbers",
+                             ["id": "task_13", "ref": "PFE-13", "title": "Relay numbers",
                               "state": ["name": "Done", "category": "CATEGORY_DONE"]]]]]
     let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, json(head)) }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }

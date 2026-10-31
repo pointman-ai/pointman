@@ -19,9 +19,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/github.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 
 service GithubService {
   // Whether GitHub is connected, and what to give GitHub to connect a repo.
@@ -89,7 +88,7 @@ message GetGithubResponse {
 }
 
 message OfferGithubAppRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The organisation that owns the App; unset: the owner's own account.
   optional string org = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}$"];
   // Its name on GitHub, unique there; unset: Pointman.
@@ -97,14 +96,14 @@ message OfferGithubAppRequest {
 }
 message OfferGithubAppResponse {
   // Who got the one-time link: the board's owner.
-  MemberId sent_to = 1;
+  MemberRef sent_to = 1;
   // The DM thread it's in.
-  ThreadId thread = 2;
+  ThreadRef thread = 2;
   Linked linked = 3;
 }
 
 message GetGithubLinkRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The link: a PR, issue or commit on github.com.
   string url = 2 [(buf.validate.field).string = {min_len: 1, max_len: 2000, prefix: "https://github.com/"}];
 }
@@ -114,7 +113,7 @@ message GetGithubLinkResponse {
 }
 
 message CreateGithubIssueRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
   // The repo, owner/name; unset: the project's.
@@ -126,7 +125,7 @@ message CreateGithubIssueResponse {
 }
 
 message ListGithubFollowsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListGithubFollowsResponse {
@@ -136,7 +135,7 @@ message ListGithubFollowsResponse {
 }
 
 message CreateGithubFollowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The repo and the channel that follows it.
   GithubFollow follow = 2 [(buf.validate.field).required = true];
 }
@@ -146,14 +145,14 @@ message CreateGithubFollowResponse {
 }
 
 message DeleteGithubFollowRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The follow.
-  GithubFollowId github_follow = 2 [(buf.validate.field).required = true];
+  GithubFollowRef github_follow = 2 [(buf.validate.field).required = true];
 }
 message DeleteGithubFollowResponse {}
 
 message ListGithubReposRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListGithubReposResponse {
@@ -163,7 +162,7 @@ message ListGithubReposResponse {
 }
 
 message RenameGithubRepoRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Its old name: owner/name.
   string from_repo = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"];
   // Its new name.
@@ -175,14 +174,14 @@ message RenameGithubRepoResponse {
 }
 
 message ConnectGithubInstallationsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 message ConnectGithubInstallationsResponse {
   GithubConnectLinks links = 1;
 }
 
 message ListGithubInstallationsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListGithubInstallationsResponse {
@@ -192,8 +191,8 @@ message ListGithubInstallationsResponse {
 }
 
 message DeleteGithubInstallationRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The installation.
-  GithubInstallationId github_installation = 2 [(buf.validate.field).required = true];
+  GithubInstallationRef github_installation = 2 [(buf.validate.field).required = true];
 }
 message DeleteGithubInstallationResponse {}

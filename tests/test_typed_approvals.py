@@ -6,7 +6,7 @@ from datetime import datetime
 
 from messageboard.server import approvals
 from tests.test_agent_profiles import say
-from tests.test_approvals import ASK, ASKER, READ, james_device, signed
+from tests.test_approvals import ASK, ASKER, READ, james_device, machine, signed
 from tests.test_dependencies import index, world  # noqa: F401  (fixtures)
 from tests.test_profile_upgrades import land, loupe
 from tests.test_terminals import core, sign  # noqa: F401  (core: a fixture)
@@ -33,7 +33,8 @@ def test_a_card_listed_read_approved_and_denied(core):  # noqa: F811
     [card] = got["approvals"]
     me = got["linked"]["members"][0]
     assert (me["handle"], me["kind"]) == ("james", "KIND_PERSON")
-    assert card == {"id": {"value": a["id"]}, "kind": "KIND_COMMAND", "person": me["id"], "machine": "studio",
+    assert card == {"id": a["id"], "kind": "KIND_COMMAND", "person": {"id": me["id"], "name": "james"},
+                    "machines": [machine(core["data"], "studio")],
                     "askedBy": a["asked_by"], "command": "pm import-mcp", "summary": ASK["summary"],
                     "routes": CARD["routes"], "limit": 2, "requestSha256": a["request_sha256"], "state": "STATE_PENDING",
                     "createdAt": card["createdAt"], "expiresAt": card["expiresAt"]}
@@ -63,9 +64,9 @@ def test_a_card_listed_read_approved_and_denied(core):  # noqa: F811
     denied = ok(c.post(f"{NEXT}/approvals/{b['id']}:deny", headers=james))["approval"]
     assert denied["state"] == "STATE_DENIED"
     assert ok(c.get(f"{NEXT}/approvals/{b['id']}", headers=james))["approval"]["state"] == "STATE_DENIED"
-    assert [x["id"]["value"] for x in ok(c.get(f"{NEXT}/approvals", params={"state": "denied"}, headers=james))["approvals"]] \
+    assert [x["id"] for x in ok(c.get(f"{NEXT}/approvals", params={"state": "denied"}, headers=james))["approvals"]] \
         == [b["id"]]
-    assert [x["id"]["value"] for x in ok(c.get(f"{NEXT}/approvals", headers=james))["approvals"]] == [b["id"], a["id"]]
+    assert [x["id"] for x in ok(c.get(f"{NEXT}/approvals", headers=james))["approvals"]] == [b["id"], a["id"]]
 
 
 def test_what_approvals_refuse(core):  # noqa: F811
@@ -94,7 +95,7 @@ def test_a_read_card_keeps_what_its_hash_covers(core):  # noqa: F811
     assert (card["kind"], card["lasts"], card["asker"]) == ("KIND_READ", "43200s", ASKER)
     assert "limit" not in card    # 0: a read card's calls aren't counted
     rebuilt = {"command": card["command"], "routes": card["routes"], "limit": card.get("limit", 0),
-               "machine": card["machine"], "expires_at": a["expires_at"], "kind": "read",
+               "machine": ", ".join(m["name"] for m in card["machines"]), "expires_at": a["expires_at"], "kind": "read",
                "lasts": int(card["lasts"].rstrip("s")), "asker": card["asker"]}
     assert approvals.canonical_sha256(rebuilt) == card["requestSha256"] == a["request_sha256"]
     assert ok(c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james,
@@ -102,9 +103,9 @@ def test_a_read_card_keeps_what_its_hash_covers(core):  # noqa: F811
 
 
 def allow(w, card):
-    fields = {"op": "approval", "id": card["id"]["value"], "request_sha256": card["requestSha256"], "ws": "ws_1",
-              "machine": card["machine"]}
-    return w.c.post(f"{NEXT}/approvals/{card['id']['value']}:approve", headers=w.james,
+    fields = {"op": "approval", "id": card["id"], "request_sha256": card["requestSha256"], "ws": "ws_1",
+              "machine": ", ".join(m["name"] for m in card["machines"])}
+    return w.c.post(f"{NEXT}/approvals/{card['id']}:approve", headers=w.james,
                     json={"signed": sign(w.key, w.fp, **fields)})
 
 
@@ -116,12 +117,15 @@ def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa:
     """A spawn's setup card (AP4): typed whole (its needs, rules and plan), and approved through /next, core runs its
     plan as the person on /v1 before it answers."""
     w = world
+    studio = machine(w.data, "studio")      # core has heard of it (its node's report makes it, TYPES-19)
     say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe\nReview the settings screen.")
     [a] = pending(w)
-    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']['value']}", headers=w.james))["approval"]
+    got = ok(w.c.get(f"{NEXT}/approvals/{a['id']}", headers=w.james))
+    card = got["approval"]
     assert card["kind"] == "KIND_SETUP"
+    ux2 = next(m["id"] for m in got["linked"]["members"] if m["handle"] == "ux2")   # made by the spawn, asleep
     assert card["setup"] == {
-        "profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": {"value": "studio"},
+        "profile": {"id": "loupe"}, "version": "0.3.0", "agent": {"id": ux2, "name": "ux2"}, "machine": studio,
         "needs": [{"id": "loupe", "kind": "NEED_KIND_NODE", "required": True, "why": "the profile @ux2 is made from",
                    "state": "NEED_STATE_OK", "name": "Loupe"},
                   {"id": "opendesign", "kind": "NEED_KIND_NODE", "required": True, "why": "Makes the designs.",
@@ -131,14 +135,14 @@ def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa:
                    "state": "NEED_STATE_NOT_IN_CATALOGUE", "action": "NEED_ACTION_ADD"}],
         "rules": ["Bash(xcodebuild:*)"]}
     assert card["plan"] == [{"method": "POST", "path": f"{V1}/extensions/opendesign:install",
-                             "body": {"nodes": [{"value": "studio"}]}}]       # InstallExtension, typed
+                             "body": {"nodes": [{"name": "studio"}]}}]       # InstallExtension, typed
     got = ok(allow(w, card))["approval"]
     assert got["state"] == "STATE_DONE"
     assert [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [
         ("POST", f"{V1}/extensions/opendesign:install", 200)]
     audit = ok(w.c.get(f"{NEXT}/auditEvents", headers=w.james))
     install = next(x for x in audit["auditEvents"] if x["action"] == "extension.install")
-    assert next(m["handle"] for m in audit["linked"]["members"] if m["id"] == install["by"]) == "james"
+    assert next(m["handle"] for m in audit["linked"]["members"] if m["id"] == install["by"]["id"]) == "james"
 
 
 def test_an_upgrade_card_approved_through_next(world):  # noqa: F811
@@ -147,9 +151,9 @@ def test_an_upgrade_card_approved_through_next(world):  # noqa: F811
     w = world
     land(w.data, loupe(rules='["Bash(xcodebuild:*)", "Bash(npm:*)"]'))
     a = next(x for x in pending(w) if x["kind"] == "KIND_UPGRADE")
-    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']['value']}", headers=w.james))["approval"]
+    card = ok(w.c.get(f"{NEXT}/approvals/{a['id']}", headers=w.james))["approval"]
     assert card["kind"] == "KIND_UPGRADE"
-    assert card["upgrade"] == {"profile": "loupe", "fromVersion": "0.3.0", "toVersion": "0.4.0",
+    assert card["upgrade"] == {"profile": {"id": "loupe"}, "fromVersion": "0.3.0", "toVersion": "0.4.0",
                                "added": {"rules": ["Bash(npm:*)"]}}
     approve = f"{V1}/extensions/loupe:approve"                                  # ApproveExtension, typed
     assert card["plan"] == [{"method": "POST", "path": approve, "body": {"version": "0.4.0"}}]
@@ -164,10 +168,10 @@ def test_the_approvals_doors():
 
     got = {m["method"]: (m["http"], m["path"], m["mcp"], m["cli"], m["callers"]) for s in doors(descriptors())["services"]
            if s["file"] == "pointman/v1/approvals_service.proto" for m in s["methods"]}
-    w = "/v1/workspaces/{workspace}/approvals"
+    w = "/v1/workspaces/{workspace.id}/approvals"       # a path holds each reference's id (TYPES-20)
     assert got == {
         "ListApprovals": ("GET", w, None, "pointman approvals list", ["people"]),
-        "GetApproval": ("GET", f"{w}/{{approval}}", None, "pointman approvals get", ["people"]),
-        "ApproveApproval": ("POST", f"{w}/{{approval}}:approve", None, "pointman approvals approve", ["people"]),
-        "DenyApproval": ("POST", f"{w}/{{approval}}:deny", None, "pointman approvals deny", ["people"]),
+        "GetApproval": ("GET", f"{w}/{{approval.id}}", None, "pointman approvals get", ["people"]),
+        "ApproveApproval": ("POST", f"{w}/{{approval.id}}:approve", None, "pointman approvals approve", ["people"]),
+        "DenyApproval": ("POST", f"{w}/{{approval.id}}:deny", None, "pointman approvals deny", ["people"]),
     }

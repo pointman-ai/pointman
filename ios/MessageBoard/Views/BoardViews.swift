@@ -393,7 +393,8 @@ struct CategoryView: View {
             let merged = p.threads + older
             if merged != threads { threads = merged }
             model.channelCache[channelId] = merged
-            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostAt) })
+            model.prefetch(threads: (merged.filter { $0.unread > 0 } + merged.filter { $0.unread == 0 }.prefix(AppModel.prefetchInView))
+                .prefix(AppModel.prefetchInView).map { ($0.id, $0.lastPostAt) })      // the unread, then the newest read
             if !loaded { hasMore = p.hasMore; nextPage = p.next }
             loaded = true
             failure = nil

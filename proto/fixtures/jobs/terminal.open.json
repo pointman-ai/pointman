@@ -23,7 +23,7 @@
   "typed": {
     "terminalOpen": {
       "terminal": {
-        "value": "term_88"
+        "id": "term_88"
       },
       "kind": "KIND_SHELL",
       "folder": "~/Documents",
@@ -56,7 +56,7 @@
   "typedResult": {
     "terminalOpen": {
       "terminal": {
-        "value": "term_88"
+        "id": "term_88"
       },
       "kind": "KIND_SHELL",
       "folder": "/Users/james/Documents",

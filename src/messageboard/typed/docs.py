@@ -3,7 +3,7 @@ today's /v1 docs routes."""
 
 from __future__ import annotations
 
-from pointman.v1 import docs_service_pb2 as ds, ids_pb2
+from pointman.v1 import docs_service_pb2 as ds, refs_pb2
 
 from ..server.v1 import docs as v1_docs
 from . import convert
@@ -23,7 +23,7 @@ def ListDocs(req: ds.ListDocsRequest, x: Call) -> ds.ListDocsResponse:
 
 
 def PublishDocs(req: ds.PublishDocsRequest, x: Call) -> ds.PublishDocsResponse:
-    return ds.PublishDocsResponse(job=ids_pb2.JobId(value=v1_docs.publish_docs(w=x.w, p=x.p, c=x.c).job))
+    return ds.PublishDocsResponse(job=refs_pb2.JobRef(id=v1_docs.publish_docs(w=x.w, p=x.p, c=x.c).job))
 
 
 IMPLS = {"DocService.ListDocs": ListDocs, "DocService.PublishDocs": PublishDocs}

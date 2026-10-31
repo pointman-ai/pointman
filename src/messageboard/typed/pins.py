@@ -3,7 +3,7 @@ PostPinService's list, over today's /v1 pins routes. Yours alone, like bookmarks
 
 from __future__ import annotations
 
-from pointman.v1 import conversations_pb2, ids_pb2, posts_service_pb2 as ps
+from pointman.v1 import conversations_pb2, refs_pb2, posts_service_pb2 as ps
 
 from ..server.v1 import pins as v1_pins
 from ..server.v1.models import NewPostPin
@@ -14,9 +14,9 @@ from .routes import Call
 
 def pin_pb(o) -> conversations_pb2.PostPin:
     """/v1's PostPinOut (Refs) as a PostPin (ids; Linked has their summaries)."""
-    return conversations_pb2.PostPin(post=ids_pb2.PostId(value=o.post.id), thread=ids_pb2.ThreadId(value=o.thread.id),
-                                     channel=ids_pb2.ChannelId(value=o.channel.id), side=o.side,
-                                     pinned_at=convert.stamp(o.pinned_at), author=ids_pb2.MemberId(value=o.author.id),
+    return conversations_pb2.PostPin(post=refs_pb2.PostRef(id=o.post.id), thread=refs_pb2.ThreadRef(id=o.thread.id),
+                                     channel=refs_pb2.ChannelRef(id=o.channel.id), side=o.side,
+                                     pinned_at=convert.stamp(o.pinned_at), author=refs_pb2.MemberRef(id=o.author.id),
                                      excerpt=o.excerpt, missing=o.post.state == "missing")
 
 
@@ -31,12 +31,12 @@ def ListPostPins(req: ps.ListPostPinsRequest, x: Call) -> ps.ListPostPinsRespons
 
 
 def PinPost(req: ps.PinPostRequest, x: Call) -> ps.PinPostResponse:
-    pin = pin_pb(v1_pins.pin_post(req.post.value, NewPostPin(side=req.side), w=x.w, p=x.p, c=x.c))
+    pin = pin_pb(v1_pins.pin_post(req.post.id, NewPostPin(side=req.side), w=x.w, p=x.p, c=x.c))
     return ps.PinPostResponse(pin=pin, linked=convert.linked(x, pin))
 
 
 def UnpinPost(req: ps.UnpinPostRequest, x: Call) -> ps.UnpinPostResponse:
-    v1_pins.unpin_post(req.post.value, w=x.w, p=x.p, c=x.c)
+    v1_pins.unpin_post(req.post.id, w=x.w, p=x.p, c=x.c)
     return ps.UnpinPostResponse()
 
 

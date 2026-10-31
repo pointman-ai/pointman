@@ -1,11 +1,14 @@
 # Core's image, with the Linux node in it, the search service's (deploy/search: Qdrant's API and the
 # embedding model) and the edge's (deploy/caddy-build: Caddy with the Cloudflare DNS module), built here and pushed to GHCR: the server only pulls them (James, thread 5922: its own
-# Rust build ran it out of memory on 9 Oct). deploy/push.sh starts this for the commit it deploys and waits
-# for it; a commit built once isn't built again.
+# Rust build ran it out of memory on 9 Oct). It runs on every push (FLOW-54) and sets pointman/core-image on the
+# commit, so a release only looks that up; deploy/push.sh and release.suite still start it by hand for a commit it lacks.
+# A commit built once isn't built again.
 name: core image
-run-name: core image ${{ inputs.sha }}
+run-name: core image ${{ inputs.sha || github.sha }}
 
 on:
+  push:
+    branches: ['**']
   workflow_dispatch:
     inputs:
       sha:
@@ -16,20 +19,27 @@ permissions:
   contents: read
   packages: write
 
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+
+# a push to a branch replaces the branch's run of an older head (WIP pushes would queue a release head behind them);
+# a run started by hand for a commit is one a commit, and a release finds either by its title
 concurrency:
-  group: core-image-${{ inputs.sha }}
+  group: core-image-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   image:
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ env.SHA }}
       # the commit core says it runs (github_evidence.deployed_commit: its own deploys, and the commit of the
       # node it serves), which git archive used to write in when the server built from it
-      - run: echo "${{ inputs.sha }}" > src/messageboard/DEPLOYED
+      - run: echo "${{ env.SHA }}" > src/messageboard/DEPLOYED
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -41,7 +51,7 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/pointman-ai/pointman-core:${{ inputs.sha }}
+          tags: ghcr.io/pointman-ai/pointman-core:${{ env.SHA }}
           # the Rust stage is reused while node/, crates/, themes/, keys/, settings/ and the extensions' SDK don't change
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -52,7 +62,7 @@ jobs:
           context: deploy/search
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/pointman-ai/pointman-search:${{ inputs.sha }}
+          tags: ghcr.io/pointman-ai/pointman-search:${{ env.SHA }}
           cache-from: type=gha,scope=search
           cache-to: type=gha,mode=max,scope=search
       # the edge: Caddy with the Cloudflare DNS module, for the one *.pointman.network certificate (MB-515), and the
@@ -63,12 +73,39 @@ jobs:
           file: deploy/caddy-build/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }}
+          tags: ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }}
           cache-from: type=gha,scope=caddy
           cache-to: type=gha,mode=max,scope=caddy
       # the deploy's Caddyfile parses and provisions with that Caddy, so a mistake fails here, not on the server; the
       # Cloudflare module checks a token's shape as it provisions, so a stand-in has a real one's (40 characters)
       - run: |
           docker run --rm -e MB_DOMAIN=board.example.com -e CLOUDFLARE_API_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-            -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }} \
+            -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }} \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  # the commit's check, for whoever releases it: pointman/core-image as a commit status, pending while this runs
+  pending:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }} -f state=pending -f context=pointman/core-image
+          -f description="running" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  result:
+    if: always() && github.event.deleted != true && needs.image.result != 'cancelled'   # an old head's cancelled run sets nothing
+    needs: [image, pending]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - run: >
+          gh api repos/${{ github.repository }}/statuses/${{ env.SHA }}
+          -f state=${{ needs.image.result == 'success' && 'success' || 'failure' }} -f context=pointman/core-image
+          -f description="core image ${{ needs.image.result }}" -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}

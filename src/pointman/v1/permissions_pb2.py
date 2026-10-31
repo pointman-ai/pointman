@@ -22,12 +22,13 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dpointman/v1/permissions.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x15pointman/v1/ids.proto\"\xf3\x04\n\nPermission\x12+\n\x02id\x18\x01 \x01(\x0b\x32\x19.pointman.v1.PermissionIdB\x04\xe2\x41\x01\x08\x12\x0c\n\x04rule\x18\x02 \x01(\t\x12)\n\x04list\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.PermissionList\x12\'\n\x07machine\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MachineId\x12\x0c\n\x04\x66ile\x18\x05 \x01(\t\x12\x0b\n\x03why\x18\x06 \x01(\t\x12-\n\x08\x61sked_by\x18\x07 \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x04\xe2\x41\x01\x03\x12\x32\n\x05state\x18\x08 \x01(\x0e\x32\x1d.pointman.v1.Permission.StateB\x04\xe2\x41\x01\x03\x12\x34\n\ndecided_by\x18\t \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x19\n\x06\x64\x65vice\x18\n \x01(\tB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12\x19\n\x06result\x18\x0b \x01(\tB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\"y\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_OPEN\x10\x01\x12\x12\n\x0eSTATE_APPROVED\x10\x02\x12\x0f\n\x0bSTATE_ADDED\x10\x03\x12\x10\n\x0cSTATE_FAILED\x10\x04\x12\x12\n\x0eSTATE_DECLINED\x10\x05:L\xea\x41I\n\x16pointman.ai/Permission\x12/workspaces/{workspace}/permissions/{permission}B\r\n\x0b_decided_byB\t\n\x07_deviceB\t\n\x07_result\"\xb7\x01\n\x0ePermissionRule\x12)\n\x04list\x18\x01 \x01(\x0e\x32\x1b.pointman.v1.PermissionList\x12\x0c\n\x04rule\x18\x02 \x01(\t:l\xea\x41i\n\x1apointman.ai/PermissionRule\x12Kworkspaces/{workspace}/machines/{machine}/permissionRules/{permission_rule}*\xcf\x01\n\x0ePermissionList\x12\x1f\n\x1bPERMISSION_LIST_UNSPECIFIED\x10\x00\x12\x19\n\x15PERMISSION_LIST_ALLOW\x10\x01\x12\x17\n\x13PERMISSION_LIST_ASK\x10\x02\x12\x18\n\x14PERMISSION_LIST_DENY\x10\x03\x12#\n\x1fPERMISSION_LIST_AUTO_MODE_ALLOW\x10\x04\x12)\n%PERMISSION_LIST_AUTO_MODE_ENVIRONMENT\x10\x05\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dpointman/v1/permissions.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x16pointman/v1/refs.proto\"\x9c\x05\n\nPermission\x12,\n\x02id\x18\x01 \x01(\tB \xe2\x41\x01\x08\xbaH\x19r\x14\x32\x12^perm_[1-9][0-9]*$\xd8\x01\x01\x12\x0c\n\x04rule\x18\x02 \x01(\t\x12)\n\x04list\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.PermissionList\x12(\n\x07machine\x18\x04 \x01(\x0b\x32\x17.pointman.v1.MachineRef\x12\x0c\n\x04\x66ile\x18\x05 \x01(\t\x12\x0b\n\x03why\x18\x06 \x01(\t\x12.\n\x08\x61sked_by\x18\x07 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03\x12\x32\n\x05state\x18\x08 \x01(\x0e\x32\x1d.pointman.v1.Permission.StateB\x04\xe2\x41\x01\x03\x12\x35\n\ndecided_by\x18\t \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12>\n\x06\x64\x65vice\x18\n \x01(\tB)\xe2\x41\x01\x03\xbaH\"r 2\x1e^[0-9A-F]{4}(-[0-9A-F]{4}){3}$H\x01\x88\x01\x01\x12\x19\n\x06result\x18\x0b \x01(\tB\x04\xe2\x41\x01\x03H\x02\x88\x01\x01\"y\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_OPEN\x10\x01\x12\x12\n\x0eSTATE_APPROVED\x10\x02\x12\x0f\n\x0bSTATE_ADDED\x10\x03\x12\x10\n\x0cSTATE_FAILED\x10\x04\x12\x12\n\x0eSTATE_DECLINED\x10\x05:L\xea\x41I\n\x16pointman.ai/Permission\x12/workspaces/{workspace}/permissions/{permission}B\r\n\x0b_decided_byB\t\n\x07_deviceB\t\n\x07_result\"\xb7\x01\n\x0ePermissionRule\x12)\n\x04list\x18\x01 \x01(\x0e\x32\x1b.pointman.v1.PermissionList\x12\x0c\n\x04rule\x18\x02 \x01(\t:l\xea\x41i\n\x1apointman.ai/PermissionRule\x12Kworkspaces/{workspace}/machines/{machine}/permissionRules/{permission_rule}*\xcf\x01\n\x0ePermissionList\x12\x1f\n\x1bPERMISSION_LIST_UNSPECIFIED\x10\x00\x12\x19\n\x15PERMISSION_LIST_ALLOW\x10\x01\x12\x17\n\x13PERMISSION_LIST_ASK\x10\x02\x12\x18\n\x14PERMISSION_LIST_DENY\x10\x03\x12#\n\x1fPERMISSION_LIST_AUTO_MODE_ALLOW\x10\x04\x12)\n%PERMISSION_LIST_AUTO_MODE_ENVIRONMENT\x10\x05\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,7 +36,7 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.permissions_pb2
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_PERMISSION'].fields_by_name['id']._loaded_options = None
-  _globals['_PERMISSION'].fields_by_name['id']._serialized_options = b'\342A\001\010'
+  _globals['_PERMISSION'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\031r\0242\022^perm_[1-9][0-9]*$\330\001\001'
   _globals['_PERMISSION'].fields_by_name['asked_by']._loaded_options = None
   _globals['_PERMISSION'].fields_by_name['asked_by']._serialized_options = b'\342A\001\003'
   _globals['_PERMISSION'].fields_by_name['state']._loaded_options = None
@@ -43,19 +44,19 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PERMISSION'].fields_by_name['decided_by']._loaded_options = None
   _globals['_PERMISSION'].fields_by_name['decided_by']._serialized_options = b'\342A\001\003'
   _globals['_PERMISSION'].fields_by_name['device']._loaded_options = None
-  _globals['_PERMISSION'].fields_by_name['device']._serialized_options = b'\342A\001\003'
+  _globals['_PERMISSION'].fields_by_name['device']._serialized_options = b'\342A\001\003\272H\"r 2\036^[0-9A-F]{4}(-[0-9A-F]{4}){3}$'
   _globals['_PERMISSION'].fields_by_name['result']._loaded_options = None
   _globals['_PERMISSION'].fields_by_name['result']._serialized_options = b'\342A\001\003'
   _globals['_PERMISSION']._loaded_options = None
   _globals['_PERMISSION']._serialized_options = b'\352AI\n\026pointman.ai/Permission\022/workspaces/{workspace}/permissions/{permission}'
   _globals['_PERMISSIONRULE']._loaded_options = None
   _globals['_PERMISSIONRULE']._serialized_options = b'\352Ai\n\032pointman.ai/PermissionRule\022Kworkspaces/{workspace}/machines/{machine}/permissionRules/{permission_rule}'
-  _globals['_PERMISSIONLIST']._serialized_start=946
-  _globals['_PERMISSIONLIST']._serialized_end=1153
-  _globals['_PERMISSION']._serialized_start=130
-  _globals['_PERMISSION']._serialized_end=757
-  _globals['_PERMISSION_STATE']._serialized_start=521
-  _globals['_PERMISSION_STATE']._serialized_end=642
-  _globals['_PERMISSIONRULE']._serialized_start=760
-  _globals['_PERMISSIONRULE']._serialized_end=943
+  _globals['_PERMISSIONLIST']._serialized_start=1017
+  _globals['_PERMISSIONLIST']._serialized_end=1224
+  _globals['_PERMISSION']._serialized_start=160
+  _globals['_PERMISSION']._serialized_end=828
+  _globals['_PERMISSION_STATE']._serialized_start=592
+  _globals['_PERMISSION_STATE']._serialized_end=713
+  _globals['_PERMISSIONRULE']._serialized_start=831
+  _globals['_PERMISSIONRULE']._serialized_end=1014
 # @@protoc_insertion_point(module_scope)

@@ -199,10 +199,32 @@ impl Seen {
 }
 
 /// What the session hooks (the extension host: rota) say before a run: its env and the account it's on.
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Clone)]
 pub struct Prepared {
+    /// A required credential could not be delivered: no process may start.
+    pub error: Option<String>,
     pub env: Vec<(String, String)>,
     pub account: Option<String>,
+}
+
+impl Prepared {
+    fn without_hooks(spec: &dyn ClientSpec) -> Self {
+        Self {
+            error: spec.client_key().map(|_| "the client's vault key delivery is not available".into()),
+            ..Default::default()
+        }
+    }
+}
+
+// Prepared env can contain vault values. Debug output must never expose them.
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("env", &self.env.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("account", &self.account)
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 /// The session hooks (patchbay's extension host, as the Python node's RunHooks): before each run, and after. What
@@ -229,7 +251,7 @@ fn preparing(
 ) -> SessionPrepareRequest {
     SessionPrepareRequest {
         run: wire::run_id(run_id).into(),
-        handle: wire::member(handle).into(),
+        agent: wire::member(handle).into(),
         client: client.to_string(),
         folder: folder.to_string_lossy().into_owned(),
         model: model.map(str::to_string),
@@ -249,7 +271,7 @@ fn ended_with(
     use session_ended_request::Status;
     SessionEndedRequest {
         run: wire::run_id(run_id).into(),
-        handle: wire::member(&meta.handle).into(),
+        agent: wire::member(&meta.handle).into(),
         client: meta.client.clone(),
         account: meta.account.clone(),
         status: match status {
@@ -266,7 +288,7 @@ fn ended_with(
     }
 }
 
-fn tool_note(live: &wire::RunId, seq: i64, name: String, state: agents_tool_request::State) -> AgentsToolRequest {
+fn tool_note(live: &wire::RunRef, seq: i64, name: String, state: agents_tool_request::State) -> AgentsToolRequest {
     AgentsToolRequest { live: live.clone().into(), seq, name, state: state.into(), ..Default::default() }
 }
 
@@ -414,9 +436,9 @@ pub fn keep(logs: &Path, run_id: i64, client: &str, extensions: Option<&Path>, a
     if let Some(dir) = extensions {
         crate::clientmanifest::set_dir(dir);
     }
-    match crate::clientspec::named(client) {
-        Some(spec) => spec.keep(logs, run_id, argv),
-        None => keep_failed(logs, run_id, &format!("no client {client:?}")),
+    match crate::clientspec::resolve(client) {
+        Ok(spec) => spec.keep(logs, run_id, argv),
+        Err(why) => keep_failed(logs, run_id, &why),
     }
 }
 
@@ -793,7 +815,11 @@ impl Runs {
     /// What the hooks (rota) say for a session the node starts other than a run (a resident one): its env
     /// and account. None while there are no hooks.
     pub async fn prepare(&self, info: Value) -> Option<Prepared> {
-        let hooks = self.hooks.lock().unwrap().clone()?;
+        let hooks = self.hooks.lock().unwrap().clone();
+        let Some(hooks) = hooks else {
+            let spec = crate::clientspec::named(info["client"].as_str().unwrap_or(""))?;
+            return spec.client_key().map(|_| Prepared::without_hooks(spec));
+        };
         let text = |k: &str| info[k].as_str().unwrap_or("").to_string();
         let connectors: Vec<String> =
             info["connectors"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
@@ -871,8 +897,11 @@ impl Runs {
             Some(h) => {
                 h.prepare(preparing(s.run_id, s.handle, s.client, s.folder, s.model.as_deref(), &s.connectors)).await
             }
-            None => Prepared::default(),
+            None => Prepared::without_hooks(spec),
         };
+        if let Some(error) = prepared.error {
+            return Err(error);
+        }
         let p = |ext: &str| file(&self.logs, s.run_id, ext);
         spec.ready(&self.logs, s.run_id)?;
         if s.prompt.is_empty() {
@@ -1285,11 +1314,22 @@ impl Runs {
         let got = match hooks {
             Some(h) => {
                 let (handle, client) = (&meta.handle, &meta.client);
-                h.prepare(preparing(run_id, handle, client, &launch.folder, launch.model.as_deref(), &launch.connectors))
-                    .await
+                h.prepare(preparing(
+                    run_id,
+                    handle,
+                    client,
+                    &launch.folder,
+                    launch.model.as_deref(),
+                    &launch.connectors,
+                ))
+                .await
             }
-            None => Prepared::default(),
+            None => Prepared::without_hooks(spec),
         };
+        if let Some(error) = got.error {
+            warn!("run {run_id}: could not prepare another start: {error}");
+            return None;
+        }
         let p = |ext: &str| file(&self.logs, run_id, ext);
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-stuck.json")));
         for ext in ["exit", "stuck"] {
@@ -1341,6 +1381,10 @@ impl Runs {
                 &launch.connectors,
             ))
             .await;
+        if let Some(error) = got.error {
+            warn!("run {run_id}: could not prepare another account: {error}");
+            return None;
+        }
         if got.account.is_none() || got.account == meta.account {
             return None;
         }
@@ -1390,11 +1434,22 @@ impl Runs {
         let got = match hooks {
             Some(h) => {
                 let (handle, client) = (&meta.handle, &meta.client);
-                h.prepare(preparing(run_id, handle, client, &launch.folder, launch.model.as_deref(), &launch.connectors))
-                    .await
+                h.prepare(preparing(
+                    run_id,
+                    handle,
+                    client,
+                    &launch.folder,
+                    launch.model.as_deref(),
+                    &launch.connectors,
+                ))
+                .await
             }
-            None => Prepared::default(),
+            None => Prepared::without_hooks(spec),
         };
+        if let Some(error) = got.error {
+            warn!("run {run_id}: could not prepare a restart: {error}");
+            return None;
+        }
         // the part before keeps its own log beside the new one's
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-restarted.json")));
         let _ = std::fs::remove_file(p("exit"));
@@ -1706,6 +1761,98 @@ mod tests {
         let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         path
+    }
+
+    #[test]
+    fn prepared_debug_never_prints_env_values() {
+        let prepared =
+            Prepared { env: vec![("VENDOR_KEY".into(), "fixture-secret-value".into())], ..Default::default() };
+        let debug = format!("{prepared:?}");
+        assert!(debug.contains("VENDOR_KEY"));
+        assert!(!debug.contains("fixture-secret-value"));
+    }
+
+    struct DeniedKey;
+
+    impl Hooks for DeniedKey {
+        fn prepare(
+            &self,
+            _: SessionPrepareRequest,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Prepared> + Send + '_>> {
+            Box::pin(async {
+                Prepared {
+                    error: Some("the client's vault key could not be opened".into()),
+                    // A conflicting account/env must not bypass the error on a limit retry.
+                    account: Some("another".into()),
+                    env: vec![("VENDOR_KEY".into(), "fixture-secret-value".into())],
+                }
+            })
+        }
+        fn ended(
+            &self,
+            _: SessionEndedRequest,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_key_preparation_prevents_initial_and_every_retry_launch() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mbn-key-no-launch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let keeper = dir.join("keeper");
+        let marker = dir.join("launched");
+        std::fs::write(&keeper, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&keeper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let stream = Stream::with_wait(std::time::Duration::from_millis(10), Default::default());
+        let mut runs = Runs::new(stream, dir.join("logs"));
+        Arc::get_mut(&mut runs).unwrap().keeper = keeper;
+        runs.set_hooks(Arc::new(DeniedKey));
+        let argv = vec!["claude".into(), "--session-id".into(), "fixture-session".into()];
+        let error = runs
+            .start(Start {
+                client: "claude",
+                run_id: 1,
+                handle: "scene",
+                thread: 9,
+                connectors: vec![],
+                model: None,
+                argv: argv.clone(),
+                env: vec![],
+                folder: &dir,
+                prompt: "hello",
+                live: None,
+                system: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(error.contains("vault key"));
+        let launch = Launch { argv, env: vec![], folder: dir.clone(), model: None, connectors: vec![] };
+        let mut meta = Meta {
+            client: "claude".into(),
+            run_id: 1,
+            handle: "scene".into(),
+            thread: 9,
+            account: Some("previous".into()),
+            keeper: None,
+            cost_before: None,
+            moves: 0,
+            launch: None,
+            restarted: false,
+            live: false,
+        };
+        let spec = &crate::claude::Claude;
+        assert!(runs.start_again(spec, &mut meta, Some(&launch), false, false).await.is_none());
+        assert!(runs.move_on(spec, &mut meta, Some(&launch), 1, None, None).await.is_none());
+        assert!(runs.carry_on_after_restart(spec, &mut meta, Some(&launch)).await.is_none());
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(!marker.exists(), "no keeper process may start");
+        assert!(!file(&dir.join("logs"), 1, "prompt").exists());
+        let persisted = std::fs::read_to_string(file(&dir.join("logs"), 1, "meta.json")).unwrap();
+        assert!(!persisted.contains("fixture-secret-value"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

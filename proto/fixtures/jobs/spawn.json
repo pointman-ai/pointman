@@ -23,33 +23,37 @@
   },
   "typed": {
     "spawn": {
-      "handle": "typesjobs",
+      "agent": {
+        "name": "typesjobs"
+      },
       "type": "claude",
       "dir": "~/Documents",
-      "threadId": {
-        "value": "thr_5918"
+      "thread": {
+        "id": "thr_5918"
       },
-      "channelId": {
-        "value": "ch_61"
+      "channel": {
+        "id": "ch_61"
       },
       "spawnedBy": {
-        "value": "mem_9"
+        "id": "mem_9"
       },
-      "cardId": {
-        "value": "post_19846"
+      "card": {
+        "id": "post_19846"
       },
       "model": "claude-opus-5-5",
-      "profile": "shipwright",
+      "profile": {
+        "id": "shipwright"
+      },
       "profileVersion": "0.4.1",
       "resident": false,
       "task": "TYPES-6, step 3: the job kinds typed",
       "setup": {
         "approvals": [
           {
-            "value": "apr_301"
+            "id": "apr_301"
           },
           {
-            "value": "apr_302"
+            "id": "apr_302"
           }
         ],
         "ran": true
@@ -61,8 +65,8 @@
   },
   "typedResult": {
     "spawn": {
-      "messageId": {
-        "value": "post_19853"
+      "post": {
+        "id": "post_19853"
       }
     }
   }

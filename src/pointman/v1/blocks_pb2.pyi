@@ -5,8 +5,8 @@ from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import any_pb2 as _any_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import traces_pb2 as _traces_pb2
 from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
@@ -50,7 +50,7 @@ class Block(_message.Message):
     CUSTOM_FIELD_NUMBER: _ClassVar[int]
     EMPTY_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_ANSWER_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.BlockId
+    id: str
     name: str
     text: Text
     chart: Chart
@@ -65,7 +65,7 @@ class Block(_message.Message):
     custom: Custom
     empty: Empty
     extension_answer: ExtensionAnswer
-    def __init__(self, id: _Optional[_Union[_ids_pb2.BlockId, _Mapping]] = ..., name: _Optional[str] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ..., extension_answer: _Optional[_Union[ExtensionAnswer, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., text: _Optional[_Union[Text, _Mapping]] = ..., chart: _Optional[_Union[Chart, _Mapping]] = ..., list: _Optional[_Union[List, _Mapping]] = ..., files: _Optional[_Union[Files, _Mapping]] = ..., code: _Optional[_Union[Code, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., ask: _Optional[_Union[Ask, _Mapping]] = ..., spawn: _Optional[_Union[Spawn, _Mapping]] = ..., input: _Optional[_Union[Input, _Mapping]] = ..., view: _Optional[_Union[View, _Mapping]] = ..., custom: _Optional[_Union[Custom, _Mapping]] = ..., empty: _Optional[_Union[Empty, _Mapping]] = ..., extension_answer: _Optional[_Union[ExtensionAnswer, _Mapping]] = ...) -> None: ...
 
 class Text(_message.Message):
     __slots__ = ("markdown", "heading")
@@ -362,7 +362,7 @@ class List(_message.Message):
         title: str
         subtitle: str
         markdown: str
-        who: _ids_pb2.MemberId
+        who: _refs_pb2.MemberRef
         at: _timestamp_pb2.Timestamp
         link: str
         badge: str
@@ -371,7 +371,7 @@ class List(_message.Message):
         context: str
         note: str
         swipe: _containers.RepeatedCompositeFieldContainer[Input.Actions.Button]
-        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., subtitle: _Optional[str] = ..., markdown: _Optional[str] = ..., who: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., link: _Optional[str] = ..., badge: _Optional[str] = ..., icon: _Optional[str] = ..., tone: _Optional[_Union[Tone, str]] = ..., context: _Optional[str] = ..., note: _Optional[str] = ..., swipe: _Optional[_Iterable[_Union[Input.Actions.Button, _Mapping]]] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., subtitle: _Optional[str] = ..., markdown: _Optional[str] = ..., who: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., link: _Optional[str] = ..., badge: _Optional[str] = ..., icon: _Optional[str] = ..., tone: _Optional[_Union[Tone, str]] = ..., context: _Optional[str] = ..., note: _Optional[str] = ..., swipe: _Optional[_Iterable[_Union[Input.Actions.Button, _Mapping]]] = ...) -> None: ...
     STYLE_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
@@ -393,12 +393,12 @@ class Files(_message.Message):
         ALT_FIELD_NUMBER: _ClassVar[int]
         WIDTH_FIELD_NUMBER: _ClassVar[int]
         HEIGHT_FIELD_NUMBER: _ClassVar[int]
-        file: _ids_pb2.FileId
-        version: _ids_pb2.FileVersionId
+        file: _refs_pb2.FileRef
+        version: _refs_pb2.FileVersionRef
         alt: str
         width: float
         height: float
-        def __init__(self, file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., alt: _Optional[str] = ..., width: _Optional[float] = ..., height: _Optional[float] = ...) -> None: ...
+        def __init__(self, file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ..., alt: _Optional[str] = ..., width: _Optional[float] = ..., height: _Optional[float] = ...) -> None: ...
     FILES_FIELD_NUMBER: _ClassVar[int]
     files: _containers.RepeatedCompositeFieldContainer[Files.FileRef]
     def __init__(self, files: _Optional[_Iterable[_Union[Files.FileRef, _Mapping]]] = ...) -> None: ...
@@ -517,13 +517,13 @@ class Ask(_message.Message):
         AT_FIELD_NUMBER: _ClassVar[int]
         POST_FIELD_NUMBER: _ClassVar[int]
         HOW_FIELD_NUMBER: _ClassVar[int]
-        by: _ids_pb2.MemberId
+        by: _refs_pb2.MemberRef
         choice: int
         text: str
         at: _timestamp_pb2.Timestamp
-        post: _ids_pb2.PostId
+        post: _refs_pb2.PostRef
         how: Ask.Answer.How
-        def __init__(self, by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., how: _Optional[_Union[Ask.Answer.How, str]] = ...) -> None: ...
+        def __init__(self, by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., choice: _Optional[int] = ..., text: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., how: _Optional[_Union[Ask.Answer.How, str]] = ...) -> None: ...
     class Choice(_message.Message):
         __slots__ = ("options", "pick")
         OPTIONS_FIELD_NUMBER: _ClassVar[int]
@@ -543,13 +543,13 @@ class Ask(_message.Message):
         DEVICE_FIELD_NUMBER: _ClassVar[int]
         rule: str
         list: str
-        machine: _ids_pb2.MachineId
+        machine: _refs_pb2.MachineRef
         why: str
         result: str
-        id: _ids_pb2.PermissionId
+        id: str
         file: str
         device: str
-        def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ..., id: _Optional[_Union[_ids_pb2.PermissionId, _Mapping]] = ..., file: _Optional[str] = ..., device: _Optional[str] = ...) -> None: ...
+        def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ..., id: _Optional[str] = ..., file: _Optional[str] = ..., device: _Optional[str] = ...) -> None: ...
     class Secret(_message.Message):
         __slots__ = ("name", "why")
         NAME_FIELD_NUMBER: _ClassVar[int]
@@ -582,11 +582,11 @@ class Ask(_message.Message):
         PANE_FIELD_NUMBER: _ClassVar[int]
         text: str
         options: _containers.RepeatedCompositeFieldContainer[Ask.Question.Option]
-        id: _ids_pb2.QuestionId
+        id: str
         kind: Ask.Question.Kind
-        machine: _ids_pb2.MachineId
+        machine: _refs_pb2.MachineRef
         pane: str
-        def __init__(self, text: _Optional[str] = ..., options: _Optional[_Iterable[_Union[Ask.Question.Option, _Mapping]]] = ..., id: _Optional[_Union[_ids_pb2.QuestionId, _Mapping]] = ..., kind: _Optional[_Union[Ask.Question.Kind, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., pane: _Optional[str] = ...) -> None: ...
+        def __init__(self, text: _Optional[str] = ..., options: _Optional[_Iterable[_Union[Ask.Question.Option, _Mapping]]] = ..., id: _Optional[str] = ..., kind: _Optional[_Union[Ask.Question.Kind, str]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., pane: _Optional[str] = ...) -> None: ...
     STATE_FIELD_NUMBER: _ClassVar[int]
     ASKER_FIELD_NUMBER: _ClassVar[int]
     DECIDES_FIELD_NUMBER: _ClassVar[int]
@@ -596,14 +596,14 @@ class Ask(_message.Message):
     SECRET_FIELD_NUMBER: _ClassVar[int]
     QUESTION_FIELD_NUMBER: _ClassVar[int]
     state: Ask.State
-    asker: _ids_pb2.MemberId
-    decides: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    asker: _refs_pb2.MemberRef
+    decides: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     answer: Ask.Answer
     choice: Ask.Choice
     permission: Ask.Permission
     secret: Ask.Secret
     question: Ask.Question
-    def __init__(self, state: _Optional[_Union[Ask.State, str]] = ..., asker: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., decides: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., answer: _Optional[_Union[Ask.Answer, _Mapping]] = ..., choice: _Optional[_Union[Ask.Choice, _Mapping]] = ..., permission: _Optional[_Union[Ask.Permission, _Mapping]] = ..., secret: _Optional[_Union[Ask.Secret, _Mapping]] = ..., question: _Optional[_Union[Ask.Question, _Mapping]] = ...) -> None: ...
+    def __init__(self, state: _Optional[_Union[Ask.State, str]] = ..., asker: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., decides: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., answer: _Optional[_Union[Ask.Answer, _Mapping]] = ..., choice: _Optional[_Union[Ask.Choice, _Mapping]] = ..., permission: _Optional[_Union[Ask.Permission, _Mapping]] = ..., secret: _Optional[_Union[Ask.Secret, _Mapping]] = ..., question: _Optional[_Union[Ask.Question, _Mapping]] = ...) -> None: ...
 
 class Spawn(_message.Message):
     __slots__ = ("agent", "client", "machine", "folder", "state", "task", "note", "label")
@@ -629,15 +629,15 @@ class Spawn(_message.Message):
     TASK_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
-    agent: _ids_pb2.MemberId
+    agent: _refs_pb2.MemberRef
     client: str
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     folder: str
     state: Spawn.State
     task: str
     note: str
     label: str
-    def __init__(self, agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., client: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., state: _Optional[_Union[Spawn.State, str]] = ..., task: _Optional[str] = ..., note: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class Input(_message.Message):
     __slots__ = ("checklist", "actions", "form", "credential")
@@ -784,20 +784,20 @@ class ExtensionAnswer(_message.Message):
     TAPPED_BY_FIELD_NUMBER: _ClassVar[int]
     ASKED_ON_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
-    extension: _ids_pb2.ExtensionId
+    extension: _refs_pb2.ExtensionRef
     name: str
     command: str
-    machine: _ids_pb2.MachineId
-    asked_by: _ids_pb2.MemberId
+    machine: _refs_pb2.MachineRef
+    asked_by: _refs_pb2.MemberRef
     state: ExtensionAnswer.State
     error: str
     problems: _containers.RepeatedScalarFieldContainer[str]
-    job: _ids_pb2.JobId
+    job: _refs_pb2.JobRef
     tapped: str
-    tapped_by: _ids_pb2.MemberId
-    asked_on: _ids_pb2.DeviceId
+    tapped_by: _refs_pb2.MemberRef
+    asked_on: _refs_pb2.DeviceRef
     pane: ExtensionAnswer.Pane
-    def __init__(self, extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., command: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[ExtensionAnswer.State, str]] = ..., error: _Optional[str] = ..., problems: _Optional[_Iterable[str]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., tapped: _Optional[str] = ..., tapped_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., asked_on: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., pane: _Optional[_Union[ExtensionAnswer.Pane, _Mapping]] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., name: _Optional[str] = ..., command: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[ExtensionAnswer.State, str]] = ..., error: _Optional[str] = ..., problems: _Optional[_Iterable[str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., tapped: _Optional[str] = ..., tapped_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., asked_on: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., pane: _Optional[_Union[ExtensionAnswer.Pane, _Mapping]] = ...) -> None: ...
 
 class Empty(_message.Message):
     __slots__ = ("title", "note")

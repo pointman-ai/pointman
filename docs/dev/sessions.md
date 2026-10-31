@@ -77,8 +77,10 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.status` | `handle`, `thread` | `{ok, pane, state}`: `working`, `idle`, `blocked`, `exited` or `missing` |
 | `session.prompt` | `handle`, `thread`, `text` | `{ok, state}`: `text` typed in and submitted (queued by Claude Code if it's working) |
 | `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
-| `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
+| `session.list` | | `{ok, sessions: [{agent: {id, name}, pane, state, since, state_since}]}`; `since` is when the session began, `state_since` when the node first saw it in its state (what it tells core, so Chat and Agents agree); `agent` is left out for a session whose agent the node doesn't know |
 | `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
+| `session.screen` | `pane` | `{ok, screen, state, cols, rows, paste}`: its terminal now, row by row with its colours (ANSI), rows joined by `\n`; `paste` when its program has bracketed paste on |
+| `session.keys` | `pane`, `keys` | `{ok, state}`: `keys` typed in as a keyboard sends them; refused once the session has exited |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
 
 - **Where:** one session per agent, in a terminal of its own that a keeper holds ("Own terminals", below). Its
@@ -92,6 +94,35 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
   its program has ended (its keeper says how), `missing` once its keeper's gone.
 - **The prompt** that woke it is the first argument of `argv` (`claude "<prompt>"` starts an
   interactive session with that first message).
+
+### Chat in `pm`: a session opened with no core in the path (PT-12)
+
+When the board can't be reached, or core and the apps disagree, a person on the machine still reaches its agents
+(James, thread 4555 [25669]). Plain `pm`'s Chat screen lists this machine's sessions from `session.list`, asked of the
+node every 2 s, then its other agents, from the board as it last answered: most are woken on a mention for a run that
+ends with its turn, so they have no session to open, and the screen says so beside each where the list has room (PT-13). The time beside a
+session is when its state began, `state_since`, as Agents and Machines show it. Enter opens the
+picked session live:
+- **The screen** is the node's own vt100 copy (`session.screen`), drawn every 120 ms with only the rows that changed,
+  as the apps' session terminals are (terminals.rs `repaint`). Rows are cut at the edge, and a terminal shorter than
+  the session shows its bottom rows, where the prompt is.
+- **Keys** go in as the keyboard sends them (`session.keys`): slash commands, Esc, arrows, Ctrl-C, and answers to a
+  permission question, which `session.prompt` never types. Ctrl-] then `.` goes back to the view, and Ctrl-] twice
+  types one, as `pointman attach` does. A slow answer is never asked again (keys sent twice are typed twice): after
+  10 s the view comes back and says so.
+- **Pastes:** the view turns bracketed paste on in your terminal while a session is open, so a paste of several
+  lines goes in as one, as Claude Code takes it. For a program without it (`paste` false), the brackets are taken out.
+  Claude Code turns it on once, at start, so the node keeps it beside the session's keeper (`sessions/<pane>.paste`):
+  a node that takes a session over after an update starts its screen from what the keeper still held, and gives it
+  bracketed paste again from that file.
+- **Your terminal** keeps its title and its settings: they're put back when you come back to the view. One smaller
+  than the session says so on its last row ("session 120×40, terminal 80×24: cut to fit").
+- **Who:** anyone with `pm` open on the machine, with no card and no check beyond the socket being this user's (James,
+  [25674]: "TUI is a last resort and should be permissive"). The view still never opens in an agent's own session
+  (`POINTMAN_VIEW=off`).
+- **When core is back** there's nothing to sync. The chat is the agent's own session and transcript, as if you'd typed
+  in its terminal. Anything the board should have, the agent posts (ask it to). What it tried to post while core was
+  away failed then, and stays in its context.
 
 ### An extension's commands and events: `ext.call` and `ext.wait` (EXT-23)
 

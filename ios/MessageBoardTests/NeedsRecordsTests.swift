@@ -12,11 +12,11 @@ final class NeedsRecordsTests: XCTestCase {
     /// failed build whose button is a command, an agent's done deploy, and a state Needs you doesn't show.
     static let typed = """
     {"needRecords": [
-     {"id": {"value": "mac-m4/terminals/term_42/id/build"}, "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "app": "terraform", "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40, "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": "7", "updatedAt": "2026-10-13T09:00:00.250000Z"},
-     {"id": {"value": "mac-m4/sessions/scene/question"}, "state": "STATE_BLOCKED", "kind": "KIND_QUESTION", "app": "claude-code", "title": "Bash", "msg": "rm -rf build?", "version": "6", "updatedAt": "2026-10-13T08:59:00Z"},
-     {"id": {"value": "nixos/terminals/term_9/root"}, "state": "STATE_ERROR", "app": "cargo", "title": "cargo test", "msg": "3 tests failed", "action": {"label": "Run it again", "command": {"command": "rerun", "machine": {"value": "nixos"}, "params": {"n": 1}}}, "version": "5", "updatedAt": "2026-10-13T08:58:00Z"},
-     {"id": {"value": "agents/shipwright/deploy"}, "state": "STATE_DONE", "title": "Deploy", "msg": "core is on 09d26b1a", "action": {"label": "See it", "open": "https://board.example.com/healthz"}, "version": "4", "updatedAt": "2026-10-13T08:57:00Z"},
-     {"id": {"value": "mac-m4/terminals/term_1/root"}, "state": "STATE_WORKING", "version": "3", "updatedAt": "2026-10-13T08:56:00Z"}
+     {"id": "mac-m4/terminals/term_42/id/build", "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "app": "terraform", "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40, "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": "7", "updatedAt": "2026-10-13T09:00:00.250000Z"},
+     {"id": "mac-m4/sessions/scene/question", "state": "STATE_BLOCKED", "kind": "KIND_QUESTION", "app": "claude-code", "title": "Bash", "msg": "rm -rf build?", "version": "6", "updatedAt": "2026-10-13T08:59:00Z"},
+     {"id": "nixos/terminals/term_9/root", "state": "STATE_ERROR", "app": "cargo", "title": "cargo test", "msg": "3 tests failed", "action": {"label": "Run it again", "command": {"command": "rerun", "machine": {"name": "nixos"}, "params": {"n": 1}}}, "version": "5", "updatedAt": "2026-10-13T08:58:00Z"},
+     {"id": "agents/shipwright/deploy", "state": "STATE_DONE", "title": "Deploy", "msg": "core is on 09d26b1a", "action": {"label": "See it", "open": "https://board.example.com/healthz"}, "version": "4", "updatedAt": "2026-10-13T08:57:00Z"},
+     {"id": "mac-m4/terminals/term_1/root", "state": "STATE_WORKING", "version": "3", "updatedAt": "2026-10-13T08:56:00Z"}
     ]}
     """
 
@@ -34,7 +34,7 @@ final class NeedsRecordsTests: XCTestCase {
     private var coreList: [Any] {
         ((try? JSONSerialization.jsonObject(with: Data(Self.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
     }
-    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
+    private func id(_ record: Any) -> String? { (record as? [String: Any])?["id"] as? String }
 
     /// core's records without the one with this id, as JSON
     private func coreJSON(without id: String) -> String {
@@ -101,7 +101,7 @@ final class NeedsRecordsTests: XCTestCase {
 
     func testBlockedKindsInWords() throws {
         let words = try ["permission", "question", "auth", "setup", "decision", "other"].map { kind in
-            try records(#"{"needRecords": [{"id": {"value": "core/x"}, "state": "STATE_BLOCKED", "kind": "KIND_\#(kind.uppercased())", "version": "1", "updatedAt": "2026-10-13T09:00:00Z"}]}"#)[0].kindWords
+            try records(#"{"needRecords": [{"id": "core/x", "state": "STATE_BLOCKED", "kind": "KIND_\#(kind.uppercased())", "version": "1", "updatedAt": "2026-10-13T09:00:00Z"}]}"#)[0].kindWords
         }
         XCTAssertEqual(words, ["waiting for permission", "a question", "sign in", "setup", "a decision", nil])
     }
@@ -168,7 +168,7 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertEqual(seen.method, "POST")
         XCTAssertEqual(seen.path, Typed.path("/needRecords:acknowledge"))
         XCTAssertEqual(try JSONSerialization.jsonObject(with: seen.body) as? NSDictionary,
-                       ["record": ["value": "agents/shipwright/deploy"], "version": "4"])
+                       ["record": ["id": "agents/shipwright/deploy"], "version": "4"])
         XCTAssertFalse(model.needsRecords.contains { $0.id == done.id })
         XCTAssertEqual(model.needsYou, 3)
         XCTAssertNil(model.notice)
@@ -230,7 +230,7 @@ final class NeedsRecordsTests: XCTestCase {
         }
         let first = board(), second = board()
         BoardV1.answer(first, with: Core(records: Self.typed, seenStatus: 500, seenWait: 0.4))
-        let other = #"{"needRecords": [{"id": {"value": "nixos/health/disk"}, "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
+        let other = #"{"needRecords": [{"id": "nixos/health/disk", "state": "STATE_ERROR", "title": "Disk nearly full", "version": "2", "updatedAt": "2026-10-13T09:10:00Z"}]}"#
         BoardV1.answer(second, with: Core(records: other))
         let model = AppModel(api: first)
         await model.loadNeedsRecords()
@@ -289,7 +289,7 @@ final class NeedsRecordsTests: XCTestCase {
         let sent = try XCTUnwrap(core.sent.last)
         XCTAssertEqual(sent.path, Typed.path("/needRecords:acknowledge"))
         XCTAssertEqual(try JSONSerialization.jsonObject(with: sent.body) as? NSDictionary,
-                       ["record": ["value": "mac-m4/terminals/term_42/id/a.b+c-d_e"], "version": "3"])
+                       ["record": ["id": "mac-m4/terminals/term_42/id/a.b+c-d_e"], "version": "3"])
     }
 
     // MARK: a terminal's link
@@ -413,7 +413,7 @@ private final class Core: ClientTransport, @unchecked Sendable {
         if wait > 0, path.hasSuffix("/needRecords") { try await Task.sleep(for: .seconds(wait)) }
         if seenWait > 0, path.hasSuffix(":acknowledge") { try await Task.sleep(for: .seconds(seenWait)) }
         let (status, answer): (Int, String) = switch path {
-        case Typed.mePath: (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+        case Typed.mePath: (200, #"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         case let p where p.hasSuffix("/needRecords"):
             getStatus == 200 ? (200, records) : (getStatus, #"{"error": {"code": "unavailable", "message": "core is down"}}"#)
         case let p where p.hasSuffix(":acknowledge"):

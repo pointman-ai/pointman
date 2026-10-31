@@ -400,6 +400,8 @@ mod tests {
         ("agent-toml", "node/src/config.rs", What::Struct("Dir"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("Top"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("Terminals"), "terminals."),
+        ("agent-toml", "node/src/config.rs", What::Struct("LocalTop"), ""),
+        ("agent-toml", "node/src/config.rs", What::Struct("Local"), "local."),
         ("agent-toml", "node/src/config.rs", What::Struct("DeliveriesTop"), ""),
         ("agent-toml", "node/src/config.rs", What::Struct("DeliveriesTable"), "deliveries."),
         ("agent-toml", "node/src/cli/mod.rs", What::Struct("File"), ""),
@@ -412,7 +414,7 @@ mod tests {
         // read only to move it to its extension's config.toml, then to refuse it (MB-383)
         ("agent-toml", "node/src/extensions/settings.rs", What::Gets(None, r#"\bagent_toml\.get\("(\w+)"\)"#), ""),
         ("node-allow", "node/src/wakes.rs", What::Struct("Allow"), ""),
-        ("node-toml", "node/src/awake.rs", What::Struct("NodeToml"), ""),
+        ("node-toml", "node/src/nodetoml.rs", What::Struct("NodeToml"), ""),
         ("wake-toml", "node/src/cli/setup.rs", What::Gets(Some("parse"), r#"\b(?:set|d\.get)\("(\w+)"\)"#), ""),
         (
             "wake-toml",

@@ -12,8 +12,8 @@
 //! `set` and `unset` are for this machine's own settings, which core doesn't keep: `node.extensions.<id>.<key>`, each
 //! extension's settings, in `~/.config/pointman/extensions/<id>/config.toml` (MB-383, extensions/settings.rs), checked
 //! against its schema and written here, and the node starts the extension again when its file changes (`edit`
-//! opens one); and `node.keep_awake`, in `~/.config/pointman/node.toml` (MB-577, awake.rs), which the node looks at
-//! every 2 s.
+//! opens one); and node.toml's, in `~/.config/pointman/node.toml` (nodetoml.rs): `node.keep_awake` (MB-577), which
+//! the node looks at every 2 s, and `node.disk_warn_gb` and `node.disk_fail_gb` (MB-746), at each disk reading.
 
 use std::future::Future;
 use std::process::Command;
@@ -33,8 +33,8 @@ use crate::extensions::settings as ext;
 #[command(after_help = "Your app settings follow you to every device: `pointman config list` shows every one, \
                         `pointman config get` those you set, `pointman config update` changes them; \
                         ~/.config/pointman/app.toml is a copy you can edit, \
-                        and app.<on>.toml each group's and device's (--on). node.keep_awake is this machine's, in \
-                        ~/.config/pointman/node.toml, and node.extensions.<id>.<key> too, in \
+                        and app.<on>.toml each group's and device's (--on). node.keep_awake, node.disk_warn_gb and \
+                        node.disk_fail_gb are this machine's, in ~/.config/pointman/node.toml, and node.extensions.<id>.<key> too, in \
                         ~/.config/pointman/extensions/<id>/config.toml: set and unset change those.")]
 pub struct ConfigArgs {
     #[command(subcommand)]
@@ -77,7 +77,8 @@ pub enum ConfigCmd {
         #[arg(long, value_name = "DEVICE|GROUP")]
         on: Option<String>,
     },
-    /// Set one of this machine's settings, checked: node.keep_awake, or an extension's (node.extensions.<id>.<key>)
+    /// Set one of this machine's settings, checked: node.keep_awake, node.disk_warn_gb, node.disk_fail_gb, or an
+    /// extension's (node.extensions.<id>.<key>)
     Set { key: String, value: String },
     /// Put one of this machine's settings back to its default
     Unset { key: String },
@@ -136,10 +137,19 @@ impl Store for Me {
 }
 
 /// A Config (ConfigService's) as /v1/node/config gives it, which is what appconfig reads: each key's file (`sources`)
-/// as `from`, a device's kind without its prefix (KIND_MOBILE: mobile), and what standard JSON leaves out (a 0, an
-/// empty list or map) put back.
+/// as `from`, a device's kind without its prefix (KIND_MOBILE: mobile), a group's devices by their names (DeviceRefs:
+/// TYPES-20), and what standard JSON leaves out (a 0, an empty list or map) put back.
 fn as_node(config: &Value) -> Value {
     let or = |k: &str, none: Value| config.get(k).filter(|v| !v.is_null()).cloned().unwrap_or(none);
+    let groups: Vec<Value> = config["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let devices: Vec<&Value> = g["devices"].as_array().into_iter().flatten().map(|d| &d["name"]).collect();
+            json!({"name": g["name"], "devices": devices})
+        })
+        .collect();
     let devices: Vec<Value> = config["devices"]
         .as_array()
         .into_iter()
@@ -150,7 +160,7 @@ fn as_node(config: &Value) -> Value {
         })
         .collect();
     json!({"version": config["version"].as_i64().unwrap_or(0), "values": or("values", json!({})),
-           "from": or("sources", json!({})), "groups": or("groups", json!([])), "layers": or("layers", json!([])), "devices": devices})
+           "from": or("sources", json!({})), "groups": groups, "layers": or("layers", json!([])), "devices": devices})
 }
 
 /// Runs one of [`Store`]'s calls here, where nothing else is waiting (`Me`'s calls block).
@@ -226,9 +236,9 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         ConfigCmd::List { on, .. } => on.as_deref().map(str::trim).filter(|o| !o.is_empty()).map(str::to_string),
         _ => None,
     };
-    // `node` is this machine's settings: node.toml's (node.keep_awake) and its extensions' (node.extensions)
+    // `node` is this machine's settings: node.toml's (node.keep_awake, node.disk_*) and its extensions' (node.extensions)
     let whole = key.is_some_and(|k| k.trim().trim_end_matches('.') == "node");
-    if whole || key.is_some_and(|k| k.trim() == keep_awake()) {
+    if whole || key.is_some_and(|k| node_key(k).is_some()) {
         if on.is_some() {
             bail!("--on is for your app settings: node.* are this machine's own");
         }
@@ -254,7 +264,7 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => bail!(
             "{key} isn't one of this machine's settings: set and unset take {} and node.extensions.<id>.<key>. Your \
              app settings are core's: `pointman config update` changes them, `pointman config get` shows them",
-            keep_awake()
+            node_keys().iter().map(|k| k.key.as_str()).collect::<Vec<_>>().join(", ")
         ),
     }
 }
@@ -287,9 +297,9 @@ fn list(key: Option<&str>, docs: bool, default: bool, json: bool, token: Option<
     print!("{}", if docs { with_notes(&keys, &app) } else { app });
     if key.is_none() && on.is_none() {
         // a node.toml that can't be read says so, and the rest goes on (as an extension's file)
-        match node_values(docs) {
+        match node_values(docs, None) {
             Ok(lines) => print!("{lines}"),
-            Err(e) => eprintln!("{}: {e:#}", keep_awake()),
+            Err(e) => eprintln!("node: {e:#}"),
         }
         every_local_value(docs);
     }
@@ -331,41 +341,50 @@ fn only(keys: Vec<Key>, key: Option<&str>) -> Vec<Key> {
         .collect()
 }
 
-/// node.toml's one key (awake.rs): this machine's own, read and written here.
-fn keep_awake() -> String {
-    format!("node.{}", crate::awake::KEY)
+/// One of node.toml's keys (nodetoml.rs) by its name here: `node.keep_awake`, `node.disk_warn_gb`.
+fn node_key(k: &str) -> Option<&'static crate::nodetoml::Key> {
+    k.trim().strip_prefix("node.").and_then(crate::nodetoml::key)
 }
 
-/// node.toml's keys (awake.rs), as `list` shows them.
+/// node.toml's keys, as `list` shows them.
 fn node_keys() -> Vec<Key> {
-    vec![Key {
-        key: keep_awake(),
-        kind: "bool".into(),
-        values: vec![],
-        default: Value::Bool(false),
-        doc: "Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so \
-              its jobs don't wait for it to wake. The display still sleeps; closing the lid still does. Only a Mac's \
-              node does it."
-            .into(),
-        min: None,
-        max: None,
-    }]
+    crate::nodetoml::KEYS
+        .iter()
+        .map(|k| Key {
+            key: format!("node.{}", k.name),
+            kind: k.kind.into(),
+            values: vec![],
+            default: serde_json::from_str(k.default).unwrap_or(Value::Null),
+            doc: k.notes.join(" "),
+            min: (k.kind == "number").then_some(0.0),
+            max: None,
+        })
+        .collect()
 }
 
-/// `list` for node.toml: each key and its value, those left at their default saying so.
-fn node_values(docs: bool) -> Result<String> {
-    let file = crate::awake::path();
-    let on = crate::awake::read(&file).map_err(anyhow::Error::msg)?;
-    // set: a line of its own, not the commented-out default
-    let set = std::fs::read_to_string(&file).is_ok_and(|t| t.lines().any(|l| l.starts_with(crate::awake::KEY)));
-    let keys = node_keys();
-    let lines = format!("{} = {on}{}\n", keys[0].key, if set { "" } else { "  (default)" });
+/// A key's value as node.toml has it, or its default: as JSON.
+fn node_value(t: &crate::nodetoml::NodeToml, k: &Key) -> Value {
+    t.get(&k.key["node.".len()..]).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_else(|| k.default.clone())
+}
+
+/// `list` for node.toml (`key`: one of its keys, or all): each and its value, those left at their default saying so.
+fn node_values(docs: bool, key: Option<&str>) -> Result<String> {
+    let t = crate::nodetoml::read(&crate::nodetoml::path()).map_err(anyhow::Error::msg)?;
+    let keys = only(node_keys(), key);
+    let lines: String = keys
+        .iter()
+        .map(|k| {
+            let set = t.get(&k.key["node.".len()..]).is_some();
+            let default = if set { "" } else { "  (default)" };
+            format!("{} = {}{default}\n", k.key, appconfig::toml_value(&node_value(&t, k)))
+        })
+        .collect();
     Ok(if docs { with_notes(&keys, &lines) } else { lines })
 }
 
-/// `node.keep_awake` (or `node`, every one of this machine's settings): node.toml, read and written here.
+/// node.toml's keys (or `node`, every one of this machine's settings): read and written here.
 fn node_toml(cmd: &ConfigCmd, key: Option<&str>) -> Result<()> {
-    let file = crate::awake::path();
+    let file = crate::nodetoml::path();
     match (cmd, key) {
         (ConfigCmd::List { default: true, docs, .. }, _) => {
             print!("{}", defaults(&only(node_keys(), key), *docs));
@@ -374,34 +393,35 @@ fn node_toml(cmd: &ConfigCmd, key: Option<&str>) -> Result<()> {
             }
         }
         (ConfigCmd::List { json: true, .. }, _) => {
-            let on = crate::awake::read(&file).map_err(anyhow::Error::msg)?;
-            println!("{}", serde_json::to_string_pretty(&json!({ keep_awake(): on }))?);
+            let t = crate::nodetoml::read(&file).map_err(anyhow::Error::msg)?;
+            let all: serde_json::Map<String, Value> =
+                only(node_keys(), key).iter().map(|k| (k.key.clone(), node_value(&t, k))).collect();
+            println!("{}", serde_json::to_string_pretty(&all)?);
         }
         (ConfigCmd::List { docs, .. }, _) => {
-            print!("{}", node_values(*docs)?);
+            print!("{}", node_values(*docs, key)?);
             if key.is_none() {
                 return local(cmd, "", None);
             }
         }
         (ConfigCmd::Set { value, .. }, Some(k)) => {
-            let on = match value.trim().to_ascii_lowercase().as_str() {
-                "true" | "on" | "yes" | "1" => true,
-                "false" | "off" | "no" | "0" => false,
-                _ => bail!("{k} takes true or false, not {value:?}"),
-            };
-            crate::awake::write(&file, Some(on)).map_err(anyhow::Error::msg)?;
-            println!("{k} = {on}");
-            if on && !cfg!(target_os = "macos") {
+            let name = &k["node.".len()..];
+            let t = crate::nodetoml::put(&file, name, Some(value.as_str())).map_err(anyhow::Error::msg)?;
+            println!("{k} = {}", t.get(name).unwrap_or_default());
+            if t.keep_awake == Some(true) && name == crate::awake::KEY && !cfg!(target_os = "macos") {
                 eprintln!("(only a Mac's node keeps its machine awake: on this one it does nothing)");
             }
         }
         (ConfigCmd::Unset { .. }, Some(k)) => {
-            crate::awake::write(&file, None).map_err(anyhow::Error::msg)?;
-            println!("{k} = false (the default)");
+            let name = &k["node.".len()..];
+            crate::nodetoml::put(&file, name, None).map_err(anyhow::Error::msg)?;
+            let default = node_key(k).map(|x| x.default).unwrap_or_default();
+            println!("{k} = {default} (the default)");
         }
         (ConfigCmd::Edit { .. }, Some(k)) => {
+            let example = node_key(k).map(|x| if x.kind == "bool" { "true" } else { x.default }).unwrap_or_default();
             bail!(
-                "edit takes node.extensions.<id>; {k} is a line in {}: `pointman config set {k} true`",
+                "edit takes node.extensions.<id>; {k} is a line in {}: `pointman config set {k} {example}`",
                 file.display()
             )
         }
@@ -755,7 +775,7 @@ mod tests {
     fn a_typed_config_as_the_node_reads_it() {
         let typed = json!({"version": 4, "values": {"app.panes.bar": "hover"}, "sources": {"app.panes.bar": "app.toml"},
             "layers": [{"values": {"app.panes.bar": "hover"}}, {"on": "mobile", "values": {"app.panes.bar": "always"}}],
-            "groups": [{"name": "work", "devices": ["ipad"]}],
+            "groups": [{"name": "work", "devices": [{"id": "dev_3", "name": "ipad"}]}],
             "devices": [{"name": "ipad", "kind": "KIND_MOBILE"}, {"name": "nixos", "kind": "KIND_DESKTOP"}]});
         let node = as_node(&typed);
         assert_eq!(node["from"], json!({"app.panes.bar": "app.toml"}), "each key's file, as `from`");

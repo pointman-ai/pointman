@@ -6,7 +6,7 @@ stored it, or an owner or admin, can; a posted `/secrets add` is refused so a va
 
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
@@ -19,12 +19,12 @@ def stored(env, name="DEER_API_KEY"):
     """James stores `name` from the app, for himself only, sealed to studio."""
     c, app = env["client"], app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    if not conn.execute("SELECT 1 FROM machine_keys WHERE machine = 'studio'").fetchone():
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    if not conn.execute("SELECT 1 FROM machine_keys WHERE machine_id = ?", (names.machine_number(conn, "studio"),)).fetchone():
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = c.post(f"{W}/secrets/{name}/versions", json={}, headers=app).json()["secretVersion"]
-    c.post(f"{W}/secrets/{name}/versions/{made['id']['value']}:seal",
-           json={"seals": [{"machine": {"value": "studio"}, "sealed": "SEALED"}]}, headers=app)
+    c.post(f"{W}/secrets/{name}/versions/{made['id']}:seal",
+           json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}, headers=app)
     return app
 
 
@@ -35,15 +35,15 @@ def thread(env, title="Spark bugs"):
 
 
 def reply(env, root, text, who="james", headers=None):
-    return env["client"].post(f"{W}/posts", json={"thread": {"value": f"thr_{root}"},
+    return env["client"].post(f"{W}/posts", json={"thread": {"id": f"thr_{root}"},
                                                   "blocks": [{"text": {"markdown": text}}]},
                               headers=headers or env[who])
 
 
 def handles(got: dict, ids: list[dict]) -> list[str]:
     """The handles of `ids` (MemberIds), from the answer's linked members."""
-    by_id = {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
-    return [by_id[m["value"]] for m in ids]
+    by_id = {m["id"]: m["handle"] for m in got["linked"]["members"]}
+    return [by_id[m["id"]] for m in ids]
 
 
 def access(env, name="DEER_API_KEY"):
@@ -59,7 +59,7 @@ def run(env, text, who="james", headers=None):
 
 def give(env, handle, headers):
     """UpdateSecret adding `handle` to DEER_API_KEY's list."""
-    return env["client"].patch(f"{W}/secrets/DEER_API_KEY", json={"accessAdd": [{"handle": handle}]},
+    return env["client"].patch(f"{W}/secrets/DEER_API_KEY", json={"accessAdd": [{"name": handle}]},
                                headers=headers)
 
 
@@ -69,7 +69,8 @@ def test_update_puts_them_on_the_list_and_takes_them_off(env):
     assert r.status_code == 200, r.text
     assert access(env) == ["james", "scene", "editor"]
     audit = env["client"].get(f"{W}/auditEvents", headers=env["james"]).json()["auditEvents"][0]
-    assert (audit["action"], audit["target"]) == ("secret.access_given", "DEER_API_KEY")
+    assert (audit["action"], audit["target"]["secret"]["name"]) == ("secret.access_given", "DEER_API_KEY")
+    assert audit["target"]["secret"]["id"].startswith("secret_")
     text, err = call(env["client"], env["scene"], "list_secrets")        # and scene can use it now
     assert not err and line(text, "name") == "DEER_API_KEY", text
     assert run(env, "/secrets update DEER_API_KEY --access-remove @editor").status_code == 200
@@ -106,8 +107,8 @@ def test_only_a_person_who_stored_it_or_an_admin(env):
     editor = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()["id"]
     conn.execute("INSERT INTO members (handle, name, kind, parent_id, session_id, created_at) "
                  "VALUES ('editor-ab', 'editor-ab', 'agent', ?, 'sess-ab', 0)", (editor,))
-    for bad, says in (("/secrets update NOPE --access-add @scene", "no such secret"),
-                      ("/secrets update DEER_API_KEY --access-add @nobody-here", "no such member"),
+    for bad, says in (("/secrets update NOPE --access-add @scene", "no secret NOPE"),       # (refs.resolve's 404)
+                      ("/secrets update DEER_API_KEY --access-add @nobody-here", "no member nobody-here"),
                       ("/secrets update DEER_API_KEY --access-add @editor", "never given a secret")):
         r = run(env, bad)
         assert r.status_code in (400, 404) and says in json.dumps(r.json()), (bad, r.text)
@@ -125,6 +126,11 @@ def test_a_posted_secrets_add_is_refused_so_a_value_is_never_posted(env):
     text, err = call(env["client"], env["scene"], "create_post", thread=root,
                      blocks=["/secrets add DEER_API_KEY sk-live-not-for-a-post"])
     assert err and not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
+    # however its name is cased, a refused one keeps no post: its words may hold the value (MB-718)
+    for name in ("/Secrets", "/SECRETS"):
+        r = reply(env, root, f"{name} add DEER_API_KEY sk-live-not-for-a-post")
+        assert r.status_code == 400 and "sk-live" not in r.text, (name, r.text)
+    assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
 
 
 def test_an_agents_pointer_is_posted_and_anything_else_refused(env):
@@ -153,7 +159,7 @@ def test_update_secret_gives_it_with_no_post(env):
     assert give(env, "nobody-here", app).status_code == 404
     r = give(env, "scene", app)
     assert r.status_code == 200 and handles(r.json(), r.json()["secret"]["access"]) == ["james", "scene"]
-    r = give(env, "@scene", app)                                            # again: no change
+    r = give(env, "scene", app)                                             # again: no change
     assert handles(r.json(), r.json()["secret"]["access"]) == ["james", "scene"]
     olive = make_token(env["data"], "olive", "member", "human")
     assert give(env, "editor", olive).status_code == 403

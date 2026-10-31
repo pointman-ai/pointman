@@ -6,6 +6,32 @@ import SwiftUI
 // over jobs one kind at a time, so a machine's row says which node does what. The Python node's
 // heartbeat (publishing, disk) comes in the same list (V1Models.status). Shared with the Mac.
 
+/// What this Mac's own node says of itself over its local API (MB-730; docs/dev/node-local.md), with no core in the
+/// path: shown on its row in place of what core last said, so the row is right at once and when core can't be reached.
+struct LocalNodeFacts: Equatable {
+    let machine: String
+    let version: String
+    /// whether the node's own stream to core is up
+    let coreUp: Bool
+}
+
+extension Optional where Wrapped == [NodeInfo] {
+    func with(local: LocalNodeFacts?) -> [NodeInfo]? { self?.with(local: local) }
+}
+
+extension Array where Element == NodeInfo {
+    /// The list with this machine's node as it says itself: online when its stream to core is up, and its own version.
+    func with(local: LocalNodeFacts?) -> [NodeInfo] {
+        guard let local else { return self }
+        return map { n in
+            guard n.machine == local.machine, n.onStream else { return n }
+            return NodeInfo(node: n.node, machine: n.machine, version: local.version.isEmpty ? n.version : local.version,
+                            via: n.via, protocol: n.protocol, kinds: n.kinds, online: local.coreUp, since: n.since,
+                            lastSeen: n.lastSeen, extensions: n.extensions, usage: n.usage)
+        }
+    }
+}
+
 /// One node, as core knows it.
 struct NodeInfo: Codable, Identifiable, Hashable {
     let node: String
@@ -113,9 +139,9 @@ enum Nodes {
         guard let name = n.name else { return nil }
         let via = BoardV1.word(n.via, "VIA_") ?? "http", stream = via == "stream"
         let extensions = n.extensions?.compactMap { e -> NodeExtension? in
-            guard let id = e.id?.value else { return nil }
+            guard let id = e.id else { return nil }
             let forms = e.credentials?.compactMap { c -> CredentialForm? in
-                guard let form = c.id, let title = c.title, let item = c.item else { return nil }
+                guard let form = c.id, let title = c.title, let item = c.secret.flatMap({ $0.id ?? $0.name }) else { return nil }   // its secret, by id (TYPES-20)
                 return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
                                       needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
             }
@@ -126,7 +152,7 @@ enum Nodes {
                          top: (u.top ?? []).compactMap { p in p.name.map { SessionUsage.Process(name: $0, mb: p.mb ?? 0) } },
                          scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
         }
-        return NodeInfo(node: name, machine: n.machine?.value ?? name, version: n.version, via: via,
+        return NodeInfo(node: name, machine: MachineNames.shared.key(n.machine) ?? name, version: n.version, via: via,
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online ?? false, lastSeen: BoardV1.seconds(n.lastSeenAt),
                         extensions: extensions, usage: usage)
     }
@@ -181,7 +207,7 @@ struct MachineNodesRow: View {
             } else {
                 HStack(spacing: Space.m) {
                     MachineDot(online: machine.online)
-                    Text(machine.machine).fontWeight(.semibold)
+                    Text(MachineNames.shared.name(machine.machine)).fontWeight(.semibold)
                 }
             }
             if machine.nodes.count > 1 || machine.nodes.contains(where: \.onStream) {

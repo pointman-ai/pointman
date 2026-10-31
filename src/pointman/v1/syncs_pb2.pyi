@@ -4,7 +4,7 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -24,16 +24,16 @@ class Sync(_message.Message):
     INCLUDE_EXISTING_FIELD_NUMBER: _ClassVar[int]
     PAUSED_FIELD_NUMBER: _ClassVar[int]
     LAST_SYNCED_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.SyncId
+    id: str
     path: str
-    channel: _ids_pb2.ChannelId
-    thread: _ids_pb2.ThreadId
-    created_by: _ids_pb2.MemberId
+    channel: _refs_pb2.ChannelRef
+    thread: _refs_pb2.ThreadRef
+    created_by: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     include_existing: bool
     paused: bool
     last_synced_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.SyncId, _Mapping]] = ..., path: _Optional[str] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., created_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., include_existing: _Optional[bool] = ..., paused: _Optional[bool] = ..., last_synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., created_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., include_existing: _Optional[bool] = ..., paused: _Optional[bool] = ..., last_synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Folder(_message.Message):
     __slots__ = ("root", "path", "updated_at", "entries")
@@ -54,8 +54,8 @@ class Folder(_message.Message):
         modified_at: _timestamp_pb2.Timestamp
         count: int
         kind: str
-        file: _ids_pb2.FileId
-        def __init__(self, name: _Optional[str] = ..., path: _Optional[str] = ..., dir: _Optional[bool] = ..., size: _Optional[int] = ..., modified_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., count: _Optional[int] = ..., kind: _Optional[str] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ...) -> None: ...
+        file: _refs_pb2.FileRef
+        def __init__(self, name: _Optional[str] = ..., path: _Optional[str] = ..., dir: _Optional[bool] = ..., size: _Optional[int] = ..., modified_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., count: _Optional[int] = ..., kind: _Optional[str] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ...) -> None: ...
     ROOT_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]

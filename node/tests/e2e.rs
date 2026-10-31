@@ -100,7 +100,8 @@ async fn the_nodes_wire_is_frames() {
     let hello = &wire[0]["nodeHello"];
     assert_eq!((hello["protocol"].clone(), hello["node"].clone()), (json!(2), json!("testnode")));
     assert_eq!(hello["offer"]["kinds"], json!(["node_ping"]));
-    assert!(hello["machine"]["value"].as_str().is_some_and(|m| !m.is_empty()), "{hello}");
+    // its machine by name, as a node names itself (TYPES-20: core's welcome gives it back with its id)
+    assert!(hello["machine"]["name"].as_str().is_some_and(|m| !m.is_empty()), "{hello}");
     let report = wire.iter().map(|f| &f["call"]).find(|c| c["path"] == "/v1/node/requests/412").expect("its report");
     assert_eq!(report["method"], "PATCH");
     assert!(report["id"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()), "a uint64 is a string: {report}");
@@ -226,8 +227,11 @@ async fn a_cancelled_job_is_stopped_and_reported() {
 async fn update_changes_kinds_without_reconnecting() {
     let dir = Scratch::new("update");
     let mut core = Mock::start(Opts::default()).await;
-    // clients only from an empty folder, so the update says none whatever this computer has
-    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &[], &[("POINTMAN_CLIENTS_IN", &dir.path("none"))]);
+    // clients only from an empty folder and a home of its own (the node's own clients' folder is in it), so the
+    // update says none whatever this computer has
+    let (none, home) = (dir.path("none"), dir.path("home"));
+    std::fs::create_dir_all(&home).unwrap();
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &[], &[("POINTMAN_CLIENTS_IN", &none), ("HOME", &home)]);
     let (c1, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["kinds"], json!(["node_ping"]));
     node.socket_ready().await;

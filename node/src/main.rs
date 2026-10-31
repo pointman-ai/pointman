@@ -11,6 +11,7 @@ mod awake;
 mod behaviors;
 mod bench;
 mod call;
+mod local; // MB-730: what an app on this machine asks of its node without core
 mod call_shares; // VOICE-33: a hosted call's shares and their recent frames, for its agents
 mod call_sight; // VOICE-33: what agents in calls see of what's shared
 mod callrelay; // VOICE-23: agents' live sessions in calls across machines, through core
@@ -20,6 +21,7 @@ mod claude_logs;
 mod cli;
 mod clients;
 mod clientmanifest;
+mod clientstream;
 mod clientspec;
 mod config;
 mod codex;
@@ -47,11 +49,15 @@ mod logs;
 mod lookups;
 mod mcp_bridge;
 mod mcp_records;
+mod members; // TYPES-20: agents' member ids and this machine's, for answers that give both halves
 mod media;
 mod moveoffer;
 mod moves;
 mod needlink;
 mod needs;
+mod agent_tools; // EXT-108: the [[tools]] of the extensions running here, as every agent's MCP tools
+mod node_tools; // TYPES-14: the node's own MCP tools, from node_tools.proto
+mod nodetoml; // MB-746: node.toml, this machine's own settings
 mod osc7501;
 mod otlp;
 mod permissions;
@@ -228,7 +234,7 @@ enum Cmd {
         name: String,
         /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it works,
         /// starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex] [node] [~/folder]")]
+        #[arg(value_name = "[client] [node] [~/folder]")]
         rest: Vec<String>,
         /// The agent profile it's made from: its client and model, unless the type names others
         #[arg(long, value_name = "PROFILE")]
@@ -1072,6 +1078,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let extensions_dir = config::extensions_dir(a.config.as_deref());
     clientmanifest::set_dir(&extensions_dir); // the clients installed there as extensions
     // --direct-listen (tests) replaces agent.toml's port: an address, or off
+    let trust_offline = config::trust_offline(a.config.as_deref());
     let (direct_listen, direct_port) = match a.direct_listen.as_deref() {
         Some("off") => (None, 0),
         Some(addr) => (Some(anyhow::Context::with_context(addr.parse(), || format!("--direct-listen {addr}"))?), 0),
@@ -1131,6 +1138,7 @@ async fn run(a: RunArgs) -> Result<()> {
 
     let takes_secrets = offer.kinds.iter().any(|k| secrets::is_secret_kind(k));
     let key_file = a.key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file);
+    let key_stamp_file = key_file.clone();
     let vault = secrets::Vault::new(key_file, link.machine.clone(), config::home());
     if takes_secrets {
         // a key that can't be read stops the node now, not at its first secret
@@ -1157,6 +1165,7 @@ async fn run(a: RunArgs) -> Result<()> {
     sessions.adopt().await;
 
     let stream = stream::Stream::new(offer);
+    members::serve(std::sync::Arc::new(calls::StreamCore(stream.clone())));
     if matches!(iroh_mode, irohpaths::Mode::Relays(_)) {
         // its endpoint registered with core for this machine, so our relays let it through, now and every 6 h
         match irohpaths::key(&irohpaths::key_file()) {
@@ -1279,6 +1288,7 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
         x.set_clients(client_search.clone()); // and install clients from their makers (pm add codex)
+        x.set_client_home_root(socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
         x.set_core_url(&server);
         // and agents.sessions the agents the waker woke (thread 6914)
         let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());
@@ -1364,6 +1374,25 @@ async fn run(a: RunArgs) -> Result<()> {
         w.start();
         w
     });
+    // the room left on home's disk every minute: a Needs you record under node.disk_warn_gb, failing under
+    // node.disk_fail_gb, and what grew most (health/disk.rs, MB-746)
+    let disk = a.reports.then(|| {
+        let wake = cli::setup::wake_path();
+        let agents: health::disk::AgentFolders = std::sync::Arc::new(move || {
+            cli::setup::load_wake(&wake, &config::home())
+                .map(|w| w.agents.into_iter().map(|a| a.dir).collect())
+                .unwrap_or_default()
+        });
+        let w = health::disk::Watch::new(
+            machine_name.clone(),
+            config::home(),
+            Some(nodetoml::path()),
+            needs.clone(),
+            agents,
+        );
+        w.start();
+        w
+    });
     // a Needs you record while a folder the node reads hasn't answered, as macOS holds ~/Documents while it asks
     // (guarded.rs, MB-612)
     let folders = a.reports.then(|| {
@@ -1389,6 +1418,11 @@ async fn run(a: RunArgs) -> Result<()> {
             claude: claude_bin.clone(),
             tools: a.health_tools.clone().map(|p| config::expand(&p)),
             claude_json: config::home().join(".claude.json"),
+            codex_config: std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config::home().join(".codex"))
+                .join("config.toml"),
+            gemini_settings: config::home().join(".gemini/settings.json"),
             server: server.clone(),
             token: token.clone(),
             exe: std::env::current_exe().unwrap_or_default(),
@@ -1404,6 +1438,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 parts
             }),
             fseventsd,
+            disk: disk.clone(),
             folders,
             awake: Some(awake.clone()),
             relay: Some(relay.clone()),
@@ -1411,10 +1446,15 @@ async fn run(a: RunArgs) -> Result<()> {
         h.start();
         let kick = h.clone();
         relay.on_change(std::sync::Arc::new(move || kick.kick()));
+        if let Some(d) = &disk {
+            let kick = h.clone();
+            d.on_change(std::sync::Arc::new(move || kick.kick()));
+        }
         h
     });
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let joined = joined::Joined::new(stream.clone());
+    joined.set_offline_keep(trust_offline);
     let terminals = terminals::Terminals::new(
         terminals::Options {
             allow_file: allow_file.clone(),
@@ -1456,6 +1496,37 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_terminals(terminals.clone(), Duration::from_secs(a.video_no_viewer_secs.max(1)));
     }
     let terminals_stop = terminals.clone();
+    // the local API (MB-730): what an app on this machine asks of this node, with no core in the path
+    {
+        let (s_sessions, s_extensions, s_stream) = (sessions.clone(), extensions.clone(), stream.clone());
+        let state: local::StateFn = std::sync::Arc::new(move || {
+            let (sessions, extensions, stream) = (s_sessions.clone(), s_extensions.clone(), s_stream.clone());
+            Box::pin(async move {
+                let list = sessions.list_sessions().await.map(|l| l.sessions).unwrap_or_default();
+                let sessions: Vec<serde_json::Value> = list
+                    .iter()
+                    .map(|s| serde_json::json!({"agent": s.agent.name, "pane": s.pane, "state": s.state, "since": s.since}))
+                    .collect();
+                let extensions = extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
+                serde_json::json!({"sessions": sessions, "extensions": extensions, "queue": stream.backlog()})
+            })
+        });
+        let identity: local::IdentityFn = std::sync::Arc::new(move || {
+            // a machine key re-approved is a new file: its size and time
+            match std::fs::metadata(&key_stamp_file) {
+                Ok(m) => format!("{}:{:?}", m.len(), m.modified().ok()),
+                Err(_) => "none".to_string(),
+            }
+        });
+        terminals.set_local(local::Local::new(
+            machine_name.clone(),
+            allow_file.clone(),
+            joined.clone(),
+            stream.clone(),
+            state,
+            identity,
+        ));
+    }
     // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
     // app.<on>.toml (MB-366; thread 7945)
     appconfig::follow(
@@ -1527,6 +1598,7 @@ async fn run(a: RunArgs) -> Result<()> {
         stream: stream.clone(),
         state_root: workflow_run::state_root(),
         timeout: None,
+        uv: None,
     });
     let steps_stop = run_steps.clone();
     let ctx = jobs::Ctx {

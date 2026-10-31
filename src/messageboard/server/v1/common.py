@@ -23,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import answer, board, db as core_db, numbers, timings
+from .. import answer, board, db as core_db, names, numbers, timings
 
 PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "memory": "memo", "item": "item", "move": "move", "sprint": "sprint",
@@ -140,6 +140,11 @@ def install_errors(app: FastAPI) -> None:
     async def board_error(_, e: board.BoardError):
         return body(400, "invalid_request", str(e))
 
+    @app.exception_handler(names.NotFound)
+    async def no_such(_, e: names.NotFound):
+        # a name a store was given that nothing has ("no machine called X", names.known_machine)
+        return body(404, "not_found", str(e))
+
 
 async def bounded(request: Request) -> None:
     """Every number in a JSON body is finite and within ±2^53 (numbers.py), wherever it is: a layout's
@@ -208,13 +213,15 @@ class Workspace:
 
 
 def workspace(ws: str, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> Workspace:
-    row = c.execute("""SELECT w.id, w.slug, w.name, m.role, me.kind, me.handle, me.name AS member_name, me.avatar_sha
+    from .. import agent_registry
+    row = c.execute(f"""SELECT w.id, w.slug, w.name, m.role, me.kind, me.handle, me.name AS member_name, me.avatar_sha,
+                              {agent_registry.member_client_columns('me')}
                        FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.member_id = ?
-                       JOIN members me ON me.id = m.member_id
+                       JOIN members me ON me.id = m.member_id {agent_registry.member_client_joins('me')}
                        WHERE w.id = ?""", (p.member_id, decode("workspace", ws))).fetchone()
     if row is None:
         raise not_found("workspace")
     # the caller, a member of it: for a typed answer's Linked to take (answer.py)
     answer.members([{"id": p.member_id, "kind": row["kind"], "handle": row["handle"], "name": row["member_name"],
-                     "avatar_sha": row["avatar_sha"]}], row["id"])
+                     "avatar_sha": row["avatar_sha"], "client_extension": row["client_extension"]}], row["id"])
     return Workspace(row["id"], row["slug"], row["name"], row["role"])

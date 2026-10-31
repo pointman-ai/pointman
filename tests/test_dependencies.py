@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.extensions.manifest import parse
-from messageboard.server import approvals, db, dependencies, extension_releases, spawning
+from messageboard.server import approvals, db, dependencies, extension_releases, names, spawning
 from messageboard.server.app import create_app
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import KINDS, FakeNode, kept
@@ -270,9 +270,9 @@ def test_the_calls_that_put_required_ones_in_place():
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions",
          "body": {"repo": "acme/pointman-tickets", "allowUnverified": True}},
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/tickets:install",
-         "body": {"nodes": [{"value": "studio"}]}},
+         "body": {"nodes": [{"name": "studio"}]}},
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign:install",
-         "body": {"nodes": [{"value": "studio"}]}},
+         "body": {"nodes": [{"name": "studio"}]}},
         {"method": "POST", "path": "/v1/workspaces/ws_1/agents/ux2/extensions:grant", "body": {"name": "linear"}}]
     assert dependencies.plan([n for n in needs if n["action"] == "connect"], "ws_1", "studio", "ux2") == []
 
@@ -280,7 +280,7 @@ def test_the_calls_that_put_required_ones_in_place():
 def test_a_setup_card_core_asks_for(core):
     """approvals.ask_setup: a card for a person with the same hash as any (and `setup` in it), exact routes and
     one call each; nodes never see it."""
-    plan = [{"method": "POST", "path": f"{V1}/extensions/opendesign:install", "body": {"nodes": [{"value": "studio"}]}},
+    plan = [{"method": "POST", "path": f"{V1}/extensions/opendesign:install", "body": {"nodes": [{"name": "studio"}]}},
             {"method": "POST", "path": f"{V1}/extensions/karpathy:install", "body": None}]     # every node: no body
     setup = {"profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": "studio", "rules": [],
              "capabilities": [], "needs": [{"id": "opendesign", "kind": "node", "required": True, "state": "missing",
@@ -288,6 +288,7 @@ def test_a_setup_card_core_asks_for(core):
     conn = db.connect(core.data / "board.db")
     try:
         with db.transaction(conn):
+            names.machine_number(conn, "studio")       # a machine core knows, as its node's report made it
             a = approvals.ask_setup(conn, workspace_id=1, person_id=conn.execute(
                 "SELECT id FROM members WHERE handle = 'james'").fetchone()[0], machine="studio", asked_by="james",
                 command="/spawn ux2 studio ~/agents/ux2 --profile loupe", summary="Set up @ux2", plan=plan, setup=setup)
@@ -300,7 +301,8 @@ def test_a_setup_card_core_asks_for(core):
     assert (got["kind"], got["routes"], got["limit"]) == (
         "KIND_SETUP", [{"method": "POST", "path": f"{V1}/extensions/opendesign:install"},
                        {"method": "POST", "path": f"{V1}/extensions/karpathy:install"}], 2)
-    assert got["setup"] == {"profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": {"value": "studio"},
+    assert got["setup"] == {"profile": {"id": "loupe"}, "version": "0.3.0", "agent": {"name": "ux2"},
+                            "machine": machine_ref(core, "studio"),
                             "needs": [{"id": "opendesign", "kind": "NEED_KIND_NODE", "required": True,
                                        "state": "NEED_STATE_MISSING", "action": "NEED_ACTION_INSTALL"}]}
     # the plan as served: each call with its body, and none for one that sends none (never null)
@@ -350,13 +352,22 @@ def world(tmp_path, monkeypatch, index):
                      json={"title": "Agents", "body": "More hands"}, headers=james).json()["id"]
         to_catalogue(data, profile_files())
         k, public = device_key()
-        fp = c.post("/v1/me/devices", headers=james, json={"device": {"name": "iPhone", "key": public,
+        fp = c.post("/v1/me/devices", headers=james, json={"device": {"label": "iPhone", "key": public,
                                                                       "kind": "KIND_MOBILE"}}).json()["device"]["fingerprint"]
         pin(c, mac, fp)
         kinds = [*KINDS, spawning.PROFILE_KIND]
         with FakeNode(c, mac, data, kinds=kinds) as node, FakeNode(c, lin, data, machine="linbox", kinds=kinds) as ln:
             yield SimpleNamespace(c=c, james=james, kim=kim, sam=sam, scene=scene, mac=mac, lin=lin, tid=tid,
                                   node=node, lin_node=ln, data=data, key=k, fp=fp, index=index)
+
+
+def machine_ref(w, name: str) -> dict:
+    """A machine as an answer names it: its id (the number core gave it when it first heard of it) and its name."""
+    conn = db.connect(w.data / "board.db")
+    try:
+        return {"id": f"machine_{names.machine_number(conn, name, make=False)}", "name": name}
+    finally:
+        conn.close()
 
 
 def cards(w, who=None, state="pending") -> list[dict]:
@@ -367,9 +378,9 @@ def cards(w, who=None, state="pending") -> list[dict]:
 
 def allow(w, a):
     """James's phone allows a card (one of `cards`): ApproveApproval's response."""
-    fields = {"op": "approval", "id": a["id"]["value"], "request_sha256": a["requestSha256"], "ws": "ws_1",
-              "machine": a["machine"]}
-    return w.c.post(f"/v1/workspaces/ws_1/approvals/{a['id']['value']}:approve", headers=w.james,
+    fields = {"op": "approval", "id": a["id"], "request_sha256": a["requestSha256"], "ws": "ws_1",
+              "machine": ", ".join(m["name"] for m in a["machines"])}   # the card's machines as text, as signed
+    return w.c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}:approve", headers=w.james,
                     json={"signed": sign(w.key, w.fp, **fields)})
 
 
@@ -382,13 +393,13 @@ def approved(w, version: str) -> None:
 
 def person(w, a, who=None) -> str:
     """Whose card it is: its person's handle (GetApproval's linked)."""
-    got = w.c.get(f"{V1}/approvals/{a['id']['value']}", headers=who or w.james).json()
-    return {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}[a["person"]["value"]]
+    got = w.c.get(f"{V1}/approvals/{a['id']}", headers=who or w.james).json()
+    return {m["id"]: m["handle"] for m in got["linked"]["members"]}[a["person"]["id"]]
 
 
 def held(w, a, column: str):
     """What core keeps of a card (its setup, its plan), as it keeps it."""
-    return json.loads(kept(w.data, f"SELECT {column} FROM approvals WHERE id = ?", int(a["id"]["value"][4:])))
+    return json.loads(kept(w.data, f"SELECT {column} FROM approvals WHERE id = ?", int(a["id"][4:])))
 
 
 def spawn_card(w, mid) -> dict:
@@ -406,15 +417,17 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     assert kept(w.data, "SELECT status FROM requests WHERE kind = 'spawn'") == "setup"
     w.node.quiet(0.5)                                      # nothing installed or spawned before Allow
     [a] = cards(w)
-    assert spawn["setup"]["approvals"] == [a["id"]["value"]]
-    assert (a["kind"], person(w, a), a["machine"], a["askedBy"], a["limit"]) == ("KIND_SETUP", "james", "studio",
-                                                                                 "james", 1)
+    assert spawn["setup"]["approvals"] == [a["id"]]
+    assert (a["kind"], person(w, a), a["machines"], a["askedBy"], a["limit"]) == (
+        "KIND_SETUP", "james", [machine_ref(w, "studio")], "james", 1)
     assert a["command"] == "/spawn ux2 studio ~/agents/ux2 --profile loupe"
     assert a["summary"] == "Set up @ux2 from loupe 0.3.0 on studio: install opendesign"
     install = {"method": "POST", "path": f"{V1}/extensions/opendesign:install"}         # InstallExtension
     assert a["routes"] == [install]
     assert a["setup"] == {
-        "profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": {"value": "studio"},
+        "profile": {"id": "loupe"}, "version": "0.3.0",
+        "agent": {"id": f"mem_{kept(w.data, 'SELECT id FROM members WHERE handle = ?', 'ux2')}", "name": "ux2"},
+        "machine": machine_ref(w, "studio"),
         "needs": [{"id": "loupe", "kind": "NEED_KIND_NODE", "required": True, "why": "the profile @ux2 is made from",
                    "state": "NEED_STATE_OK", "name": "Loupe"},
                   {"id": "opendesign", "kind": "NEED_KIND_NODE", "required": True, "why": "Makes the designs.",
@@ -423,11 +436,12 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
                   {"id": "karpathy", "kind": "NEED_KIND_NODE", "version": ">=0.3",
                    "state": "NEED_STATE_NOT_IN_CATALOGUE", "action": "NEED_ACTION_ADD"}],
         "rules": ["Bash(xcodebuild:*)"]}
-    assert a["plan"] == [{**install, "body": {"nodes": [{"value": "studio"}]}}]
+    assert a["plan"] == [{**install, "body": {"nodes": [{"name": "studio"}]}}]
     # what the device signs covers each of these, the setup as core keeps it
     assert a["requestSha256"] == approvals.canonical_sha256(
-        {"command": a["command"], "routes": a["routes"], "limit": a["limit"], "machine": a["machine"],
-         "expires_at": a["expiresAt"], "setup": held(w, a, "setup"), "plan": a["plan"]})
+        {"command": a["command"], "routes": a["routes"], "limit": a["limit"],
+         "machine": ", ".join(m["name"] for m in a["machines"]), "expires_at": a["expiresAt"],
+         "setup": held(w, a, "setup"), "plan": a["plan"]})
     # nobody else's: kim isn't asked when the spawner is an owner
     assert cards(w, w.kim) == []
     # Allow, signed: core installs Open Design on studio as James, and the spawn waits for studio to have it
@@ -436,7 +450,7 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     got = r.json()["approval"]
     assert got["state"] == "STATE_DONE" and [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [
         ("POST", install["path"], 200)]
-    job = json.loads(kept(w.data, "SELECT params FROM requests WHERE kind = 'extension.install' AND machine = 'studio'"))
+    job = json.loads(kept(w.data, "SELECT params FROM requests WHERE kind = 'extension.install' AND machine_id = (SELECT id FROM machines WHERE name = 'studio')"))
     assert job["id"] == "opendesign"
     assert next(x for x in audit(w.c, w.james) if x["action"] == "extension.install")["by"] == "james"
     spawn = spawn_card(w, post["id"])["meta"]["spawn"]
@@ -496,14 +510,14 @@ def test_a_changed_body_fails_the_signature(world):
     try:
         conn.execute("UPDATE approvals SET plan = ? WHERE id = ?", (json.dumps([
             {"method": "POST", "path": f"{V1}/extensions/opendesign:install",
-             "body": {"nodes": [{"value": "linbox"}]}}]), int(a["id"]["value"][4:])))
+             "body": {"nodes": [{"name": "linbox"}]}}]), int(a["id"][4:])))
     finally:
         conn.close()
     r = allow(w, a)                                    # signed over the card as it was
     assert r.status_code == 400, r.text
     assert kept(w.data, "SELECT COUNT(*) FROM requests WHERE kind = 'extension.install'") == 0
     [now] = cards(w)
-    assert now["plan"][0]["body"] == {"nodes": [{"value": "linbox"}]} and now["requestSha256"] != a["requestSha256"]
+    assert now["plan"][0]["body"] == {"nodes": [{"name": "linbox"}]} and now["requestSha256"] != a["requestSha256"]
     assert now["routes"] == a["routes"]                # the routes alone didn't change: the body did
 
 
@@ -520,7 +534,7 @@ def test_deny_ends_the_spawn(world):
     w = world
     mid = say(w.c, w.james, w.tid, "/spawn ux3 --profile loupe").json()["id"]
     [a] = cards(w)
-    r = w.c.post(f"{V1}/approvals/{a['id']['value']}:deny", headers=w.james)
+    r = w.c.post(f"{V1}/approvals/{a['id']}:deny", headers=w.james)
     assert r.status_code == 200, r.text
     assert r.json()["approval"]["state"] == "STATE_DENIED" and r.json()["approval"].get("calls", []) == []
     card = spawn_card(w, mid)
@@ -554,7 +568,7 @@ def test_a_non_owners_spawn_asks_the_owners(world):
     assert mine["setup"] == kims["setup"] and mine["askedBy"] == "sam" and cards(w, w.sam) == []
     assert (person(w, mine), person(w, kims, w.kim)) == ("james", "kim")
     assert allow(w, mine).json()["approval"]["state"] == "STATE_DONE"
-    assert w.c.get(f"{V1}/approvals/{kims['id']['value']}", headers=w.kim).json()["approval"]["state"] == "STATE_DONE"
+    assert w.c.get(f"{V1}/approvals/{kims['id']}", headers=w.kim).json()["approval"]["state"] == "STATE_DONE"
     # an agent's too (its /spawn comes through the board's MCP tools, which run it so)
     conn = db.connect(w.data / "board.db")
     try:
@@ -569,8 +583,8 @@ def test_a_non_owners_spawn_asks_the_owners(world):
     assert r.status_code == 200, r.text
     said = r.json()
     james = kept(w.data, "SELECT id FROM members WHERE handle = 'james'")
-    assert said["setup"]["decides"] == [{"value": f"mem_{james}"}]
-    assert said["setup"]["approval"]["value"].startswith("apr_")
+    assert said["setup"]["decides"] == [{"id": f"mem_{james}", "name": "james"}]
+    assert said["setup"]["approval"]["id"].startswith("apr_")
     assert said["reply"].endswith("First, its setup waits for @james to approve it: install opendesign.")
 
 
@@ -641,7 +655,7 @@ def test_a_failed_setup_call_or_install_ends_the_spawn(world, monkeypatch):
     # an install its node fails ends a spawn waiting for it
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.5.0"')))
     mid = say(w.c, w.james, w.tid, "/spawn ux4 --profile loupe").json()["id"]
-    a = next(x for x in cards(w) if x["setup"]["agent"] == "ux4")
+    a = next(x for x in cards(w) if x["setup"]["agent"]["name"] == "ux4")
     assert allow(w, a).json()["approval"]["state"] == "STATE_DONE"
     rid = kept(w.data, "SELECT id FROM requests WHERE kind = 'extension.install' ORDER BY id DESC LIMIT 1")
     w.node.report(rid, "failed", "the package's hash didn't match")
@@ -683,13 +697,13 @@ def test_pointman_add_adds_and_installs_the_required_ones(world, monkeypatch):
     fetched = released(monkeypatch, tool("tickets"), tool("notes"))
     put_in_catalogue(w.data / "board.db", {"extension.toml": NEEDY.format(deps=(
         'opendesign = { why = "Designs." }\ntickets = {}\nkarpathy = { optional = true }')), "SKILL.md": "# Do"})
-    studio = [{"value": "studio"}]
+    studio = [{"name": "studio"}]
     r = w.c.post(f"{V1}/extensions/needy:install", headers=w.james, json={"nodes": studio})      # InstallExtension
     assert r.status_code == 200, r.text
     out = r.json()
-    needs = {n["id"]["value"]: n for n in out["needs"]}
+    needs = {n["id"]: n for n in out["needs"]}
     assert (needs["opendesign"]["state"], needs["opendesign"]["machines"], needs["opendesign"].get("added", False)) \
-        == ("STATE_MISSING", studio, False)
+        == ("STATE_MISSING", [machine_ref(w, "studio")], False)
     assert (needs["tickets"]["state"], needs["tickets"]["added"]) == ("STATE_MISSING", True)
     assert fetched == [("acme/pointman-tickets", None)]
     assert (needs["karpathy"].get("required", False), needs["karpathy"]["state"], needs["karpathy"].get("jobs", [])) \
@@ -697,8 +711,9 @@ def test_pointman_add_adds_and_installs_the_required_ones(world, monkeypatch):
     jobs = {json.loads(p)["id"]: j for j, p in [(r_["id"], r_["params"]) for r_ in _rows(
         w.data, "SELECT id, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]}
     assert list(jobs) == ["opendesign", "tickets", "needy"]          # its dependencies first
-    assert needs["opendesign"]["jobs"] == [{"machine": studio[0], "job": {"value": f"job_{jobs['opendesign']}"}}]
-    assert out["jobs"] == [{"machine": studio[0], "job": {"value": f"job_{jobs['needy']}"}}]
+    on = machine_ref(w, "studio")
+    assert needs["opendesign"]["jobs"] == [{"machine": on, "job": {"id": f"job_{jobs['opendesign']}"}}]
+    assert out["jobs"] == [{"machine": on, "job": {"id": f"job_{jobs['needy']}"}}]
     assert json.loads(kept(w.data, "SELECT nodes FROM extension_scopes WHERE extension = 'tickets'")) == ["studio"]
     # a community publisher's needs the warning confirmed: a node's confirm is enough, as an agent's `pointman add`
     # sends it (James, 21796 [21893], EXT-88)
@@ -737,10 +752,10 @@ def test_a_profile_entry_says_what_its_agents_are(world):
     """apapps and patchbay, thread 7431 [13379]: `detail.agent` on kind `profile` entries only."""
     r = world.c.get(f"{V1}/extensions", headers=world.james, params={"limit": 200})                    # ListExtensions
     assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
-    exts = {e["id"]["value"]: e for e in r.json()["extensions"]}
+    exts = {e["id"]: e for e in r.json()["extensions"]}
     a = parse(LOUPE.format(more="")).agent
-    assert exts["loupe"]["profile"] == {"description": a.description, "clients": [{"value": "claude"}, {"value": "codex"}],
-                                        "client": {"value": "claude"}, "model": "opus"}
+    assert exts["loupe"]["profile"] == {"description": a.description, "clients": [{"id": "claude"}, {"id": "codex"}],
+                                        "client": {"id": "claude"}, "model": "opus"}
     assert all("profile" not in e for i, e in exts.items() if e["kind"] != "KIND_PROFILE")
 
 

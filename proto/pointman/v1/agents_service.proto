@@ -22,10 +22,10 @@ import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/agents.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/jobs.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
 service AgentService {
@@ -116,7 +116,7 @@ service AvailableService {
 }
 
 message ListAgentsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListAgentsResponse {
@@ -126,7 +126,7 @@ message ListAgentsResponse {
 }
 
 message GetAgentRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
 }
@@ -138,14 +138,16 @@ message GetAgentResponse {
 // Each setting to change, given as itself; the change list is the fields given (AIP-134). A setting in the mask
 // but not given is cleared.
 message UpdateAgentRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // Its new settings.
   Agent changes = 3;
   // Which of them to change: the fields given.
   google.protobuf.FieldMask update_mask = 4;
-  repeated string permissions_add = 5 [(buf.validate.field).repeated = {max_items: 100, items: {string: {min_len: 1, max_len: 500}}}];
+  repeated string permissions_add = 5 [
+    (buf.validate.field).repeated = {max_items: 100, items: {string: {min_len: 1, max_len: 500}}}
+  ];
   repeated string permissions_remove = 6 [(buf.validate.field).repeated.max_items = 100];
 }
 message UpdateAgentResponse {
@@ -154,17 +156,20 @@ message UpdateAgentResponse {
 }
 
 message RegisterAgentRequest {
-  WorkspaceId workspace = 1;
+  reserved 5; // the former closed Client enum
+  reserved "client";
+
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // The machine whose node runs it.
-  MachineId machine = 3 [(buf.validate.field).required = true];
+  MachineRef machine = 3 [(buf.validate.field).required = true];
   // Its folder there: an absolute path, or ~/….
   string folder = 4 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // The client it runs on; unset: as it was, else Claude Code.
-  optional Client client = 5;
+  optional ExtensionRef client_extension = 9;
   // The model it runs on.
-  optional string model = 6 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/-]{1,100}$"];
+  optional string model = 6 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._:\\[\\]/#-]{1,100}$"];
   // It lives in an open session in its node, instead of a run per wake.
   optional bool resident = 7;
   // The Claude session it is: kept as its one session, which core resumes when it wakes it.
@@ -176,13 +181,13 @@ message RegisterAgentResponse {
 }
 
 message MoveAgentRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
   // The machine it runs on; unset: the one core knows for its session.
-  optional MachineId from_machine = 3;
+  optional MachineRef from_machine = 3;
   // The machine whose node it moves into; unset: the one it runs on.
-  optional MachineId to_machine = 4;
+  optional MachineRef to_machine = 4;
   // Its folder there, for a move to another machine; unset: the same path, the home folder swapped.
   optional string folder = 5 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // The nodes say what they would do, and do nothing.
@@ -197,7 +202,7 @@ message MoveAgentResponse {
 }
 
 message GetAgentSessionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
 }
@@ -207,7 +212,7 @@ message GetAgentSessionResponse {
 }
 
 message ListUnregisteredAgentsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListUnregisteredAgentsResponse {
@@ -216,11 +221,11 @@ message ListUnregisteredAgentsResponse {
 }
 
 message ListRunsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only those running, or stopping.
   bool active = 2;
   // Only those woken in this channel.
-  optional ChannelId channel = 3;
+  optional ChannelRef channel = 3;
   // Only this agent's: its id or handle.
   optional MemberRef agent = 4;
   // Only runs at work at any time since then.
@@ -234,9 +239,9 @@ message ListRunsResponse {
 }
 
 message GetRunRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The run.
-  RunId run = 2 [(buf.validate.field).required = true];
+  RunRef run = 2 [(buf.validate.field).required = true];
 }
 message GetRunResponse {
   Run run = 1;
@@ -244,9 +249,9 @@ message GetRunResponse {
 }
 
 message StopRunRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The run.
-  RunId run = 2 [(buf.validate.field).required = true];
+  RunRef run = 2 [(buf.validate.field).required = true];
 }
 message StopRunResponse {
   Run run = 1;
@@ -254,9 +259,9 @@ message StopRunResponse {
 }
 
 message ListRunActivityRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The run.
-  RunId run = 2 [(buf.validate.field).required = true];
+  RunRef run = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
 }
 message ListRunActivityResponse {
@@ -265,7 +270,7 @@ message ListRunActivityResponse {
 }
 
 message ListAtWorkRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListAtWorkResponse {
@@ -275,7 +280,7 @@ message ListAtWorkResponse {
 }
 
 message GetAtWorkRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The agent: its id or handle.
   MemberRef agent = 2 [(buf.validate.field).required = true];
 }
@@ -285,11 +290,11 @@ message GetAtWorkResponse {
 }
 
 message ListAvailableRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Best for this thread: whoever's in it first.
-  optional ThreadId thread = 2;
+  optional ThreadRef thread = 2;
   // Best for this channel.
-  optional ChannelId channel = 3;
+  optional ChannelRef channel = 3;
   PageRequest page = 4;
 }
 message ListAvailableResponse {

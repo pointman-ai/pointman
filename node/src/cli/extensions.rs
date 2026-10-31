@@ -197,7 +197,7 @@ impl<'a> Node<'a> {
     /// (`server: …`).
     fn call(&self, method: &str, mut req: Value) -> Result<Value> {
         let (core, ws) = self.get()?;
-        req["workspace"] = json!({"value": ws});
+        req["workspace"] = json!({"id": ws});
         typed::call(core, method, req).map_err(|e| said(format!("{e:#}")))
     }
 
@@ -212,7 +212,7 @@ impl<'a> Node<'a> {
     /// `allow_unverified` when `--unverified` was given ([`add_unverified`]), and refused saying so when it wasn't.
     fn install_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
         let (core, ws) = self.get()?;
-        let mut req = json!({"workspace": {"value": ws}, "repo": repo});
+        let mut req = json!({"workspace": {"id": ws}, "repo": repo});
         if let Some(t) = tag {
             req["tag"] = json!(t);
         }
@@ -245,7 +245,7 @@ impl<'a> Node<'a> {
             if let Some(j) = open.as_ref().and_then(|(_, o)| o.iter().find(|j| text(&j["id"]) == job)) {
                 return Ok(j.clone());
             }
-            Ok(self.call("JobService.GetJob", json!({"job": {"value": job}}))?["job"].take())
+            Ok(self.call("JobService.GetJob", json!({"job": {"id": job}}))?["job"].take())
         };
         let mut out = std::io::stdout();
         nodes::follow(sent, &mut get, FOLLOW_WAIT, FOLLOW_TICK, &mut std::thread::sleep, &mut out, done)
@@ -255,10 +255,10 @@ impl<'a> Node<'a> {
     /// report from before core's last deploy says the node is up to date when it isn't (ttystay, thread 9175
     /// [13210]). Why there's none, when there isn't.
     fn check(&self, machine: &str) -> std::result::Result<(), String> {
-        let asked = json!({"machine": {"value": machine}});
+        let asked = json!({"machine": {"name": machine}});
         let jobs = self.call("HealthService.CheckHealth", asked).map_err(|e| format!("{e:#}"))?;
         let job = items(&jobs["jobs"]).iter().find(|j| text(&j["machine"]) == machine).map(|j| text(&j["job"]));
-        let job = json!({"job": {"value": job.ok_or("core sent it no check")?}});
+        let job = json!({"job": {"id": job.ok_or("core sent it no check")?}});
         let until = Instant::now() + CHECK_WAIT;
         loop {
             let j = self.call("JobService.GetJob", job.clone()).map_err(|e| format!("{e:#}"))?["job"].take();
@@ -298,7 +298,7 @@ impl<'a> Node<'a> {
     /// ApproveExtension: a profile's version that waits for an OK (AP6, MB-404), approved as this node, so
     /// `pointman upgrade` moves to it with nothing to approve (James, thread 21796 [21894], EXT-88).
     fn approve(&self, ext: &str, version: &str) -> Result<Value> {
-        self.call("ExtensionService.ApproveExtension", json!({"extension": {"value": ext}, "version": version}))
+        self.call("ExtensionService.ApproveExtension", json!({"extension": {"id": ext}, "version": version}))
     }
 
     /// UninstallExtension: as [`Node::install`].
@@ -327,9 +327,9 @@ fn as_you(board: &Board, card: Card, what: &str) -> Result<(Core, String)> {
 
 /// A request for one extension on the nodes `nodes` names (none: every node, ones that join later too).
 fn on_nodes(ext: &str, nodes: &[String]) -> Value {
-    let mut req = json!({"extension": {"value": ext}});
+    let mut req = json!({"extension": {"id": ext}});
     if !nodes.is_empty() {
-        req["nodes"] = nodes.iter().map(|n| json!({"value": n})).collect();
+        req["nodes"] = nodes.iter().map(|n| json!({"name": n})).collect();
     }
     req
 }
@@ -380,7 +380,7 @@ fn jobs_of(answer: &Value) -> Vec<(String, String)> {
 fn workspace_nodes(here: &Here) -> Result<Vec<Value>> {
     let core = here.board.core(None)?;
     let ws = here.board.workspace()?;
-    typed::every(&core, "NodeService.ListNodes", json!({"workspace": {"value": ws}}), "nodes")
+    typed::every(&core, "NodeService.ListNodes", json!({"workspace": {"id": ws}}), "nodes")
 }
 
 /// Where a change reaches, from `--nodes` (thread 10562 [10776]): this machine's node, done here, and the nodes core
@@ -940,7 +940,7 @@ fn resolve(raw: &Raw, id: &str, want: Option<&str>) -> Result<Option<String>> {
 /// A package's versions (ListPackageVersions), newest first: approved ones, and newer ones that wait for an owner's
 /// OK; or core's answer when it gave none (a 404: not in the catalogue).
 fn package_versions(raw: &Raw, id: &str) -> Result<std::result::Result<Vec<Value>, Answer>> {
-    let req = json!({"package": {"value": id}});
+    let req = json!({"package": {"id": id}});
     raw.every("PackageService.ListPackageVersions", &req, "versions", Duration::from_secs(30))
 }
 
@@ -1446,6 +1446,18 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         match add_on_this_node(here, &raw, &node, &name, want.clone(), exact.as_deref()) {
             Ok(got) => {
                 took.push(here.board.name.clone());
+                if crate::clientmanifest::is_client(&got.1) {
+                    crate::clientmanifest::forget();
+                    // a client that isn't built in (AGC-76): its manifest is in, so it's known now; its program next
+                    let search = crate::clients::Search::here(None);
+                    match crate::clients::install(&search, &name, &here.board.name) {
+                        Ok(line) => println!("{line}\n{CLIENT_HEARD}"),
+                        Err(e) => {
+                            println!("{}: {e}", here.board.name);
+                            bad += 1;
+                        }
+                    }
+                }
                 local = Some(got);
             }
             Err(e) if here.only_here(pick) => return Err(e),
@@ -1992,7 +2004,7 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
     }
     // whether its node is behind is the node's own call, so it's asked again now
     let fresh = core.check(node);
-    let health = core.call("HealthService.ListHealth", json!({"machine": {"value": node}}))?;
+    let health = core.call("HealthService.ListHealth", json!({"machine": {"name": node}}))?;
     let health: Vec<&Value> = items(&health["health"]).iter().filter(|n| text(&n["machine"]) == node).collect();
     let part = health.iter().flat_map(|n| items(&n["parts"])).find(|p| p["id"] == "node");
     if health.is_empty() {
@@ -2009,7 +2021,7 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
         }
         return Ok(sent);
     };
-    let fix = json!({"machine": {"value": node}, "part": "node", "action": "ACTION_UPDATE", "force": false});
+    let fix = json!({"machine": {"name": node}, "part": "node", "action": "ACTION_UPDATE", "force": false});
     let jobs = core.call("HealthService.FixHealth", json!({"fixes": [fix]}))?;
     let [job] = items(&jobs["jobs"]) else { bail!("core answered {} jobs for one fix", items(&jobs["jobs"]).len()) };
     let doing = format!("updating its node {} → {}", first7(or_q(&part["version"])), first7(or_q(&part["latest"])));
@@ -2131,7 +2143,7 @@ pub fn list(a: ListArgs) -> Result<()> {
         );
         return Ok(());
     }
-    let listed = typed::every(&core, "NodeService.ListNodes", json!({"workspace": {"value": ws}}), "nodes")?;
+    let listed = typed::every(&core, "NodeService.ListNodes", json!({"workspace": {"id": ws}}), "nodes")?;
     for n in nodes::targets(&pick, &here.board.name, &listed) {
         if n.here {
             println!("{}:", n.name);

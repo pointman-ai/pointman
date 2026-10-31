@@ -1,9 +1,8 @@
 from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
-from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import workflows_pb2 as _workflows_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -17,9 +16,9 @@ class ListWorkflowsRequest(_message.Message):
     __slots__ = ("workspace", "archived")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     ARCHIVED_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     archived: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., archived: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., archived: _Optional[bool] = ...) -> None: ...
 
 class ListWorkflowsResponse(_message.Message):
     __slots__ = ("workflows",)
@@ -32,10 +31,10 @@ class GetWorkflowRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     revision: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., revision: _Optional[int] = ...) -> None: ...
 
 class GetWorkflowResponse(_message.Message):
     __slots__ = ("workflow", "file", "linked", "graph", "diff")
@@ -59,13 +58,13 @@ class SaveWorkflowRequest(_message.Message):
     REVISION_FIELD_NUMBER: _ClassVar[int]
     DRY_RUN_FIELD_NUMBER: _ClassVar[int]
     STEPS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     text: str
     revision: int
     dry_run: bool
     steps: _workflows_pb2.WorkflowSteps
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., text: _Optional[str] = ..., revision: _Optional[int] = ..., dry_run: _Optional[bool] = ..., steps: _Optional[_Union[_workflows_pb2.WorkflowSteps, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., text: _Optional[str] = ..., revision: _Optional[int] = ..., dry_run: _Optional[bool] = ..., steps: _Optional[_Union[_workflows_pb2.WorkflowSteps, _Mapping]] = ...) -> None: ...
 
 class SaveWorkflowResponse(_message.Message):
     __slots__ = ("workflow", "draft", "saved", "warnings", "diff")
@@ -85,9 +84,9 @@ class DeleteWorkflowRequest(_message.Message):
     __slots__ = ("workspace", "workflow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
 
 class DeleteWorkflowResponse(_message.Message):
     __slots__ = ()
@@ -99,11 +98,11 @@ class TestWorkflowRequest(_message.Message):
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     EVENT_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     event: _struct_pb2.Struct
     text: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., event: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class TestWorkflowResponse(_message.Message):
     __slots__ = ("event", "steps", "wires", "nodes")
@@ -131,28 +130,28 @@ class ProposeWorkflowRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
-    person: _people_pb2.MemberRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
+    person: _refs_pb2.MemberRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class ProposeWorkflowResponse(_message.Message):
     __slots__ = ("post", "linked", "person")
     POST_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
+    post: _refs_pb2.PostRef
     linked: _common_pb2.Linked
-    person: _ids_pb2.MemberId
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
+    person: _refs_pb2.MemberRef
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class RekeyWorkflowRequest(_message.Message):
     __slots__ = ("workspace", "workflow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
 
 class RekeyWorkflowResponse(_message.Message):
     __slots__ = ("workflow_secret",)
@@ -165,10 +164,10 @@ class UpdateWorkflowSenderKeyRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     SENDER_KEY_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     sender_key: _workflows_pb2.WorkflowSenderKey
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., sender_key: _Optional[_Union[_workflows_pb2.WorkflowSenderKey, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., sender_key: _Optional[_Union[_workflows_pb2.WorkflowSenderKey, _Mapping]] = ...) -> None: ...
 
 class UpdateWorkflowSenderKeyResponse(_message.Message):
     __slots__ = ("sender_key",)
@@ -181,10 +180,10 @@ class ListWorkflowEventsRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListWorkflowEventsResponse(_message.Message):
     __slots__ = ("events", "page")
@@ -199,10 +198,10 @@ class ListWorkflowRunsRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListWorkflowRunsResponse(_message.Message):
     __slots__ = ("runs", "page", "linked")
@@ -217,8 +216,8 @@ class ListWorkflowRunsResponse(_message.Message):
 class GetWorkflowSchemaRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class GetWorkflowSchemaResponse(_message.Message):
     __slots__ = ("workflow_schema",)
@@ -231,10 +230,10 @@ class ValidateWorkflowRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     STEPS_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     text: str
     steps: _workflows_pb2.WorkflowSteps
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., text: _Optional[str] = ..., steps: _Optional[_Union[_workflows_pb2.WorkflowSteps, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., text: _Optional[str] = ..., steps: _Optional[_Union[_workflows_pb2.WorkflowSteps, _Mapping]] = ...) -> None: ...
 
 class ValidateWorkflowResponse(_message.Message):
     __slots__ = ("problems", "graph", "text")
@@ -250,9 +249,9 @@ class GetWorkflowLayoutRequest(_message.Message):
     __slots__ = ("workspace", "workflow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
 
 class GetWorkflowLayoutResponse(_message.Message):
     __slots__ = ("layout", "linked")
@@ -267,10 +266,10 @@ class UpdateWorkflowLayoutRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     LAYOUT_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     layout: _workflows_pb2.WorkflowLayout
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., layout: _Optional[_Union[_workflows_pb2.WorkflowLayout, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., layout: _Optional[_Union[_workflows_pb2.WorkflowLayout, _Mapping]] = ...) -> None: ...
 
 class UpdateWorkflowLayoutResponse(_message.Message):
     __slots__ = ("layout", "linked")
@@ -286,11 +285,11 @@ class RejectWorkflowRequest(_message.Message):
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     revision: int
     why: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., revision: _Optional[int] = ..., why: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., revision: _Optional[int] = ..., why: _Optional[str] = ...) -> None: ...
 
 class RejectWorkflowResponse(_message.Message):
     __slots__ = ("workflow",)
@@ -304,11 +303,11 @@ class StartWorkflowRequest(_message.Message):
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     INPUTS_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     inputs: _struct_pb2.Struct
     request_id: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., inputs: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., request_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., inputs: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., request_id: _Optional[str] = ...) -> None: ...
 
 class StartWorkflowResponse(_message.Message):
     __slots__ = ("run",)
@@ -322,11 +321,11 @@ class SwitchWorkflowRequest(_message.Message):
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     ON_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
     on: bool
     revision: int
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ..., on: _Optional[bool] = ..., revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ..., on: _Optional[bool] = ..., revision: _Optional[int] = ...) -> None: ...
 
 class SwitchWorkflowResponse(_message.Message):
     __slots__ = ("workflow",)
@@ -338,9 +337,9 @@ class ArchiveWorkflowRequest(_message.Message):
     __slots__ = ("workspace", "workflow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
 
 class ArchiveWorkflowResponse(_message.Message):
     __slots__ = ("workflow",)
@@ -352,9 +351,9 @@ class RestoreWorkflowRequest(_message.Message):
     __slots__ = ("workspace", "workflow")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    workflow: _workflows_pb2.WorkflowRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., workflow: _Optional[_Union[_workflows_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    workflow: _refs_pb2.WorkflowRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
 
 class RestoreWorkflowResponse(_message.Message):
     __slots__ = ("workflow",)

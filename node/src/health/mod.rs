@@ -24,6 +24,7 @@ pub mod accounts;
 pub mod appswap;
 pub mod clients;
 pub mod common;
+pub mod disk; // MB-746
 pub mod fseventsd;
 pub mod mcp;
 pub mod report;

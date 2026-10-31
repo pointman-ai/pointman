@@ -3,7 +3,7 @@ answered as the .proto's messages. A memory is its member's own; /v1's handles b
 
 from __future__ import annotations
 
-from pointman.v1 import ids_pb2, memory_pb2, memory_service_pb2
+from pointman.v1 import refs_pb2, memory_pb2, memory_service_pb2
 
 from ..server.v1 import memories as v1_mem
 from ..server.v1.common import ApiError
@@ -17,8 +17,8 @@ Kind = memory_pb2.Memory.Kind
 def memory_pb(m) -> memory_pb2.Memory:
     """/v1's MemoryOut as a Memory."""
     return memory_pb2.Memory(
-        id=ids_pb2.MemoryId(value=m.id), kind=value(Kind, m.kind), text=m.text,
-        sources=[memory_pb2.Memory.Source(post=ids_pb2.PostId(value=r.post), thread=ids_pb2.ThreadId(value=r.thread))
+        id=m.id, kind=value(Kind, m.kind), text=m.text,
+        sources=[memory_pb2.Memory.Source(post=refs_pb2.PostRef(id=r.post), thread=refs_pb2.ThreadRef(id=r.thread))
                  for r in m.refs],
         created_at=stamp(m.created_at), updated_at=stamp(m.updated_at))
 
@@ -35,7 +35,7 @@ def ListMemories(req: memory_service_pb2.ListMemoriesRequest, x: Call) -> memory
 
 def CreateMemory(req: memory_service_pb2.CreateMemoryRequest, x: Call) -> memory_service_pb2.CreateMemoryResponse:
     body = checked(NewMemory, text=req.text, kind=word(req.kind, Kind) if req.HasField("kind") else "note",
-                   refs=[p.value for p in req.posts])
+                   refs=[p.id for p in req.posts])
     m = v1_mem.new_memory(body, w=x.w, p=x.p, c=x.c)
     return link(x, memory_service_pb2.CreateMemoryResponse(memory=memory_pb(m)))
 
@@ -43,25 +43,25 @@ def CreateMemory(req: memory_service_pb2.CreateMemoryRequest, x: Call) -> memory
 def UpdateMemory(req: memory_service_pb2.UpdateMemoryRequest, x: Call) -> memory_service_pb2.UpdateMemoryResponse:
     refs = None
     if req.posts_add or req.posts_remove:   # the list changes by adding and taking away, so the rest stays
-        now = [r.post for r in v1_mem.memory_out(x.c, x.p.member_id, v1_mem.own(x.c, x.p, req.memory.value)).refs]
-        gone = {p.value for p in req.posts_remove}
+        now = [r.post for r in v1_mem.memory_out(x.c, x.p.member_id, v1_mem.own(x.c, x.p, req.memory.id)).refs]
+        gone = {p.id for p in req.posts_remove}
         refs = [r for r in now if r not in gone]
-        refs += [p.value for p in req.posts_add if p.value not in refs]
+        refs += [p.id for p in req.posts_add if p.id not in refs]
         if len(refs) > 20:
             raise ApiError(422, "invalid_request", "posts_add: a memory comes from at most 20 posts")
     body = checked(MemoryChanges, text=req.text if req.HasField("text") else None,
                    kind=word(req.kind, Kind) if req.HasField("kind") else None, refs=refs)
-    m = v1_mem.edit_memory(req.memory.value, body, w=x.w, p=x.p, c=x.c)
+    m = v1_mem.edit_memory(req.memory.id, body, w=x.w, p=x.p, c=x.c)
     return link(x, memory_service_pb2.UpdateMemoryResponse(memory=memory_pb(m)))
 
 
 def DeleteMemory(req: memory_service_pb2.DeleteMemoryRequest, x: Call) -> memory_service_pb2.DeleteMemoryResponse:
-    v1_mem.forget_memory(req.memory.value, w=x.w, p=x.p, c=x.c)
+    v1_mem.forget_memory(req.memory.id, w=x.w, p=x.p, c=x.c)
     return memory_service_pb2.DeleteMemoryResponse()
 
 
 def near(posts, ids) -> list[memory_pb2.NearPost]:
-    return [memory_pb2.NearPost(id=ids_pb2.PostId(value=n.id), author=ids.get(n.author), created_at=stamp(n.created_at),
+    return [memory_pb2.NearPost(id=n.id, author=ids.get(n.author), created_at=stamp(n.created_at),
                                 text=n.text) for n in posts]
 
 
@@ -74,8 +74,8 @@ def RecallMemories(req: memory_service_pb2.RecallMemoriesRequest, x: Call) -> me
     out = memory_service_pb2.RecallMemoriesResponse(unanswered=got.unanswered)
     for n in got.notes:
         out.notes.append(memory_pb2.RecallNote(
-            id=ids_pb2.MemoryId(value=n.id), kind=value(memory_pb2.RecallNote.Kind, n.kind), text=n.text,
-            thread=ids_pb2.ThreadId(value=n.thread), posts=[ids_pb2.PostId(value=p) for p in n.posts],
+            id=n.id, kind=value(memory_pb2.RecallNote.Kind, n.kind), text=n.text,
+            thread=refs_pb2.ThreadRef(id=n.thread), posts=[refs_pb2.PostRef(id=p) for p in n.posts],
             updated_at=stamp(n.updated_at), score=n.score, **({"about": n.about} if n.about else {})))
     for h in got.hits:
         hit = memory_pb2.RecallHit(score=h.score, lanes=h.lanes)
@@ -83,10 +83,10 @@ def RecallMemories(req: memory_service_pb2.RecallMemoriesRequest, x: Call) -> me
             hit.memory.CopyFrom(memory_pb(h.memory))
         else:
             hit.post.CopyFrom(memory_pb2.RecallPost(
-                id=ids_pb2.PostId(value=h.post), thread=ids_pb2.ThreadId(value=h.thread),
-                channel=ids_pb2.ChannelId(value=h.channel), author=ids.get(h.author), created_at=stamp(h.created_at),
+                id=h.post, thread=refs_pb2.ThreadRef(id=h.thread),
+                channel=refs_pb2.ChannelRef(id=h.channel), author=ids.get(h.author), created_at=stamp(h.created_at),
                 text=h.text or "", before=near(h.before, ids), after=near(h.after, ids),
-                memories=[memory_pb2.RecallPost.Citing(id=ids_pb2.MemoryId(value=m.id), kind=value(Kind, m.kind),
+                memories=[memory_pb2.RecallPost.Citing(id=m.id, kind=value(Kind, m.kind),
                                                        text=m.text) for m in h.memories]))
         out.hits.append(hit)
     return link(x, out)

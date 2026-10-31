@@ -60,13 +60,13 @@ def test_a_workflow_saved_read_and_listed(env, conn):  # noqa: F811
     out = r.json()
     assert out["draft"] is True and out["saved"] is True
     w = out["workflow"]
-    assert w["id"]["value"].startswith("flow_") and w["name"] == "canary" and w["revision"] == 1
+    assert w["id"].startswith("flow_") and w["name"] == "canary" and w["revision"] == 1
     assert not w.get("on") and "liveRevision" not in w and w["trigger"] == "WORKFLOW_TRIGGER_KIND_CANARY"
-    flow = w["id"]["value"]
+    flow = w["id"]
     # a person's, from the revision they read, switches it on, and that revision runs
     out = save(c, james, flow, CANARY, revision=1).json()
     assert not out.get("draft") and out["workflow"]["on"] is True and out["workflow"]["liveRevision"] == 2
-    assert out["workflow"]["id"]["value"] == flow and out["workflow"]["title"] == "Canary fired"
+    assert out["workflow"]["id"] == flow and out["workflow"]["title"] == "Canary fired"
     # stale: refused, with the revision now (/v1's 409)
     r = save(c, james, "canary", CANARY, revision=1)
     assert r.status_code == 409 and r.json()["error"]["revision"] == 2
@@ -83,11 +83,11 @@ def test_a_workflow_saved_read_and_listed(env, conn):  # noqa: F811
     assert got == c.get(f"{FLOWS}/{flow}", headers=scene).json()
     # a step list is kept as the graph it expands to (docs/dev/workflow-graph.md, section 7)
     assert got["workflow"]["revision"] == 2 and got["file"] == {"revision": 2, "text": wf.parse(CANARY, sent=True).text,
-                                                               "savedBy": {"value": member_id(conn, "james")}}
+                                                               "savedBy": {"id": member_id(conn, "james"), "name": "james"}}
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
     assert got["linked"]["members"][0]["kind"] == "KIND_PERSON"
     first = c.get(f"{FLOWS}/canary", headers=james, params={"revision": 1}).json()
-    assert first["file"]["savedBy"] == {"value": member_id(conn, "scene")}
+    assert first["file"]["savedBy"] == {"id": member_id(conn, "scene"), "name": "scene"}
     # who saved it, beside who switched it on (FLOW-28's switchedOnBy)
     assert {m["handle"]: m["kind"] for m in first["linked"]["members"]} == {"james": "KIND_PERSON", "scene": "KIND_AGENT"}
     assert c.get(f"{FLOWS}/canary", headers=james, params={"revision": 99}).status_code == 404
@@ -98,7 +98,7 @@ def test_a_workflow_saved_read_and_listed(env, conn):  # noqa: F811
 
 def test_a_workflow_tried_proposed_rekeyed_and_deleted(env, conn):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    flow = save(c, scene, "canary", CANARY).json()["workflow"]["id"]["value"]
+    flow = save(c, scene, "canary", CANARY).json()["workflow"]["id"]
     # a dry run with a sample event, then an unsaved file with its own
     r = c.post(f"{FLOWS}/canary:test", headers=scene, json={})
     assert r.status_code == 200, r.text
@@ -114,14 +114,14 @@ def test_a_workflow_tried_proposed_rekeyed_and_deleted(env, conn):  # noqa: F811
     got = c.post(f"{FLOWS}/unsaved:test", headers=james, json={"text": CI, "event": {"status": "failed", "branch": 42}})
     assert [s["would"] for s in got.json()["steps"]][0] == "post in #general: CI failed on 42"   # not 42.0
     # proposed to a person, by handle or id: a decision card in their DM
-    r = c.post(f"{FLOWS}/{flow}:propose", headers=scene, json={"person": {"handle": "james"}})
+    r = c.post(f"{FLOWS}/{flow}:propose", headers=scene, json={"person": {"name": "james"}})
     assert r.status_code == 200, r.text
-    card = int(r.json()["post"]["value"].split("_")[1])
+    card = int(r.json()["post"]["id"].split("_")[1])
     assert "workflow_enable" in conn.execute("SELECT meta FROM messages WHERE id = ?", (card,)).fetchone()[0]
     assert [m["handle"] for m in r.json()["linked"]["members"]] == ["james"]
-    r = c.post(f"{FLOWS}/canary:propose", headers=scene, json={"person": {"id": {"value": member_id(conn, "james")}}})
+    r = c.post(f"{FLOWS}/canary:propose", headers=scene, json={"person": {"id": member_id(conn, "james")}})
     assert r.status_code == 200, r.text
-    r = c.post(f"{FLOWS}/canary:propose", headers=scene, json={"person": {"handle": "editor"}})   # not a person
+    r = c.post(f"{FLOWS}/canary:propose", headers=scene, json={"person": {"name": "editor"}})   # not a person
     assert r.status_code == 422 and "isn't a member here" in r.text
     # an agent makes only its first secret; a person makes the next. The address is /v1's hook.
     r = c.post(f"{FLOWS}/canary:rekey", headers=scene, json={})
@@ -150,7 +150,7 @@ def test_a_workflow_tried_proposed_rekeyed_and_deleted(env, conn):  # noqa: F811
 
 def test_what_its_trigger_saw_and_its_runs(env, conn):  # noqa: F811
     c, james = env["client"], env["james"]
-    flow = save(c, james, "ci", CI).json()["workflow"]["id"]["value"]
+    flow = save(c, james, "ci", CI).json()["workflow"]["id"]
     row = wf.get(conn, 1, "ci")
     with db.transaction(conn):   # what deliveries to its address would keep (the hook route itself is /v1's)
         assert wf.saw(conn, row, {"status": "passed"}) is None
@@ -161,29 +161,29 @@ def test_what_its_trigger_saw_and_its_runs(env, conn):  # noqa: F811
     assert r.status_code == 200, r.text
     events = r.json()["events"]
     assert [(e.get("matched", False), e.get("run")) for e in events] == [
-        (True, {"value": f"flowrun_{second}"}), (True, {"value": f"flowrun_{first}"}), (False, None)]
+        (True, {"id": f"flowrun_{second}"}), (True, {"id": f"flowrun_{first}"}), (False, None)]
     assert events[1]["event"] == {"status": "failed", "branch": "main", "n": 3.0} and events[0]["at"].endswith("Z")
     assert "page" not in r.json() or not r.json()["page"].get("next")
     r = c.get(f"{FLOWS}/{flow}/runs", headers=env["scene"])
     assert r.status_code == 200, r.text
     runs = r.json()["runs"]
-    assert [x["id"]["value"] for x in runs] == [f"flowrun_{second}", f"flowrun_{first}"]
+    assert [x["id"] for x in runs] == [f"flowrun_{second}", f"flowrun_{first}"]
     run = runs[0]
     assert (run["state"], run["step"], run["revision"]) == ("STATE_WAITING", 2, 1)   # 2 node runs: say, ask
     asked = conn.execute("SELECT ask FROM workflow_waits WHERE run_id = ?", (second,)).fetchone()[0]
-    assert run["waiting"] == {"step": "ask", "ask": {"value": f"post_{asked}"}}
+    assert run["waiting"] == {"step": "ask", "ask": {"id": f"post_{asked}"}}
     assert [(e["step"], e["kind"]) for e in run["log"]] == [("say", "WORKFLOW_STEP_KIND_POST"),
                                                              ("ask", "WORKFLOW_STEP_KIND_ASK")]
     assert run["log"][1]["did"].startswith("asked @james in post") and run["log"][0]["at"].endswith("Z")
     assert run["event"] == {"status": "failed", "branch": "dev"} and run["startedAt"].endswith("Z")
     # paged: newest first, `next` back as `after`
     one = c.get(f"{FLOWS}/ci/runs", headers=james, params={"limit": 1}).json()
-    assert [x["id"]["value"] for x in one["runs"]] == [f"flowrun_{second}"]
+    assert [x["id"] for x in one["runs"]] == [f"flowrun_{second}"]
     assert one["page"]["next"] == f"flowrun_{second}"
     rest = c.get(f"{FLOWS}/ci/runs", headers=james, params={"limit": 1, "after": one["page"]["next"]}).json()
-    assert [x["id"]["value"] for x in rest["runs"]] == [f"flowrun_{first}"] and not rest.get("page", {}).get("next")
+    assert [x["id"] for x in rest["runs"]] == [f"flowrun_{first}"] and not rest.get("page", {}).get("next")
     ev = c.get(f"{FLOWS}/ci/events", headers=james, params={"limit": 2}).json()
-    assert len(ev["events"]) == 2 and ev["page"]["next"] == ev["events"][1]["id"]["value"]
+    assert len(ev["events"]) == 2 and ev["page"]["next"] == ev["events"][1]["id"]
     assert c.get(f"{FLOWS}/ci/runs", headers=james, params={"limit": 500}).status_code == 422
     # a wait for a reply from someone, until a time: the member's summary comes beside it
     save(c, james, "reply", REPLY)
@@ -193,12 +193,12 @@ def test_what_its_trigger_saw_and_its_runs(env, conn):  # noqa: F811
     got = c.get(f"{FLOWS}/reply/runs", headers=james).json()
     said = conn.execute("SELECT reply FROM workflow_waits WHERE run_id = ?", (rid,)).fetchone()[0]
     wait = got["runs"][0]["waiting"]
-    assert (wait["step"], wait["reply"]) == ("w", {"value": f"post_{said}"})
-    assert wait["from"] == {"value": member_id(conn, "james")}
+    assert (wait["step"], wait["reply"]) == ("w", {"id": f"post_{said}"})
+    assert wait["from"] == {"id": member_id(conn, "james"), "name": "james"}
     assert wait["until"].endswith("Z") and "ask" not in wait
     # (Linked is everything the runs name: who it waits on, and the post the reply goes under, with its author)
     assert {m["handle"] for m in got["linked"]["members"]} == {"james", "board"}
-    assert [p["id"] for p in got["linked"]["posts"]] == [{"value": f"post_{said}"}]
+    assert [p["id"] for p in got["linked"]["posts"]] == [f"post_{said}"]
     assert c.get(f"{FLOWS}/ci/runs", headers=james, params={"after": "post_3"}).status_code == 400
 
 
@@ -237,11 +237,11 @@ def test_what_the_typed_workflow_routes_refuse(env):  # noqa: F811
 
 def test_the_openapi_has_the_workflow_calls(env):  # noqa: F811
     paths = env["client"].get("/v1/openapi.json").json()["paths"]
-    assert set(paths["/v1/workspaces/{workspace}/workflows/{workflow}"]) == {"get", "delete"}
-    one = "/v1/workspaces/{workspace}/workflows/{workflow}"
+    assert set(paths["/v1/workspaces/{workspace.id}/workflows/{workflow.id}"]) == {"get", "delete"}
+    one = "/v1/workspaces/{workspace.id}/workflows/{workflow.id}"
     assert {f"{one}:save", f"{one}:test", f"{one}:propose", f"{one}:rekey", f"{one}/senderKey", f"{one}/events",
-            f"{one}/runs", "/v1/workspaces/{workspace}/workflows",
-            "/v1/workspaces/{workspace}/workflowSchema"} <= set(paths)
+            f"{one}/runs", "/v1/workspaces/{workspace.id}/workflows",
+            "/v1/workspaces/{workspace.id}/workflowSchema"} <= set(paths)
 
 
 def test_a_saver_taken_out_of_the_workspace(env, conn):  # noqa: F811
@@ -252,7 +252,7 @@ def test_a_saver_taken_out_of_the_workspace(env, conn):  # noqa: F811
     editor = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
     conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (editor,))
     got = c.get(f"{FLOWS}/canary", headers=james).json()
-    assert got["file"]["savedBy"] == {"value": f"mem_{editor}"}
+    assert got["file"]["savedBy"] == {"id": f"mem_{editor}"}
     assert got.get("linked", {}).get("members", []) == []
 
 
@@ -272,7 +272,7 @@ def test_its_needs_you_records_name_the_workflow(env, conn):  # noqa: F811
     from messageboard.server import needs
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    flow = save(c, james, "need", NEED).json()["workflow"]["id"]["value"]
+    flow = save(c, james, "need", NEED).json()["workflow"]["id"]
     with db.transaction(conn):
         wf.saw(conn, wf.get(conn, 1, "need"), {})
         needs.put_one(conn, 1, "agents/scene", {"id": "agents/scene/workflows/need", "state": "blocked",
@@ -281,10 +281,10 @@ def test_its_needs_you_records_name_the_workflow(env, conn):  # noqa: F811
     assert save(c, scene, "need", NEED.replace("Look at this", "Look again")).json()["draft"] is True
     got = c.get(f"{NEXT}/needRecords", headers=james)
     assert got.status_code == 200, got.text
-    named = {r["id"]["value"]: r.get("workflow") for r in got.json()["needRecords"]}
+    named = {r["id"]: r.get("workflow") for r in got.json()["needRecords"]}
     flows = {i: w for i, w in named.items() if i.startswith("workflows/need")}
     assert len(flows) == 2 and "workflows/need/draft" in flows, named
-    assert all(w == {"value": flow} for w in flows.values()), named
+    assert all(w == {"id": flow, "name": "need"} for w in flows.values()), named
     assert named["agents/scene/workflows/need"] is None
     [summary] = got.json()["linked"]["workflows"]
-    assert (summary["id"]["value"], summary["title"], summary["on"], summary["draft"]) == (flow, "Need", True, True)
+    assert (summary["id"], summary["title"], summary["on"], summary["draft"]) == (flow, "Need", True, True)

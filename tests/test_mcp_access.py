@@ -1,11 +1,13 @@
 """An agent asks for an MCP server it doesn't have, a person allows it, and its next run has it
 (mcp_access.py; James, thread 2255 [2780])."""
 
-from messageboard.server import db
-from tests.fake_waker import world  # noqa: F401  (a fixture)
+from messageboard.server import db, names
+from tests.fake_waker import CLIENTS, post, world  # noqa: F401  (world: a fixture)
 from tests.test_board import call, channel_id, env, mcp  # noqa: F401  (env is a fixture)
+from tests.test_permissions import payload, signs
+from tests.test_terminals import device, device_key, sign
 from tests.test_typed_mcp import line
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref
 
 WS = "/v1/workspaces/ws_1"
 
@@ -15,7 +17,7 @@ def setup(env):
     stream (`world`), the run that wakes is over, so the next post in the thread wakes it again."""
     c, james, mac, scene = env["client"], env["james"], env["mac"], env["scene"]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE handle = 'scene'")
     c.post("/v1/node/health", json={"machine": "studio", "parts": [
         {"id": "mcp/spacesheep", "kind": "mcp", "state": "ok"},
         {"id": "mcp/spark-local@~/spark", "kind": "mcp", "state": "ok"}]}, headers=mac)
@@ -36,9 +38,9 @@ def linear(c, james, **more):
 def linear_agents(c, james) -> list[str]:
     """The handles of linear's agents (ListExtensions, each by its id in Linked)."""
     got = c.get(f"{WS}/extensions", headers=james).json()
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    server = next(e for e in got["extensions"] if e["id"]["value"] == "linear")["mcpServer"]
-    return [handles[a["value"]] for a in server.get("agents", [])]
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    server = next(e for e in got["extensions"] if e["id"] == "linear")["mcpServer"]
+    return [handles[a["id"]] for a in server.get("agents", [])]
 
 
 def answer(c, james, post: int, choice: int) -> dict:
@@ -76,14 +78,15 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     assert "mcpServers" not in agent(c, james)
     assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "linear" for a in audited(c, james))
     # its node is told to restart it with the server, and the answer's wake carries it
-    assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine = 'studio'").fetchone()
+    assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine_id = (SELECT id FROM machines WHERE name = 'studio')").fetchone()
     wake = world["node"].take("agent.wake")["params"]
-    assert f"[{reply['id']['value'].replace('post_', '')}]" in wake["prompt"]
+    assert f"[{reply['id'].replace('post_', '')}]" in wake["prompt"]
     assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake.get("mcp_servers", []) == []
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
-    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"value": "laptop"}]}}}, headers=james)
+    machine_ref(world, "laptop")   # (core knows a machine before a scope names it: TYPES-19)
+    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"name": "laptop"}]}}}, headers=james)
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "isn't on studio" in text
@@ -142,38 +145,65 @@ def test_rules_too_broad_or_pointmans_own_are_refused():
         assert why in (ar.rule_problem(bad) or ""), (bad, ar.rule_problem(bad))
 
 
-def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(world):
-    # James, thread 649 [4359]: spark-voice's `gh pr merge` was stopped at a permission check; no terminal step
+def test_an_owner_gives_an_agent_rules_of_its_own_and_its_runs_have_them(world):
+    """An agent asks for its machine's settings now (MB-722: below), and an owner can still give it rules of its own,
+    in its settings: its runs have them."""
     c, james, mac, scene, conn, root = setup(world)
-    text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="merge the release PR",
-                     thread=root)
-    assert not err, text
-    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
-    assert "`Bash(gh pr merge:*)`" in ask["body"] and "@james" in ask["body"]
-    assert ask["meta"]["decision"]["options"] == ["Allow for @scene", "Not now"]
-    for rule, why in (("Bash", "every command"), ("Bash(pointman token create x:*)", "Pointman")):
-        text, err = call(c, scene, "create_permission", rule=rule, why="x", thread=root)
-        assert err and why in text, rule
-    answer(c, james, ask["id"], 1)
-    assert agent(c, james)["permissions"] == ["Bash(gh pr merge:*)"]
-    assert any(a["action"] == "agent.permission_grant" and a["detail"]["rule"] == "Bash(gh pr merge:*)"
-               for a in audited(c, james))
-    wake = world["node"].take("agent.wake")                                                          # the answer's wake
+    r = c.patch(f"{WS}/agents/scene", json={"updateMask": "permissions",
+                                            "changes": {"permissions": ["Bash(gh pr merge:*)"]}}, headers=james)
+    assert r.status_code == 200 and r.json()["agent"]["permissions"] == ["Bash(gh pr merge:*)"], r.text
+    post(c, james, channel_id(c, james, "general"), "@scene merge it", root)
+    wake = world["node"].take("agent.wake")
     # (MB-639: on Actions the wake taken here had no permissions; say which it was, and what else was queued)
     assert wake["params"].get("permissions") == ["Bash(gh pr merge:*)"], (wake, world["node"].queued())
-    text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="again", thread=root)
-    assert err and "already" in text
-    # an owner can take it back (or set the list) in the agent's settings
+    # taken back, and nothing too broad
     r = c.patch(f"{WS}/agents/scene", json={"updateMask": "permissions", "changes": {}}, headers=james)
     assert r.status_code == 200 and "permissions" not in r.json()["agent"], r.text
     assert c.patch(f"{WS}/agents/scene", json={"updateMask": "permissions", "changes": {"permissions": ["Bash(*)"]}},
                    headers=james).status_code in (400, 422)
 
 
-def test_a_run_that_asked_starts_again_with_what_its_person_allowed(world):
-    """thread 1018 [11560]: @camgrab asked for ffmpeg, kept its run going, and James allowed it twice. Claude Code takes
-    its allowed tools only as it starts, and posts went on into the run that asked, so the rule never reached it.
-    Allowed, the run going is stopped and the answer waits for it, then wakes a new run that has the rule."""
+def test_an_allow_on_a_card_from_before_mb_722_grants_nothing_and_says_so(world):
+    """Before MB-722 an agent asked for a rule for its own session: "Allow for @agent". One still open grants nothing
+    when allowed now, and a reply tells the agent, whom the answer wakes, to ask again (boardsmith, 649 [27192])."""
+    from messageboard.server import board, decisions
+
+    c, james, mac, scene, conn, root = setup(world)
+    me = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    with db.transaction(conn):        # the card as mcp_access.create_permission made it
+        card = board.post(conn, board.message(conn, root)["channel_id"], me, "@james I'd like permission to run "
+                          "`Bash(gh pr merge:*)` without asking: merge the release PR", thread_id=root)
+        conn.execute("UPDATE messages SET meta = ? WHERE id = ?",
+                     (db.dumps({"permission": {"agent": me, "rule": "Bash(gh pr merge:*)"}}), card))
+        decisions.attach(conn, card, ["Allow for @scene", "Not now"], None)
+    answer(c, james, card, 1)
+    assert "permissions" not in agent(c, james)
+    told = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert told["body"].startswith("@scene this card doesn't change anything any more"), told["body"]
+
+
+def added(world, text: str) -> None:
+    """The card create_permission answered with (`text`) approved by James, signed by his phone, and added by
+    studio's node, which takes permission.add jobs."""
+    c, james, node = world["client"], world["james"], world["node"]
+    device(world["data"], "james")                                 # his phone: a device (pairing.py)
+    k, public = device_key()
+    r = c.post("/v1/me/devices", headers=james, json={"device": {"label": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+    assert r.status_code == 201, r.text
+    node.kinds = [*node.kinds, "permission.add"]
+    node.say_clients(list(CLIENTS))
+    perm = c.get(f"{WS}/permissions/{line(text, 'id')}", headers=james).json()["permission"]
+    signed = sign(k, r.json()["device"]["fingerprint"], **payload(signs(perm)))
+    r = c.post(f"{WS}/permissions/{perm['id']}:approve", headers=james, json={"signed": signed})
+    assert r.status_code == 200, r.text
+    assert node.take("permission.add")["params"]["signed"] == signed          # done: added
+
+
+def test_a_run_that_asked_starts_again_with_its_machines_new_rule(world):
+    """James, 649 [27159]: "ask once and that permission is given to agents on that node" (MB-722). The rule goes in
+    the machine's settings file, which Claude Code reads only as it starts, and a run that asked goes on taking posts
+    (thread 1018 [11560]: @camgrab's ffmpeg). So once its node has added it, the run that asked is stopped, and the
+    reply that says so wakes a new one."""
     c, james, node = world["client"], world["james"], world["node"]
     scene = world["scene"]
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
@@ -181,24 +211,20 @@ def test_a_run_that_asked_starts_again_with_what_its_person_allowed(world):
     run = node.take("agent.wake")["params"]["run_id"]          # its run, going: it asks, and waits
     text, err = call(c, scene, "create_permission", rule="Bash(ffmpeg:*)", why="grab frames", thread=root)
     assert not err and line(text, "state") == "open" and line(text, "post").startswith("post_"), text
-    # what comes next is in its description, read before the call: allowed, the session starts again
+    # what comes next is in its description, read before the call: every agent there, the session starts again
     tools = mcp(c, scene, "tools/list")["result"]["tools"]
     told = next(t["description"] for t in tools if t["name"] == "create_permission")
-    assert "starts again" in told and "end your turn" in told, told
-    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
-    assert "starts again with it" in ask["body"] and "next one" not in ask["body"]
-    answer(c, james, ask["id"], 1)
-    # its node ends the run that asked; the answer goes into no run meanwhile
+    assert "every agent there" in told and "starts again" in told and "end your turn" in told, told
+    assert "kind of work" in told and "never one PR" in told, told
+    added(world, text)
+    # its node ends the run that asked; the reply goes into no run meanwhile
     stop = node.take("agent.stop")
     assert stop["params"] == {"handle": "scene"} and stop["machine"] == "studio"
     node.quiet(1.5)
     node.finish(run, status="cancelled", error="stopped from the app")
-    wake = node.take("agent.wake")["params"]                    # the answer, in a new run, with the rule
-    assert "Bash(ffmpeg:*)" in wake["permissions"] and "Option 1" in wake["prompt"], wake["prompt"][-300:]
-    # an allow that changes nothing (allowed already) stops nothing
-    node.finish(wake["run_id"])
-    text, err = call(c, scene, "create_permission", rule="Bash(ffmpeg:*)", why="again", thread=root)
-    assert err and "already" in text
+    wake = node.take("agent.wake")["params"]                    # the reply, in a new run
+    assert "every agent there has it" in wake["prompt"] and "yours starts again with it" in wake["prompt"], \
+        wake["prompt"][-300:]
 
 
 def test_a_rule_of_one_bare_word_is_refused_with_the_one_it_meant(world):
@@ -214,9 +240,9 @@ def test_a_rule_of_one_bare_word_is_refused_with_the_one_it_meant(world):
         assert not err, (rule, text)
 
 
-def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(world):
+def test_a_resident_session_that_asked_is_stopped_and_the_reply_waits_for_it(world):
     """A resident session open on its node (no run of its own going) is stopped the same way, and stays
-    "restarting" for a while whatever the node reports, so the answer goes to the new one."""
+    "restarting" for a while whatever the node reports, so the reply goes to the new one."""
     from messageboard.server import waking
 
     c, james, mac, scene, conn, root = setup(world)
@@ -225,16 +251,17 @@ def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(wo
         {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
     text, err = call(c, scene, "create_permission", rule="Bash(ffmpeg:*)", why="grab frames", thread=root)
     assert not err, text
-    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
-    answer(c, james, ask["id"], 1)
+    added(world, text)
     assert node.take("agent.stop")["params"] == {"handle": "scene"}
-    # a report from before the node got there doesn't undo it, and the answer waits
+    # a report from before the node got there doesn't undo it, and the reply waits
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
         {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
-    assert conn.execute("SELECT state FROM resident_sessions WHERE handle = 'scene'").fetchone()[0] == "restarting"
+    assert conn.execute("""SELECT state FROM resident_sessions
+                           WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""").fetchone()[0] \
+        == "restarting"
     node.quiet(1.5)
-    # gone: the answer wakes it in a new session, with the rule
+    # gone: the reply wakes it in a new session, which reads the machine's settings as it starts
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})
     wake = node.take("agent.wake")["params"]
-    assert "Bash(ffmpeg:*)" in wake["permissions"]
+    assert "yours starts again with it" in wake["prompt"], wake["prompt"][-300:]
     assert waking.RESTARTING == 120

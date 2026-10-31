@@ -23,16 +23,16 @@ _sym_db = _symbol_database.Default()
 
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
+from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
-from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import signed_pb2 as pointman_dot_v1_dot_signed__pb2
 from pointman.v1 import terminals_pb2 as pointman_dot_v1_dot_terminals__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n#pointman/v1/terminals_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/people.proto\x1a\x18pointman/v1/signed.proto\x1a\x1bpointman/v1/terminals.proto\"t\n\x12GetQuestionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x08question\x18\x02 \x01(\x0b\x32\x17.pointman.v1.QuestionIdB\x06\xbaH\x03\xc8\x01\x01\"c\n\x13GetQuestionResponse\x12\'\n\x08question\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Question\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb4\x01\n\x15\x41nswerQuestionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x08question\x18\x02 \x01(\x0b\x32\x17.pointman.v1.QuestionIdB\x06\xbaH\x03\xc8\x01\x01\x12\x16\n\x03key\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x10\x12#\n\x06signed\x18\x04 \x01(\x0b\x32\x13.pointman.v1.Signed\"f\n\x16\x41nswerQuestionResponse\x12\'\n\x08question\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Question\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x8b\x06\n\x15\x43reateTerminalRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12/\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x06\xbaH\x03\xc8\x01\x01\x12\x34\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Terminal.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12*\n\x05\x61gent\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12\x1d\n\x06\x66older\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x08H\x01\x88\x01\x01\x12\x1e\n\x07\x63ommand\x18\x06 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x08H\x02\x88\x01\x01\x12\x18\n\x04\x63ols\x18\x07 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xe8\x07(\x01\x12\x18\n\x04rows\x18\x08 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xf4\x03(\x01\x12\x1e\n\nsealed_key\x18\t \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x12\x33\n\x07open_id\x18\n \x01(\tB\x1d\xbaH\x1ar\x18\x32\x16^[A-Za-z0-9_-]{16,64}$H\x03\x88\x01\x01\x12#\n\x06signed\x18\x0b \x01(\x0b\x32\x13.pointman.v1.Signed\x12+\n\x06\x64river\x18\x0c \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x04\x88\x01\x01\x12\x35\n\x0c\x64river_until\x18\r \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x05\x88\x01\x01\x12\x46\n\x0b\x64river_mode\x18\x0e \x01(\x0e\x32 .pointman.v1.Terminal.DriverModeB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x06\x88\x01\x01\x12\x33\n\x08pane_ref\x18\x0f \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^[A-Za-z0-9_-]{8,64}$H\x07\x88\x01\x01\x42\x08\n\x06_agentB\t\n\x07_folderB\n\n\x08_commandB\n\n\x08_open_idB\t\n\x07_driverB\x0f\n\r_driver_untilB\x0e\n\x0c_driver_modeB\x0b\n\t_pane_ref\"f\n\x16\x43reateTerminalResponse\x12\'\n\x08terminal\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Terminal\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"k\n\x14ListTerminalsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8b\x01\n\x15ListTerminalsResponse\x12(\n\tterminals\x18\x01 \x03(\x0b\x32\x15.pointman.v1.Terminal\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"w\n\x15\x44\x65leteTerminalRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x31\n\x08terminal\x18\x02 \x01(\x0b\x32\x17.pointman.v1.TerminalIdB\x06\xbaH\x03\xc8\x01\x01\"\x18\n\x16\x44\x65leteTerminalResponse2\xc5\x01\n\x0fQuestionService\x12P\n\x0bGetQuestion\x12\x1f.pointman.v1.GetQuestionRequest\x1a .pointman.v1.GetQuestionResponse\x12`\n\x0e\x41nswerQuestion\x12\".pointman.v1.AnswerQuestionRequest\x1a#.pointman.v1.AnswerQuestionResponse\"\x05\x92\xf4\x18\x01\x01\x32\xb4\x02\n\x0fTerminalService\x12`\n\x0e\x43reateTerminal\x12\".pointman.v1.CreateTerminalRequest\x1a#.pointman.v1.CreateTerminalResponse\"\x05\x92\xf4\x18\x01\x01\x12]\n\rListTerminals\x12!.pointman.v1.ListTerminalsRequest\x1a\".pointman.v1.ListTerminalsResponse\"\x05\x92\xf4\x18\x01\x01\x12`\n\x0e\x44\x65leteTerminal\x12\".pointman.v1.DeleteTerminalRequest\x1a#.pointman.v1.DeleteTerminalResponse\"\x05\x92\xf4\x18\x01\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n#pointman/v1/terminals_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x18pointman/v1/signed.proto\x1a\x1bpointman/v1/terminals.proto\"v\n\x12GetQuestionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x32\n\x08question\x18\x02 \x01(\x0b\x32\x18.pointman.v1.QuestionRefB\x06\xbaH\x03\xc8\x01\x01\"c\n\x13GetQuestionResponse\x12\'\n\x08question\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Question\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb6\x01\n\x15\x41nswerQuestionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x32\n\x08question\x18\x02 \x01(\x0b\x32\x18.pointman.v1.QuestionRefB\x06\xbaH\x03\xc8\x01\x01\x12\x16\n\x03key\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18\x10\x12#\n\x06signed\x18\x04 \x01(\x0b\x32\x13.pointman.v1.Signed\"f\n\x16\x41nswerQuestionResponse\x12\'\n\x08question\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Question\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x8d\x06\n\x15\x43reateTerminalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x30\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x06\xbaH\x03\xc8\x01\x01\x12\x34\n\x04kind\x18\x03 \x01(\x0e\x32\x1a.pointman.v1.Terminal.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12*\n\x05\x61gent\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x00\x88\x01\x01\x12\x1d\n\x06\x66older\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x08H\x01\x88\x01\x01\x12\x1e\n\x07\x63ommand\x18\x06 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x08H\x02\x88\x01\x01\x12\x18\n\x04\x63ols\x18\x07 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xe8\x07(\x01\x12\x18\n\x04rows\x18\x08 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xf4\x03(\x01\x12\x1e\n\nsealed_key\x18\t \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xc8\x01\x12\x33\n\x07open_id\x18\n \x01(\tB\x1d\xbaH\x1ar\x18\x32\x16^[A-Za-z0-9_-]{16,64}$H\x03\x88\x01\x01\x12#\n\x06signed\x18\x0b \x01(\x0b\x32\x13.pointman.v1.Signed\x12+\n\x06\x64river\x18\x0c \x01(\x0b\x32\x16.pointman.v1.MemberRefH\x04\x88\x01\x01\x12\x35\n\x0c\x64river_until\x18\r \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x05\x88\x01\x01\x12\x46\n\x0b\x64river_mode\x18\x0e \x01(\x0e\x32 .pointman.v1.Terminal.DriverModeB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x06\x88\x01\x01\x12\x33\n\x08pane_ref\x18\x0f \x01(\tB\x1c\xbaH\x19r\x17\x32\x15^[A-Za-z0-9_-]{8,64}$H\x07\x88\x01\x01\x42\x08\n\x06_agentB\t\n\x07_folderB\n\n\x08_commandB\n\n\x08_open_idB\t\n\x07_driverB\x0f\n\r_driver_untilB\x0e\n\x0c_driver_modeB\x0b\n\t_pane_ref\"f\n\x16\x43reateTerminalResponse\x12\'\n\x08terminal\x18\x01 \x01(\x0b\x32\x15.pointman.v1.Terminal\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"l\n\x14ListTerminalsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8b\x01\n\x15ListTerminalsResponse\x12(\n\tterminals\x18\x01 \x03(\x0b\x32\x15.pointman.v1.Terminal\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"y\n\x15\x44\x65leteTerminalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x32\n\x08terminal\x18\x02 \x01(\x0b\x32\x18.pointman.v1.TerminalRefB\x06\xbaH\x03\xc8\x01\x01\"\x18\n\x16\x44\x65leteTerminalResponse\"\xd1\x01\n\x13SendTerminalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1a\n\x07\x61\x64\x64ress\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18P\x12\x1b\n\x04text\x18\x03 \x01(\tB\x08\xbaH\x05r\x03\x18\x80 H\x00\x88\x01\x01\x12J\n\x04keys\x18\x04 \x03(\tB<\xbaH9\x92\x01\x36\x10@\"2r02.^(?:(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2})$B\x07\n\x05_text\"&\n\x14SendTerminalResponse\x12\x0e\n\x06screen\x18\x01 \x01(\t\"\x89\x01\n\x13ReadTerminalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1a\n\x07\x61\x64\x64ress\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18P\x12\x1e\n\x05lines\x18\x03 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xe8\x07(\x01H\x00\x88\x01\x01\x42\x08\n\x06_lines\"&\n\x14ReadTerminalResponse\x12\x0e\n\x06screen\x18\x01 \x01(\t\"\xc7\x01\n\x13WaitTerminalRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x1a\n\x07\x61\x64\x64ress\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18P\x12\x1b\n\x07pattern\x18\x03 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xe8\x07\x12=\n\x07timeout\x18\x04 \x01(\x0b\x32\x19.google.protobuf.DurationB\x0c\xbaH\t\xaa\x01\x06\"\x02\x08\x32*\x00H\x00\x88\x01\x01\x42\n\n\x08_timeout\"4\n\x14WaitTerminalResponse\x12\x0c\n\x04seen\x18\x01 \x01(\x08\x12\x0e\n\x06screen\x18\x02 \x01(\t2\xc5\x01\n\x0fQuestionService\x12P\n\x0bGetQuestion\x12\x1f.pointman.v1.GetQuestionRequest\x1a .pointman.v1.GetQuestionResponse\x12`\n\x0e\x41nswerQuestion\x12\".pointman.v1.AnswerQuestionRequest\x1a#.pointman.v1.AnswerQuestionResponse\"\x05\x92\xf4\x18\x01\x01\x32\xc8\x04\n\x0fTerminalService\x12`\n\x0e\x43reateTerminal\x12\".pointman.v1.CreateTerminalRequest\x1a#.pointman.v1.CreateTerminalResponse\"\x05\x92\xf4\x18\x01\x01\x12]\n\rListTerminals\x12!.pointman.v1.ListTerminalsRequest\x1a\".pointman.v1.ListTerminalsResponse\"\x05\x92\xf4\x18\x01\x01\x12`\n\x0e\x44\x65leteTerminal\x12\".pointman.v1.DeleteTerminalRequest\x1a#.pointman.v1.DeleteTerminalResponse\"\x05\x92\xf4\x18\x01\x01\x12Z\n\x0cSendTerminal\x12 .pointman.v1.SendTerminalRequest\x1a!.pointman.v1.SendTerminalResponse\"\x05\x92\xf4\x18\x01\x02\x12Z\n\x0cReadTerminal\x12 .pointman.v1.ReadTerminalRequest\x1a!.pointman.v1.ReadTerminalResponse\"\x05\x92\xf4\x18\x01\x02\x12Z\n\x0cWaitTerminal\x12 .pointman.v1.WaitTerminalRequest\x1a!.pointman.v1.WaitTerminalResponse\"\x05\x92\xf4\x18\x01\x02\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -67,6 +67,22 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CREATETERMINALREQUEST'].fields_by_name['pane_ref']._serialized_options = b'\272H\031r\0272\025^[A-Za-z0-9_-]{8,64}$'
   _globals['_DELETETERMINALREQUEST'].fields_by_name['terminal']._loaded_options = None
   _globals['_DELETETERMINALREQUEST'].fields_by_name['terminal']._serialized_options = b'\272H\003\310\001\001'
+  _globals['_SENDTERMINALREQUEST'].fields_by_name['address']._loaded_options = None
+  _globals['_SENDTERMINALREQUEST'].fields_by_name['address']._serialized_options = b'\272H\006r\004\020\001\030P'
+  _globals['_SENDTERMINALREQUEST'].fields_by_name['text']._loaded_options = None
+  _globals['_SENDTERMINALREQUEST'].fields_by_name['text']._serialized_options = b'\272H\005r\003\030\200 '
+  _globals['_SENDTERMINALREQUEST'].fields_by_name['keys']._loaded_options = None
+  _globals['_SENDTERMINALREQUEST'].fields_by_name['keys']._serialized_options = b'\272H9\222\0016\020@\"2r02.^(?:(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2})$'
+  _globals['_READTERMINALREQUEST'].fields_by_name['address']._loaded_options = None
+  _globals['_READTERMINALREQUEST'].fields_by_name['address']._serialized_options = b'\272H\006r\004\020\001\030P'
+  _globals['_READTERMINALREQUEST'].fields_by_name['lines']._loaded_options = None
+  _globals['_READTERMINALREQUEST'].fields_by_name['lines']._serialized_options = b'\272H\007\032\005\030\350\007(\001'
+  _globals['_WAITTERMINALREQUEST'].fields_by_name['address']._loaded_options = None
+  _globals['_WAITTERMINALREQUEST'].fields_by_name['address']._serialized_options = b'\272H\006r\004\020\001\030P'
+  _globals['_WAITTERMINALREQUEST'].fields_by_name['pattern']._loaded_options = None
+  _globals['_WAITTERMINALREQUEST'].fields_by_name['pattern']._serialized_options = b'\272H\007r\005\020\001\030\350\007'
+  _globals['_WAITTERMINALREQUEST'].fields_by_name['timeout']._loaded_options = None
+  _globals['_WAITTERMINALREQUEST'].fields_by_name['timeout']._serialized_options = b'\272H\t\252\001\006\"\002\0102*\000'
   _globals['_QUESTIONSERVICE'].methods_by_name['AnswerQuestion']._loaded_options = None
   _globals['_QUESTIONSERVICE'].methods_by_name['AnswerQuestion']._serialized_options = b'\222\364\030\001\001'
   _globals['_TERMINALSERVICE'].methods_by_name['CreateTerminal']._loaded_options = None
@@ -75,28 +91,46 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_TERMINALSERVICE'].methods_by_name['ListTerminals']._serialized_options = b'\222\364\030\001\001'
   _globals['_TERMINALSERVICE'].methods_by_name['DeleteTerminal']._loaded_options = None
   _globals['_TERMINALSERVICE'].methods_by_name['DeleteTerminal']._serialized_options = b'\222\364\030\001\001'
-  _globals['_GETQUESTIONREQUEST']._serialized_start=271
-  _globals['_GETQUESTIONREQUEST']._serialized_end=387
-  _globals['_GETQUESTIONRESPONSE']._serialized_start=389
-  _globals['_GETQUESTIONRESPONSE']._serialized_end=488
-  _globals['_ANSWERQUESTIONREQUEST']._serialized_start=491
-  _globals['_ANSWERQUESTIONREQUEST']._serialized_end=671
-  _globals['_ANSWERQUESTIONRESPONSE']._serialized_start=673
-  _globals['_ANSWERQUESTIONRESPONSE']._serialized_end=775
-  _globals['_CREATETERMINALREQUEST']._serialized_start=778
-  _globals['_CREATETERMINALREQUEST']._serialized_end=1557
-  _globals['_CREATETERMINALRESPONSE']._serialized_start=1559
-  _globals['_CREATETERMINALRESPONSE']._serialized_end=1661
-  _globals['_LISTTERMINALSREQUEST']._serialized_start=1663
-  _globals['_LISTTERMINALSREQUEST']._serialized_end=1770
-  _globals['_LISTTERMINALSRESPONSE']._serialized_start=1773
-  _globals['_LISTTERMINALSRESPONSE']._serialized_end=1912
-  _globals['_DELETETERMINALREQUEST']._serialized_start=1914
-  _globals['_DELETETERMINALREQUEST']._serialized_end=2033
-  _globals['_DELETETERMINALRESPONSE']._serialized_start=2035
-  _globals['_DELETETERMINALRESPONSE']._serialized_end=2059
-  _globals['_QUESTIONSERVICE']._serialized_start=2062
-  _globals['_QUESTIONSERVICE']._serialized_end=2259
-  _globals['_TERMINALSERVICE']._serialized_start=2262
-  _globals['_TERMINALSERVICE']._serialized_end=2570
+  _globals['_TERMINALSERVICE'].methods_by_name['SendTerminal']._loaded_options = None
+  _globals['_TERMINALSERVICE'].methods_by_name['SendTerminal']._serialized_options = b'\222\364\030\001\002'
+  _globals['_TERMINALSERVICE'].methods_by_name['ReadTerminal']._loaded_options = None
+  _globals['_TERMINALSERVICE'].methods_by_name['ReadTerminal']._serialized_options = b'\222\364\030\001\002'
+  _globals['_TERMINALSERVICE'].methods_by_name['WaitTerminal']._loaded_options = None
+  _globals['_TERMINALSERVICE'].methods_by_name['WaitTerminal']._serialized_options = b'\222\364\030\001\002'
+  _globals['_GETQUESTIONREQUEST']._serialized_start=278
+  _globals['_GETQUESTIONREQUEST']._serialized_end=396
+  _globals['_GETQUESTIONRESPONSE']._serialized_start=398
+  _globals['_GETQUESTIONRESPONSE']._serialized_end=497
+  _globals['_ANSWERQUESTIONREQUEST']._serialized_start=500
+  _globals['_ANSWERQUESTIONREQUEST']._serialized_end=682
+  _globals['_ANSWERQUESTIONRESPONSE']._serialized_start=684
+  _globals['_ANSWERQUESTIONRESPONSE']._serialized_end=786
+  _globals['_CREATETERMINALREQUEST']._serialized_start=789
+  _globals['_CREATETERMINALREQUEST']._serialized_end=1570
+  _globals['_CREATETERMINALRESPONSE']._serialized_start=1572
+  _globals['_CREATETERMINALRESPONSE']._serialized_end=1674
+  _globals['_LISTTERMINALSREQUEST']._serialized_start=1676
+  _globals['_LISTTERMINALSREQUEST']._serialized_end=1784
+  _globals['_LISTTERMINALSRESPONSE']._serialized_start=1787
+  _globals['_LISTTERMINALSRESPONSE']._serialized_end=1926
+  _globals['_DELETETERMINALREQUEST']._serialized_start=1928
+  _globals['_DELETETERMINALREQUEST']._serialized_end=2049
+  _globals['_DELETETERMINALRESPONSE']._serialized_start=2051
+  _globals['_DELETETERMINALRESPONSE']._serialized_end=2075
+  _globals['_SENDTERMINALREQUEST']._serialized_start=2078
+  _globals['_SENDTERMINALREQUEST']._serialized_end=2287
+  _globals['_SENDTERMINALRESPONSE']._serialized_start=2289
+  _globals['_SENDTERMINALRESPONSE']._serialized_end=2327
+  _globals['_READTERMINALREQUEST']._serialized_start=2330
+  _globals['_READTERMINALREQUEST']._serialized_end=2467
+  _globals['_READTERMINALRESPONSE']._serialized_start=2469
+  _globals['_READTERMINALRESPONSE']._serialized_end=2507
+  _globals['_WAITTERMINALREQUEST']._serialized_start=2510
+  _globals['_WAITTERMINALREQUEST']._serialized_end=2709
+  _globals['_WAITTERMINALRESPONSE']._serialized_start=2711
+  _globals['_WAITTERMINALRESPONSE']._serialized_end=2763
+  _globals['_QUESTIONSERVICE']._serialized_start=2766
+  _globals['_QUESTIONSERVICE']._serialized_end=2963
+  _globals['_TERMINALSERVICE']._serialized_start=2966
+  _globals['_TERMINALSERVICE']._serialized_end=3550
 # @@protoc_insertion_point(module_scope)

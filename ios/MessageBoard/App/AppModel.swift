@@ -312,6 +312,8 @@ final class AppModel {
     /// the records were asked for since the events started following on from their cursor (or since a sign-in)
     @ObservationIgnored private var recordsAsked = false
     @ObservationIgnored var prefetching: Set<Int> = []
+    @ObservationIgnored var prefetchLine: [(id: Int, lastPostAt: Double?)] = []
+    @ObservationIgnored var prefetchTried: Set<Int> = []
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
     @ObservationIgnored private var boardReloadedAt = Date.distantPast
@@ -381,8 +383,21 @@ final class AppModel {
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
-    /// core's list of nodes (API v1)
+    /// core's list of nodes (API v1), with this Mac's own node as it says itself (`localNode`)
     var nodes: [NodeInfo]?
+    /// this Mac's node over its local API, with no core in the path (MB-730); the Mac sets it, nil elsewhere and while
+    /// the app isn't attached. Its row in `nodes` follows it at once.
+    var localNode: LocalNodeFacts? {
+        didSet {
+            guard oldValue != localNode else { return }
+            let merged = nodes.with(local: localNode)
+            if merged != nodes { nodes = merged }
+            if var s = status, s.nodes != nil {
+                s.nodes = s.nodes.with(local: localNode)
+                status = s
+            }
+        }
+    }
     /// the workspace's extensions, its MCP servers among them (Settings › Extensions, each agent's page), nil until
     /// something shows them; `extension.updated` reads them again
     var extensions: [BoardV1.Extension]?
@@ -491,6 +506,23 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var extensionsRefresh: Task<Void, Never>?
+    @ObservationIgnored private var extensionsStale = false
+
+    /// extension.updated: the list is read again once for any number of events that arrive before and while it's
+    /// read (a node moving ten extensions sent ten events, and the app ten reads of the same list at 4 s each,
+    /// 68 in 70 minutes; MB-713).
+    private func refreshExtensionsOnEvent() {
+        if extensionsRefresh != nil { extensionsStale = true; return }
+        extensionsRefresh = Task {
+            repeat {
+                extensionsStale = false
+                await refreshExtensions()
+            } while extensionsStale
+            extensionsRefresh = nil
+        }
+    }
+
     /// The workspace's extensions as core has them now, MCP servers among them.
     func refreshExtensions() async {
         guard let api else { return }
@@ -520,10 +552,20 @@ final class AppModel {
     }
 
     /// This app's workspace on API v1 (asked of core once per token: BoardV1.workspace), with your role in it.
+    /// told once with the workspace's id, and again if it changes (the Mac attaches to its node with it, MB-730)
+    @ObservationIgnored var workspaceHeard: ((String) -> Void)?
+    @ObservationIgnored private(set) var heardWorkspace: String?
+    /// told when the app signs out, so the Mac drops its session with its node
+    @ObservationIgnored var workspaceLeft: (() -> Void)?
+
     func workspaceID(_ v1: BoardV1) async throws -> String? {
         let w = try await v1.workspace()
         workspaceRole = w.role
         if workspaceName != w.name { workspaceName = w.name }
+        if heardWorkspace != w.id {
+            heardWorkspace = w.id
+            workspaceHeard?(w.id)
+        }
         return w.id
     }
 
@@ -546,8 +588,12 @@ final class AppModel {
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
         }
-        if PairedBoard.usable, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
-            api = API(baseURL: url, token: token)
+        // The Keychain is read off the main thread (MB-739): `loadKeychain` sets the board when it's done, and the
+        // window shows nothing until then. Tests and unpaired launches have nothing to wait for.
+        if PairedBoard.usable, UserDefaults.standard.url(forKey: "serverURL") != nil {
+            Task { await loadKeychain() }
+        } else {
+            keychainLoaded = true
         }
         #if DEBUG
         // simulator runs: -DailiesServer http://localhost:8787 -DailiesToken dl_...
@@ -633,6 +679,23 @@ final class AppModel {
     }
 
     var isPaired: Bool { api != nil }
+
+    /// The Keychain's items are read and the board, if this device has one, is set (see `loadKeychain`)
+    var keychainLoaded = false
+
+    /// At launch: reads every item the app keeps (the token, the account, the device key, the trusted machines) once,
+    /// off the main thread, so a Keychain prompt waits in the background and the window never does (MB-739).
+    func loadKeychain() async {
+        await Keychain.preload(["token", "pointman-account"])
+        await Task.detached(priority: .userInitiated) {
+            DeviceKey.preload()
+            MachineTrust.preload()
+        }.value
+        if api == nil, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
+            api = API(baseURL: url, token: token)
+        }
+        keychainLoaded = true
+    }
     var agent: AgentStatus? { status?.agents.first }
     var macOnline: Bool { agent?.online ?? false }
 
@@ -849,7 +912,8 @@ final class AppModel {
         prefetchLists(inboxChanged: inboxUnread != before)
         keepBoard()
         if let s = l.status {
-            if s.nodes != nodes { nodes = s.nodes }
+            let merged = s.nodes.with(local: localNode)
+            if merged != nodes { nodes = merged }
             status = s
             statusError = nil
             lastStatusAt = Date()
@@ -1061,7 +1125,7 @@ final class AppModel {
                 continue
             }
             if e.type == "extension.updated" {             // one added, changed, granted or removed, here or by `pointman add`
-                if extensions != nil || extensionsFailure != nil { Task { await refreshExtensions() } }
+                if extensions != nil || extensionsFailure != nil { refreshExtensionsOnEvent() }
                 continue
             }
             if e.type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
@@ -1166,6 +1230,10 @@ final class AppModel {
                 Directory.shared.learn(channels: list)
             }
         case "member.created", "member.updated":
+            if let gone = e.memberGone, gone != me?.id {        // no longer listed: an agent taken away
+                learn(members.filter { $0.id != gone })
+                return true
+            }
             guard let member = e.member else { return true }
             var all = members
             if let i = all.firstIndex(where: { $0.id == member.id }) { all[i] = member } else { all.append(member) }
@@ -1185,9 +1253,10 @@ final class AppModel {
             guard let node = e.node else { return true }
             var list = nodes ?? []
             if let i = list.firstIndex(where: { $0.id == node.id }) { list[i] = node } else { list.append(node) }
-            if list != nodes { nodes = list }
+            let merged = list.with(local: localNode)
+            if merged != nodes { nodes = merged }
             if var s = status {
-                s.nodes = list
+                s.nodes = merged
                 status = s
                 checkMachines()
             }
@@ -1678,6 +1747,8 @@ final class AppModel {
         threadCache = [:]
         threadCacheOrder = []
         prefetchedThreads = []
+        prefetchLine = []
+        prefetchTried = []
         threadMedia = [:]
         channelCache = [:]
         inboxCache = nil
@@ -1695,7 +1766,14 @@ final class AppModel {
     }
 
     func unpair() {
+        heardWorkspace = nil
+        workspaceLeft?()
         disk?.clear()                                    // what this device kept of the board goes too
+        threadCache = [:]                                // and in memory: the next sign-in never opens on these
+        threadCacheOrder = []
+        prefetchedThreads = []
+        prefetchLine = []
+        prefetchTried = []
         todayStore.reset()
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")
@@ -1736,7 +1814,8 @@ final class AppModel {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()
             let s = try await api.status()
-            if s.nodes != nodes { nodes = s.nodes }
+            let merged = s.nodes.with(local: localNode)
+            if merged != nodes { nodes = merged }
             status = s
             statusError = nil
             lastStatusAt = Date()
@@ -1966,8 +2045,12 @@ final class AppModel {
     }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
-    /// dailies:// as older posts have them.
-    nonisolated static let schemes: Set<String> = ["pointman", "messageboard", "dailies"]
+    /// dailies:// as older posts have them. The Mac's Debug build registers them with `-dev` (MB-740), so a link opened
+    /// from outside reaches it as pointman-dev:// and goes where pointman:// would.
+    nonisolated static let schemes: Set<String> = {
+        let own: Set<String> = ["pointman", "messageboard", "dailies"]
+        return Bundle.main.bundleIdentifier == PairedBoard.macDev ? own.union(own.map { $0 + "-dev" }) : own
+    }()
 
     /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
     nonisolated static func route(for url: URL) -> Route? {
@@ -1987,7 +2070,7 @@ final class AppModel {
             switch url.host {
             case "project":
                 return .project(one, filter: ProjectFilter(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []))
-            case "machine": return .machine(one)
+            case "machine": return .machine(MachineNames.shared.key(stored: one))   // its id; a hostname in an older post too (TYPES-20)
             case "run": return .run(one)
             case "extension": return .ext(one)
             case "pane": return .pane(one)
@@ -2048,5 +2131,23 @@ enum PairedBoard {
     /// A test emptied the list of James's trusted machines and put it back after (TerminalTests), which a
     /// test run stopped halfway would have lost; and a test build that can't read the app's items has
     /// macOS ask for the login password, on James's screen, with the suite waiting on it (9 Oct).
-    static func keychain(_ service: String) -> String { usable ? service : service + ".tests" }
+    static func keychain(_ service: String) -> String {
+        !usable ? service + ".tests" : Bundle.main.bundleIdentifier == macDev ? service + ".dev" : service
+    }
+
+    /// The Mac app, and its Debug build (MB-740): the test host and a build run by hand have defaults, Keychain items
+    /// and folders of their own, so neither reads or writes those of the Pointman you use (the test host left
+    /// James's zoom at 110%, shipwright, thread 26805 [28075]).
+    static let macApp = "ai.aurelio.messageboard.mac"
+    static let macDev = "ai.aurelio.messageboard.mac.dev"
+
+    /// The folder in Caches and Application Support: `name` for Pointman itself (and the iPhone's, in its own
+    /// container); `Pointman-dev` for anything else built from the Mac's sources, so it never touches his cache.
+    static func folder(_ name: String = "Pointman") -> String {
+        #if os(macOS)
+        Bundle.main.bundleIdentifier == macApp ? name : "Pointman-dev"
+        #else
+        name
+        #endif
+    }
 }

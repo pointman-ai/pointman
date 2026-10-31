@@ -74,23 +74,23 @@ final class WorkflowLinksTests: XCTestCase {
 
     // MARK: both shapes
 
-    /// A newer core: ObjectId.workflow on a text's ref, the workflow and its run in Linked, which every pill then shows.
+    /// A newer core: ObjectRef.workflow on a text's ref, the workflow and its run in Linked, which every pill then shows.
     func testLinkedsWorkflowSummariesAreWhatPillsShow() async throws {
         let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: Data(#"""
-        {"workflows": [{"id": {"value": "flow_12"}, "name": "canary", "title": "Canary", "on": true, "draft": true,
+        {"workflows": [{"id": "flow_12", "name": "canary", "title": "Canary", "on": true, "draft": true,
                         "lastRun": "STATE_FAILED", "lastRunAt": "2026-10-26T14:00:00Z"}],
-         "workflowRuns": [{"id": {"value": "flowrun_3"}, "workflow": {"value": "flow_12"}, "title": "Canary",
+         "workflowRuns": [{"id": "flowrun_3", "workflow": {"id": "flow_12"}, "title": "Canary",
                            "state": "STATE_RUNNING", "at": "2026-10-26T14:05:00Z"},
-                         {"id": {"value": "flowrun_8"}, "workflow": {"value": "flow_20"}, "title": "Nightly digest",
+                         {"id": "flowrun_8", "workflow": {"id": "flow_20"}, "title": "Nightly digest",
                           "state": "STATE_WAITING", "at": "2026-10-26T14:06:00Z"}]}
         """#.utf8))
         let l = Linked(linked)
-        XCTAssertEqual(l.workflow(.init(value: "flow_12"))?.title, "Canary")
-        XCTAssertEqual(l.workflowRuns["flowrun_3"]?.workflow?.value, "flow_12")
+        XCTAssertEqual(l.workflow(.init("flow_12"))?.title, "Canary")
+        XCTAssertEqual(l.workflowRuns["flowrun_3"]?.workflow?.id, "flow_12")
         let ref = try BoardV1.decode(Components.Schemas.TextRef.self, from: Data(#"""
-        {"start": 7, "end": 14, "written": "flow_12", "object": {"workflow": {"value": "flow_12"}}, "state": "STATE_OPEN"}
+        {"start": 7, "end": 14, "written": "flow_12", "object": {"workflow": {"id": "flow_12"}}, "state": "STATE_OPEN"}
         """#.utf8))
-        XCTAssertEqual(ref.object?.workflow?.value, "flow_12")
+        XCTAssertEqual(ref.object?.workflow?.id, "flow_12")
 
         try await until { WorkflowStates.shared.look("flow_12") != nil }      // Linked's init tells the store
         let look = try XCTUnwrap(WorkflowStates.shared.look(for: URL(string: "pointman://workflow/flow_12")!))
@@ -112,7 +112,7 @@ final class WorkflowLinksTests: XCTestCase {
 
     func testATitleElseItsName() throws {
         let s = try BoardV1.decode(Components.Schemas.WorkflowSummary.self,
-                                   from: Data(#"{"id": {"value": "flow_4"}, "name": "ci-failed", "title": "", "on": false}"#.utf8))
+                                   from: Data(#"{"id": "flow_4", "name": "ci-failed", "title": "", "on": false}"#.utf8))
         XCTAssertEqual(WorkflowLook(s)?.title, "ci-failed")
         XCTAssertEqual(WorkflowLook(s)?.stateWord, "off")
     }

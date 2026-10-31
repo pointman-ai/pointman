@@ -20,10 +20,10 @@
   "typed": {
     "paneOpen": {
       "pane": {
-        "value": "pane_42"
+        "id": "pane_42"
       },
       "extension": {
-        "value": "resolve"
+        "id": "resolve"
       },
       "open": "timeline",
       "target": {
@@ -31,12 +31,16 @@
         "timeline": 2.0
       },
       "context": {
-        "thread": "thr_5918",
+        "thread": {
+          "id": "thr_5918"
+        },
         "path": "cut.drp",
         "line": 1
       },
       "viewer": {
-        "person": "james"
+        "person": {
+          "name": "james"
+        }
       }
     }
   },

@@ -29,7 +29,7 @@ import anyio
 from fastapi import APIRouter, Depends, Request, Response
 
 from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
-                secret_access, spawning, terminals, themes as core_themes)
+                names, secret_access, spawning, terminals, themes as core_themes)
 from . import extensions, health as v1_health, people, themes as v1_themes
 from .common import ApiError, Workspace, conn, encode, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
@@ -565,8 +565,8 @@ def status(x: Call, given: list[str]) -> str:
         if scope != ext_scope.ALL and n.machine not in scope:
             continue
         rows += node_lines(n)
-        open_ = x.c.execute("SELECT COUNT(*) FROM requests WHERE workspace_id = ? AND machine = ? AND status IN "
-                            "('queued', 'running')", (x.w.id, n.machine)).fetchone()[0]
+        open_ = x.c.execute(f"SELECT COUNT(*) FROM requests WHERE workspace_id = ? AND {names.machine_is('machine_id')} "
+                            "AND status IN ('queued', 'running')", (x.w.id, n.machine)).fetchone()[0]
         rows.append(f"  {open_} job(s) open")
     return lines(rows, "No nodes yet.")
 

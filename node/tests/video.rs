@@ -57,7 +57,7 @@ def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
 def P(pid):
-    return {"value": pid}
+    return {"id": pid}
 
 def flat(ev):
     o = dict(ev.get("fields") or {})
@@ -116,7 +116,7 @@ for line in sys.stdin:
         state_dir = p["stateDir"]
         ok({"protocol": "PROTOCOL_TYPED", "id": "x", "version": "0.1.0"})
     elif meth == "pane.open":
-        pid = p["pane"]["value"]
+        pid = p["pane"]["id"]
         log("open %s %s" % (pid, ",".join(sorted(p))))
         targets[pid] = p.get("target") or {}
         if targets[pid].get("codec"):
@@ -128,7 +128,7 @@ for line in sys.stdin:
                 video["audio"] = {"codec": "CODEC_AAC", "rate": 48000, "channels": 1, "extra": "dropped"}
             ok({"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": video})
     elif meth == "pane.viewers":
-        pid = p["pane"]["value"]
+        pid = p["pane"]["id"]
         watched[pid] = p.get("attached", 0)
         log("viewers %s %d" % (pid, p.get("attached", 0)))
         if p.get("attached", 0) > 0 and pid not in started:
@@ -140,19 +140,19 @@ for line in sys.stdin:
         import calendar
         u = p.get("until")
         u = calendar.timegm(time.strptime(u, "%Y-%m-%dT%H:%M:%SZ")) if u else None
-        log("control %s %s %s %s" % (p["pane"]["value"], u, (p.get("by") or {}).get("handle"), p.get("device")))
+        log("control %s %s %s %s" % (p["pane"]["id"], u, (p.get("by") or {}).get("name"), (p.get("device") or {}).get("name")))
         ok({})
     elif meth == "pane.input":
         ev = flat(p["event"])
         if ev.get("kind") == "hint" and "max_fps" in ev:
-            paused[p["pane"]["value"]] = ev["max_fps"] == 0
+            paused[p["pane"]["id"]] = ev["max_fps"] == 0
         if ev.get("kind") == "hint" and "audio" in ev:
-            muted[p["pane"]["value"]] = not ev["audio"]
-        log("input %s %d %s" % (p["pane"]["value"], int(p.get("seq", 0)), json.dumps(ev, sort_keys=True)))
+            muted[p["pane"]["id"]] = not ev["audio"]
+        log("input %s %d %s" % (p["pane"]["id"], int(p.get("seq", 0)), json.dumps(ev, sort_keys=True)))
         ok({})
     elif meth == "pane.close":
-        targets.pop(p["pane"]["value"], None)
-        log("close %s %s" % (p["pane"]["value"], p["reason"]))
+        targets.pop(p["pane"]["id"], None)
+        log("close %s %s" % (p["pane"]["id"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break

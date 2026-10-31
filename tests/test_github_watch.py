@@ -22,9 +22,9 @@ def thread(made):
     c = made["client"]
     ch = channel_id(c, made["env"]["james"], "general")
     r = c.post("/v1/workspaces/ws_1/threads", headers=made["james"], json={
-        "channel": {"value": f"ch_{ch}"}, "title": "CI", "blocks": [{"text": {"markdown": "Is #42 green?"}}]})
+        "channel": {"id": f"ch_{ch}"}, "title": "CI", "blocks": [{"text": {"markdown": "Is #42 green?"}}]})
     assert r.status_code == 201, r.text
-    return r.json()["thread"]["id"]["value"], ch
+    return r.json()["thread"]["id"], ch
 
 
 NEXT = "/v1/workspaces/ws_1"
@@ -33,7 +33,7 @@ NEXT = "/v1/workspaces/ws_1"
 def say(made, thr, text):
     """James posts `text` in the thread (CreatePost)."""
     return made["client"].post(f"{NEXT}/posts", headers=made["james"], json={
-        "thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]})
+        "thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]})
 
 
 def watch(made, thr, pr):
@@ -44,12 +44,21 @@ def watch(made, thr, pr):
 def note(made, r, status=201) -> str:
     """The note a watch's call posted in the thread: its words (GetPost's text blocks)."""
     assert r.status_code == status, r.text
-    return text_of(made["client"].get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=made["james"]).json()["post"])
+    return text_of(made["client"].get(f"{NEXT}/posts/{r.json()['post']['id']}", headers=made["james"]).json()["post"])
 
 
 def refused(r) -> str:
     assert r.status_code == 400, r.text
     return r.json()["error"]["message"]
+
+
+def didnt_run(made, r) -> str:
+    """A refused command stays in the thread, with @board's "Didn't run: …" in its side thread (MB-718): the words."""
+    assert r.status_code == 201, r.text
+    post = r.json()["post"]
+    side = made["client"].get(f"{NEXT}/posts", headers=made["james"],
+                              params={"thread": post["thread"]["id"], "side_of": post["id"]}).json()["posts"]
+    return side[-1]["blocks"][0]["text"]["markdown"].removeprefix("Didn't run: ")
 
 
 def board_rows(made, sql, *args):
@@ -101,7 +110,7 @@ def test_an_agent_watches_with_a_number_and_hears_what_failed(made):
     thr, ch = thread(made)
     # #42 alone: the channel follows one repo, so it's that repo's
     assert c.post("/v1/workspaces/ws_1/github/follows", headers=made["james"], json={"follow": {   # CreateGithubFollow
-        "repo": "pointman-ai/message-board", "channel": {"value": f"ch_{ch}"}}}).status_code == 201
+        "repo": "pointman-ai/message-board", "channel": {"id": f"ch_{ch}"}}}).status_code == 201
     fake.checks = RUNNING
     text, err = call(c, scene, "create_github_watch", thread=thr, pr="#42")
     assert not err and line(text, "number") == "42" and line(text, "repo") == "pointman-ai/message-board", text
@@ -131,7 +140,7 @@ def test_already_finished_unwatch_watching_and_mistakes(made):
     w = watch(made, thr, PR_URL).json()["githubWatch"]
     listed = c.get(f"{NEXT}/threads/{thr}/github-watches", headers=made["james"]).json()["githubWatches"]
     assert [(x["repo"], x["number"]) for x in listed] == [("pointman-ai/message-board", 42)]
-    r = c.delete(f"{NEXT}/threads/{thr}/github-watches/{w['id']['value']}", headers=made["james"])
+    r = c.delete(f"{NEXT}/threads/{thr}/github-watches/{w['id']}", headers=made["james"])
     assert note(made, r, 200).startswith("Stopped watching CI on")
     assert board_rows(made, "SELECT result FROM github_watches")[0]["result"] == "unwatched"
 
@@ -139,11 +148,11 @@ def test_already_finished_unwatch_watching_and_mistakes(made):
         assert says in refused(watch(made, thr, bad)), bad
     # posted, `/github watch` is no command of core's now: refused, and nothing is watched
     for text in (f"/github watch {PR_URL}", "/github unwatch", "/github watching"):
-        assert refused(say(made, thr, text)) == "/github takes one of: get", text
+        assert didnt_run(made, say(made, thr, text)) == "/github takes one of: get", text
     ch = channel_id(c, made["env"]["james"], "general")
     r = c.post(f"{NEXT}/threads", headers=made["james"], json={                                  # CreateThread
-        "channel": {"value": f"ch_{ch}"}, "title": "x", "blocks": [{"text": {"markdown": f"/github watch {PR_URL}"}}]})
-    assert r.status_code == 400, r.text
+        "channel": {"id": f"ch_{ch}"}, "title": "x", "blocks": [{"text": {"markdown": f"/github watch {PR_URL}"}}]})
+    assert r.status_code == 201, r.text           # (kept as written, with @board's why under it: MB-718)
     assert board_rows(made, "SELECT COUNT(*) AS n FROM github_watches WHERE done_at IS NULL") == [{"n": 0}]
 
     names = [x["name"] for x in c.get("/api/commands", headers=made["env"]["james"]).json()["commands"]]

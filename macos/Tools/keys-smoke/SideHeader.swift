@@ -33,7 +33,7 @@ import SwiftUI
     let linked: [String: Any] = ["members": [TypedJSON.james, TypedJSON.loupe], "threads": [TypedJSON.threadSummary(109, title: "UI/UX")]]
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_109"), path.contains("side_of=post_1900") {
             return (200, TypedJSON.data(["posts": (1900...1920).map(out), "linked": linked]))
@@ -41,7 +41,7 @@ import SwiftUI
         if method == "GET", path.contains("/posts?"), path.contains("thread=thr_109") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/threads/thr_109") {
             return (200, TypedJSON.data([
-                "thread": ["id": TypedJSON.id("thr", 109), "channel": TypedJSON.id("ch", 3), "title": "UI/UX", "createdAt": "2026-10-21T06:00:00Z"],
+                "thread": ["id": "thr_\(109)", "channel": TypedJSON.id("ch", 3), "title": "UI/UX", "createdAt": "2026-10-21T06:00:00Z"],
                 "posts": [out(1900)],
                 "activity": [TypedJSON.side(of: 1900, count: 20, lastAt: "2026-10-21T08:57:00Z", last: 1920, people: [6, 9])],
                 "linked": linked]))

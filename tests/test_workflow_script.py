@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from messageboard.server import db, robots, vault
+from messageboard.server import db, names, robots, vault
 from messageboard.server import workflow_graph as graph
 from messageboard.server import workflows as wf
 from tests.test_workflow_engine import (  # noqa: F401  (fixtures)
@@ -155,7 +155,8 @@ def test_a_run_step_queues_its_script_as_the_robot_with_the_secrets_names_only(c
     assert got.status_code == 200, got.text
     [s] = got.json()["secrets"]
     assert (s["name"], s["sealed"], s["version"]) == (SECRET, VALUE, 1)
-    log = conn.execute("SELECT member_id, machine, detail FROM vault_log WHERE secret_id = ? AND action = 'run'",
+    log = conn.execute(f"SELECT member_id, {names.machine_named('machine_id')}, detail FROM vault_log "
+                       "WHERE secret_id = ? AND action = 'run'",
                        (s["secret"],)).fetchall()
     assert [(r["member_id"], r["machine"]) for r in log] == [(bot, "studio")]
     assert log[0]["detail"] == f"flow_{flow['id']}'s run step refresh (job {job['id']}), by its node"
@@ -200,6 +201,7 @@ def test_a_secret_the_robot_isnt_granted_fails_the_step_before_anything_runs(cve
     # a machine that holds no seal of it, or isn't on, fails it the same way
     with db.transaction(conn):
         vault.give(conn, SECRET, bot, mid(cve, "james"))
+    names.machine_number(conn, "nixos")           # (a machine core knows, as its node's report made it: TYPES-19)
     gtm(cve, refresh(machine="nixos"))
     rid = fire(cve, "refresh", {})
     assert run_of(cve, rid)["gave"]["refresh"] == {"why": "nixos isn't on now: its node isn't connected, so the "
@@ -374,14 +376,14 @@ def test_a_workspace_robot_no_extension_owns_runs_a_step_with_its_granted_secret
     # granted the secret through the vault's own call, as anyone is; then the step runs as it and gets its seal
     store(cve, granted=False)
     r = c.patch(f"/v1/workspaces/ws_1/secrets/{SECRET}", headers=cve["james"],
-                json={"accessAdd": [{"handle": "gtm-refresh"}]})
+                json={"accessAdd": [{"name": "gtm-refresh"}]})
     assert r.status_code == 200, r.text
     node_up(cve)
     flow = gtm(cve, run_as="gtm-refresh")
     assert flow is not None and wf.parse(flow["text"]).run_as == "gtm-refresh"
-    r = c.post(f"{URL}/refresh:propose", headers=cve["james"], json={"person": {"handle": "james"}})
+    r = c.post(f"{URL}/refresh:propose", headers=cve["james"], json={"person": {"name": "james"}})
     assert r.status_code == 200, r.text                                      # its card: a robot, of no extension
-    card = conn.execute("SELECT body FROM messages WHERE id = ?", (int(r.json()["post"]["value"].split("_")[1]),))
+    card = conn.execute("SELECT body FROM messages WHERE id = ?", (int(r.json()["post"]["id"].split("_")[1]),))
     assert "It runs as @\u2060gtm-refresh, a robot." in card.fetchone()[0]
     rid = fire(cve, "refresh", {})
     job = job_of(cve, rid)

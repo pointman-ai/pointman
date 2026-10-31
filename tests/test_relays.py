@@ -77,18 +77,19 @@ def core(tmp_path, monkeypatch, cloud):
         james = make_token(tmp_path, "james", "admin")               # the CLI: an app with no device
         mac = app_token(tmp_path, "james", "Mac")
         r = c.post("/v1/me/devices", headers=mac,
-                   json={"device": {"name": "James's Mac", "key": device_key()[1], "kind": "KIND_DESKTOP"}})
+                   json={"device": {"label": "James's Mac", "key": device_key()[1], "kind": "KIND_DESKTOP"}})
         assert r.status_code == 201, r.text
         conn = db.connect(tmp_path / "board.db")
-        mac_id = decode("device", r.json()["device"]["id"]["value"])
+        mac_id = decode("device", r.json()["device"]["id"])
         yield {"c": c, "conn": conn, "studio": studio, "james": james, "mac": mac, "mac_id": mac_id, "calls": calls,
                "cloud": cloud}
         conn.close()
 
 
 def rows(conn) -> list[dict]:
-    return [dict(r) for r in conn.execute("SELECT endpoint_id, workspace_id, machine, device_id FROM iroh_endpoints "
-                                          "ORDER BY endpoint_id")]
+    return [dict(r) for r in conn.execute("SELECT e.endpoint_id, e.workspace_id, mc.name AS machine, e.device_id "
+                                          "FROM iroh_endpoints e LEFT JOIN machines mc ON mc.id = e.machine_id "
+                                          "ORDER BY e.endpoint_id")]
 
 
 def in_cloud(cloud) -> list[dict]:

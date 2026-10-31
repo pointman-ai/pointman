@@ -16,15 +16,17 @@
   "typed": {
     "permissionAdd": {
       "request": {
-        "value": "perm_13"
+        "id": "perm_13"
       },
       "rule": "Bash(npm test:*)",
       "list": "permissions.allow",
       "file": "~/.claude/settings.json",
       "thread": {
-        "value": "thr_5918"
+        "id": "thr_5918"
       },
-      "handle": "scene",
+      "askedBy": {
+        "name": "scene"
+      },
       "signed": {
         "device": "1A2B-3C4D-5E6F-7A8B",
         "payload": "{\"nonce\":\"0123456789abcdef0123456789abcdef\",\"op\":\"permission.add\",\"ts\":1792750260,\"ws\":\"ws_1\"}",
@@ -43,7 +45,7 @@
   "typedResult": {
     "permissionAdd": {
       "request": {
-        "value": "perm_13"
+        "id": "perm_13"
       },
       "rule": "Bash(npm test:*)",
       "list": "permissions.allow",

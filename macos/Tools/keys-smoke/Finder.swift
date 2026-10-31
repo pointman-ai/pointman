@@ -61,9 +61,9 @@ import SwiftUI
     func whole(_ id: Int, _ path: String) -> String {
         let name = (path as NSString).lastPathComponent
         let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": "\#(n)", "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#
-        let version = #"{"id": {"value": "ver_\#(id)1"}, "number": 1, "at": "2026-10-21T01:21:00Z", "by": {"value": "mem_5"}, "renditions": [\#(rendition)], "meta": {}, "source": {"path": "\#(path)", "size": \#(n)}}"#
-        let file = #"{"id": {"value": "file_\#(id)"}, "name": "\#(name)", "other": {}, "project": "eng", "path": "\#(path)", "createdAt": "2026-10-21T01:21:00Z", "updatedAt": "2026-10-21T01:21:00Z", "versionCount": 1, "latest": \#(version), "versions": [\#(version)]}"#
-        return #"{"file": \#(file), "linked": {"members": [{"id": {"value": "mem_5"}, "handle": "thumbs", "name": "Thumbs", "kind": "KIND_AGENT"}]}}"#
+        let version = #"{"id": "ver_\#(id)1", "number": 1, "at": "2026-10-21T01:21:00Z", "by": {"id": "mem_5"}, "renditions": [\#(rendition)], "meta": {}, "source": {"path": "\#(path)", "size": \#(n)}}"#
+        let file = #"{"id": "file_\#(id)", "name": "\#(name)", "other": {}, "project": "eng", "path": "\#(path)", "createdAt": "2026-10-21T01:21:00Z", "updatedAt": "2026-10-21T01:21:00Z", "versionCount": 1, "latest": \#(version), "versions": [\#(version)]}"#
+        return #"{"file": \#(file), "linked": {"members": [{"id": "mem_5", "handle": "thumbs", "name": "Thumbs", "kind": "KIND_AGENT"}]}}"#
     }
     // thread 150 as the typed GetThread answers it (TYPES-11): each post's file in a Files block, its summary in Linked
     func post(_ id: Int, _ text: String, by: Int, file: Int? = nil) -> [String: Any] {
@@ -76,10 +76,10 @@ import SwiftUI
         return p
     }
     func summary(_ id: Int, _ name: String) -> [String: Any] {
-        ["id": TypedJSON.id("file", id), "kind": "other", "name": name, "version": TypedJSON.id("ver", id * 10 + 1)]
+        ["id": "file_\(id)", "kind": "other", "name": name, "version": TypedJSON.id("ver", id * 10 + 1)]
     }
     let head: [String: Any] = [
-        "thread": ["id": TypedJSON.id("thr", 150), "channel": TypedJSON.id("ch", 3), "title": "Captions", "createdAt": "2026-10-21T01:00:00Z",
+        "thread": ["id": "thr_\(150)", "channel": TypedJSON.id("ch", 3), "title": "Captions", "createdAt": "2026-10-21T01:00:00Z",
                    "replies": 3],
         "posts": [post(1500, "The captions for the Spacesheep video.", by: 5, file: 9501),
                   post(1501, "And last week's, which went.", by: 5, file: 9502),
@@ -92,7 +92,7 @@ import SwiftUI
                   9503: whole(9503, "eng/publish/edited.srt")]
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         let route = String(path.split(separator: "?").first ?? "")
         if method == "GET", route.hasSuffix("/folder") {                      // the Mac's watched folder, as its node sent it

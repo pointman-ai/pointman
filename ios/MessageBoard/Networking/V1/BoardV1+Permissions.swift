@@ -9,7 +9,7 @@ import OpenAPIRuntime
 extension BoardV1 {
     /// A permission request as it is now (its card's state).
     func permission(_ id: String, in ws: String) async throws -> PermissionRequest {
-        switch try await client.getPermission(path: .init(workspace: ws, permission: id)) {
+        switch try await client.getPermission(path: .init(workspace_id: ws, permission_id: id)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.permission.flatMap { V1Models.permission($0, linked: Linked(got.linked)) }.orThrow()
@@ -22,7 +22,7 @@ extension BoardV1 {
     /// there takes permission rules.
     func approvePermission(_ id: String, signed: SignedRequest, in ws: String) async throws -> PermissionRequest {
         let body = Components.Schemas.ApprovePermissionRequest(permission: .init(id), signed: Self.signed(signed))
-        switch try await client.approvePermission(path: .init(workspace: ws, permission: id), body: .json(body)) {
+        switch try await client.approvePermission(path: .init(workspace_id: ws, permission_id: id), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.permission.flatMap { V1Models.permission($0, linked: Linked(got.linked)) }.orThrow()
@@ -32,7 +32,7 @@ extension BoardV1 {
 
     /// Not now: declined, unsigned. 409 if it was decided already.
     func declinePermission(_ id: String, in ws: String) async throws -> PermissionRequest {
-        switch try await client.declinePermission(path: .init(workspace: ws, permission: id), body: .json(.init(permission: .init(id)))) {
+        switch try await client.declinePermission(path: .init(workspace_id: ws, permission_id: id), body: .json(.init(permission: .init(id)))) {
         case .ok(let ok):
             let got = try ok.body.json
             return try got.permission.flatMap { V1Models.permission($0, linked: Linked(got.linked)) }.orThrow()
@@ -43,7 +43,7 @@ extension BoardV1 {
     /// A machine's five lists, read by its node just now (a `permission.list` job), each by its settings key
     /// (`permissions.allow`…). 409: no node there takes it; 502: the node failed; 504: no answer in 10 s.
     func permissionLists(on machine: String, in ws: String) async throws -> (file: String, lists: [String: [String]]) {
-        switch try await client.listPermissionRules(path: .init(workspace: ws, machine: machine)) {
+        switch try await client.listPermissionRules(path: .init(workspace_id: ws, machine_id: machine)) {
         case .ok(let ok):
             let got = try ok.body.json
             var lists: [String: [String]] = [:]
@@ -72,8 +72,8 @@ extension BoardV1 {
 extension V1Models {
     /// A permission request from the typed calls: who asked and who decided by handle, its list as the file's key.
     static func permission(_ p: Components.Schemas.Permission, linked: Linked) -> PermissionRequest? {
-        guard let id = p.id?.value else { return nil }
-        return PermissionRequest(id: id, rule: p.rule ?? "", list: BoardV1.permissionList(p.list) ?? "", machine: p.machine?.value ?? "",
+        guard let id = p.id else { return nil }
+        return PermissionRequest(id: id, rule: p.rule ?? "", list: BoardV1.permissionList(p.list) ?? "", machine: MachineNames.shared.key(p.machine) ?? "",
                                  file: p.file ?? "", why: p.why, askedBy: linked.member(p.askedBy)?.handle,
                                  state: BoardV1.word(p.state, "STATE_") ?? "", decidedBy: linked.member(p.decidedBy)?.handle,
                                  device: p.device, result: p.result)

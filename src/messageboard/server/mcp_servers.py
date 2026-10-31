@@ -26,7 +26,7 @@ import re
 from urllib.parse import urlsplit
 
 from ..typed import jobparams
-from . import board, db, ext_scope, sessions, vault
+from . import board, db, ext_scope, names, sessions, vault
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")      # oauth.<name>.<handle> stays a vault item's name
 BOARD = ("pointman", "message-board")
@@ -194,7 +194,7 @@ def get(conn, workspace_id: int, name: str) -> dict:
 def agents_of(conn, workspace_id: int) -> dict[str, str | None]:
     """The workspace's agents (not sessions' members, nor despawned ones), by handle: the machine each runs on."""
     return {r["handle"]: r["machine"] for r in conn.execute(
-        """SELECT m.handle, s.machine FROM members m JOIN workspace_members w ON w.member_id = m.id
+        f"""SELECT m.handle, {names.machine_named('s.machine_id')} FROM members m JOIN workspace_members w ON w.member_id = m.id
            LEFT JOIN agent_settings s ON s.member_id = m.id
            WHERE w.workspace_id = ? AND m.kind = 'agent' AND m.session_id IS NULL AND m.despawned_at IS NULL
            ORDER BY m.handle""", (workspace_id,))}
@@ -203,9 +203,11 @@ def agents_of(conn, workspace_id: int) -> dict[str, str | None]:
 def machines_of(conn, workspace_id: int) -> list[str]:
     """The machines with a node in the workspace: those its node tokens speak for, or sent keys from."""
     return sorted({r[0] for r in conn.execute(
-        """SELECT n.machine FROM node_machines n JOIN tokens t ON t.id = n.token_id
+        """SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id
+           JOIN tokens t ON t.id = n.token_id
            JOIN workspace_members w ON w.member_id = t.member_id WHERE w.workspace_id = ?
-           UNION SELECT k.machine FROM machine_keys k JOIN tokens t ON t.name = k.token_name
+           UNION SELECT mc.name FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id
+           JOIN tokens t ON t.name = k.token_name
            JOIN workspace_members w ON w.member_id = t.member_id WHERE w.workspace_id = ?""",
         (workspace_id, workspace_id)) if r[0]})
 
@@ -390,9 +392,10 @@ def changed(conn, before: dict | None, after: dict | None, change: str) -> list[
 def tell(conn, workspace_id: int, by_machine: dict[str, list[str]]) -> list[int]:
     """`mcp.changed {agents}` for each machine's node: it gets its servers again and restarts those agents."""
     t = db.now()
-    return [conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
+    return [conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at,
                                                   updated_at) VALUES (?, ?, 'core', ?, ?, ?, ?) RETURNING id""",
-                         (JOB, db.dumps(jobparams.params(JOB, {"agents": sorted(handles)})), machine, workspace_id, t, t)).fetchone()[0]
+                         (JOB, db.dumps(jobparams.params(JOB, {"agents": sorted(handles)})),
+                          names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
             for machine, handles in sorted(by_machine.items()) if handles]
 
 
@@ -433,9 +436,10 @@ def reseal(conn, workspace_id: int, name: str, machines: list[str]) -> int | Non
     if source is None or _resealing(conn, cur["id"], need):
         return None
     t, params = db.now(), db.dumps(jobparams.params("secret_reseal", {"secret_id": cur["id"], "machines": need}))
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at,
                                                  updated_at) VALUES ('secret_reseal', ?, 'core', ?, ?, ?, ?)
-                           RETURNING id""", (params, source, workspace_id, t, t)).fetchone()[0]
+                           RETURNING id""", (params, names.known_machine(conn, source), workspace_id, t,
+                                             t)).fetchone()[0]
 
 
 def _resealing(conn, secret_id: int, machines: list[str]) -> bool:

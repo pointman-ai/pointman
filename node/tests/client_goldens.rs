@@ -147,6 +147,9 @@ impl Case {
         ];
         env.extend(API_KEYS.map(|k| (k, PathBuf::from("must-not-reach-a-client"))));
         // a client that's an extension says its own (AGC-17's toy): only its runs go without it
+        if s.tag == "opencode-wakes" {
+            env.push(("XDG_DATA_HOME", dir.path("machine-data")));
+        }
         env.push(("TOY_API_KEY", PathBuf::from("must-not-reach-toy")));
         let pairs: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
         let text = |p: PathBuf| p.to_string_lossy().into_owned();
@@ -703,4 +706,72 @@ async fn manifest_claude_stream_client_runs_as_claude_code_reads() {
     let got = json!({"wake": woke, "reports": reports, "calls": c.calls(), "inputs": c.inputs(),
                      "mcp": c.files_in(&c.dir.path("agents-mcp"))});
     c.check("manifest-claude-stream", got);
+}
+
+/// Loupe's real OpenCode 2.2.1 captures: two wakes in the same explicit session,
+/// both returning completed text without a final step_finish event.
+#[tokio::test]
+async fn manifest_opencode_runs_once_per_wake_and_resumes_its_own_session() {
+    let manifest = r#"
+[extension]
+id = "opencode"
+name = "OpenCode"
+version = "0.1.0"
+[client]
+binaries = ["opencode"]
+protocol = "opencode-stream"
+home_env = "HOME"
+[client.install]
+from = "npm"
+package = "opencode-fixture"
+[client.run]
+args = ["run", "--standalone", "--format", "json", "{session}", "--auto", "{model}", "{prompt}"]
+model = ["-m", "{value}"]
+new_session = ["--session", "{value}"]
+resume = ["--session", "{value}"]
+"#;
+    let mut c = Case::start(Setup {
+        tag: "opencode-wakes",
+        handle: "ocoder",
+        allow: "",
+        plan: &["opencode-s1", "opencode-s2"],
+        behaviours: false,
+        codex_home: None,
+        flags: &[],
+        manifests: &[("opencode", manifest, "opencode")],
+    })
+    .await;
+    const SESSION: &str = "edc72f1f-c5f6-48bf-b521-32ce3c3751ab";
+    for (index, how) in ["new", "resume"].into_iter().enumerate() {
+        let run = 920 + index as i64;
+        let mut w = wake("ocoder", run, "opencode", &c.work(), (SESSION, how), "Check this.");
+        w["model"] = json!("zai-coding-plan/glm-5.3");
+        c.send(100 + index as i64, "agent.wake", w);
+        assert_eq!(c.report(100 + index as i64).await["status"], "done");
+        let reports = c.run_reports(run, async |_: &Case, _| {}).await;
+        let final_report = reports.last().unwrap();
+        assert_eq!(final_report["status"], "done");
+        assert_eq!(final_report["summary"], ["OK", "walnut"][index]);
+        assert!(final_report["context_tokens"].is_null(), "the capture has no token counts");
+    }
+    let calls = c.calls();
+    assert_eq!(calls.len(), 2);
+    for call in calls {
+        assert_eq!(
+            call["args"],
+            json!([
+                "run",
+                "--standalone",
+                "--format",
+                "json",
+                "--session",
+                format!("ses_{SESSION}"),
+                "--auto",
+                "-m",
+                "zai-coding-plan/glm-5.3",
+                "Check this."
+            ])
+        );
+    }
+    assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
 }

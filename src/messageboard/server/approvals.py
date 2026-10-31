@@ -40,7 +40,7 @@ import re
 import secrets
 import time
 
-from . import admin, board, db
+from . import admin, board, db, names
 
 log = logging.getLogger(__name__)
 
@@ -206,8 +206,13 @@ def _row(r) -> dict:
     return d
 
 
+# its machine's name; an upgrade card's is its label, the machines that have the profile (upgrades.ask), as signed
+ROW = """SELECT a.*, COALESCE(mc.name, a.machines) AS machine FROM approvals a
+         LEFT JOIN machines mc ON mc.id = a.machine_id"""
+
+
 def get(conn, approval_id: int, *, lock: bool = False) -> dict | None:
-    r = conn.execute(f"SELECT * FROM approvals WHERE id = ?{' FOR UPDATE' if lock else ''}", (approval_id,)).fetchone()
+    r = conn.execute(f"{ROW} WHERE a.id = ?{' FOR UPDATE OF a' if lock else ''}", (approval_id,)).fetchone()
     return _row(r) if r is not None else None
 
 
@@ -233,8 +238,9 @@ def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str,
             raise Refused(f"routes: a read card's are GET only, not {', '.join(writes)}")
         limit = 0
         asker = check_asker(asker) if asker is not None else None
-        for r in conn.execute("""SELECT * FROM approvals WHERE workspace_id = ? AND machine = ? AND kind = 'read'
-                                 AND state IN ('pending', 'approved') FOR UPDATE""", (workspace_id, machine)):
+        for r in conn.execute(f"""{ROW} WHERE a.workspace_id = ? AND a.machine_id = ? AND a.kind = 'read'
+                                  AND a.state IN ('pending', 'approved') FOR UPDATE OF a""",
+                              (workspace_id, names.machine_number(conn, machine, make=False))):
             if current(conn, _row(r))["state"] in ("pending", "approved"):
                 raise Refused(f"a read card for {machine} is live already (apr_{r['id']}): one at a time", "conflict",
                               409)
@@ -246,11 +252,12 @@ def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str,
         if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
             raise Refused(f"limit: how many calls at most, 1 to {MAX_LIMIT}")
     t = db.now()
-    aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
+    aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine_id, asked_by, command, summary, routes,
                                                  lim, state, created_at, expires_at, kind, lasts, asker)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
-                       (workspace_id, person_id, machine, asked_by, command, summary, db.dumps(routes), limit, t,
-                        t + ASK_SECONDS, kind, lasts, db.dumps(asker) if asker else None)).fetchone()[0]
+                       (workspace_id, person_id, names.machine_number(conn, machine, make=True), asked_by, command,
+                        summary, db.dumps(routes), limit, t, t + ASK_SECONDS, kind, lasts,
+                        db.dumps(asker) if asker else None)).fetchone()[0]
     return get(conn, aid)
 
 
@@ -337,11 +344,14 @@ def ask_core(conn, *, kind: str, workspace_id: int, person_id: int, machine: str
         raise Refused(f"a {kind} card has a command, a summary and 1 to {MAX_ROUTES} calls")
     routes = check_routes([{"method": c["method"], "path": c["path"]} for c in plan])
     t = db.now()
-    aid = conn.execute(f"""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
-                                                  lim, state, created_at, expires_at, kind, {kind}, plan)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
-                       (workspace_id, person_id, machine, asked_by, command, summary, db.dumps(routes), len(plan), t,
-                        t + SETUP_SECONDS, kind, db.dumps(payload), db.dumps(plan))).fetchone()[0]
+    one = kind != "upgrade"            # (an upgrade card's machine is a label: "mac-m4, nixos", or "" for none)
+    aid = conn.execute(f"""INSERT INTO approvals (workspace_id, person_id, machine_id, machines, asked_by, command,
+                                                  summary, routes, lim, state, created_at, expires_at, kind, {kind}, plan)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
+                       (workspace_id, person_id, names.known_machine(conn, machine) if one else None,
+                        None if one else machine, asked_by, command, summary,
+                        db.dumps(routes), len(plan), t, t + SETUP_SECONDS, kind, db.dumps(payload),
+                        db.dumps(plan))).fetchone()[0]
     return get(conn, aid)
 
 

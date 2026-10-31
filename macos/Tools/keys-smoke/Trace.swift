@@ -119,7 +119,7 @@ import SwiftUI
     span.input = input
     span.output = "0\n(grep exits 1 when it finds nothing)"
     pane.receive(Frame(pane: .init(edit: .init(edits: [.init(putItems: .init(block: "tr", items: [.init(span: span)]))]),
-                                   id: .init("pane_trace"), seq: "1")))
+                                   pane: .init("pane_trace"), seq: "1")))
     await settle(0.5)
     var filled: String?
     if case .array(let blocks)? = pane.content, case .waterfall(let t)? = PaneBlocks.decode(.array(blocks)).blocks.first?.kind {
@@ -208,9 +208,9 @@ import SwiftUI
         let asked = groupSent.frames.last
         let event = asked.flatMap(paneEvent)
         check("trace: ↩ on the second machine's span asks that machine's pane, with its own ids",
-              onRun?.hasPrefix("nixos/r:") == true && asked?.pane?.id?.value == "pane_nix" && event?["kind"] as? String == "open"
+              onRun?.hasPrefix("nixos/r:") == true && asked?.pane?.pane?.id == "pane_nix" && event?["kind"] as? String == "open"
                 && event?["block"] as? String == "tr" && (event?["span"] as? String).map { "nixos/" + $0 } == onRun,
-              "on \(onRun ?? "none"), sent to \(asked?.pane?.id?.value ?? "nothing"): \(event ?? [:])")
+              "on \(onRun ?? "none"), sent to \(asked?.pane?.pane?.id ?? "nothing"): \(event ?? [:])")
     }
 
     window.orderOut(nil)

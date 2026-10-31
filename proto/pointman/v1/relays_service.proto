@@ -6,8 +6,8 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service RelayService {
   // The relays this app's iroh endpoint uses, with the endpoint registered for this device so they let it through.
@@ -18,7 +18,7 @@ service RelayService {
 }
 
 message RegisterRelaysRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The app's own iroh endpoint id (`endpoint.id()`): 64 lowercase hex characters.
   string endpoint_id = 2 [(buf.validate.field).required = true, (buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
 }

@@ -7,6 +7,7 @@
 //   GetFile            GET    /v1/workspaces/{workspace}/files/{file}
 //   CreateFile         POST   /v1/workspaces/{workspace}/files
 //   DeleteFile         DELETE /v1/workspaces/{workspace}/files/{file}
+//   ShareFile          POST   /v1/workspaces/{workspace}/files:share
 //   CreateFileVersion  POST   /v1/workspaces/{workspace}/files/{file}/versions
 //   ListFilePosts      GET    /v1/workspaces/{workspace}/files/{file}/posts
 //   CreateUpload       POST   /v1/workspaces/{workspace}/uploads
@@ -23,8 +24,8 @@ import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/files.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service FileService {
   // Files you can see in the workspace, the most recently changed first, each with its latest version.
@@ -47,6 +48,15 @@ service FileService {
   // and admins, through an app. Audited.
   rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which
+  // makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out);
+  // or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted
+  // there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at
+  // the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's
+  // changes as they come: create_sync.
+  rpc ShareFile(ShareFileRequest) returns (ShareFileResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
   }
 }
 
@@ -99,7 +109,7 @@ service NoteService {
 }
 
 message ListFilesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this publishing project's: its slug.
   optional string project = 2 [(buf.validate.field).string.max_len = 200];
   PageRequest page = 3;
@@ -116,9 +126,9 @@ message ListFilesResponse {
 }
 
 message GetFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
 }
 
 // What GetFile answers: the file, with the summaries of what it links.
@@ -128,7 +138,7 @@ message GetFileResponse {
 }
 
 message CreateFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Its name, with its extension.
   string name = 2 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
   // What it is: from its first rendition unless you say.
@@ -147,17 +157,17 @@ message CreateFileResponse {
 }
 
 message DeleteFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteFileResponse {}
 
 message CreateFileVersionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   // Its files, the original first: bytes this workspace has uploaded.
   repeated NewRendition renditions = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
   // What to say of it.
@@ -173,9 +183,9 @@ message CreateFileVersionResponse {
 }
 
 message ListFilePostsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
 }
 
@@ -187,7 +197,7 @@ message ListFilePostsResponse {
 }
 
 message CreateUploadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The bytes' sha256.
   string sha256 = 2 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
   // How many bytes: at most 1 TiB.
@@ -201,9 +211,9 @@ message CreateUploadResponse {
 }
 
 message CompleteUploadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The upload.
-  UploadId upload = 2 [(buf.validate.field).required = true];
+  UploadRef upload = 2 [(buf.validate.field).required = true];
 }
 
 message CompleteUploadResponse {
@@ -211,9 +221,9 @@ message CompleteUploadResponse {
 }
 
 message ListNotesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
 }
 
@@ -224,13 +234,13 @@ message ListNotesResponse {
 }
 
 message CreateNoteRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   // What it says.
   string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 10000}];
   // The version it's about: none in particular unless you say.
-  optional FileVersionId version = 4;
+  optional FileVersionRef version = 4;
   // How far into a video or audio: at most a week.
   optional google.protobuf.Duration timecode = 5
       [(buf.validate.field).duration = {gte: {seconds: 0}, lte: {seconds: 604800}}];
@@ -246,9 +256,9 @@ message CreateNoteResponse {
 }
 
 message UpdateNoteRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The note.
-  NoteId note = 2 [(buf.validate.field).required = true];
+  NoteRef note = 2 [(buf.validate.field).required = true];
   // Its new words.
   optional string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 10000}];
   // Resolved, or open again.
@@ -261,9 +271,52 @@ message UpdateNoteResponse {
 }
 
 message DeleteNoteRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The note.
-  NoteId note = 2 [(buf.validate.field).required = true];
+  NoteRef note = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteNoteResponse {}
+
+message ShareFileRequest {
+  // to one agent or one machine, or neither
+  option (buf.validate.message).oneof = {fields: ["to_agent", "to_machine"]};
+  WorkspaceRef workspace = 1;
+  // The file. Shared in a thread: under the Mac's watched folder (~/Documents/youtube), absolute or relative to it.
+  // Sent to an agent or a machine: on your machine, absolute or ~/….
+  string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1024}];
+  // The thread to post it in.
+  ThreadRef thread = 3;
+  // Or a channel, with a title, to start a thread there.
+  ChannelRef channel = 4;
+  // A new thread's title.
+  optional string title = 5 [(pointman.v1.text) = TEXT_KIND_TITLE];
+  // What to say with it.
+  string text = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // Any file exactly as it is, with no proxy (an archive, camera footage, any size): get_file then gives a direct
+  // link that takes parallel range requests (aria2c -x16).
+  bool as_is = 7;
+  // Where it opens elsewhere (https), a button on its card: a Figma file, say.
+  optional string link = 8 [(buf.validate.field).string.uri = true];
+  // Send it from your machine into this agent's inbox.
+  MemberRef to_agent = 9;
+  // Or into this machine's inbox.
+  MachineRef to_machine = 10;
+  // A folder under their inbox: renders/C0028.
+  optional string into = 11 [(buf.validate.field).string.max_len = 512];
+  // How long to wait for it to be posted (or to land), at most 5 minutes: 60 s unless you say.
+  optional google.protobuf.Duration wait = 12 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 300}}];
+}
+
+message ShareFileResponse {
+  // The post it's in, once posted.
+  optional PostRef post = 1;
+  // Its job while it isn't yet: the Mac's, or the delivery.
+  optional JobRef job = 2;
+  // Sent to an agent or a machine: where it landed on theirs, once it has, and how (iroh, LAN).
+  optional string delivered_to = 3;
+  optional string via = 4;
+  // Whether the Mac with the watched folder is online; when it isn't, it's posted once it's back.
+  bool online = 5;
+  Linked linked = 6;
+}

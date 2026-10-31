@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import time
 
-from . import board, db, spawning, thread_status, waking
+from . import board, db, names, spawning, thread_status, waking
 
 AGAIN = 86400        # seconds: the same thread, agent and reason aren't told again sooner
 # a reset time kept: from an hour ago (a node's clock, a limit just over) to 45 days on; any other is a misread,
@@ -122,7 +122,8 @@ def sweep(conn) -> list[int]:
         for f in found:
             if me is None or f["member_id"] == f["author_id"] or f["author_id"] == me:
                 continue
-            m = conn.execute("SELECT * FROM members WHERE id = ?", (f["member_id"],)).fetchone()
+            m = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?",
+                             (f["member_id"],)).fetchone()
             if m is None or m["kind"] not in ("agent", "robot") or m["id"] == me:
                 continue
             if m["kind"] == "robot" and "answer" in (db.loads(f["meta"], {}) or {}):
@@ -130,6 +131,8 @@ def sweep(conn) -> list[int]:
             got = reason(m, registered, woken, now, held, machines)
             if got is None:
                 continue
+            if not board.may_post_in(conn, board.channel(conn, f["channel_id"]), me):
+                continue    # a DM @board isn't in: its post there was refused, and that stopped every wake (MB-699)
             if (post := _say(conn, me, f["channel_id"], f["root"], m["handle"], *got, now)) is not None:
                 made.append(post)
     return made
@@ -137,14 +140,16 @@ def sweep(conn) -> list[int]:
 
 def _say(conn, me: int, channel_id: int, root: int, handle: str, why: str, text: str, now: float) -> int | None:
     """🔇 `text` from @board in the thread, unless it was told `why` of the agent in the last AGAIN. The post."""
-    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND handle = ? AND reason = ?",
-                        (root, handle, why)).fetchone()
+    who = names.member_number(conn, handle)
+    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND member_id = ? AND reason = ?",
+                        (root, who, why)).fetchone()
     if told is not None and now - told["at"] < AGAIN:
         return None
     made = board.post(conn, channel_id, me, f"🔇 {text}", thread_id=root)
-    conn.execute("""INSERT INTO unheard (thread_id, handle, reason, at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
-                 (root, handle, why, now))
+    if who is not None:
+        conn.execute("""INSERT INTO unheard (thread_id, member_id, reason, at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT (thread_id, member_id, reason) DO UPDATE SET at = excluded.at""",
+                     (root, who, why, now))
     return made
 
 
@@ -158,7 +163,8 @@ def refused(conn, request, message: str | None) -> int | None:
     agent, as the other can't-answer notices are. The post made, if one was."""
     if BLOCKED not in (message or "") or not request["post_id"] or not request["member_id"]:
         return None
-    m = conn.execute("SELECT handle, machine FROM members WHERE id = ?", (request["member_id"],)).fetchone()
+    m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?",
+                     (request["member_id"],)).fetchone()
     post = conn.execute("SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ?",
                         (request["post_id"],)).fetchone()
     me = thread_status.board_member(conn)
@@ -182,7 +188,8 @@ def limited(conn, run, limit: dict) -> int | None:
                     ON CONFLICT (member_id) DO UPDATE SET client = excluded.client, resets_at = excluded.resets_at,
                                                          message = excluded.message, at = excluded.at""",
                  (run["member_id"], limit["client"], limit["resets_at"], limit.get("message") or "", now))
-    m = conn.execute("SELECT handle, machine FROM members WHERE id = ?", (run["member_id"],)).fetchone()
+    m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?",
+                     (run["member_id"],)).fetchone()
     me = thread_status.board_member(conn)
     if m is None or me is None or not run["thread_id"]:
         return None
@@ -223,5 +230,4 @@ def unanswered(conn, run, posts: list[int]) -> list[int]:
 def worked(conn, member_id: int) -> None:
     """A run of the agent's worked: it isn't out of usage, and a limit it hits after this is told again."""
     if conn.execute("DELETE FROM agent_limits WHERE member_id = ?", (member_id,)).rowcount:
-        conn.execute("""DELETE FROM unheard WHERE reason = 'usage_limit'
-                        AND handle = (SELECT handle FROM members WHERE id = ?)""", (member_id,))
+        conn.execute("DELETE FROM unheard WHERE reason = 'usage_limit' AND member_id = ?", (member_id,))

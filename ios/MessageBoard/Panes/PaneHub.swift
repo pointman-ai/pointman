@@ -389,7 +389,7 @@ final class PaneHub: PaneLink {
 
     /// The pane a `pane` or `pane_ctl` frame is for; nil for any other frame (events, terminals', none of this app's).
     private static func paneID(_ frame: Frame) -> String? {
-        (frame.pane?.id ?? frame.paneCtl?.id)?.value.flatMap { $0.isEmpty ? nil : $0 }
+        (frame.pane?.pane ?? frame.paneCtl?.pane)?.id.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Core turned the stream down: every pane closes saying why, and nothing asks again.

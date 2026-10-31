@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.3.0"     # EXT-83: an extension posts as its own robot, with its tasks and links; Spacesheep 0.7.0 asks for >=0.3
+version = "0.4.5"     # session.prepare's key_label: which of a client's sealed keys a run uses (EXT-113; rota 0.17.0 asks for >=0.4.5)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

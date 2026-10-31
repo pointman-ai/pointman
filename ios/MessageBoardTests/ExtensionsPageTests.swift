@@ -24,6 +24,249 @@ final class ExtensionsPageTests: XCTestCase {
         URLProtocol.unregisterClass(ExtensionsPageIndex.self)
         ExtensionsProbe.on = false
         ExtensionsProbe.seen = nil
+        ClientBadgeCatalogue.shared = ClientBadgeCatalogue()
+        ClientBadgeImages.shared = ClientBadgeImages()
+    }
+
+    // MARK: client avatar badges (MB-706, MB-742)
+
+    /// The chain a post's face follows (MB-742), from core's answer to the logo's bytes, with a stand-in marketplace:
+    /// the author's client from its member in `linked` → the workspace's client extension → its publisher's card → the
+    /// card's icon → the image.
+    func testClientBadgeChainFromAPostsAuthorToItsLogo() async throws {
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [
+            Typed.james, Typed.member(5, "patchgpt").merging(["clientExtension": ["id": "codex"]]) { $1 }]))))
+        let post = try BoardV1.decode(Components.Schemas.Post.self, from: Typed.json(Typed.post(901, author: 5)))
+        let author = try XCTUnwrap(V1Models.messages([post], activity: nil, linked: linked).first?.author)
+        let client = try XCTUnwrap(ClientAvatarBadge.client(author), "core's clientExtension is the author's client")
+        XCTAssertEqual(client, "codex")
+
+        let model = try await workspaceModel()
+        XCTAssertEqual(model.extensions?.first { $0.id == client }?.kind, "client")
+        let catalogue = ClientBadgeCatalogue(cards: MarketplaceStore(client: ExtensionsPageIndex.client))
+        await catalogue.load(model)
+        XCTAssertTrue(ExtensionsPageIndex.publishers().contains("/v1/marketplace/publishers/pointman-ai"), "the clients' publisher is asked")
+        let url = try XCTUnwrap(ClientAvatarBadge.url(catalogue.icon(for: client, in: model.extensions)))
+        XCTAssertEqual(url.path, "/v1/marketplace/icons/pointman-ai/codex.png")
+
+        let fetched = await Self.standInImages().data(url)
+        let data = try XCTUnwrap(fetched)
+        #if os(macOS)
+        XCTAssertNotNil(NSImage(data: data), "the logo decodes")
+        #else
+        XCTAssertNotNil(UIImage(data: data), "the logo decodes")
+        #endif
+    }
+
+    /// On screen, an agent's face with a client asks for its catalogue and then its logo by itself (MB-742: the logo's
+    /// task sat on a Group that was empty until the logo loaded, and SwiftUI never runs a task on an empty Group, so no
+    /// face ever asked and every agent kept the star).
+    func testAnAgentsFaceOnScreenLoadsItsClientsLogo() async throws {
+        let version = UUID().uuidString        // a logo no other test has drawn (ClientAvatarBadge keeps those drawn)
+        ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: Self.clientsMarketplace(["codex"], version: version))
+        ClientBadgeImages.shared = Self.standInImages()
+        let model = try await workspaceModel()
+        ExtensionsPageIndex.reset()
+        let agent = Member(id: 5, handle: "patchgpt", name: "PatchGPT", kind: "agent", description: nil, lastSeen: nil, wake: nil,
+                           client: "codex")
+        let shown = try host(Avatar(member: agent, size: 36), model: model, size: CGSize(width: 60, height: 60))
+        defer { shown.close() }
+        let logo = "/v1/marketplace/icons/pointman-ai/codex.png?v=\(version)"
+        try await waitFor({ ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.contains(logo) } }, seconds: 10)
+
+        // and once it has it, the logo stays: never the star
+        let star = StarSeen()
+        let badge = try host(ClientAvatarBadge(client: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
+        defer { badge.close() }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(star.seen, "a logo that loads takes the star's place for good")
+    }
+
+    /// A logo that can't be had shows the star, not an empty circle for good (loupe, thread 649 [28183]): a client the
+    /// marketplace has no card for, and a card whose logo isn't there (404).
+    func testAFaceWhoseLogoCantBeHadShowsTheStar() async throws {
+        let model = try await workspaceModel()
+        for (cards, why) in [(Self.clientsMarketplace([]), "no card"), (Self.clientsMarketplace(["codex"], type: "gif"), "the logo 404s")] {
+            ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: cards)
+            ClientBadgeImages.shared = Self.standInImages()
+            let star = StarSeen()
+            let shown = try host(ClientAvatarBadge(client: "codex", size: 36) { star.view }, model: model, size: CGSize(width: 60, height: 60))
+            try await waitFor({ star.seen }, seconds: 10)
+            XCTAssertTrue(star.seen, why)
+            shown.close()
+        }
+    }
+
+    /// The badge's star, saying when it's drawn.
+    @MainActor private final class StarSeen {
+        var seen = false
+        var view: some View { Color.red.frame(width: 8, height: 8).onAppear { self.seen = true } }
+    }
+
+    // MARK: renders (TEST_RUNNER_CLIENTLOGO_RENDER_DIR=<dir>, and TEST_RUNNER_CLIENTLOGO_ICONS_DIR=<dir> with the
+    // marketplace's own <client>.png for real logos): a thread's posts by agents on Claude, Codex and OpenCode, one on
+    // no client, and a person, by day and by night
+
+    #if os(iOS)
+    func testRenderAThreadOfAgentsOnTheirClients() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["CLIENTLOGO_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("CLIENTLOGO_RENDER_DIR not set")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            ClientBadgeCatalogue.shared = ClientBadgeCatalogue(cards: Self.clientsMarketplace(["claude", "codex", "opencode"]))
+            ClientBadgeImages.shared = Self.standInImages()
+            let model = try Self.renderModel()
+            let kept = try XCTUnwrap(UserDefaults(suiteName: "touch-clientlogo"))
+            kept.removePersistentDomain(forName: "touch-clientlogo")
+            let tiles = TouchTiles(defaults: kept, key: "tiles")
+            tiles.connect(model)
+            model.tab = .board
+            model.paths[.board] = [.thread(649)]
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(3))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+            let url = dir.appendingPathComponent("\(device)-clientlogo-thread-\(look).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// Thread 649 with posts by James, @loupe (Claude), @patchgpt (Codex), @opencoder (OpenCode) and @scene (no client),
+    /// the workspace's three clients installed; no core.
+    private static func renderModel() throws -> AppModel {
+        let model = AppModel()
+        let now = Date().timeIntervalSince1970
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+            try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        func agent(_ id: Int, _ handle: String, _ name: String, _ client: String?) -> [String: Any] {
+            var a: [String: Any] = ["id": id, "handle": handle, "name": name, "kind": "agent"]
+            if let client { a["client"] = client }
+            return a
+        }
+        let loupe = agent(4, "loupe", "Loupe", "claude"), patch = agent(5, "patchgpt", "PatchGPT", "codex")
+        let open = agent(6, "opencoder", "OpenCoder", "opencode"), scene = agent(7, "scene", "Scene", nil)
+        model.me = try decode(Member.self, james)
+        model.members = try [james, loupe, patch, open, scene].map { try decode(Member.self, $0) }
+        Directory.shared.learn(members: model.members)
+        model.extensions = try Typed.extensions("""
+        {"extensions": [
+          {"id": "claude", "name": "Claude Code", "version": "0.3.1", "source": {"repo": "pointman-ai/pointman-claude"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
+          {"id": "codex", "name": "Codex CLI", "version": "0.2.1", "source": {"repo": "pointman-ai/pointman-codex"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
+          {"id": "opencode", "name": "OpenCode", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-opencode"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}]}
+        """)
+        model.channels = [try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400, "unread": 0,
+                                                    "last_read": 0, "mentions": 0, "title": "#board-eng"])]
+        func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) throws -> Message {
+            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
+                                    "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+                                    "reactions": [], "mentions": []]
+            if id == 649 { m["thread_id"] = nil }
+            return try decode(Message.self, m)
+        }
+        let thread = try decode(ForumThread.self, ["id": 649, "channel_id": 3, "title": "UI/UX", "author": james, "created_at": now - 7200,
+                                                   "kind": "thread", "last_post_at": now - 60, "reply_count": 4, "unread": 0, "mentions": 0,
+                                                   "preview": "", "attachments": [], "attachment_count": 0])
+        model.threadCache[649] = ThreadDetail(thread: thread, posts: [
+            try post(649, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
+            try post(28157, loupe, "On it: each agent's client logo takes the star's place.", ago: 3600),
+            try post(28160, patch, "Codex here: my face should show Codex's mark.", ago: 1800),
+            try post(28161, open, "And OpenCode's on mine.", ago: 900),
+            try post(28162, scene, "No client on me, so I keep the star.", ago: 60),
+        ])
+        return model
+    }
+    #endif
+
+    /// A marketplace whose pointman-ai publisher has `clients`' cards, each icon at the stand-in index (`version`: a
+    /// logo URL of its own).
+    /// (`type`: the icon's; the stand-in index answers 404 for any but png)
+    private static func clientsMarketplace(_ clients: [String], version: String = UUID().uuidString,
+                                           type: String = "png") -> MarketplaceStore {
+        let cards = clients.map { id -> [String: Any] in
+            ["id": id, "publisher": "pointman-ai", "name": id, "repo": "pointman-ai/pointman-\(id)", "kind": "client", "kinds": ["client"],
+             "icon": "\(ExtensionsPageIndex.base.absoluteString)/v1/marketplace/icons/pointman-ai/\(id).\(type)?v=\(version)"]
+        }
+        let body = Typed.json(["publisher": "pointman-ai", "extensions": cards])
+        return MarketplaceStore(client: Marketplace.Client(base: ExtensionsPageIndex.base) { request in
+            (body, HTTPURLResponse(url: request.url ?? ExtensionsPageIndex.base, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+    }
+
+    /// The logos' cache, fetching from the stand-in index.
+    private static func standInImages() -> ClientBadgeImages {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ExtensionsPageIndex.self]
+        return ClientBadgeImages(session: URLSession(configuration: config))
+    }
+
+    func testClientBadgesUseExtensionIdsOnlyForAgents() {
+        for client in ["claude", "codex", "gemini", "grok", "zcode", "custom-client"] {
+            func member(_ kind: String) -> Member {
+                Member(id: 12, handle: "helper", name: "Helper", kind: kind, description: nil,
+                       lastSeen: nil, wake: nil, client: client)
+            }
+            XCTAssertEqual(ClientAvatarBadge.client(member("agent")), client)
+            XCTAssertNil(ClientAvatarBadge.client(member("person")))
+            XCTAssertNil(ClientAvatarBadge.client(member("robot")))
+        }
+        XCTAssertNil(ClientAvatarBadge.client(nil))
+        let missing = Member(id: 12, handle: "helper", name: "Helper", kind: "agent", description: nil,
+                             lastSeen: nil, wake: nil)
+        XCTAssertNil(ClientAvatarBadge.client(missing))
+    }
+
+    func testClientBadgeURLsKeepTheCatalogueContentVersion() {
+        let icon = "https://example.com/icon.png?v=blob-sha"
+        XCTAssertEqual(ClientAvatarBadge.url(icon)?.absoluteString, icon)
+        for invalid in ["", "/icon.png", "file:///icon.png", "data:image/png;base64,eA==", "https:"] {
+            XCTAssertNil(ClientAvatarBadge.url(invalid))
+        }
+    }
+
+    func testClientBadgeUsesTheInstalledClientsMarketplaceIcon() async throws {
+        let model = try await workspaceModel()
+        let store = MarketplaceStore(client: ExtensionsPageIndex.client)
+        let catalogue = ClientBadgeCatalogue(cards: store)
+        await catalogue.load(model)
+        XCTAssertEqual(catalogue.icon(for: "codex", in: model.extensions),
+                       ExtensionsPageIndex.base.absoluteString + "/v1/marketplace/icons/pointman-ai/codex.png")
+        XCTAssertNil(catalogue.icon(for: "missing", in: model.extensions))
+        // An MCP server with the same id must never acquire a client's mark.
+        let server = BoardV1.Extension(id: "codex", name: "Server", version: "", kind: "mcp")
+        XCTAssertNil(catalogue.icon(for: "codex", in: [server]))
+    }
+
+    func testClientBadgeCacheCoalescesFacesAndSeparatesVersions() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ExtensionsPageIndex.self]
+        let cache = ClientBadgeImages(session: URLSession(configuration: config))
+        let first = ExtensionsPageIndex.base.appendingPathComponent("badge.png").appending(queryItems: [.init(name: "v", value: "one")])
+        let next = ExtensionsPageIndex.base.appendingPathComponent("badge.png").appending(queryItems: [.init(name: "v", value: "two")])
+        async let a = cache.data(first)
+        async let b = cache.data(first)
+        let (one, two) = await (a, b)
+        XCTAssertFalse(try XCTUnwrap(one).isEmpty)
+        XCTAssertEqual(one, two)
+        let again = await cache.data(first)
+        XCTAssertEqual(again, one)
+        let changed = await cache.data(next)
+        XCTAssertNotNil(changed)
+        XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=one" }.count }, 1)
+        XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=two" }.count }, 1)
+        let missing = ExtensionsPageIndex.base.appendingPathComponent("absent")
+        let failed = await cache.data(missing)
+        XCTAssertNil(failed)
     }
 
     // MARK: the store
@@ -190,13 +433,13 @@ final class ExtensionsPageTests: XCTestCase {
     /// in the catalogue (not installed).
     static let workspace = """
     {"extensions": [
-      {"id": {"value": "cam"}, "name": "Camera", "version": "0.2.0", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}]},
-      {"id": {"value": "rota"}, "name": "Rota", "version": "0.13.0", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.13.0", "state": "running"}]},
-      {"id": {"value": "darksky"}, "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]},
-      {"id": {"value": "resolve"}, "name": "DaVinci Resolve", "version": "0.10.0", "source": {"repo": "pointman-ai/pointman-resolve"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.10.0", "state": "running"}]},
-      {"id": {"value": "codex"}, "name": "Codex CLI", "version": "0.2.0", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "installed"}]},
-      {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
-      {"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "source": {"repo": "jdoe/pointman-pomodoro"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}]}
+      {"id": "cam", "name": "Camera", "version": "0.2.0", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}, {"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}]},
+      {"id": "rota", "name": "Rota", "version": "0.13.0", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.13.0", "state": "running"}]},
+      {"id": "darksky", "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]},
+      {"id": "resolve", "name": "DaVinci Resolve", "version": "0.10.0", "source": {"repo": "pointman-ai/pointman-resolve"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "version": "0.10.0", "state": "running"}]},
+      {"id": "codex", "name": "Codex CLI", "version": "0.2.0", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "nixos"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "installed"}]},
+      {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
+      {"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "source": {"repo": "jdoe/pointman-pomodoro"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}]}
     """
 
     /// A model whose core answers the workspace above, its two machines online.
@@ -204,7 +447,7 @@ final class ExtensionsPageTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_extpage_\(UUID().uuidString)")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.workspace.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
@@ -326,7 +569,10 @@ final class ExtensionsPageIndex: URLProtocol {
         var status = 404, data = Data(#"{"message": "No such extension."}"#.utf8), type = "application/json"
         func json(_ object: Any) { (status, data) = (200, (try? JSONSerialization.data(withJSONObject: object)) ?? Data()) }
         if url.path.hasSuffix(".png") {
-            (status, data, type) = (200, Self.square(url.path), "image/png")
+            // the marketplace's own logo, for renders, when CLIENTLOGO_ICONS_DIR has it; else a square of colour
+            let real = ProcessInfo.processInfo.environment["CLIENTLOGO_ICONS_DIR"]
+                .flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0).appendingPathComponent(url.lastPathComponent)) }
+            (status, data, type) = (200, real ?? Self.square(url.path), "image/png")
         } else if parts == ["v1", "marketplace", "extensions"] {
             let words = value("q").lowercased(), tiers = Set(value("tier").split(separator: ",").map(String.init)), kind = value("kind")
             json(["items": Self.cards.filter { c in

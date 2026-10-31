@@ -7,10 +7,10 @@
   "typed": {
     "callUnshare": {
       "call": {
-        "value": "call_12"
+        "id": "call_12"
       },
       "share": {
-        "value": "share_31"
+        "id": "share_31"
       }
     }
   }

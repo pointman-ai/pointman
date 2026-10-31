@@ -3,11 +3,12 @@ GitHub's deliveries (POST /v1/hooks/github) stay a plain route: GitHub's signed 
 
 from __future__ import annotations
 
-from pointman.v1 import github_pb2, github_service_pb2 as svc, ids_pb2
+from pointman.v1 import github_pb2, github_service_pb2 as svc, refs_pb2
 
 from ..server.v1 import github as v1_github
 from ..server.v1.github import AppIn, FollowIn, OpenIssue, RepoRenameIn
 from .agents import body, enum, member_id, page, paged, put
+from . import refs
 from .convert import linked, stamp
 from .routes import Call
 
@@ -30,7 +31,7 @@ def GetGithub(req: svc.GetGithubRequest, x: Call) -> svc.GetGithubResponse:
 def OfferGithubApp(req: svc.OfferGithubAppRequest, x: Call) -> svc.OfferGithubAppResponse:
     given = {"org": req.org if req.HasField("org") else None, **({"name": req.name} if req.HasField("name") else {})}
     o = v1_github.offer_app(x.request, body(AppIn, **given), w=x.w, p=x.p, c=x.c)
-    out = svc.OfferGithubAppResponse(thread=ids_pb2.ThreadId(value="thr_" + o.message.removeprefix("msg_")))
+    out = svc.OfferGithubAppResponse(thread=refs_pb2.ThreadRef(id="thr_" + o.message.removeprefix("msg_")))
     put(out, "sent_to", member_id(x.c, o.sent_to))
     out.linked.CopyFrom(linked(x, out))
     return out
@@ -53,8 +54,9 @@ def GetGithubLink(req: svc.GetGithubLinkRequest, x: Call) -> svc.GetGithubLinkRe
 
 
 def task_item(task) -> str:
-    """A TaskRef as /v1's item: its ref (MB-12), or task_412 as today's item_412."""
-    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.value.split("_", 1)[1]
+    """A TaskRef as /v1's item: task_412 as today's item_412 (its id: refs.py fills a name from any workspace), else its
+    ref (MB-12)."""
+    return f"item_{refs.number(task.id)}" if task.id else task.name
 
 
 def CreateGithubIssue(req: svc.CreateGithubIssueRequest, x: Call) -> svc.CreateGithubIssueResponse:
@@ -64,8 +66,8 @@ def CreateGithubIssue(req: svc.CreateGithubIssueRequest, x: Call) -> svc.CreateG
 
 
 def follow_pb(f) -> github_pb2.GithubFollow:
-    out = github_pb2.GithubFollow(id=ids_pb2.GithubFollowId(value=f.id), repo=f.repo,
-                                  channel=ids_pb2.ChannelId(value=f.channel))
+    out = github_pb2.GithubFollow(id=f.id, repo=f.repo,
+                                  channel=refs_pb2.ChannelRef(id=f.channel))
     put(out, "created_at", stamp(f.created_at))
     return out
 
@@ -77,13 +79,13 @@ def ListGithubFollows(req: svc.ListGithubFollowsRequest, x: Call) -> svc.ListGit
 
 
 def CreateGithubFollow(req: svc.CreateGithubFollowRequest, x: Call) -> svc.CreateGithubFollowResponse:
-    f = v1_github.add_follow(body(FollowIn, repo=req.follow.repo, channel=req.follow.channel.value), w=x.w, p=x.p, c=x.c)
+    f = v1_github.add_follow(body(FollowIn, repo=req.follow.repo, channel=req.follow.channel.id), w=x.w, p=x.p, c=x.c)
     follow = follow_pb(f)
     return svc.CreateGithubFollowResponse(follow=follow, linked=linked(x, follow))
 
 
 def DeleteGithubFollow(req: svc.DeleteGithubFollowRequest, x: Call) -> svc.DeleteGithubFollowResponse:
-    v1_github.remove_follow(req.github_follow.value, w=x.w, p=x.p, c=x.c)
+    v1_github.remove_follow(req.github_follow.id, w=x.w, p=x.p, c=x.c)
     return svc.DeleteGithubFollowResponse()
 
 
@@ -92,7 +94,7 @@ def ListGithubRepos(req: svc.ListGithubReposRequest, x: Call) -> svc.ListGithubR
     out = svc.ListGithubReposResponse()
     for r in got:
         out.repos.add(repo=r.repo, private=r.private, account=r.account,
-                      followed_in=[ids_pb2.ChannelId(value=ch) for ch in r.followed_in])
+                      followed_in=[refs_pb2.ChannelRef(id=ch) for ch in r.followed_in])
     out.linked.CopyFrom(linked(x, *out.repos))
     return paged(out, nxt)
 
@@ -111,7 +113,7 @@ def ConnectGithubInstallations(req: svc.ConnectGithubInstallationsRequest,
 
 def installation_pb(i) -> github_pb2.GithubInstallation:
     G = github_pb2.GithubInstallation
-    out = G(id=ids_pb2.GithubInstallationId(value=i.id), account=i.account, account_kind=enum(G.AccountKind, i.account_type),
+    out = G(id=i.id, account=i.account, account_kind=enum(G.AccountKind, i.account_type),
             repos=enum(G.Repos, i.repos), suspended=i.suspended)
     put(out, "created_at", stamp(i.created_at))
     return out
@@ -123,7 +125,7 @@ def ListGithubInstallations(req: svc.ListGithubInstallationsRequest, x: Call) ->
 
 
 def DeleteGithubInstallation(req: svc.DeleteGithubInstallationRequest, x: Call) -> svc.DeleteGithubInstallationResponse:
-    v1_github.remove_installation(req.github_installation.value, w=x.w, p=x.p, c=x.c)
+    v1_github.remove_installation(req.github_installation.id, w=x.w, p=x.p, c=x.c)
     return svc.DeleteGithubInstallationResponse()
 
 

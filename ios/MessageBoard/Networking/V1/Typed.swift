@@ -4,26 +4,83 @@ import Foundation
 // it, turned into what the apps' own models hold (Int ids, kinds as today's words, times as seconds). The adapters
 // (BoardV1+*.swift, V1Models.swift) use these, so the screens keep drawing what they drew from /v1.
 
-/// An id: its own message on the wire (`{"value": "post_1803"}`), one type per kind of object (ids.proto). Each
-/// generated id conforms in TypedIds.swift, with its prefix; an id that's a name (a machine's, an extension's) has none.
-protocol TypedId: Hashable, Sendable {
-    var value: String? { get }
-    init(value: String?)
+/// A reference to an object: its own message on the wire, one type per kind (refs.proto; TYPES-20): `id`, core's,
+/// which never changes, and `name`, the way people write it. An answer gives both; a request gives either, or both when
+/// they name the same thing. Each generated ref conforms in TypedIds.swift, with its id's prefix.
+protocol TypedRef: Hashable, Sendable {
+    var id: String? { get }
+    var name: String? { get }
+    init(id: String?, name: String?)
     static var prefix: String? { get }
 }
 
-extension TypedId {
-    /// core's number in it (`post_1803` -> 1803), as the apps' models keep ids; nil for another kind's or a name
+extension TypedRef {
+    /// core's number in its id (`post_1803` -> 1803), as the apps' models keep ids; nil without one
     var number: Int? {
-        guard let value, let prefix = Self.prefix, value.hasPrefix(prefix + "_") else { return nil }
-        return Int(value.dropFirst(prefix.count + 1))
+        guard let id, let prefix = Self.prefix, id.hasPrefix(prefix + "_") else { return nil }
+        return Int(id.dropFirst(prefix.count + 1))
     }
 
-    /// The id of core's number `n` (`PostId(1803)` is `post_1803`).
-    init(_ n: Int) { self.init(value: "\(Self.prefix ?? "")_\(n)") }
+    /// What a person reads: its name, else its id.
+    var shown: String? { name.flatMap { $0.isEmpty ? nil : $0 } ?? id.flatMap { $0.isEmpty ? nil : $0 } }
 
-    /// The id of a value as /v1 and the apps' strings carry it (`"post_1803"`, a machine's name).
-    init(_ value: String) { self.init(value: value) }
+    /// The ref of core's number `n` (`PostRef(1803)` is `post_1803`).
+    init(_ n: Int) { self.init(id: "\(Self.prefix ?? "")_\(n)", name: nil) }
+
+    /// The ref of a string the apps keep: its id when it's shaped like one (`post_1803`), else its name (`MB-12`,
+    /// `mac-m4`), since a name is never shaped like an id (refs.proto).
+    init(_ text: String) {
+        if let prefix = Self.prefix, text.hasPrefix(prefix + "_"), Int(text.dropFirst(prefix.count + 1)) != nil {
+            self.init(id: text, name: nil)
+        } else {
+            self.init(id: nil, name: text)
+        }
+    }
+}
+
+/// Machines by core's id (TYPES-19, TYPES-20; shipwright, thread 24392 [24491]: "key machines by id and only show
+/// name"): the apps store and compare `machine_N`, and draw the hostname the refs they read last carried, since a
+/// machine can be renamed. A hostname kept from before is read as its id once a ref has named it; one core no longer
+/// knows (renamed since) stays as written and shows as gone, rather than failing.
+final class MachineNames: @unchecked Sendable {
+    static let shared = MachineNames()
+    init() {}
+    private let lock = NSLock()
+    private var names: [String: String] = [:]     // id -> its name now
+    private var ids: [String: String] = [:]       // a name -> its id
+
+    /// A machine ref from core: its id, and its name learned.
+    func key(_ ref: Components.Schemas.MachineRef?) -> String? {
+        guard let ref else { return nil }
+        if let id = ref.id, !id.isEmpty {
+            if let name = ref.name, !name.isEmpty { learn(id: id, name: name) }
+            return id
+        }
+        return ref.name.flatMap { $0.isEmpty ? nil : key(stored: $0) }
+    }
+
+    func learn(id: String, name: String) {
+        lock.withLock {
+            if let old = names[id], old != name { ids[old] = nil }       // renamed: its old name no longer finds it
+            names[id] = name
+            ids[name] = id
+        }
+    }
+
+    /// A machine as something kept it (a layout, a setting, a link in an older post): its id, or its id once a ref
+    /// has named that hostname; else as written.
+    func key(stored: String) -> String { Self.isId(stored) ? stored : lock.withLock { ids[stored] } ?? stored }
+
+    /// What a person reads: its name now; a hostname no ref has named, as written.
+    func name(_ key: String) -> String { Self.isId(key) ? lock.withLock { names[key] } ?? key : key }
+
+    /// Core has named it: an id with a name, or a hostname that's some machine's name now.
+    func known(_ key: String) -> Bool { lock.withLock { Self.isId(key) ? names[key] != nil : ids[key] != nil } }
+
+    /// Everything learned forgotten, as on a fresh board: a test that teaches it a machine puts it back so.
+    func forget() { lock.withLock { names = [:]; ids = [:] } }
+
+    static func isId(_ s: String) -> Bool { s.hasPrefix("machine_") && Int(s.dropFirst(8)) != nil }
 }
 
 extension BoardV1 {
@@ -53,7 +110,7 @@ extension BoardV1 {
     }
 
     /// core's number in an id (`post_1803` -> 1803): the typed form of `number(_ id: String?)`.
-    static func number(_ id: (any TypedId)?) -> Int? { id?.number }
+    static func number(_ id: (any TypedRef)?) -> Int? { id?.number }
 
     /// A day (google.type.Date, `{"year", "month", "day"}`) as the apps' models keep it, `2026-10-24`; nil for none, or
     /// an unset one (zeros).
@@ -93,17 +150,17 @@ struct Linked {
         func byId<T>(_ list: [T]?, _ id: (T) -> String?) -> [String: T] {
             Dictionary((list ?? []).compactMap { x in id(x).map { ($0, x) } }, uniquingKeysWith: { first, _ in first })
         }
-        members = byId(l?.members) { $0.id?.value }
-        threads = byId(l?.threads) { $0.id?.value }
-        channels = byId(l?.channels) { $0.id?.value }
-        posts = byId(l?.posts) { $0.id?.value }
-        tasks = byId(l?.tasks) { $0.id?.value }
-        epics = byId(l?.epics) { $0.id?.value }
-        projects = byId(l?.projects) { $0.id?.value }
-        files = byId(l?.files) { $0.id?.value }
-        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.value != nil }) { $0.id?.value ?? "" }
-        workflows = byId(l?.workflows) { $0.id?.value }
-        workflowRuns = byId(l?.workflowRuns) { $0.id?.value }
+        members = byId(l?.members) { $0.id }
+        threads = byId(l?.threads) { $0.id }
+        channels = byId(l?.channels) { $0.id }
+        posts = byId(l?.posts) { $0.id }
+        tasks = byId(l?.tasks) { $0.id }
+        epics = byId(l?.epics) { $0.id }
+        projects = byId(l?.projects) { $0.id }
+        files = byId(l?.files) { $0.id }
+        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id != nil }) { $0.id ?? "" }
+        workflows = byId(l?.workflows) { $0.id }
+        workflowRuns = byId(l?.workflowRuns) { $0.id }
         refs = l
         WorkflowStates.note(l)
     }
@@ -141,16 +198,18 @@ struct Linked {
             workflowRuns: Array(workflowRuns.values), workflows: Array(workflows.values)))
     }
 
-    func member(_ id: Components.Schemas.MemberId?) -> Components.Schemas.MemberSummary? { id?.value.flatMap { members[$0] } }
-    func thread(_ id: Components.Schemas.ThreadId?) -> Components.Schemas.ThreadSummary? { id?.value.flatMap { threads[$0] } }
-    func channel(_ id: Components.Schemas.ChannelId?) -> Components.Schemas.ChannelSummary? { id?.value.flatMap { channels[$0] } }
-    func post(_ id: Components.Schemas.PostId?) -> Components.Schemas.PostSummary? { id?.value.flatMap { posts[$0] } }
-    func task(_ id: Components.Schemas.TaskId?) -> Components.Schemas.TaskSummary? { id?.value.flatMap { tasks[$0] } }
-    func epic(_ id: Components.Schemas.EpicId?) -> Components.Schemas.EpicSummary? { id?.value.flatMap { epics[$0] } }
-    func project(_ id: Components.Schemas.ProjectId?) -> Components.Schemas.ProjectSummary? { id?.value.flatMap { projects[$0] } }
-    func file(_ id: Components.Schemas.FileId?) -> Components.Schemas.FileSummary? { id?.value.flatMap { files[$0] } }
-    func workflow(_ id: Components.Schemas.WorkflowId?) -> Components.Schemas.WorkflowSummary? { id?.value.flatMap { workflows[$0] } }
-    func summaries(of id: Components.Schemas.FileId?) -> [Components.Schemas.FileSummary] { id?.value.flatMap { fileVersions[$0] } ?? [] }
+    func member(_ id: Components.Schemas.MemberRef?) -> Components.Schemas.MemberSummary? { id?.id.flatMap { members[$0] } }
+    func thread(_ id: Components.Schemas.ThreadRef?) -> Components.Schemas.ThreadSummary? { id?.id.flatMap { threads[$0] } }
+    func channel(_ id: Components.Schemas.ChannelRef?) -> Components.Schemas.ChannelSummary? { id?.id.flatMap { channels[$0] } }
+    func post(_ id: Components.Schemas.PostRef?) -> Components.Schemas.PostSummary? { id?.id.flatMap { posts[$0] } }
+    func task(_ id: Components.Schemas.TaskRef?) -> Components.Schemas.TaskSummary? { id?.id.flatMap { tasks[$0] } }
+    /// the task an item names; nil for an epic, a project or an initiative
+    func task(_ item: Components.Schemas.ItemRef?) -> Components.Schemas.TaskSummary? { item?.id.flatMap { tasks[$0] } }
+    func epic(_ id: Components.Schemas.EpicRef?) -> Components.Schemas.EpicSummary? { id?.id.flatMap { epics[$0] } }
+    func project(_ id: Components.Schemas.ProjectRef?) -> Components.Schemas.ProjectSummary? { id?.id.flatMap { projects[$0] } }
+    func file(_ id: Components.Schemas.FileRef?) -> Components.Schemas.FileSummary? { id?.id.flatMap { files[$0] } }
+    func workflow(_ id: Components.Schemas.WorkflowRef?) -> Components.Schemas.WorkflowSummary? { id?.id.flatMap { workflows[$0] } }
+    func summaries(of id: Components.Schemas.FileRef?) -> [Components.Schemas.FileSummary] { id?.id.flatMap { fileVersions[$0] } ?? [] }
 }
 
 extension BoardV1 {

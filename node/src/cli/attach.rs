@@ -799,11 +799,11 @@ mod tests {
         // each line a Frame, as on the stream
         let lines: Vec<Value> =
             buf.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
-        assert_eq!(lines[0]["term"]["id"], json!({"value": "term_7"}));
+        assert_eq!(lines[0]["term"]["terminal"], json!({"id": "term_7"}));
         assert_eq!(lines[0]["term"]["seq"], "3");
         assert_eq!(
             lines[4],
-            json!({"termCtl": {"id": {"value": "term_7"}, "close": {"reason": "closed in the terminal"}}})
+            json!({"termCtl": {"terminal": {"id": "term_7"}, "close": {"reason": "closed in the terminal"}}})
         );
     }
 
@@ -851,10 +851,10 @@ mod tests {
         let closed = wire(br#"{"t": "term_ctl", "id": "term_7", "op": "closed", "reason": "the shell exited (0)"}"#);
         assert_eq!(r.take(&closed), Down::Closed("the shell exited (0)".into()));
         assert_eq!(
-            r.take(br#"{"termCtl": {"id": {"value": "term_7"}, "close": {"reason": "idle"}}}"#),
+            r.take(br#"{"termCtl": {"terminal": {"id": "term_7"}, "close": {"reason": "idle"}}}"#),
             Down::Closed("idle".into())
         );
-        assert_eq!(r.take(br#"{"termCtl": {"id": {"value": "term_7"}, "close": {}}}"#), Down::Closed("closed".into()));
+        assert_eq!(r.take(br#"{"termCtl": {"terminal": {"id": "term_7"}, "close": {}}}"#), Down::Closed("closed".into()));
     }
 
     /// Terminal resume (docs/dev/terminals.md, "Resume"): the epoch's key both ways, from seq 0, and the old

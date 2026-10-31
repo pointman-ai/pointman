@@ -48,7 +48,7 @@ enum Timings {
         items = []
         sentAt = Date()
         do {
-            switch try await BoardV1(api).client.recordTimings(path: .init(workspace: ws), body: .json(body(batch, device: device))) {
+            switch try await BoardV1(api).client.recordTimings(path: .init(workspace_id: ws), body: .json(body(batch, device: device))) {
             case .ok: return
             case .undocumented(404, _): unsupported = true          // this core doesn't take them: the log still has them
             case .undocumented: items = Array((batch + items).suffix(keep))

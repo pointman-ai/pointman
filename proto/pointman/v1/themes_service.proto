@@ -11,8 +11,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/themes.proto";
 
 service ThemeService {
@@ -42,14 +42,14 @@ message ListThemesResponse {
   int32 version = 2;
   optional google.protobuf.Timestamp updated_at = 3;
   // Who changed them last.
-  optional MemberId updated_by = 4;
+  optional MemberRef updated_by = 4;
   Linked linked = 5;
   PageInfo page = 6;
 }
 
 message UpdateThemeRequest {
   // The theme: its id, the [theme] id in its file.
-  ThemeId theme = 1 [(buf.validate.field).required = true];
+  ThemeRef theme = 1 [(buf.validate.field).required = true];
   // The version you read: 0 for none yet.
   int32 version = 2 [(buf.validate.field).int32.gte = 0];
   // The whole file, at most 64 KB.
@@ -65,7 +65,7 @@ message UpdateThemeResponse {
 
 message DeleteThemeRequest {
   // The theme.
-  ThemeId theme = 1 [(buf.validate.field).required = true];
+  ThemeRef theme = 1 [(buf.validate.field).required = true];
   // The version you read.
   int32 version = 2 [(buf.validate.field).int32.gte = 0];
 }

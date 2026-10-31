@@ -8,7 +8,7 @@ import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // What kind of token made a call: what it was through.
 enum TokenKind {
@@ -62,7 +62,7 @@ message WorkspaceStatus {
 // Someone's profile in a workspace: what they've done that you can see. Their posts come beside it.
 message Profile {
   option (google.api.resource) = { type: "pointman.ai/Profile" pattern: "workspaces/{workspace}/members/{member}/profile" };
-  MemberId member = 1;
+  MemberRef member = 1;
   int32 posts = 2;
   int32 threads = 3;
   optional google.protobuf.Timestamp first_post_at = 4;
@@ -71,7 +71,7 @@ message Profile {
   repeated ChannelPosts channels = 6;
 
   message ChannelPosts {
-    ChannelId channel = 1;
+    ChannelRef channel = 1;
     int32 posts = 2;
   }
 }
@@ -94,15 +94,15 @@ message AuditEvent {
   option (google.api.resource) = { type: "pointman.ai/AuditEvent" pattern: "workspaces/{workspace}/auditEvents/{audit_event}" };
   google.protobuf.Timestamp at = 1;
   // Who did it.
-  optional MemberId by = 2;
+  optional MemberRef by = 2;
   // Through what.
   TokenKind by_kind = 3;
   // The app, when it was one.
-  optional AppId app = 4;
+  optional AppRef app = 4;
   // What was done, as `post.edit` or `device.joined`.
   string action = 5;
-  // What it was done to, by its id (post_1803, dev_3, app_12), or a machine's name.
-  string target = 6;
+  // What it was done to: a post, a device, an app, a machine…
+  ObjectRef target = 6;
   // What else each action keeps (what a post said, a device's fingerprint): its own fields, so free-form here.
   google.protobuf.Struct detail = 7;
 }

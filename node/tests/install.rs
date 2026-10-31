@@ -30,7 +30,7 @@ for line in sys.stdin:
     elif meth == "command.start":
         say({})
         sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "done",
-                                     "params": {"id": p["id"], "result": {"text": "echo"}}}) + "\n")
+                                     "params": {"command": p["command"], "result": {"text": "echo"}}}) + "\n")
         sys.stdout.flush()
     elif meth == "shutdown":
         say({}); break

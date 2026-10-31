@@ -1,9 +1,11 @@
 """Permission rules in a machine's ~/.claude/settings.json (docs/dev/permissions.md; MB-335, core's part):
-a second path beside create_permission's per-agent grants (without a `list`: mcp_access.py), for rules every Claude Code
-session of the node's user there gets, autoMode's included.
+rules every Claude Code session of the node's user there gets, autoMode's included. Since MB-722 (James, 649
+[27159]: "ask once and that permission is given to agents on that node") it's the only way an agent asks for a
+rule: an agent's own rules (agent_registry's `permissions`) are only set by people now.
 
-**Request.** An agent (create_permission with a `list`) or anyone (`pointman permissions create`) asks
-for one rule in one list on one machine. Core posts a card by them in the thread, mentioning the
+**Request.** An agent (create_permission: its own machine's unless it names one; without a `list`, list_for
+picks permissions.allow or autoMode.allow by the rule's form) or anyone (`pointman permissions create`)
+asks for one rule in one list on one machine. Core posts a card by them in the thread, mentioning the
 workspace's owners: the post's `permission`. Nothing changes yet.
 
 **Approve.** An owner taps Approve in an app paired as a device, which signs `permission.add` with its
@@ -13,14 +15,14 @@ signature unchanged: the node's own check, against the devices pinned there, is 
 
 **The job's end.** The node's `done` makes the card `added`, `failed` makes it `failed` with the node's
 words; either way the owner who approved replies in the thread, mentioning whoever asked, so an agent
-wakes and carries on. Each change of state is a `permission.updated` event (pg.SCHEMA's trigger).
+wakes and carries on: an agent that asked for its own machine's in a session that starts again with it. Each change of state is a `permission.updated` event (pg.SCHEMA's trigger).
 """
 
 from __future__ import annotations
 
 import re
 
-from . import audit, board, db, decisions, terminals
+from . import agent_registry, audit, board, db, decisions, names, terminals
 
 KIND = "permission.add"
 LIST_KIND = "permission.list"                    # what's in the five lists now: read-only, unsigned
@@ -32,6 +34,8 @@ MAX_WHY = 300
 # a Claude Code permission rule: a tool (or an MCP server's), with what it's for in brackets
 RULE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:__[A-Za-z0-9_.-]+){0,2}(?:\(.+\))?")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+BARE = re.compile(r"Bash\(\s*([A-Za-z0-9_./-]+)\s*\)")      # one word, no arguments, no wildcard
+NEAR = re.compile(r"([A-Za-z][A-Za-z0-9_-]*(?:__[A-Za-z0-9_.-]+){0,2})\s+\(")   # a tool, a space, its bracket
 
 
 def clean_rule(rule: str, list_: str) -> str:
@@ -51,6 +55,31 @@ def clean_rule(rule: str, list_: str) -> str:
     if list_.startswith("permissions.") and not RULE.fullmatch(rule):
         raise board.BoardError("rule: a Claude Code permission rule, like Bash(gh pr merge:*) or Edit(src/**)")
     return rule
+
+
+def list_for(rule: str) -> str:
+    """The list for a rule asked for without one (MB-722): permissions.allow for a Claude Code rule, autoMode.allow for
+    one in words. A tool's name with a space before its bracket (`Bash (gh pr merge:*)`) is a Claude Code rule
+    written wrong, not words: refused (BoardError), with the way to write it."""
+    rule = " ".join((rule or "").split())
+    if RULE.fullmatch(rule):
+        return "permissions.allow"
+    if (near := NEAR.match(rule)) and (near[1] in agent_registry.TOOLS or near[1].startswith("mcp__")):
+        raise board.BoardError(f"rule: a Claude Code rule has no space before its bracket, like {near[1]}(…)")
+    return "autoMode.allow"
+
+
+def too_broad(rule: str) -> str | None:
+    """Why an agent can't have this Claude Code rule, or None: as an agent's own rules are checked
+    (agent_registry.rule_problem), and a bare command. In a machine's permissions.allow it's every agent's there, and
+    the node writes it unchecked (boardsmith, 649 [27192])."""
+    if why := agent_registry.rule_problem(rule):
+        return why
+    if bare := BARE.fullmatch(rule):
+        # Claude Code takes Bash(ffmpeg) as the command `ffmpeg` with nothing after it (camgrab's run 3308, thread
+        # 1018 [11560]: allowed, and `ffmpeg -f avfoundation …` still needed approval)
+        return f"{rule} allows only `{bare[1]}` with nothing after it: ask for Bash({bare[1]}:*) to run it with arguments"
+    return None
 
 
 def lists_of(result) -> dict[str, list[str]]:
@@ -85,10 +114,10 @@ def owners(conn, workspace_id: int) -> list[dict]:
 
 def card_text(who: list[dict], machine: str, rule: str, list_: str, why: str) -> str:
     mention = " ".join(f"@{o['handle']}" for o in who)
-    return (f"{mention} I'd like a permission rule on **{machine}**: {why}\n\n"
+    return (f"{mention} I'd like a permission rule for every agent on **{machine}**: {why}\n\n"
             f"🔐 {code(rule)} in {list_} of `{FILE}`\n\n"
-            "It needs your approval in the app, signed by your device; then the machine's node adds it, and it "
-            "applies from the next run there.")
+            "It needs your approval in the app, signed by your device; then the machine's node adds it, and every "
+            "agent there has it from its next run.")
 
 
 def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule: str, list_: str,
@@ -96,12 +125,16 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
     """The card for a rule: (its request's id, whether it's new). The same rule asked again by the same
     member, for the same list and machine, while the first is still open or being added, is that one."""
     rule = clean_rule(rule, list_)
+    if list_ == "permissions.allow" and board.member(conn, asker_id)["kind"] == "agent" and (broad := too_broad(rule)):
+        raise board.BoardError(f"rule: {broad}")
     why = " ".join(str(why or "").split())[:MAX_WHY]
     if not why:
         raise board.BoardError("why: what it's for, in a line")
-    same = conn.execute("""SELECT id FROM permission_requests WHERE workspace_id = ? AND asked_by = ? AND machine = ?
+    # a rule is for a machine that has a node already: a name none has is a mistake, refused (shipwright [25253])
+    number = names.known_machine(conn, machine)
+    same = conn.execute("""SELECT id FROM permission_requests WHERE workspace_id = ? AND asked_by = ? AND machine_id = ?
                            AND list = ? AND rule = ? AND state IN ('open', 'approved') ORDER BY id DESC LIMIT 1""",
-                        (workspace_id, asker_id, machine, list_, rule)).fetchone()
+                        (workspace_id, asker_id, number, list_, rule)).fetchone()
     if same is not None:
         return same["id"], False
     who = owners(conn, workspace_id)
@@ -111,9 +144,9 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
         mid = board.post(conn, root["channel_id"], asker_id, card_text(who, machine, rule, list_, why),
                          thread_id=thread, kind="permission", meta={"needs": sorted(o["id"] for o in who)})
         pid = conn.execute("""INSERT INTO permission_requests (workspace_id, channel_id, message_id, thread, asked_by,
-                                                              machine, rule, list, file, why, created_at, updated_at)
+                                                              machine_id, rule, list, file, why, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, thread, asker_id, machine, rule, list_, FILE, why,
+                           (workspace_id, root["channel_id"], mid, thread, asker_id, number, rule, list_, FILE, why,
                             t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "permission")
@@ -179,8 +212,8 @@ def decline(conn, r, p, workspace_id: int) -> None:
 def job_ended(conn, req, status: str, message: str | None) -> None:
     """Its node answered permission.add: done makes the card `added`, failed (or cancelled) `failed` with
     the node's words. Either way the owner who approved it replies in the thread, mentioning whoever asked."""
-    r = conn.execute("SELECT * FROM permission_requests WHERE request_id = ? AND state = 'approved'",
-                     (req["id"],)).fetchone()
+    r = conn.execute("""SELECT r.*, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id
+                        WHERE r.request_id = ? AND r.state = 'approved'""", (req["id"],)).fetchone()
     if r is None:
         return
     added = status == "done"
@@ -189,10 +222,18 @@ def job_ended(conn, req, status: str, message: str | None) -> None:
     with db.transaction(conn):
         conn.execute("UPDATE permission_requests SET state = ?, result = ?, updated_at = ? WHERE id = ?",
                      ("added" if added else "failed", said, db.now(), r["id"]))
+        # an agent that asked for its own machine waits: its session starts again with the rule, and this reply
+        # wakes it there, as a session rule's grant does (MB-722; Claude Code reads its settings as it starts)
+        again = added and asker["kind"] == "agent" and machine_of(asker) == r["machine"]
         if added:
             text = (f"@{asker['handle']} added: {code(r['rule'])} is in {r['list']} of `{r['file']}` on "
-                    f"{r['machine']}, from the next run there.")
+                    f"{r['machine']}: every agent there has it from its next run"
+                    f"{', and yours starts again with it' if again else ''}.")
         else:
             text = (f"@{asker['handle']} {r['machine']} couldn't add {code(r['rule'])} to {r['list']}: "
                     f"{code(said)}")
         board.post(conn, r["channel_id"], r["decided_by"], text, thread_id=r["thread"])
+        if again:
+            from . import waking
+
+            waking.renew(conn, r["asked_by"])

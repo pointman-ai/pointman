@@ -772,7 +772,7 @@ extension EnvironmentValues {
         let shown = Dictionary(V1Models.messages(page.posts ?? [], activity: page.activity, linked: linked).map { ($0.id, $0) },
                                uniquingKeysWith: { first, _ in first })
         return (page.posts ?? []).compactMap { p in
-            guard let id = p.id?.number, let m = shown[id], let thread = p.thread?.number else { return nil }
+            guard let id = BoardV1.number(p.id), let m = shown[id], let thread = p.thread?.number else { return nil }
             return Entry(message: m, thread: thread, threadTitle: linked.thread(p.thread)?.title ?? "Thread \(thread)")
         }
     }

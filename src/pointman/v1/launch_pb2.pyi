@@ -5,11 +5,11 @@ from pointman.v1 import config_service_pb2 as _config_service_pb2
 from pointman.v1 import conversations_service_pb2 as _conversations_service_pb2
 from pointman.v1 import docs_service_pb2 as _docs_service_pb2
 from pointman.v1 import extensions_service_pb2 as _extensions_service_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import nodes_service_pb2 as _nodes_service_pb2
 from pointman.v1 import panes_service_pb2 as _panes_service_pb2
 from pointman.v1 import people_service_pb2 as _people_service_pb2
 from pointman.v1 import projects_service_pb2 as _projects_service_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import today_service_pb2 as _today_service_pb2
 from pointman.v1 import workspaces_service_pb2 as _workspaces_service_pb2
 from pointman.v1 import you_service_pb2 as _you_service_pb2
@@ -91,7 +91,7 @@ class Launch(_message.Message):
     PROJECTS_FIELD_NUMBER: _ClassVar[int]
     TODAY_FIELD_NUMBER: _ClassVar[int]
     ERRORS_FIELD_NUMBER: _ClassVar[int]
-    cursor: _ids_pb2.EventId
+    cursor: _refs_pb2.EventRef
     me: _you_service_pb2.GetMeResponse
     members: _people_service_pb2.ListMembersResponse
     agents: _agents_service_pb2.ListAgentsResponse
@@ -111,4 +111,4 @@ class Launch(_message.Message):
     projects: _projects_service_pb2.ListProjectsResponse
     today: _today_service_pb2.GetTodayResponse
     errors: _containers.RepeatedCompositeFieldContainer[Launch.Failure]
-    def __init__(self, cursor: _Optional[_Union[_ids_pb2.EventId, _Mapping]] = ..., me: _Optional[_Union[_you_service_pb2.GetMeResponse, _Mapping]] = ..., members: _Optional[_Union[_people_service_pb2.ListMembersResponse, _Mapping]] = ..., agents: _Optional[_Union[_agents_service_pb2.ListAgentsResponse, _Mapping]] = ..., channels: _Optional[_Union[_conversations_service_pb2.ListChannelsResponse, _Mapping]] = ..., needs_you: _Optional[_Union[_attention_service_pb2.ListNeedsYouResponse, _Mapping]] = ..., inbox: _Optional[_Union[_attention_service_pb2.ListInboxResponse, _Mapping]] = ..., runs: _Optional[_Union[_agents_service_pb2.ListRunsResponse, _Mapping]] = ..., closed: _Optional[_Union[_projects_service_pb2.ListTasksResponse, _Mapping]] = ..., nodes: _Optional[_Union[_nodes_service_pb2.ListNodesResponse, _Mapping]] = ..., status: _Optional[_Union[_workspaces_service_pb2.GetWorkspaceStatusResponse, _Mapping]] = ..., machines: _Optional[_Union[_nodes_service_pb2.ListMachinesResponse, _Mapping]] = ..., config: _Optional[_Union[_config_service_pb2.GetConfigResponse, _Mapping]] = ..., themes_version: _Optional[int] = ..., layout: _Optional[_Union[_panes_service_pb2.GetPaneLayoutResponse, _Mapping]] = ..., docs: _Optional[_Union[_docs_service_pb2.ListDocsResponse, _Mapping]] = ..., extensions: _Optional[_Union[_extensions_service_pb2.ListExtensionsResponse, _Mapping]] = ..., projects: _Optional[_Union[_projects_service_pb2.ListProjectsResponse, _Mapping]] = ..., today: _Optional[_Union[_today_service_pb2.GetTodayResponse, _Mapping]] = ..., errors: _Optional[_Iterable[_Union[Launch.Failure, _Mapping]]] = ...) -> None: ...
+    def __init__(self, cursor: _Optional[_Union[_refs_pb2.EventRef, _Mapping]] = ..., me: _Optional[_Union[_you_service_pb2.GetMeResponse, _Mapping]] = ..., members: _Optional[_Union[_people_service_pb2.ListMembersResponse, _Mapping]] = ..., agents: _Optional[_Union[_agents_service_pb2.ListAgentsResponse, _Mapping]] = ..., channels: _Optional[_Union[_conversations_service_pb2.ListChannelsResponse, _Mapping]] = ..., needs_you: _Optional[_Union[_attention_service_pb2.ListNeedsYouResponse, _Mapping]] = ..., inbox: _Optional[_Union[_attention_service_pb2.ListInboxResponse, _Mapping]] = ..., runs: _Optional[_Union[_agents_service_pb2.ListRunsResponse, _Mapping]] = ..., closed: _Optional[_Union[_projects_service_pb2.ListTasksResponse, _Mapping]] = ..., nodes: _Optional[_Union[_nodes_service_pb2.ListNodesResponse, _Mapping]] = ..., status: _Optional[_Union[_workspaces_service_pb2.GetWorkspaceStatusResponse, _Mapping]] = ..., machines: _Optional[_Union[_nodes_service_pb2.ListMachinesResponse, _Mapping]] = ..., config: _Optional[_Union[_config_service_pb2.GetConfigResponse, _Mapping]] = ..., themes_version: _Optional[int] = ..., layout: _Optional[_Union[_panes_service_pb2.GetPaneLayoutResponse, _Mapping]] = ..., docs: _Optional[_Union[_docs_service_pb2.ListDocsResponse, _Mapping]] = ..., extensions: _Optional[_Union[_extensions_service_pb2.ListExtensionsResponse, _Mapping]] = ..., projects: _Optional[_Union[_projects_service_pb2.ListProjectsResponse, _Mapping]] = ..., today: _Optional[_Union[_today_service_pb2.GetTodayResponse, _Mapping]] = ..., errors: _Optional[_Iterable[_Union[Launch.Failure, _Mapping]]] = ...) -> None: ...

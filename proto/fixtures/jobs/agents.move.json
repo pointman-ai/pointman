@@ -52,7 +52,9 @@
   },
   "typed": {
     "agentsMove": {
-      "handle": "scene",
+      "agent": {
+        "name": "scene"
+      },
       "sessionId": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
       "folder": "/home/james/agents/scene",
       "dryRun": false,
@@ -68,8 +70,8 @@
           "auth": "AUTH_HEADER",
           "secrets": {
             "docs_token": {
-              "secretId": {
-                "value": "sec_77"
+              "secretVersion": {
+                "id": "sec_77"
               },
               "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
             },
@@ -85,8 +87,8 @@
         "payload": "{\"nonce\":\"0123456789abcdef0123456789abcdef\",\"op\":\"agent.move\",\"ts\":1792750260,\"ws\":\"ws_1\"}",
         "signature": "MEUCIQDx0w2c7n5yq3Jb0d7s0h0d5w9w6y2X1n0vY5c2m7Hk1wIgB9e3"
       },
-      "from": {
-        "value": "mac-m4"
+      "fromMachine": {
+        "name": "mac-m4"
       },
       "conversation": {
         "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -119,7 +121,7 @@
   "typedResult": {
     "agentsMove": {
       "machine": {
-        "value": "mac-m4"
+        "name": "mac-m4"
       },
       "folder": "/Users/james/agents/scene",
       "home": "/Users/james",
@@ -134,7 +136,7 @@
         ]
       },
       "next": {
-        "value": "job_9003"
+        "id": "job_9003"
       }
     }
   }

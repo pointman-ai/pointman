@@ -25,17 +25,26 @@ struct Avatar: View {
                             .foregroundStyle(.white)
                     }
                 }
-            if member?.isAgent == true && member?.handle != "mac" {
-                Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
-                    .font(.system(size: size * 0.28, weight: .bold))
-                    .foregroundStyle(Tone.ink)
-                    .padding(size * 0.07)
-                    .background(Color.accentColor, in: Circle())
-                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+            // An agent's client logo in the star's place (MB-742): its circle while it loads, the star if it can't be had;
+            // the star (a session's terminal) for an agent with no client. Only a face with a client loads the catalogue.
+            if let client = ClientAvatarBadge.client(member) {
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { star }
                     .offset(x: size * 0.08, y: size * 0.08)
+            } else if member?.isAgent == true && member?.handle != "mac" {
+                star.offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")" } ?? "unknown")
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
+    }
+
+    /// An agent's star (a session's terminal).
+    private var star: some View {
+        Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
+            .font(.system(size: size * 0.28, weight: .bold))
+            .foregroundStyle(Tone.ink)
+            .padding(size * 0.07)
+            .background(Color.accentColor, in: Circle())
+            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
     }
 }
 
@@ -458,7 +467,7 @@ struct MessageRow: View {
         if let machine = message.machine {                  // the machine it came from, and whether it's online (MB-660)
             let look = model.look(machine: machine)
             Button { openURL(Ref.machine(machine)) } label: {
-                Label("Posted from \(machine)" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
+                Label("Posted from \(MachineNames.shared.name(machine))" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
             }
         }
     }

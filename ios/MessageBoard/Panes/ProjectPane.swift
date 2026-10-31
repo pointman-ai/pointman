@@ -63,7 +63,7 @@ struct ConnectedProject: Hashable, Identifiable {
         guard let key = p.key else { return nil }
         self.key = key
         name = p.work?.title ?? key
-        if let s = p.source, let ext = s._extension {
+        if let s = p.source, let ext = s._extension.id {
             source = .ext(name: ext, open: s.open ?? "board", target: s.target.flatMap { V1Models.json($0) } ?? .object([:]))
         } else {
             source = .native
