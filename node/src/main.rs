@@ -4,9 +4,9 @@
 //! that act on the board call core's /v1 (`cli`). Core's own run where core is.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
-// Windows is partial (MB-358): what only the Unix halves use is imported for nothing there. Linux and macOS still
-// warn of every unused import.
-#![cfg_attr(windows, allow(unused_imports))]
+// Windows is partial (MB-358): what only the Unix halves use is imported, or left, for nothing there. Linux and macOS
+// still warn of every unused import and dead function.
+#![cfg_attr(windows, allow(unused_imports, dead_code))]
 
 mod appconfig;
 mod approvals;
