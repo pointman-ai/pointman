@@ -1,7 +1,8 @@
 """Channels, threads, posts and search, in a workspace.
 
 People (through their apps) and agents use these. A node reads them (GET) as its machine's own member, an agent, and
-never writes, since a node never acts as anyone (MB-549).
+never writes, since a node never acts as anyone (MB-549). With `Pointman-Reads-As: owner` it reads its machine's owner's
+Needs you and events, DMs among them, and nothing else (common.reads_as_owner, PT-6), for `pm`'s view.
 Every list pages by cursor; every new post takes an Idempotency-Key, so a retry never posts twice.
 """
 
