@@ -16980,6 +16980,78 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it has none or with `own`, else one of its other tasks. A task it has already changes nothing.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:link/post(linkPost)`.
+    internal func linkPost(_ input: Operations.LinkPost.Input) async throws -> Operations.LinkPost.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.LinkPost.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/posts/{}:link",
+                    parameters: [
+                        input.path.workspace_id,
+                        input.path.post_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.LinkPost.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.LinkPostResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
@@ -17031,6 +17103,78 @@ internal struct Client: APIProtocol {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
                             Components.Schemas.PinPostResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
+    internal func unlinkPost(_ input: Operations.UnlinkPost.Input) async throws -> Operations.UnlinkPost.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UnlinkPost.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/posts/{}:unlink",
+                    parameters: [
+                        input.path.workspace_id,
+                        input.path.post_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UnlinkPost.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UnlinkPostResponse.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -22374,6 +22518,77 @@ internal struct Client: APIProtocol {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
                             Components.Schemas.RankTaskResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
+    internal func suggestTasks(_ input: Operations.SuggestTasks.Input) async throws -> Operations.SuggestTasks.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.SuggestTasks.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/tasks:suggest",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.SuggestTasks.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.SuggestTasksResponse.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)

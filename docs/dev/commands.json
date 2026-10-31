@@ -822,8 +822,8 @@
     },
     {
       "name": "tasks",
-      "usage": "/tasks list [flags] · /tasks get <task> [flags] · /tasks create <title> (--project <project name> | --project-id <project id>) [flags] · /tasks update <task> [flags] · /tasks delete <task> [flags] · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> [flags] · /tasks move <task> (--to <project name> | --to-id <project id>) [flags]",
-      "summary": "tasks: list, get, create, update, delete, transition, rank, discuss, move",
+      "usage": "/tasks list [flags] · /tasks get <task> [flags] · /tasks create <title> (--project <project name> | --project-id <project id>) [flags] · /tasks update <task> [flags] · /tasks delete <task> [flags] · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> [flags] · /tasks move <task> (--to <project name> | --to-id <project id>) [flags] · /tasks suggest --post <post id> [flags]",
+      "summary": "tasks: list, get, create, update, delete, transition, rank, discuss, move, suggest",
       "verbs": [
         "list",
         "get",
@@ -833,7 +833,8 @@
         "transition",
         "rank",
         "discuss",
-        "move"
+        "move",
+        "suggest"
       ],
       "thread": false,
       "typed": true
@@ -1176,8 +1177,8 @@
     },
     {
       "name": "posts",
-      "usage": "/posts create <blocks>... --thread <thread id> [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post>",
-      "summary": "posts: create, list, get, update, delete, search, pin, unpin",
+      "usage": "/posts create <blocks>... --thread <thread id> [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post> · /posts link <post> (--task <task name> | --task-id <task id>) [flags] · /posts unlink <post> (--task <task name> | --task-id <task id>)",
+      "summary": "posts: create, list, get, update, delete, search, pin, unpin, link, unlink",
       "verbs": [
         "create",
         "list",
@@ -1186,7 +1187,9 @@
         "delete",
         "search",
         "pin",
-        "unpin"
+        "unpin",
+        "link",
+        "unlink"
       ],
       "thread": false,
       "typed": true

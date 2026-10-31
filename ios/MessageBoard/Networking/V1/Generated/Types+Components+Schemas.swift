@@ -19160,6 +19160,70 @@ extension Components {
                 case device
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LinkPostRequest`.
+        internal struct LinkPostRequest: Codable, Hashable, Sendable {
+            /// Make it the post's own task: the one it had stays among its tasks.
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkPostRequest/own`.
+            internal var own: Swift.Bool?
+            /// The post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkPostRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// The task: its id or ref (MB-12); a moved task's old ref works too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkPostRequest/task`.
+            internal var task: Components.Schemas.TaskRef
+            /// - Remark: Generated from `#/components/schemas/LinkPostRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `LinkPostRequest`.
+            ///
+            /// - Parameters:
+            ///   - own: Make it the post's own task: the one it had stays among its tasks.
+            ///   - post: The post.
+            ///   - task: The task: its id or ref (MB-12); a moved task's old ref works too.
+            ///   - workspace:
+            internal init(
+                own: Swift.Bool? = nil,
+                post: Components.Schemas.PostRef,
+                task: Components.Schemas.TaskRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.own = own
+                self.post = post
+                self.task = task
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case own
+                case post
+                case task
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/LinkPostResponse`.
+        internal struct LinkPostResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LinkPostResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/LinkPostResponse/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `LinkPostResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - post:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.linked = linked
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case post
+            }
+        }
         /// The summaries of everything a response's messages link, once each (James, 5918 [19400]): the app draws pills from these with no second request, and keeps them by id.
         ///
         /// - Remark: Generated from `#/components/schemas/Linked`.
@@ -34843,6 +34907,64 @@ extension Components {
                 case unsealed
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SuggestTasksRequest`.
+        internal struct SuggestTasksRequest: Codable, Hashable, Sendable {
+            /// How many at most: 6 unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SuggestTasksRequest/limit`.
+            internal var limit: Swift.Int32?
+            /// The post they're for.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SuggestTasksRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// - Remark: Generated from `#/components/schemas/SuggestTasksRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `SuggestTasksRequest`.
+            ///
+            /// - Parameters:
+            ///   - limit: How many at most: 6 unless you say.
+            ///   - post: The post they're for.
+            ///   - workspace:
+            internal init(
+                limit: Swift.Int32? = nil,
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.limit = limit
+                self.post = post
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case limit
+                case post
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SuggestTasksResponse`.
+        internal struct SuggestTasksResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SuggestTasksResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// best first
+            ///
+            /// - Remark: Generated from `#/components/schemas/SuggestTasksResponse/suggestions`.
+            internal var suggestions: [Components.Schemas.TaskSuggestion]?
+            /// Creates a new `SuggestTasksResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - suggestions: best first
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                suggestions: [Components.Schemas.TaskSuggestion]? = nil
+            ) {
+                self.linked = linked
+                self.suggestions = suggestions
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case suggestions
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest`.
         internal struct SwitchWorkflowRequest: Codable, Hashable, Sendable {
             /// On, or off.
@@ -35255,6 +35377,43 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case name
+            }
+        }
+        /// A task a post may be about.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TaskSuggestion`.
+        internal struct TaskSuggestion: Codable, Hashable, Sendable {
+            /// How good a match: 0 to 1.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TaskSuggestion/score`.
+            internal var score: Swift.Double?
+            /// The task (Linked has its ref, title and state).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TaskSuggestion/task`.
+            internal var task: Components.Schemas.TaskRef?
+            /// Why, in a few words: "linked in this thread", "matches 'relay'".
+            ///
+            /// - Remark: Generated from `#/components/schemas/TaskSuggestion/why`.
+            internal var why: Swift.String?
+            /// Creates a new `TaskSuggestion`.
+            ///
+            /// - Parameters:
+            ///   - score: How good a match: 0 to 1.
+            ///   - task: The task (Linked has its ref, title and state).
+            ///   - why: Why, in a few words: "linked in this thread", "matches 'relay'".
+            internal init(
+                score: Swift.Double? = nil,
+                task: Components.Schemas.TaskRef? = nil,
+                why: Swift.String? = nil
+            ) {
+                self.score = score
+                self.task = task
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case score
+                case task
+                case why
             }
         }
         /// What a task pill draws (James, 5918 [19400]).
@@ -38199,6 +38358,62 @@ extension Components {
                 case _extension = "extension"
                 case jobs
                 case scope
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UnlinkPostRequest`.
+        internal struct UnlinkPostRequest: Codable, Hashable, Sendable {
+            /// The post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnlinkPostRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// The task: its id or ref (MB-12).
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnlinkPostRequest/task`.
+            internal var task: Components.Schemas.TaskRef
+            /// - Remark: Generated from `#/components/schemas/UnlinkPostRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `UnlinkPostRequest`.
+            ///
+            /// - Parameters:
+            ///   - post: The post.
+            ///   - task: The task: its id or ref (MB-12).
+            ///   - workspace:
+            internal init(
+                post: Components.Schemas.PostRef,
+                task: Components.Schemas.TaskRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.post = post
+                self.task = task
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case task
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UnlinkPostResponse`.
+        internal struct UnlinkPostResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UnlinkPostResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/UnlinkPostResponse/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `UnlinkPostResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - post:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.linked = linked
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case post
             }
         }
         /// - Remark: Generated from `#/components/schemas/UnpinPostRequest`.

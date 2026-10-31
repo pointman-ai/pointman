@@ -154,6 +154,72 @@ class UnpinPostResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class LinkPostRequest(_message.Message):
+    __slots__ = ("workspace", "post", "task", "own")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    OWN_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    task: _refs_pb2.TaskRef
+    own: bool
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., own: _Optional[bool] = ...) -> None: ...
+
+class LinkPostResponse(_message.Message):
+    __slots__ = ("post", "linked")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    post: _conversations_pb2.Post
+    linked: _common_pb2.Linked
+    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class UnlinkPostRequest(_message.Message):
+    __slots__ = ("workspace", "post", "task")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    task: _refs_pb2.TaskRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ...) -> None: ...
+
+class UnlinkPostResponse(_message.Message):
+    __slots__ = ("post", "linked")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    post: _conversations_pb2.Post
+    linked: _common_pb2.Linked
+    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class SuggestTasksRequest(_message.Message):
+    __slots__ = ("workspace", "post", "limit")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    post: _refs_pb2.PostRef
+    limit: int
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., limit: _Optional[int] = ...) -> None: ...
+
+class SuggestTasksResponse(_message.Message):
+    __slots__ = ("suggestions", "linked")
+    SUGGESTIONS_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    suggestions: _containers.RepeatedCompositeFieldContainer[TaskSuggestion]
+    linked: _common_pb2.Linked
+    def __init__(self, suggestions: _Optional[_Iterable[_Union[TaskSuggestion, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class TaskSuggestion(_message.Message):
+    __slots__ = ("task", "score", "why")
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    SCORE_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    task: _refs_pb2.TaskRef
+    score: float
+    why: str
+    def __init__(self, task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., score: _Optional[float] = ..., why: _Optional[str] = ...) -> None: ...
+
 class ListPostPinsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]

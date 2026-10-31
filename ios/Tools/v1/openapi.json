@@ -10455,6 +10455,41 @@
     },
     "type": "object"
    },
+   "LinkPostRequest": {
+    "properties": {
+     "own": {
+      "description": "Make it the post's own task: the one it had stays among its tasks.",
+      "type": "boolean"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post."
+     },
+     "task": {
+      "$ref": "#/components/schemas/TaskRef",
+      "description": "The task: its id or ref (MB-12); a moved task's old ref works too."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "post",
+     "task"
+    ],
+    "type": "object"
+   },
+   "LinkPostResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
    "Linked": {
     "description": "The summaries of everything a response's messages link, once each (James, 5918 [19400]): the app draws pills from these with no second request, and keeps them by id.",
     "properties": {
@@ -19158,6 +19193,41 @@
     },
     "type": "object"
    },
+   "SuggestTasksRequest": {
+    "properties": {
+     "limit": {
+      "description": "How many at most: 6 unless you say.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post they're for."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "post"
+    ],
+    "type": "object"
+   },
+   "SuggestTasksResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "suggestions": {
+      "description": "best first",
+      "items": {
+       "$ref": "#/components/schemas/TaskSuggestion"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "SwitchWorkflowRequest": {
     "properties": {
      "on": {
@@ -19378,6 +19448,24 @@
      },
      "name": {
       "description": "Its ref: MB-12; a past one (before a move) finds it too.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "TaskSuggestion": {
+    "description": "A task a post may be about.",
+    "properties": {
+     "score": {
+      "description": "How good a match: 0 to 1.",
+      "type": "number"
+     },
+     "task": {
+      "$ref": "#/components/schemas/TaskRef",
+      "description": "The task (Linked has its ref, title and state)."
+     },
+     "why": {
+      "description": "Why, in a few words: \"linked in this thread\", \"matches 'relay'\".",
       "type": "string"
      }
     },
@@ -20979,6 +21067,37 @@
      "scope": {
       "$ref": "#/components/schemas/ExtensionScope",
       "description": "Where it's meant to be now."
+     }
+    },
+    "type": "object"
+   },
+   "UnlinkPostRequest": {
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post."
+     },
+     "task": {
+      "$ref": "#/components/schemas/TaskRef",
+      "description": "The task: its id or ref (MB-12)."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "post",
+     "task"
+    ],
+    "type": "object"
+   },
+   "UnlinkPostResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
      }
     },
     "type": "object"
@@ -34773,6 +34892,55 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/posts/{post.id}:link": {
+   "post": {
+    "operationId": "linkPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "post.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LinkPostRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinkPostResponse"
+        }
+       }
+      },
+      "description": "LinkPostResponse"
+     }
+    },
+    "summary": "Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it has none or with `own`, else one of its other tasks. A task it has already changes nothing.",
+    "tags": [
+     "PostService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/posts/{post.id}:pin": {
    "post": {
     "operationId": "pinPost",
@@ -34817,6 +34985,55 @@
      }
     },
     "summary": "Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.",
+    "tags": [
+     "PostService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/posts/{post.id}:unlink": {
+   "post": {
+    "operationId": "unlinkPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "post.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UnlinkPostRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UnlinkPostResponse"
+        }
+       }
+      },
+      "description": "UnlinkPostResponse"
+     }
+    },
+    "summary": "Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.",
     "tags": [
      "PostService"
     ]
@@ -38260,6 +38477,47 @@
     "summary": "Put a task just before or after another, in the one manual order boards and backlogs use.",
     "tags": [
      "TaskService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/tasks:suggest": {
+   "post": {
+    "operationId": "suggestTasks",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SuggestTasksRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SuggestTasksResponse"
+        }
+       }
+      },
+      "description": "SuggestTasksResponse"
+     }
+    },
+    "summary": "The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.",
+    "tags": [
+     "PostService"
     ]
    }
   },

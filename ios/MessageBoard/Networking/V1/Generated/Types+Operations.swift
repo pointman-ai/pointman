@@ -33493,6 +33493,150 @@ internal enum Operations {
             }
         }
     }
+    /// Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it has none or with `own`, else one of its other tasks. A task it has already changes nothing.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:link/post(linkPost)`.
+    internal enum LinkPost {
+        internal static let id: Swift.String = "linkPost"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/path/post.id`.
+                internal var post_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - post_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    post_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.post_id = post_id
+                }
+            }
+            internal var path: Operations.LinkPost.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.LinkPost.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.LinkPost.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.LinkPost.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.LinkPostRequest)
+            }
+            internal var body: Operations.LinkPost.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.LinkPost.Input.Path,
+                headers: Operations.LinkPost.Input.Headers = .init(),
+                body: Operations.LinkPost.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:link/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.LinkPostResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.LinkPostResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.LinkPost.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.LinkPost.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// LinkPostResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:link/post(linkPost)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.LinkPost.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.LinkPost.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
@@ -33594,6 +33738,150 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.PinPost.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
+    internal enum UnlinkPost {
+        internal static let id: Swift.String = "unlinkPost"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/path/post.id`.
+                internal var post_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - post_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    post_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.post_id = post_id
+                }
+            }
+            internal var path: Operations.UnlinkPost.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UnlinkPost.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UnlinkPost.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UnlinkPost.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.UnlinkPostRequest)
+            }
+            internal var body: Operations.UnlinkPost.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UnlinkPost.Input.Path,
+                headers: Operations.UnlinkPost.Input.Headers = .init(),
+                body: Operations.UnlinkPost.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/posts/{post.id}:unlink/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UnlinkPostResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.UnlinkPostResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UnlinkPost.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UnlinkPost.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// UnlinkPostResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.UnlinkPost.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.UnlinkPost.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -44221,6 +44509,143 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.RankTaskByName.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
+    internal enum SuggestTasks {
+        internal static let id: Swift.String = "suggestTasks"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.SuggestTasks.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SuggestTasks.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SuggestTasks.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SuggestTasks.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SuggestTasksRequest)
+            }
+            internal var body: Operations.SuggestTasks.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SuggestTasks.Input.Path,
+                headers: Operations.SuggestTasks.Input.Headers = .init(),
+                body: Operations.SuggestTasks.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/tasks:suggest/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SuggestTasksResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SuggestTasksResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SuggestTasks.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SuggestTasks.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// SuggestTasksResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SuggestTasks.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SuggestTasks.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
