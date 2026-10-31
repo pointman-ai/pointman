@@ -113,6 +113,8 @@ pub struct MockTraces {
     pub events: std::collections::BTreeMap<String, Vec<Value>>,
     /// Each AppendRunEvents as asked: its run, its first seq and how many it had.
     pub appends: Vec<(String, i64, usize)>,
+    /// What each append said the run was doing, when it said (VEL-9): its run, and `{activity, steps}`.
+    pub doing: Vec<(String, Value)>,
     /// Answer this many appends with 503 first, as a core that's restarting.
     pub fail_appends: usize,
     /// Keep each batch but answer a `last` one short of it, as a core stuck behind would (shipwright, [23580]).
@@ -158,6 +160,9 @@ pub fn traces_answer(
         let events = body["events"].as_array().cloned().unwrap_or_default();
         let first = events.first().map(seq).unwrap_or(0);
         t.appends.push((run.to_string(), first, events.len()));
+        if body.get("activity").is_some() || body.get("steps").is_some() {
+            t.doing.push((run.to_string(), json!({"activity": body["activity"], "steps": body["steps"]})));
+        }
         let stale = t.stale;
         let kept = t.events.entry(run.to_string()).or_default();
         let last = kept.len() as i64 - 1;

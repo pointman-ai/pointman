@@ -1489,32 +1489,48 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest`.
         internal struct AppendRunEventsRequest: Codable, Hashable, Sendable {
+            /// What the run is doing now, read from its log with these events: sent when it changed, and kept while the run is going, as its Run's activity. A run's later steps come this way, not each in a call of their own (VEL-9).
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/activity`.
+            internal var activity: Swift.String?
             /// In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
             ///
             /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/events`.
             internal var events: [Components.Schemas.RunEvent]
             /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/run`.
             internal var run: Components.Schemas.RunRef
+            /// Its steps (tool calls) so far, with activity.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/steps`.
+            internal var steps: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AppendRunEventsRequest`.
             ///
             /// - Parameters:
+            ///   - activity: What the run is doing now, read from its log with these events: sent when it changed, and kept while the run is going, as its Run's activity. A run's later steps come this way, not each in a call of their own (VEL-9).
             ///   - events: In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
             ///   - run:
+            ///   - steps: Its steps (tool calls) so far, with activity.
             ///   - workspace:
             internal init(
+                activity: Swift.String? = nil,
                 events: [Components.Schemas.RunEvent],
                 run: Components.Schemas.RunRef,
+                steps: Swift.Int32? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.activity = activity
                 self.events = events
                 self.run = run
+                self.steps = steps
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case activity
                 case events
                 case run
+                case steps
                 case workspace
             }
         }

@@ -817,6 +817,10 @@
    },
    "AppendRunEventsRequest": {
     "properties": {
+     "activity": {
+      "description": "What the run is doing now, read from its log with these events: sent when it changed, and kept while the run is going, as its Run's activity. A run's later steps come this way, not each in a call of their own (VEL-9).",
+      "type": "string"
+     },
      "events": {
       "description": "In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.",
       "items": {
@@ -826,6 +830,11 @@
      },
      "run": {
       "$ref": "#/components/schemas/RunRef"
+     },
+     "steps": {
+      "description": "Its steps (tool calls) so far, with activity.",
+      "format": "int32",
+      "type": "integer"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"

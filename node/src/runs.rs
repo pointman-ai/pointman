@@ -6,7 +6,8 @@
 //! - **Start:** the command line [`crate::wakes`] builds, as `-p` with stream-json in and out; the prompt
 //!   goes in as the first user message, so posts that come while it works can follow (`agent.prompt`).
 //! - **While it works:** each tool call is a step; what it's doing goes to core when it changes
-//!   (`PATCH /v1/node/runs/{id}` with `activity` and `steps`). Everything it says is kept in its log.
+//!   (`PATCH /v1/node/runs/{id}` with `activity` and `steps`): a traced run's first step, its later ones with its
+//!   trace's events (traces.rs, VEL-9). Everything it says is kept in its log.
 //! - **End:** at its `result` the node closes its input, so the session ends; the run is done with the
 //!   result's text and cost, or failed with why. `agent.stop` ends it early, as cancelled.
 //! - **Restarts:** a keeper process holds each run's input and output ([`keep`], in a session of its own),
@@ -919,7 +920,7 @@ impl Runs {
             };
             if spec.traced() {
                 self.note_env(spec, meta.run_id, launch.as_ref().map(|l| l.env.as_slice()).unwrap_or_default(), &[]);
-                self.traces.follow(meta.run_id, meta.cost_before);
+                self.traces.follow(meta.run_id, meta.cost_before, spec);
             }
             // a live session's extension went with the node that started it: it ends at its turn's end
             self.follow(spec, meta, keeper, stopped, launch, None);
@@ -982,7 +983,7 @@ impl Runs {
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
         if spec.traced() {
-            self.traces.follow(s.run_id, meta.cost_before);
+            self.traces.follow(s.run_id, meta.cost_before, spec);
         }
         self.follow(spec, meta, Keeper::Child(child), false, Some(launch), s.live.map(Out::new));
         Ok(pid.unwrap_or_default())
@@ -1298,9 +1299,10 @@ impl Runs {
             }
             // caught up with what it has said: its latest step to core, once, not one report a line (a run picked
             // up after a restart replays its whole output: 643 reports in 2 s at mac-m4's restart on 16 Oct, and
-            // core's 429s for them took run 3315's end with them; thread 7940 [11767])
+            // core's 429s for them took run 3315's end with them; thread 7940 [11767]). A traced run's first only:
+            // its later ones go with its trace's events, which go anyway (traces.rs, VEL-9)
             let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
-            if stepped && told.as_ref() != Some(&now) {
+            if stepped && told.as_ref() != Some(&now) && (told.is_none() || !spec.traced()) {
                 let body = json!({"activity": now.0, "steps": now.1});
                 let stream = self.stream.clone();
                 tokio::spawn(async move {

@@ -12,6 +12,8 @@
 //! - **Sent** in batches (100 events, or once the first has waited 2 s: VEL-9) with AppendRunEvents. Core keeps the
 //!   first of a seq sent twice, so a node started later sends the run's first event again, hears core's last, and
 //!   goes on from there.
+//! - **What the run is doing** (its activity and steps, read from the same lines as runs.rs reads them, masked) goes
+//!   with the batch once it changed (VEL-9): a running run's later steps reach core this way, not in a PATCH each.
 //! - **At its end** the run's whole log, masked and gzipped, goes to the workspace (CreateUpload) and is attached
 //!   (AttachRunLog). `run-N.trace` marks a trace that isn't finished in core; a node started later finishes it.
 //! - **Backfill** (`pointman traces backfill`): the logs already on disk, oldest first, paced, the same way.
@@ -34,9 +36,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
+use crate::clientspec::ClientSpec;
 use crate::compat::fs::MetadataExt;
 use crate::extensions::wire;
 use crate::files::Files;
+use crate::runs::Seen;
 use crate::types::pointman::v1 as pb;
 use pb::run_event::Kind;
 
@@ -51,6 +55,8 @@ const BATCH_BYTES: usize = 256 << 10;
 /// How long new events wait for more before they go: a tool's call and its result, and what's said around them, go in
 /// one call, not one each (VEL-9: 1 s since the last send let a lone event go alone, ~2 calls a tool call).
 const SEND_EVERY: Duration = Duration::from_secs(2);
+/// A run's activity at most (core's, as `PATCH …/runs/{id}` takes it).
+const ACTIVITY_MAX: usize = 300;
 /// How often a run's log is read.
 const TICK: Duration = Duration::from_millis(250);
 /// Waits before trying again: doubling from the first, at most the last.
@@ -882,6 +888,9 @@ pub struct Outbox {
     pub acked: Option<i64>,
     /// Since when the first event not yet sent has waited.
     waiting: Option<Instant>,
+    /// What the run is doing as of the lines read (its activity and steps), and what core has of it.
+    pub doing: Option<(String, u64)>,
+    told: Option<(String, u64)>,
     /// A wait between one batch and the next (backfill's pace).
     pub pause: Duration,
 }
@@ -945,7 +954,11 @@ impl Outbox {
         while self.due(all) {
             let batch = self.batch();
             let want = batch.last().map_or(0, |e| e.seq);
-            let last = core.append(ws, run, batch).await?;
+            let doing = self.doing.clone().filter(|d| self.told.as_ref() != Some(d));
+            let last = core.append(ws, run, batch, doing.clone()).await?;
+            if doing.is_some() {
+                self.told = doing;
+            }
             self.acked = Some(self.acked.map_or(last, |a| a.max(last)));
             self.drop_acked();
             if last < want {
@@ -962,13 +975,24 @@ impl Outbox {
     }
 }
 
+/// A run's activity as it goes to core: masked as its events are, ACTIVITY_MAX characters at most.
+fn doing_text(seen: &Seen, masker: &Masker) -> String {
+    masker.mask(seen.activity.as_deref().unwrap_or_default()).chars().take(ACTIVITY_MAX).collect()
+}
+
 /// A call's answer, on its way.
 pub type Fut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 /// What a trace sends to core: the node's stream (or the CLI's HTTPS), through [`Files`] in both.
 pub trait TraceCore: Send + Sync {
-    /// AppendRunEvents: core's last seq for the run.
-    fn append<'a>(&'a self, ws: &'a str, run: i64, events: Vec<pb::RunEvent>) -> Fut<'a, Result<i64, Failed>>;
+    /// AppendRunEvents, with what the run is doing when that changed: core's last seq for the run.
+    fn append<'a>(
+        &'a self,
+        ws: &'a str,
+        run: i64,
+        events: Vec<pb::RunEvent>,
+        doing: Option<(String, u64)>,
+    ) -> Fut<'a, Result<i64, Failed>>;
     /// The gzipped log into the workspace, then AttachRunLog.
     fn attach<'a>(&'a self, ws: &'a str, run: i64, gz: &'a Path) -> Fut<'a, Result<(), Failed>>;
     /// The workspace the node is in (GetMe).
@@ -997,12 +1021,21 @@ async fn typed(files: &Files, method: &str, req: &Value) -> Result<(u16, Value),
 }
 
 impl TraceCore for Files {
-    fn append<'a>(&'a self, ws: &'a str, run: i64, events: Vec<pb::RunEvent>) -> Fut<'a, Result<i64, Failed>> {
+    fn append<'a>(
+        &'a self,
+        ws: &'a str,
+        run: i64,
+        events: Vec<pb::RunEvent>,
+        doing: Option<(String, u64)>,
+    ) -> Fut<'a, Result<i64, Failed>> {
         Box::pin(async move {
+            let (activity, steps) = doing.map(|(a, n)| (a, n.min(i32::MAX as u64) as i32)).unzip();
             let req = wire::to_json(&pb::AppendRunEventsRequest {
                 workspace: pb::WorkspaceRef { id: ws.to_string(), ..Default::default() }.into(),
                 run: wire::run_id(run).into(),
                 events,
+                activity,
+                steps,
                 ..Default::default()
             });
             let (status, out) = typed(self, "TraceService.AppendRunEvents", &req).await?;
@@ -1207,12 +1240,12 @@ impl Traces {
         }
     }
 
-    /// A run starts here, or a node started later picks it up: its trace follows its log until [`Traces::ended`].
-    /// `cost_before` is its session's total when it began, when known.
-    pub fn follow(self: &Arc<Self>, run: i64, cost_before: Option<f64>) {
+    /// A run starts here, or a node started later picks it up: its trace follows its log until [`Traces::ended`], and
+    /// says what it's doing as its `spec` reads it. `cost_before` is its session's total when it began, when known.
+    pub fn follow(self: &Arc<Self>, run: i64, cost_before: Option<f64>, spec: &'static dyn ClientSpec) {
         let mark = read_mark(&self.logs, run).unwrap_or(Mark { cost_before, start_ms: now_ms(), ended: false });
         write_mark(&self.logs, run, &mark);
-        self.start(run, mark);
+        self.start(run, mark, Some(spec));
     }
 
     /// Its run is over: what's left goes, then its log.
@@ -1245,24 +1278,25 @@ impl Traces {
             let mut mark = read_mark(&self.logs, run).unwrap_or_default();
             mark.ended = true;
             info!("run {run}: finishing its trace, which the node before didn't");
-            self.start(run, mark);
+            self.start(run, mark, None);
         }
     }
 
-    fn start(self: &Arc<Self>, run: i64, mark: Mark) {
+    fn start(self: &Arc<Self>, run: i64, mark: Mark, spec: Option<&'static dyn ClientSpec>) {
         let going = Arc::new(Going { ended: AtomicBool::new(mark.ended), woken: tokio::sync::Notify::new() });
         if self.going.lock().unwrap().insert(run, going.clone()).is_some() {
             return; // followed already
         }
         let me = self.clone();
         tokio::spawn(async move {
-            me.trace(run, mark, going).await;
+            me.trace(run, mark, going, spec).await;
             me.going.lock().unwrap().remove(&run);
         });
     }
 
-    /// One run's trace, to its end: its events as its log grows, then its log.
-    async fn trace(&self, run: i64, mark: Mark, going: Arc<Going>) {
+    /// One run's trace, to its end: its events as its log grows, with what it's doing (when its spec is known), then
+    /// its log.
+    async fn trace(&self, run: i64, mark: Mark, going: Arc<Going>, spec: Option<&'static dyn ClientSpec>) {
         let core = self.core().await;
         let ws = self.workspace(core.as_ref()).await;
         // tries in a row without progress, across starting over: at STALLS the run waits for the next pass
@@ -1272,11 +1306,17 @@ impl Traces {
             let mut mapper = Mapper::new(run, mark.start_ms, mark.cost_before, HashMap::new());
             let mut out = Outbox::default();
             let mut masker = Masker::default();
+            let mut seen = spec.map(Seen::new);
             loop {
                 let ended = going.ended.load(Ordering::SeqCst);
                 masker.add(read_given(&self.logs, run));
                 for line in reader.lines(ended) {
                     out.push(mapper.line(&line, &masker));
+                    if let Some(s) = seen.as_mut() {
+                        if s.take(&line) {
+                            out.doing = Some((doing_text(s, &masker), s.steps));
+                        }
+                    }
                 }
                 let before = out.acked;
                 let sent = out.send(core.as_ref(), &ws, run, ended).await;
@@ -1906,6 +1946,70 @@ mod tests {
         assert!(out.pending.is_empty() && out.waiting.is_none(), "all in core");
         out.push(said("d"));
         assert!(out.waiting.is_some(), "the next waits from its own");
+    }
+
+    /// Core as a test hears it: each append's seqs, and what it said the run was doing.
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<(Vec<i64>, Option<(String, u64)>)>>);
+
+    impl TraceCore for Heard {
+        fn append<'a>(
+            &'a self,
+            _: &'a str,
+            _: i64,
+            events: Vec<pb::RunEvent>,
+            doing: Option<(String, u64)>,
+        ) -> Fut<'a, Result<i64, Failed>> {
+            Box::pin(async move {
+                let seqs: Vec<i64> = events.iter().map(|e| e.seq).collect();
+                let last = seqs.last().copied().unwrap_or(-1);
+                self.0.lock().unwrap().push((seqs, doing));
+                Ok(last)
+            })
+        }
+        fn attach<'a>(&'a self, _: &'a str, _: i64, _: &'a Path) -> Fut<'a, Result<(), Failed>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn workspace(&self) -> Fut<'_, Result<String, Failed>> {
+            Box::pin(async { Ok("ws_1".into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_run_is_doing_goes_with_its_events_once_it_changed() {
+        let core = Heard::default();
+        let mut mapper = Mapper::new(5, 0, None, HashMap::new());
+        let mut said = |t: &str| {
+            let line = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}});
+            mapper.line(&line.to_string(), &m())
+        };
+        let reading = |steps: u64| Some(("Reading wake.py".to_string(), steps));
+        let mut out = Outbox { acked: Some(-1), ..Default::default() };
+        out.push(said("a"));
+        out.send(&core, "ws_1", 5, true).await.unwrap();
+        out.doing = reading(1);
+        out.push(said("b"));
+        out.send(&core, "ws_1", 5, true).await.unwrap();
+        out.push(said("c"));
+        out.send(&core, "ws_1", 5, true).await.unwrap();
+        out.doing = reading(2);
+        out.push(said("d"));
+        out.send(&core, "ws_1", 5, true).await.unwrap();
+        assert_eq!(
+            *core.0.lock().unwrap(),
+            [(vec![0], None), (vec![1], reading(1)), (vec![2], None), (vec![3], reading(2))],
+            "nothing said yet, then each change once"
+        );
+    }
+
+    #[test]
+    fn a_runs_activity_goes_masked_and_300_characters_at_most() {
+        let mut seen = Seen::new(&crate::claude::Claude);
+        seen.activity = Some(format!("Pushing with ghp_abcdefghijklmnopqrstuvwxyz0123 {}", "x".repeat(400)));
+        let text = doing_text(&seen, &m());
+        assert!(text.starts_with(&format!("Pushing with {SECRET} x")), "{text}");
+        assert_eq!(text.chars().count(), ACTIVITY_MAX);
+        assert_eq!(doing_text(&Seen::new(&crate::claude::Claude), &m()), "", "none yet: as runs.rs says it");
     }
 
     #[test]

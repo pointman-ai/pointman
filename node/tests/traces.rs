@@ -196,6 +196,20 @@ async fn a_runs_events_reach_core_in_order_and_masked_then_its_log() {
     assert_eq!(log.lines().count(), 9, "{log}");
     assert!(log.contains(SECRET) && !log.contains(SERVICE_TOKEN) && !log.contains(GH_KEY), "{log}");
     assert!(t.uploads.values().any(|s| s == sha), "through /v1's uploads, which grant the workspace its bytes");
+
+    // what it's doing (VEL-9): its first step in a PATCH, at once; its second with its events, which go anyway
+    let patched: Vec<Value> = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|f| f["method"] == "PATCH" && f["path"] == "/v1/node/runs/5" && f["body"]["activity"].is_string())
+        .map(|f| f["body"].clone())
+        .collect();
+    assert_eq!(patched, [json!({"activity": "Bash", "steps": 1})]);
+    let doing: Vec<&Value> = t.doing.iter().filter(|(r, _)| r == "run_5").map(|(_, d)| d).collect();
+    assert_eq!(doing.last(), Some(&&json!({"activity": "Bash", "steps": 2})), "{doing:?}");
+    assert!(doing.windows(2).all(|w| w[0] != w[1]), "once each, when it changed: {doing:?}");
     drop(t);
 
     let args = std::fs::read_to_string(setup.bin.join("args")).unwrap();
