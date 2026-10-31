@@ -8312,6 +8312,10 @@
       "$ref": "#/components/schemas/NodeWelcomeFrame",
       "description": "core → node: its hello is accepted."
      },
+     "notes": {
+      "$ref": "#/components/schemas/NotesFrame",
+      "description": "core → node: notes on files in its workspaces changed; its extensions read them again."
+     },
      "pane": {
       "$ref": "#/components/schemas/PaneFrame",
       "description": "node ↔ app, through core: a pane's content and inputs."
@@ -8327,6 +8331,10 @@
      "reply": {
       "$ref": "#/components/schemas/ReplyFrame",
       "description": "core → node or app: a call's answer."
+     },
+     "syncs": {
+      "$ref": "#/components/schemas/SyncsFrame",
+      "description": "core → node: the syncs changed; its extensions read them again."
      },
      "term": {
       "$ref": "#/components/schemas/TermFrame",
@@ -8347,6 +8355,10 @@
      "update": {
       "$ref": "#/components/schemas/UpdateFrame",
       "description": "node → core: what it takes changed."
+     },
+     "vault": {
+      "$ref": "#/components/schemas/VaultFrame",
+      "description": "core → node: its workspace's vault changed; it checks the items it keeps (MB-730)."
      }
     },
     "type": "object"
@@ -13487,6 +13499,11 @@
       "type": "string"
      }
     },
+    "type": "object"
+   },
+   "NotesFrame": {
+    "description": "Notes on files in the node's workspaces were added, changed, resolved or deleted (GET /v1/node/notes): sent when they change, so no extension polls them (VEL-9). Nothing comes at the welcome: the node tells its extensions itself each time its stream comes up, for what changed while it was away. A note marked synced isn't a change.",
+    "properties": {},
     "type": "object"
    },
    "OauthCodeParams": {
@@ -19316,6 +19333,11 @@
     },
     "type": "object"
    },
+   "SyncsFrame": {
+    "description": "The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, as NotesFrame. A sync backfilled or published into isn't a change.",
+    "properties": {},
+    "type": "object"
+   },
    "TakeInboxRequest": {
     "properties": {
      "limit": {
@@ -23020,6 +23042,17 @@
      "text": {
       "description": "It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "VaultFrame": {
+    "description": "An item in the node's workspace was revoked, given a new version, or had a grant or seal taken away (MB-730). The node stops using what it keeps of the vault until core has checked it (POST /v1/node/vault/sync), and drops what core says is stale.",
+    "properties": {
+     "version": {
+      "description": "How many such changes core has seen in the workspace since it started: only ever larger.",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"

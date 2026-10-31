@@ -15095,6 +15095,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/nodeWelcome`.
             internal var nodeWelcome: Components.Schemas.NodeWelcomeFrame?
+            /// core → node: notes on files in its workspaces changed; its extensions read them again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/notes`.
+            internal var notes: Components.Schemas.NotesFrame?
             /// node ↔ app, through core: a pane's content and inputs.
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/pane`.
@@ -15111,6 +15115,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/reply`.
             internal var reply: Components.Schemas.ReplyFrame?
+            /// core → node: the syncs changed; its extensions read them again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/syncs`.
+            internal var syncs: Components.Schemas.SyncsFrame?
             /// app ↔ node, through core: a terminal's sealed bytes.
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/term`.
@@ -15131,6 +15139,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/update`.
             internal var update: Components.Schemas.UpdateFrame?
+            /// core → node: its workspace's vault changed; it checks the items it keeps (MB-730).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/vault`.
+            internal var vault: Components.Schemas.VaultFrame?
             /// Creates a new `Frame`.
             ///
             /// - Parameters:
@@ -15146,15 +15158,18 @@ extension Components {
             ///   - gap: core → app: too far behind to replay; reload, then follow from here.
             ///   - nodeHello: node → core, first: who it is and what it takes.
             ///   - nodeWelcome: core → node: its hello is accepted.
+            ///   - notes: core → node: notes on files in its workspaces changed; its extensions read them again.
             ///   - pane: node ↔ app, through core: a pane's content and inputs.
             ///   - paneCtl: node ↔ app, through core (and core itself): a pane's control.
             ///   - panesHeld: app → core: the panes it shows now.
             ///   - reply: core → node or app: a call's answer.
+            ///   - syncs: core → node: the syncs changed; its extensions read them again.
             ///   - term: app ↔ node, through core: a terminal's sealed bytes.
             ///   - termCtl: app ↔ node, through core (and core itself): a terminal's control.
             ///   - themes: core → node: a person's themes changed; read them again.
             ///   - tracesHeld: app → core: the traces it shows now, which Event.run_events then follows.
             ///   - update: node → core: what it takes changed.
+            ///   - vault: core → node: its workspace's vault changed; it checks the items it keeps (MB-730).
             internal init(
                 appHello: Components.Schemas.AppHelloFrame? = nil,
                 appWelcome: Components.Schemas.AppWelcomeFrame? = nil,
@@ -15168,15 +15183,18 @@ extension Components {
                 gap: Components.Schemas.GapFrame? = nil,
                 nodeHello: Components.Schemas.NodeHelloFrame? = nil,
                 nodeWelcome: Components.Schemas.NodeWelcomeFrame? = nil,
+                notes: Components.Schemas.NotesFrame? = nil,
                 pane: Components.Schemas.PaneFrame? = nil,
                 paneCtl: Components.Schemas.PaneCtlFrame? = nil,
                 panesHeld: Components.Schemas.PanesHeldFrame? = nil,
                 reply: Components.Schemas.ReplyFrame? = nil,
+                syncs: Components.Schemas.SyncsFrame? = nil,
                 term: Components.Schemas.TermFrame? = nil,
                 termCtl: Components.Schemas.TermCtlFrame? = nil,
                 themes: Components.Schemas.ThemesFrame? = nil,
                 tracesHeld: Components.Schemas.TracesHeldFrame? = nil,
-                update: Components.Schemas.UpdateFrame? = nil
+                update: Components.Schemas.UpdateFrame? = nil,
+                vault: Components.Schemas.VaultFrame? = nil
             ) {
                 self.appHello = appHello
                 self.appWelcome = appWelcome
@@ -15190,15 +15208,18 @@ extension Components {
                 self.gap = gap
                 self.nodeHello = nodeHello
                 self.nodeWelcome = nodeWelcome
+                self.notes = notes
                 self.pane = pane
                 self.paneCtl = paneCtl
                 self.panesHeld = panesHeld
                 self.reply = reply
+                self.syncs = syncs
                 self.term = term
                 self.termCtl = termCtl
                 self.themes = themes
                 self.tracesHeld = tracesHeld
                 self.update = update
+                self.vault = vault
             }
             internal enum CodingKeys: String, CodingKey {
                 case appHello
@@ -15213,15 +15234,18 @@ extension Components {
                 case gap
                 case nodeHello
                 case nodeWelcome
+                case notes
                 case pane
                 case paneCtl
                 case panesHeld
                 case reply
+                case syncs
                 case term
                 case termCtl
                 case themes
                 case tracesHeld
                 case update
+                case vault
             }
         }
         /// - Remark: Generated from `#/components/schemas/GapFrame`.
@@ -24496,6 +24520,10 @@ extension Components {
                 case id
             }
         }
+        /// Notes on files in the node's workspaces were added, changed, resolved or deleted (GET /v1/node/notes): sent when they change, so no extension polls them (VEL-9). Nothing comes at the welcome: the node tells its extensions itself each time its stream comes up, for what changed while it was away. A note marked synced isn't a change.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NotesFrame`.
+        internal typealias NotesFrame = OpenAPIRuntime.OpenAPIObjectContainer
         /// oauth_code: the provider sent the person back: the node finishes the sign-in.
         ///
         /// - Remark: Generated from `#/components/schemas/OauthCodeParams`.
@@ -35127,6 +35155,10 @@ extension Components {
                 case id
             }
         }
+        /// The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, as NotesFrame. A sync backfilled or published into isn't a change.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SyncsFrame`.
+        internal typealias SyncsFrame = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/TakeInboxRequest`.
         internal struct TakeInboxRequest: Codable, Hashable, Sendable {
             /// How many at most, 1 to 100: 20 unless you say.
@@ -41686,6 +41718,25 @@ extension Components {
                 case graph
                 case problems
                 case text
+            }
+        }
+        /// An item in the node's workspace was revoked, given a new version, or had a grant or seal taken away (MB-730). The node stops using what it keeps of the vault until core has checked it (POST /v1/node/vault/sync), and drops what core says is stale.
+        ///
+        /// - Remark: Generated from `#/components/schemas/VaultFrame`.
+        internal struct VaultFrame: Codable, Hashable, Sendable {
+            /// How many such changes core has seen in the workspace since it started: only ever larger.
+            ///
+            /// - Remark: Generated from `#/components/schemas/VaultFrame/version`.
+            internal var version: Swift.Int32?
+            /// Creates a new `VaultFrame`.
+            ///
+            /// - Parameters:
+            ///   - version: How many such changes core has seen in the workspace since it started: only ever larger.
+            internal init(version: Swift.Int32? = nil) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/View`.
