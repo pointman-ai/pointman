@@ -294,6 +294,37 @@ def test_a_range_sent_to_named_machines_stays_theirs(env):  # noqa: F811
     conn.close()
 
 
+def test_a_machines_own_range_isnt_sent_again_when_nothing_about_the_scope_changed(env):  # noqa: F811
+    """MB-752, the other way round (patchbay, thread 8446 [28882]): loft keeps `==0.2.1`, its own. A named install of
+    studio changes neither the scope's nodes nor its range, so it isn't a change of scope, and loft, reconnecting
+    before spacesheep has started (the 03:48 race), isn't sent every node's range again. Every node's install with no
+    range keeps the range there was."""
+    from messageboard.server import db
+    from tests.test_node_adds_extensions import node_token
+
+    c, data = env["client"], env["data"]
+    james = app_token(data, "james", "iPhone")
+    loft, _ = node_token(data, "loft"), node_token(data, "studio")
+    conn = db.connect(data / "board.db")
+    sent = lambda: [(r[0], db.loads(r[1], {}).get("want")) for r in conn.execute(  # noqa: E731
+        f"SELECT {names.machine_named('machine_id')}, params FROM requests WHERE kind = 'extension.install' "
+        "ORDER BY id")]
+    kept = lambda: conn.execute("SELECT want FROM extension_scopes WHERE extension = 'spacesheep'").fetchone()[0]  # noqa: E731
+    assert c.post(f"{WS}/extensions/spacesheep:install", json={"want": ">=0.2"}, headers=james).status_code == 200
+    assert c.post(f"{WS}/extensions/spacesheep:install", json={"nodes": [MACHINES["loft"]], "want": "==0.2.1"},
+                  headers=james).status_code == 200
+    conn.execute("UPDATE requests SET status = 'done' WHERE kind = 'extension.install'")     # loft has its pin
+    assert c.post(f"{WS}/extensions/spacesheep:install", json={"nodes": [MACHINES["studio"]]},
+                  headers=james).status_code == 200
+    with stream_node(c, loft, node="loft", machine="loft", kinds=["extension.install", "extension.remove"]):
+        pass
+    assert sent() == [("loft", "==0.2.1"), ("studio", None)], sent()     # studio keeps what it kept to; loft isn't asked
+    # every node's install with no range keeps it
+    assert c.post(f"{WS}/extensions/spacesheep:install", json={}, headers=james).status_code == 200
+    assert kept() == ">=0.2"
+    conn.close()
+
+
 def test_the_backfill_puts_what_nodes_ran_on_every_node(env):  # noqa: F811
     """At core's start, what each node's last heartbeat said it runs, with no scope yet, is on every node: the
     extensions installed before scopes (rota, Spacesheep, on mac-m4) follow to a new machine."""
