@@ -19,10 +19,11 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # one more where posts are read, for the tasks a post was given and the pages it links (EXT-83's post_tasks and
 # post_links, one statement for both, however many posts). The typed calls' Linked takes the members, threads, channels
 # and posts the call read already, and a page of posts comes with its blocks' rows (TYPES-15: the switch had raised
-# each by 1 to 4, thread 20439 [20703]).
+# each by 1 to 4, thread 20439 [20703]). The thread page down to 30 once its summary took its first and newest posts'
+# authors, files and rows from its posts (VEL-9).
 BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 29,
-           "thread page": 32}
+           "thread page": 30}
 
 
 def handles(got: dict) -> dict[str, str]:
@@ -64,7 +65,6 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
         "needs-you": statements(c, f"{W}/needsYou", james),
         "available": statements(c, f"{W}/available", james),
     }
-    print("COUNTS", counts)
     over = {k: (n, BUDGETS[k]) for k, n in counts.items() if n > BUDGETS[k]}
     assert not over, f"over budget (statements, budget): {over}"
     # the @ suggestions in the thread's own answer cost no more than asking for them apart (ionet, thread 7376)
