@@ -20,6 +20,20 @@ final class MacUpdatesTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    // MARK: when it checks
+
+    /// A failed check (offline at wake, GitHub's 403) is tried again in ten minutes, not four hours (MB-767).
+    @MainActor
+    func testAFailedCheckIsTriedAgainSoonerThanTheNext() {
+        XCTAssertEqual(MacUpdater.wait(after: .failed("This device is offline.")), .seconds(10 * 60))
+        XCTAssertEqual(MacUpdater.wait(after: .failed("GitHub's list of releases answered 403.")), MacUpdater.retry)
+        XCTAssertEqual(MacUpdater.wait(after: .checking), MacUpdater.retry,
+                       "Check for Updates… still going: the loop reads how it ended in ten minutes, not four hours")
+        XCTAssertEqual(MacUpdater.wait(after: .upToDate), .seconds(4 * 60 * 60))
+        XCTAssertEqual(MacUpdater.wait(after: .idle), MacUpdater.every)
+        XCTAssertEqual(MacUpdater.wait(after: .notTheDownload("This build doesn't update itself.")), MacUpdater.every)
+    }
+
     // MARK: which build is newer
 
     func testABuildIsNewerByItsNumber() {

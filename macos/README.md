@@ -152,7 +152,8 @@ put while each release replaces the last:
 
 **Updating itself** (MB-548; `Support/MacUpdates.swift` does the steps, `App/MacUpdater.swift` decides when,
 `Views/UpdatePrompt.swift` asks): a minute after launch and every four hours while `app.mac.updates` is on for that
-Mac, and whenever Pointman › Check for Updates… (⌃⌘U) asks.
+Mac (ten minutes after a check that failed: offline at wake, or GitHub's 403), and whenever Pointman › Check for
+Updates… (⌃⌘U) asks.
 1. GitHub's list of the releases above: the newest `mac-` one is newer when its build number (CFBundleVersion) is.
 2. Its DMG goes to ~/Library/Caches/ai.aurelio.messageboard.mac/Updates, is checked against the `.sha256` published
    beside it, mounted where Finder doesn't show it, and the app copied out.
