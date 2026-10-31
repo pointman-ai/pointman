@@ -89,7 +89,7 @@ and reports `KeepAwakeStatus` in node health, `node.state`, and to core (`Node.s
 
 | Mode | Holds |
 |---|---|
-| `off` | Never: macOS decides |
+| `off` | Never: macOS decides. The default |
 | `working` | While a run, job, call or terminal goes here, and `linger` (10 min) after; every client, not just Claude |
 | `always` | While the node runs (today's `keep_awake = true`) |
 | `schedule` | In `windows`, else off |
@@ -131,7 +131,7 @@ message NodeSettings {
 
 message KeepAwake {
   enum Mode { MODE_UNSPECIFIED = 0; MODE_OFF = 1; MODE_WORKING = 2; MODE_ALWAYS = 3; MODE_SCHEDULE = 4; }
-  optional Mode mode = 1 [(setting).default = "working"];
+  optional Mode mode = 1 [(setting).default = "off"];
   optional google.protobuf.Duration linger = 2 [(setting).default = "10m"];
   repeated Window windows = 3;
   optional bool on_battery = 4 [(setting).default = "false"];
@@ -206,7 +206,7 @@ machine's state in the machines list.
 
 ## Decisions
 
-- **James's:** a new Mac node's default mode. Pick: `working`, on power. Today's is off.
+- **Decided (James, 28894 [28971]):** a new Mac node's default mode stays `off`, as today; keep-awake is turned on per machine.
 - Picks unless James says otherwise: the menu bar is the Pointman app's `NSStatusItem`; a session is kept in
   `node.toml`; the apps change a machine through a core job, with the file the truth; agents get a session of 4 h at
   most; closed lid is step 4, opt-in; step 0 takes TYPES-21's `SettingOptions`.
