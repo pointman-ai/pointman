@@ -108,6 +108,10 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(10);
 const LOOK_WAIT: Duration = Duration::from_secs(3);
 /// How often each extension's credentials are counted from the vault anyway (MB-154; an hour since VEL-15): a `vault`
 /// frame, the stream coming up and an extension starting each count them at once, so this only catches what they miss.
+/// It's also core's backstop for sealing: each count's `GET /v1/node/vault` has core seal the extension's items this
+/// machine has no seal of yet, by a machine that holds them and is online then (ext_vault.follow, MB-585). So an item
+/// none of its holders was online to seal when the extension came here is sealed within the hour after one is, even
+/// if nothing else changes (velocity, thread 28818 [30062]). Keep it counting every hour, whatever else asks.
 const CREDENTIALS_EVERY: Duration = Duration::from_secs(3600);
 /// How long a re-count waits after what asked for it, so a burst of vault changes is one count of every extension.
 const RECOUNT_SETTLE: Duration = Duration::from_secs(2);
