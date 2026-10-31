@@ -1320,7 +1320,7 @@
     },
     {
       "name": "run-events",
-      "usage": "/run-events list --run <run id> [flags] · /run-events append --run <run id> --events <list of RunEvent>",
+      "usage": "/run-events list --run <run id> [flags] · /run-events append --run <run id> --events <list of RunEvent> [flags]",
       "summary": "run-events: list, append",
       "verbs": [
         "list",
