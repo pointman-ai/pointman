@@ -5,7 +5,8 @@ that ran each), core's time, and its JSON, for comparing two trees on the same d
         [--runs N] [--handle james] [--only inbox,needsYou]      (PROBE_THREAD=thr_N: the thread to open)
 
 The app is never started (no lifespan), so none of core's background loops, pushes or outbound calls run.
-db.now is frozen once the token is made, so two trees' answers compare."""
+db.now is frozen once the token is made, so two trees' answers compare. Each statement keeps its median ms over
+the runs (when every run made the same statements), so the slowest can be EXPLAINed."""
 from __future__ import annotations
 
 import argparse, json, os, statistics, sys, time, traceback
@@ -39,18 +40,25 @@ def timed(call, *a):
     if seen is not None:
         site = next((f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(traceback.extract_stack()[:-2])
                      if "messageboard" in f.filename and not f.filename.endswith(("pg.py", "db.py"))), "?")
-        seen.append((site, " ".join(str(a[0])[:140].split())))
+        t0 = time.perf_counter()
+        try:
+            return _timed(call, *a)
+        finally:
+            seen.append([round((time.perf_counter() - t0) * 1000, 2), site, " ".join(str(a[0])[:140].split())])
     return _timed(call, *a)
 pg._timed = timed
 
 W = "/v1/workspaces/ws_1"
 thr = os.environ.get("PROBE_THREAD", "thr_1018")
+ch = common.encode("channel", conn.execute("SELECT channel_id FROM messages WHERE id = ?",
+                                           (common.decode("thread", thr),)).fetchone()[0])
 ROUTES = {
     "thread": (f"{W}/threads/{thr}", {"include_posts": "true", "include_pins": "true", "include_runs": "true",
                                        "include_available": "true", "limit": "50"}),
     "nodes": (f"{W}/nodes", {}), "inbox": (f"{W}/inbox", {}), "members": (f"{W}/members", {}),
     "needsYou": (f"{W}/needsYou", {}), "agents": (f"{W}/agents", {}), "channels": (f"{W}/channels", {}),
-    "extensions": (f"{W}/extensions", {}), "available": (f"{W}/available", {}), "threads": (f"{W}/threads", {}),
+    "extensions": (f"{W}/extensions", {}), "available": (f"{W}/available", {}),
+    "threads": (f"{W}/channels/{ch}/threads", {}),
     "me": ("/v1/me", {}),
 }
 only = set(filter(None, args.only.split(",")))
@@ -60,16 +68,20 @@ out = {}
 for name, (path, params) in ROUTES.items():
     if only and name not in only:
         continue
-    times, stmts, body, status = [], None, None, None
+    times, runs, body, status = [], [], None, None
     for i in range(args.runs):
         seen = []
         t0 = time.perf_counter()
         r = c.get(path, params=params, headers=h)
         times.append((time.perf_counter() - t0) * 1000)
-        if stmts is None:
-            stmts, status, body = seen, r.status_code, r.text
+        runs.append(seen)
+        if body is None:
+            status, body = r.status_code, r.text
         seen = None
     times.sort()
+    stmts = runs[0]
+    if all(len(run) == len(stmts) for run in runs):
+        stmts = [[round(statistics.median(run[i][0] for run in runs), 2), *stmts[i][1:]] for i in range(len(stmts))]
     out[name] = {"status": status, "statements": len(stmts), "p50": round(statistics.median(times), 1),
                  "max": round(times[-1], 1), "sql": stmts, "body": body}
     print(f"{name:12} {status} {len(stmts):3} statements  p50 {statistics.median(times):7.1f} ms  max {times[-1]:7.1f}",
