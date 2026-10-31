@@ -15,8 +15,9 @@ community extensions plug into the apps, all of it in the extension; the shape a
   tap runs it as the person on the same machine, and its answer replaces the post's blocks (`tap`). A block
   that doesn't check is left out, and the post says why, so an extension's author sees it.
 - **Forms:** a command with `form` (rota's `/rota add`) opens that [[credentials]] form in the apps, which
-  seal what's typed there into the vault; its verb in the menu says which (`form`). Posted anyway (an
-  agent, an older app), it runs as any other, and the extension says how to add one.
+  seal what's typed there into the vault; its verb in the menu says which (`form`), and takes a `name`, the
+  label (`/grok add work` seals grok.key.work, EXT-115). Posted anyway (an agent, an older app), it runs as
+  any other, and the extension says how to add one.
 - **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
   are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
 - **An answer can open a pane** (EXT-16; docs/dev/review.md, "Opening one"): `pane: {open, target}` names one of
@@ -139,6 +140,11 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     a["choices"] = [str(x) for x in prop["enum"]]
                 if prop.get("description"):
                     a.setdefault("hint", str(prop["description"])[:120])
+            if c.form and "name" not in (c.params.get("properties") or {}):
+                # every form takes a label, for another one beside the first (EXT-115): the apps read the word
+                a = params.setdefault("name", {"name": "name", "optional": True, "verbs": []})
+                a["verbs"].append(c.slash)
+                a.setdefault("hint", "a label for another one (work), sealed as <item>.work")
         args += params.values()
         if len(machines) > 1:
             args.append({"name": "machine", "optional": True, "choices": machines,

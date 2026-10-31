@@ -746,12 +746,14 @@ class Credential(_Strict):
     """Something the extension needs from a person, as a form the apps draw (MB-154, James in thread 2255
     [2737]): rota's Claude accounts. The value is kept in the vault as `item` (`{label}` asked for), so the
     node opens it for the extension like any of its secrets, and health asks for it until there are
-    `needed` of them."""
+    `needed` of them. A fixed item takes a label too, for another one beside it: `/grok add work` seals
+    `grok.key.work`, the item `/secrets add grok.key.work` makes (EXT-115; James, thread 8028 [28661])."""
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$", description="what it is, within the extension: account")
     title: str = Field(min_length=1, max_length=80, description="what the apps call it: Claude account")
     help: str = Field(default="", max_length=400, description="where to get the value, in a line or two")
     item: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}\.([A-Za-z0-9_.-]+|\{label\})$",
-                      description="the vault item it's stored as: rota.{label} (a label is asked for) or rota.key")
+                      description="the vault item it's stored as: rota.{label} (a label is asked for) or grok.key "
+                                  "(grok.key.<label> when one is given)")
     value: str = Field(default=".+", description="a regular expression a pasted value must match")
     placeholder: str = Field(default="", max_length=80)
     needed: int = Field(default=1, ge=0, le=20, description="how many health asks for until there are")
@@ -774,10 +776,10 @@ class Credential(_Strict):
         return self.item.endswith("{label}")
 
     def matches(self, name: str) -> bool:
-        """Whether a vault item's name is one of these."""
-        if not self.labelled:
-            return name == self.item
-        prefix = self.item[: -len("{label}")]
+        """Whether a vault item's name is one of these: a fixed item's labelled ones (grok.key.work) count."""
+        if not self.labelled and name == self.item:
+            return True
+        prefix = self.item[: -len("{label}")] if self.labelled else f"{self.item}."
         return name.startswith(prefix) and bool(re.fullmatch(r"[A-Za-z0-9_.-]+", name[len(prefix):]))
 
 

@@ -617,3 +617,26 @@ final class SignInWaitingTests: XCTestCase {
         }
     }
 }
+
+/// `/grok add work` seals grok.key.work, the item `/secrets add grok.key.work` makes, through Grok's own form (EXT-115;
+/// James, thread 8028 [28661]); `/grok add` alone keeps grok.key.
+final class FixedItemLabelTests: XCTestCase {
+    func testAFixedItemTakesALabelForAnotherOne() {
+        let grok = CredentialForm(id: "key", title: "xAI API key", item: "grok.key")
+        let rota = CredentialForm(id: "account", title: "Claude account", item: "rota.{label}")
+        XCTAssertFalse(grok.asksLabel)
+        XCTAssertEqual(grok.name(label: ""), "grok.key")
+        XCTAssertEqual(grok.name(label: "work"), "grok.key.work")
+        XCTAssertEqual(rota.name(label: "work"), "rota.work")
+        XCTAssertTrue(grok.labelOK("") && grok.labelOK("work-2"))
+        XCTAssertFalse(grok.labelOK("Work account"))
+        XCTAssertFalse(rota.labelOK(""), "a form that asks for one needs it")
+    }
+
+    func testTheWordAfterAddIsTheLabel() {
+        let grok = BoardCommand(name: "grok", usage: "/grok <add> …", summary: "Grok Build", args: [], extensionID: "grok",
+                                verbs: [.init(name: "add", summary: "Set up Grok", form: "key")])
+        XCTAssertEqual(ExtensionForms.label("/grok add Work", commands: [grok]), "work", "lowercased: a fixed form has no label field")
+        XCTAssertNil(ExtensionForms.label("/grok add", commands: [grok]))
+    }
+}

@@ -209,6 +209,34 @@ pub struct Credential {
     pub sign_in: bool,
 }
 
+impl Credential {
+    /// The vault item for a label, as the apps name it: `rota.{label}` needs one; a fixed item takes one for another
+    /// beside it, `grok.key` + work = `grok.key.work`, the item `/secrets add grok.key.work` makes (EXT-115).
+    pub fn name(&self, label: &str) -> Result<String, String> {
+        let label = label.trim().to_lowercase();
+        let ok = (1..=32).contains(&label.len())
+            && label.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && label.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c));
+        match self.item.strip_suffix("{label}") {
+            Some(prefix) if ok => Ok(format!("{prefix}{label}")),
+            None if label.is_empty() => Ok(self.item.clone()),
+            None if ok => Ok(format!("{}.{label}", self.item)),
+            _ => Err("a label: lowercase letters, digits, . _ -".into()),
+        }
+    }
+
+    /// Whether a vault item is one of these: a fixed item's labelled ones count toward it.
+    pub fn counts(&self, name: &str) -> bool {
+        match self.item.strip_suffix("{label}") {
+            Some(prefix) => name.starts_with(prefix) && name.len() > prefix.len(),
+            None => {
+                name == self.item
+                    || name.strip_prefix(self.item.as_str()).is_some_and(|r| r.len() > 1 && r.starts_with('.'))
+            }
+        }
+    }
+}
+
 /// A pane's id, as manifest.py's: `^[a-z0-9][a-z0-9_-]{0,63}$`.
 fn pane_id(id: &str) -> bool {
     let mut chars = id.chars();
@@ -439,6 +467,28 @@ mod tests {
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
         assert_eq!(m.command("rota.status").unwrap().params_schema(), Some(serde_json::json!({"type": "object"})));
         assert_eq!(m.sessions.unwrap().clients, ["claude"]);
+    }
+
+    #[test]
+    fn a_fixed_item_takes_a_label_for_another_one() {
+        let form = |item: &str| Credential {
+            id: "key".into(),
+            title: String::new(),
+            help: String::new(),
+            item: item.into(),
+            value: any_value(),
+            placeholder: String::new(),
+            needed: 1,
+            sign_in: false,
+        };
+        let (grok, rota) = (form("grok.key"), form("rota.{label}"));
+        assert_eq!(grok.name(""), Ok("grok.key".into()));
+        assert_eq!(grok.name(" Work "), Ok("grok.key.work".into()));
+        assert_eq!(rota.name("work"), Ok("rota.work".into()));
+        assert!(rota.name("").is_err() && grok.name("../x").is_err() && grok.name(&"a".repeat(33)).is_err());
+        let counted = ["grok.key", "grok.key.work", "grok.key.", "grok.keys", "rota.work"].map(|n| grok.counts(n));
+        assert_eq!(counted, [true, true, false, false, false]);
+        assert!(rota.counts("rota.work") && !rota.counts("rota."));
     }
 
     #[test]

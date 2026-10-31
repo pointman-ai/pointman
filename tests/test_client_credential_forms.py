@@ -172,6 +172,33 @@ def test_form_counts_only_usable_items_sealed_to_this_machine(store, variant, ex
     assert ext["credentials"][0]["have"] == expected
 
 
+def test_a_labelled_key_counts_toward_its_fixed_form(store):
+    # `/codex add work` seals codex.key.work, the item `/secrets add codex.key.work` makes (EXT-115)
+    c, client = store
+    health(c, "client/codex")
+    item(c, 1, "codex.key.work")
+    item(c, 2, "codex.keyring")
+    item(c, 3, "codex.key.")
+    (ext,) = people.client_extensions(c, 1, "studio", {"codex": client})
+    assert ext["credentials"][0]["have"] == 1
+    item(c, 4, "codex.key")
+    (ext,) = people.client_extensions(c, 1, "studio", {"codex": client})
+    assert ext["credentials"][0]["have"] == 2
+    form = client.credentials[0]
+    assert [form.matches(n) for n in ("codex.key", "codex.key.work", "codex.key.a.b", "codex.keys", "rota.key.work")] \
+        == [True, True, True, False, False]
+
+
+def test_every_form_verb_takes_a_label_in_the_menu(store):
+    c, _ = store
+    health(c, "client/codex")
+    (command,) = ext_commands.listing(None, c, 1)
+    assert [a["name"] for a in command["args"]] == ["verb", "name"]
+    assert command["args"][1]["optional"] and command["args"][1]["verbs"] == ["add"]
+    rota = manifest.Credential(id="account", title="Claude account", item="rota.{label}")
+    assert rota.matches("rota.work") and not rota.matches("rota.")
+
+
 def test_client_add_does_not_echo_accidentally_supplied_key_words(store, monkeypatch):
     c, _ = store
     health(c, "client/codex")
