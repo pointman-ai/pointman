@@ -143,6 +143,9 @@ struct PanelsView: View {
         .overlay { if panels.showingKeys { PanelKeysCard(single: !multi).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: panels.showingKeys)
         .overlay(alignment: .bottom) { PendingKeys() }
+        .onChange(of: panels.tree.leaves.map(\.id)) { _, now in       // a closed panel's mark goes with it (PanelEdge)
+            PanelEdge.drawn = PanelEdge.drawn.filter { now.contains($0.key) }
+        }
         .onChange(of: panels.focused) { _, _ in
             if case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread, nav.thread != t {
                 nav.showFocused(thread: t)                // a panel focused isn't an open: no mark unless something's new
@@ -329,10 +332,11 @@ struct PanelEdge: View {
     let focused: Bool
     /// a window of one panel: no edge of its own, only the mark while it has the keys
     var lone = false
-    /// this view's own token, so a closed panel's entry goes but a view that replaced it keeps its own
-    @State private var token = UUID()
-    /// What each panel's edge shows now (the keys-smoke reads it: exactly one is true).
-    @MainActor static var drawn: [UUID: (token: UUID, marked: Bool)] = [:]
+    /// What each panel's edge shows now (the keys-smoke reads it: exactly one is true). Set only as the mark changes: one
+    /// panel to several and back rebuilds every panel's views (PanelsWindowTitle), and kept on appear and disappear as
+    /// well, the entry missed a mark that showed, just after a split and a close (the Air, 31 Oct). PanelsView drops a
+    /// closed panel's.
+    @MainActor static var drawn: [UUID: Bool] = [:]
 
     var body: some View {
         let marked = focused && nav.keysIn == nil
@@ -340,9 +344,7 @@ struct PanelEdge: View {
                            lineWidth: marked ? 1.5 : 1)
             .padding(lone ? 2 : 0)
             .allowsHitTesting(false)
-            .onChange(of: marked, initial: true) { _, now in Self.drawn[id] = (token, now) }
-            .onAppear { Self.drawn[id] = (token, marked) }      // back after a disappear: the same view, its mark unchanged
-            .onDisappear { if Self.drawn[id]?.token == token { Self.drawn[id] = nil } }
+            .onChange(of: marked, initial: true) { _, now in Self.drawn[id] = now }
     }
 }
 

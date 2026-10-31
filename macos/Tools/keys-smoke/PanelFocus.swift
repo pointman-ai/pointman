@@ -7,11 +7,20 @@ import SwiftUI
 // one thing is marked, the one with the keys. `KEYS_SMOKE_ONLY=panelfocus` runs just these. They use no screen points.
 
 @MainActor func panelFocusChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
-    let config: [String: Any] = ["version": 130, "updatedBy": TypedJSON.id("mem", 9),
-                                 "values": ["app.keys.panels.focus_left": ["opt+h"], "app.keys.panels.focus_right": ["opt+l"]]]
-    if let event = TypedJSON.event("1999", "config.updated", ["config": config], linked: ["members": [TypedJSON.james]]) {
-        model.apply([event])
-    }
+    // ⌥H and ⌥L as James has them, on top of what the sets before left (vim off, …) and at a version past theirs: an older
+    // one is dropped (adoptConfig), and they leave it at 900 and more, so in the whole run a fixed 130 never bound the keys.
+    // Put back as it was after, as the other sets do.
+    let before = model.config
+    defer { model.config = before }
+    var mine = before ?? AppConfig()
+    mine.version += 1
+    mine.values["app.keys.panels.focus_left"] = .array([.string("opt+h")])
+    mine.values["app.keys.panels.focus_right"] = .array([.string("opt+l")])
+    model.adoptConfig(mine)
+    await settle(0.2)
+    check("panel focus: the settings give ⌥H and ⌥L", Keys.shared.keys("panels.focus_left").map(\.description) == ["opt+h"]
+          && Keys.shared.keys("panels.focus_right").map(\.description) == ["opt+l"],
+          "left \(Keys.shared.keys("panels.focus_left").map(\.description)), version \(model.config?.version ?? -1) (before \(before?.version ?? -1))")
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     for p in nav.panels.tree.leaves.dropFirst() { nav.panels.close(p.id) }
     nav.show(thread: 100)
@@ -27,14 +36,17 @@ import SwiftUI
     func marks() -> (panels: [Int], part: WindowPart?) {
         let parts = KeysEdge.drawn.filter { $0.value }.map(\.key)
         check("panel focus: no more than one of the sidebar and the list is marked", parts.count <= 1, "\(parts)")
-        return (ids.indices.filter { PanelEdge.drawn[ids[$0]]?.marked == true }, parts.first)
+        return (ids.indices.filter { PanelEdge.drawn[ids[$0]] == true }, parts.first)
     }
     func one(_ what: String, panel: Int?, part: WindowPart?) {
         let m = marks()
         let count = m.panels.count + (m.part == nil ? 0 : 1)
         let right = panel.map { m.panels == [$0] && m.part == nil } ?? (m.panels.isEmpty && m.part == part)
+        // and what it's drawn from, for a fail: the focused panel, where the Navigator has the keys, each panel's entry
+        let entries = ids.map { id in PanelEdge.drawn[id].map { $0 ? "on" : "off" } ?? "-" }
         check("panel focus: \(what): one mark, on the one with the keys", count == 1 && right,
-              "panels marked \(m.panels), keys in \(String(describing: m.part)), wanted \(panel.map { "panel \($0)" } ?? "\(String(describing: part))")")
+              "panels marked \(m.panels), keys in \(String(describing: m.part)), wanted \(panel.map { "panel \($0)" } ?? "\(String(describing: part))"); "
+              + "focused \(ids.firstIndex(of: nav.panels.focused).map { "\($0)" } ?? "-"), nav \(String(describing: nav.keysIn)), entries \(entries)")
     }
 
     /// The window as the window server draws it, for the review (KEYS_SMOKE_SHOTS=<folder>, as panelfocus-*.png).
