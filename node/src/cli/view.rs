@@ -71,9 +71,10 @@ const REWIND: u64 = 5_000;
 /// The most lines Activity keeps.
 const KEEP: usize = 300;
 
-/// Kinds Activity leaves out (ListEvents' `skip`): who's reading or present, statuses and edits as they stream, and
-/// runs, which Runs shows.
-const NOISE: [&str; 12] = [
+/// Kinds Activity leaves out (ListEvents' `skip`): who's reading or present, statuses and edits as they stream, runs,
+/// which Runs shows, and what's only yours as it changes: what waits on you (the Needs feed's own signal, a bare
+/// "needs you changed" on Activity, PT-17), your layout, panes, settings, themes and devices, and live traces.
+const NOISE: [&str; 19] = [
     "work_updated",
     "run_updated",
     "thread_read",
@@ -86,6 +87,13 @@ const NOISE: [&str; 12] = [
     "job_updated",
     "reaction_changed",
     "post_edited",
+    "needs_you_changed",
+    "layout_updated",
+    "pane_controlled",
+    "config_updated",
+    "themes_updated",
+    "device_updated",
+    "run_events",
 ];
 
 /// How often this machine's sessions are asked of its node again (Chat).
@@ -364,6 +372,14 @@ impl Happened {
             o.keys().find(|k| !matches!(k.as_str(), "id" | "time" | "workspace" | "channel" | "thread")).cloned()
         });
         let payload = kind.as_ref().map(|k| &e[k.as_str()]).unwrap_or(&Value::Null);
+        // who it's about: their handle as the workspace lists them now, else the ref's, else its summary's
+        let who = |r: &Value, now: &Value, how: &str| {
+            let listed = list(&linked["members"]).iter().find(|m| !r["id"].is_null() && m["id"] == r["id"]);
+            let listed = listed.map_or(&Value::Null, |m| &m["handle"]);
+            let handle =
+                [&now["handle"], &r["name"], listed].into_iter().filter_map(Value::as_str).find(|h| !h.is_empty());
+            handle.map(|h| format!("@{h}{how}")).unwrap_or_default()
+        };
         let (what, words) = match kind.as_deref() {
             Some("postCreated") => {
                 (format!("@{}{place}", text(&payload["post"]["author"]["name"])), words(&payload["post"]))
@@ -401,8 +417,22 @@ impl Happened {
                 }
                 None => (String::new(), String::new()),
             },
-            Some(k) => (format!("{}{place}", spaced(k)), String::new()),
-            None => (String::new(), String::new()),
+            // who joined or left, and whose profile or settings changed: a bare "member created" or "agent updated"
+            // named nobody (pt14nix's pass on nixos, PT-17)
+            Some("memberCreated") => (who(&payload["member"], &payload["now"], " joined"), String::new()),
+            Some("memberUpdated") => {
+                let how = if payload["now"].is_null() { " left" } else { "'s profile changed" };
+                (who(&payload["member"], &payload["now"], how), String::new())
+            }
+            Some("agentUpdated") => (who(&Value::Null, &payload["agent"], "'s settings changed"), String::new()),
+            Some(k @ ("projectArchived" | "projectRestored")) => {
+                let how = if k == "projectArchived" { "archived" } else { "restored" };
+                let p = &payload["project"];
+                (p["key"].as_str().map(|key| format!("{key} {how}")).unwrap_or_default(), text(&p["work"]["title"]))
+            }
+            // anything else, where it happened; with nowhere to say, it names nothing and is left out
+            Some(k) if !place.is_empty() => (format!("{}{place}", spaced(k)), String::new()),
+            _ => (String::new(), String::new()),
         };
         Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), what, words }
     }
@@ -911,7 +941,7 @@ impl View {
                 let doing = match session {
                     Some(s) if s.state == "working" => Doing::Running,
                     Some(_) => Doing::Resident,
-                    None if seen.is_some_and(|s| s.working) => Doing::Running,
+                    None if self.at_work(&a.handle) => Doing::Running,
                     None if a.wakes => Doing::Wakes,
                     None => return None,
                 };
@@ -940,6 +970,16 @@ impl View {
     /// The run an agent is in now, as the Runs feed last read it.
     fn run_of(&self, handle: &str) -> Option<&Run> {
         self.runs.iter().find(|r| r.running() && r.agent == handle)
+    }
+
+    /// Whether an agent with no session is at work: in a run, once the Runs feed has answered, else as core's presence
+    /// says. Presence stays a few minutes after a run ends and lags one starting, so Agents said 13 running while Runs
+    /// said 8 at work (pt14nix's pass on nixos, PT-17).
+    fn at_work(&self, handle: &str) -> bool {
+        match self.answered.contains(&Feed::Runs) {
+            true => self.run_of(handle).is_some(),
+            false => self.seen.get(handle).is_some_and(|s| s.working),
+        }
     }
 
     /// The agents the screens list: [`View::every_row`], the quiet ones left out unless `a` shows all.
@@ -1277,7 +1317,7 @@ impl View {
                 Span::styled(format!("  {}", n.id), dim),
             ]));
             lines.push(Line::from(n.what.trim_start().to_string()));
-            let when = n.at.as_deref().and_then(epoch).map(|t| format!("{}, {}", day_or_time(t, now), hhmm(t)));
+            let when = n.at.as_deref().and_then(epoch).map(|t| day_and_time(t, now));
             lines.push(Line::from(format!("At {}.", when.unwrap_or_else(|| "?".into()))).style(dim));
             lines.push(Line::from(""));
             lines.extend(n.full.lines().take(16).map(|l| Line::from(l.to_string())));
@@ -1658,6 +1698,15 @@ fn day_or_time(t: i64, now: i64) -> String {
             format!("{d} {}", MONTHS[month.clamp(0, 11) as usize])
         }
         _ => "?".into(),
+    }
+}
+
+/// A time as HH:MM when it's today here, else its day and time: "31 Oct, 18:27". Today's said its time twice, "At
+/// 18:19, 18:19." (pt14nix's pass on nixos, PT-17).
+fn day_and_time(t: i64, now: i64) -> String {
+    match day_or_time(t, now) {
+        day if day == hhmm(t) => day,
+        day => format!("{day}, {}", hhmm(t)),
     }
 }
 
@@ -2373,6 +2422,32 @@ mod tests {
         assert!(has(&lines, "Needs you · 3 · server: a node reads"), "what it read stays, and why: {lines:#?}");
     }
 
+    /// pt14nix's pass on nixos (PT-17): today's item said its time twice, "At 18:19, 18:19."; an older one says its day
+    /// and time.
+    #[test]
+    fn needs_you_says_a_time_today_once_and_an_older_ones_day() {
+        let detail = |clock: fn() -> i64| {
+            let mut v = view();
+            v.clock = clock;
+            v.took(Ok(nodes()), "14:03");
+            v.took_feed(Feed::Needs, Ok(needs()));
+            for _ in 0..4 {
+                v.key(key(KeyCode::Tab));
+            }
+            // the decision, the oldest: last
+            v.key(key(KeyCode::Down));
+            v.key(key(KeyCode::Down));
+            let lines = drawn_at(&v, 200, 30);
+            assert!(has(&lines, "Decision  post_28200"), "{lines:#?}");
+            lines.into_iter().find(|l| l.contains("At ")).unwrap_or_default()
+        };
+        let t = epoch("2026-10-30T12:01:51Z").unwrap();
+        let today = detail(|| epoch("2026-10-30T12:02:51Z").unwrap_or(0));
+        assert!(today.contains(&format!("At {}.", hhmm(t))), "{today}");
+        let older = detail(|| epoch("2026-11-02T12:02:51Z").unwrap_or(0));
+        assert!(older.contains(&format!("At {}, {}.", day_or_time(t, t + 3 * 86_400), hhmm(t))), "{older}");
+    }
+
     /// Your DMs come into Activity, read as this machine's owner: one says it's in a DM.
     #[test]
     fn activity_says_a_dm_is_one() {
@@ -2475,7 +2550,8 @@ mod tests {
                     "extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}}),
                 "installed" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:44:00Z", "extensionUpdated": {
                     "extension": {"id": "tuis"}, "change": "CHANGE_INSTALLED", "by": {"id": "mem_2", "name": "james"}}}),
-                _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"handle": "x"}}}),
+                _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"id": "mem_40"},
+                    "now": {"id": "mem_40", "kind": "KIND_AGENT", "handle": "pt14nix", "name": "pt14nix"}}}),
             })
             .collect();
         json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}],
@@ -2501,7 +2577,7 @@ mod tests {
         v.took_feed(Feed::Activity, Ok(events(false, &[(3, "member")])));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
-        assert!(at("member created") < at("PT-14"), "{lines:#?}");
+        assert!(at("@pt14nix joined") < at("PT-14"), "{lines:#?}");
         assert_eq!(v.happened[v.picked].id, "evt_1");
         // started again (it wasn't showing for a while): what was shown goes
         v.took_feed(Feed::Activity, Ok(events(true, &[(9, "member")])));
@@ -2522,6 +2598,52 @@ mod tests {
         assert!(has(&lines, "tuis installed by @james"), "{lines:#?}");
         assert!(!has(&lines, "rota") && !has(&lines, "extension updated"), "{lines:#?}");
         assert_eq!(v.happened.len(), 2);
+    }
+
+    /// pt14nix's pass on nixos (PT-17): "agent updated", "member created", "member updated" and "needs you changed"
+    /// named nobody. Each names who or what it's about, or is left out.
+    #[test]
+    fn activity_names_who_or_what_each_line_is_about_or_leaves_it_out() {
+        let linked = json!({"threads": [{"id": "thr_4555", "title": "Feedback"}],
+                            "channels": [{"id": "ch_19", "kind": "KIND_CHANNEL", "name": "pm-cli"}],
+                            "members": [{"id": "mem_41", "kind": "KIND_AGENT", "handle": "ownerreads", "name": "Owner reads"}]});
+        let line = |kind: &str, payload: Value, place: bool| {
+            let mut e = json!({"id": "evt_1", "time": "2026-10-31T17:20:00Z"});
+            if place {
+                e["channel"] = json!({"id": "ch_19"});
+                e["thread"] = json!({"id": "thr_4555"});
+            }
+            e[kind] = payload;
+            let h = Happened::from(&e, &linked);
+            match h.words.as_str() {
+                "" => h.what,
+                words => format!("{}: {words}", h.what),
+            }
+        };
+        let joined = json!({"member": {"id": "mem_40"}, "now": {"id": "mem_40", "handle": "pt14nix"}});
+        assert_eq!(line("memberCreated", joined, false), "@pt14nix joined");
+        let cairn = json!({"member": {"id": "mem_9"}, "now": {"id": "mem_9", "handle": "cairn", "name": "Cairn"}});
+        assert_eq!(line("memberUpdated", cairn, false), "@cairn's profile changed");
+        // taken away: no longer listed, its handle from the answer's `linked`
+        assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_41"}}), false), "@ownerreads left");
+        let agent = json!({"agent": {"id": "mem_7", "handle": "loupe", "name": "Loupe", "resident": true}});
+        assert_eq!(line("agentUpdated", agent, false), "@loupe's settings changed");
+        let project = json!({"project": {"key": "SGTM", "work": {"title": "How-to shorts"}}, "projects": []});
+        assert_eq!(line("projectArchived", project, false), "SGTM archived: How-to shorts");
+        // where it happened names it
+        assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "post deleted in #pm-cli › Feedback");
+        // nobody and nowhere: left out
+        assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_99"}}), false), "");
+        assert_eq!(line("needsYouChanged", json!({"items": [{"kind": "KIND_DECISION"}], "records": []}), false), "");
+        assert_eq!(line("approvalCreated", json!({"approval": {"id": "appr_1"}}), false), "");
+        // and the Needs feed's own signal isn't asked for at all
+        assert!(NOISE.contains(&"needs_you_changed"));
+        let mut v = view();
+        let mut page = events(true, &[(1, "post"), (2, "member")]);
+        let needs = json!({"id": "evt_3", "time": "2026-10-30T10:45:00Z", "needsYouChanged": {"items": []}});
+        page["events"].as_array_mut().unwrap().push(needs);
+        v.took_feed(Feed::Activity, Ok(page));
+        assert_eq!(v.happened.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["evt_2", "evt_1"]);
     }
 
     #[test]
@@ -2793,6 +2915,46 @@ mod tests {
         assert!(has(&lines, &format!("Running since {} on mac-m4", at("2026-10-30T10:20:00Z"))), "{lines:#?}");
     }
 
+    /// pt14nix's pass on nixos (PT-17): Agents said 13 running while Runs said 8 at work. Core's presence stays a few
+    /// minutes after a run ends and lags one starting: once the runs are read, an agent with no session is running
+    /// when it's in one, so the two agree.
+    #[test]
+    fn agents_run_as_the_runs_feed_says_once_its_read() {
+        let mut v = view();
+        let mut b = board();
+        // @editor's run ended at 10:34, and presence still says it's at work
+        b["available"][2]["status"] = json!("STATUS_WORKING");
+        v.took(Ok(b), "10:38");
+        let title = |v: &View| drawn(v).into_iter().find(|l| l.contains("Agents · ")).unwrap_or_default();
+        assert!(title(&v).contains("Agents · 3/6 running"), "before the runs, presence: {}", title(&v));
+        // @airsetup's run began, and presence hasn't caught up; @loupe's session is at work in its run
+        let mut runs = runs();
+        let run = |id: &str, agent: &str| {
+            json!({"id": id, "agent": {"id": "mem_1", "name": agent}, "state": "STATE_RUNNING",
+                   "channel": {"id": "ch_5", "name": "board-eng"}, "startedAt": "2026-10-30T10:39:00Z"})
+        };
+        for r in [run("run_4", "airsetup"), run("run_5", "loupe")] {
+            runs["active"].as_array_mut().unwrap().push(r.clone());
+            runs["recent"].as_array_mut().unwrap().insert(0, r);
+        }
+        v.took_feed(Feed::Runs, Ok(runs));
+        let lines = drawn(&v);
+        assert!(has(&lines, "Runs · 3 at work") && title(&v).contains("Agents · 3/6 running"), "{lines:#?}");
+        v.key(key(KeyCode::Tab));
+        // the list's half of the line: its handle, then the word
+        let word = |v: &View, h: &str| {
+            let lines = drawn(v);
+            let line = lines.iter().find(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+            line.chars().take(45).collect::<String>().split_whitespace().nth(1).unwrap_or("").to_string()
+        };
+        let words = ["@loupe", "@macnet", "@airsetup", "@editor"].map(|h| word(&v, h));
+        assert_eq!(words, ["working", "running", "running", "wakes"]);
+        // a failed ask keeps what the runs said
+        v.took_feed(Feed::Runs, Err("server: too slow".into()));
+        assert_eq!(word(&v, "@editor"), "wakes");
+        assert!(title(&v).contains("Agents · 3/6 running"), "{}", title(&v));
+    }
+
     /// Shipwright's review ([28142]): ListAvailable takes core 4–5 s, so it's asked only while a screen shows the
     /// agents, and at most every 30 s, answered or not.
     #[test]
@@ -2928,6 +3090,9 @@ mod tests {
         assert_eq!(day_or_time(t, t + 60), hhmm(t));
         let then = day_or_time(t, t + 3 * 86_400);
         assert!(then.ends_with(" Oct") && !then.contains(':'), "{then}");
+        // with its time: once today (PT-17)
+        assert_eq!(day_and_time(t, t + 60), hhmm(t));
+        assert_eq!(day_and_time(t, t + 3 * 86_400), format!("{then}, {}", hhmm(t)));
     }
 
     /// A node slower than the read timeout to answer `session.keys` gets them once, never again (pm-cli's review,
