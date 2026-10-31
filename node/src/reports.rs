@@ -2,11 +2,11 @@
 //! Rust-only): on with `run --reports`, which the switch sets once the Python node is gone, so two nodes
 //! on one machine never send these over each other.
 //!
-//! - **Heartbeat** (`/v1/node/agent/heartbeat`, every 10 s): that this machine's node is up ("online" is
-//!   seen in the last 90 s), with its version, platform and free disk, its extensions (the host's
-//!   status) and those it could add (`detected`), its agents and runs, and the devices it trusts. The
-//!   dailies extension's folder status goes where the Python node's own publishing was (`root`,
-//!   `queue`, `failures`), so the Machines page still shows it.
+//! - **Heartbeat** (`/v1/node/agent/heartbeat`, within 10 s of a change, else every 30 s: VEL-9): that this
+//!   machine's node is up ("online" is seen in the last 90 s), with its version, platform and free disk, its
+//!   extensions (the host's status) and those it could add (`detected`), its agents and runs, and the devices
+//!   it trusts. The dailies extension's folder status goes where the Python node's own publishing was
+//!   (`root`, `queue`, `failures`), so the Machines page still shows it.
 //! - **Sessions** (`/v1/node/agent/sessions`, within seconds of a change, else each minute): the Claude
 //!   Code sessions open here, from Claude Code's own registry (~/.claude/sessions/<pid>.json), each
 //!   with the hash of the board token it's set up with, so core knows whose it is without the token.
@@ -420,6 +420,52 @@ fn publishing(extensions: &Value) -> Option<Map<String, Value>> {
     Some(out)
 }
 
+// ------------------------------------------------------------------------------- the heartbeat
+
+/// How often the heartbeat's info is read: a change goes within this long.
+const BEAT_TICK: Duration = Duration::from_secs(10);
+/// The longest an unchanged heartbeat waits. Core stores an unchanged one at most every 30 s (app.py's
+/// HEARTBEAT_WRITE_SECONDS) and calls a node online for 90 s, so the two in three sent every 10 s were thrown away
+/// (VEL-9).
+const BEAT_EVERY: Duration = Duration::from_secs(30);
+/// Free disk moving less than this isn't a change: the next heartbeat, BEAT_EVERY at most, says it.
+const DISK_STEP_GB: f64 = 1.0;
+
+/// What core last took of the heartbeat, and when, so one that says nothing new waits.
+#[derive(Default)]
+struct Beat {
+    took: Option<(Value, std::time::Instant)>,
+}
+
+impl Beat {
+    /// Whether `info` goes now: core has none yet, BEAT_EVERY has passed, or it says something new.
+    fn due(&self, info: &Value, now: std::time::Instant) -> bool {
+        let Some((took, at)) = &self.took else { return true };
+        now.duration_since(*at) >= BEAT_EVERY || says_new(took, info)
+    }
+
+    fn took(&mut self, info: Value, at: std::time::Instant) {
+        self.took = Some((info, at));
+    }
+}
+
+/// Whether `now` says more than `was` did: anything in it, but free disk only once it moved DISK_STEP_GB.
+fn says_new(was: &Value, now: &Value) -> bool {
+    let disk = |i: &Value| i["disk_free_gb"].as_f64();
+    let moved = match (disk(was), disk(now)) {
+        (Some(a), Some(b)) => (a - b).abs() >= DISK_STEP_GB,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    let rest = |i: &Value| {
+        let mut i = i.clone();
+        if let Some(o) = i.as_object_mut() {
+            o.remove("disk_free_gb");
+        }
+        i
+    };
+    moved || rest(was) != rest(now)
+}
+
 // ------------------------------------------------------------------------------- the loops
 
 pub struct Reports {
@@ -512,6 +558,7 @@ impl Reports {
     async fn heartbeat(self: Arc<Self>) {
         let platform = tokio::task::spawn_blocking(platform).await.unwrap_or_else(|_| std::env::consts::OS.into());
         let (mut asked, mut table): (Option<std::time::Instant>, Value) = (None, Value::Null);
+        let mut beat = Beat::default();
         loop {
             // asked once an hour; the last answer stands while core can't say
             if asked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
@@ -523,10 +570,14 @@ impl Reports {
             // its files read off the runtime's threads (sandboxd's hang on 8 Oct)
             let (me, p, t) = (self.clone(), platform.clone(), table.clone());
             let info = tokio::task::spawn_blocking(move || me.info(&p, &t)).await.unwrap_or(Value::Null);
-            if let Err(e) = post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
-                warn!("heartbeat: {e}");
+            if beat.due(&info, std::time::Instant::now()) {
+                match post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
+                    Ok(s) if s < 300 => beat.took(info, std::time::Instant::now()),
+                    Ok(s) => debug!("heartbeat: core answered {s}"),
+                    Err(e) => warn!("heartbeat: {e}"),
+                }
             }
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(BEAT_TICK).await;
         }
     }
 
@@ -883,5 +934,26 @@ mod tests {
         assert_eq!(busy_between([100, 50, 800, 50], [130, 60, 850, 60]), Some(50.0));
         assert_eq!(busy_between([u32::MAX - 9, 0, u32::MAX - 29, 0], [10, 0, 10, 0]), Some(33.3));
         assert_eq!(busy_between([5, 5, 5, 5], [5, 5, 5, 5]), None, "no time passed");
+    }
+
+    #[test]
+    fn a_heartbeat_goes_when_it_says_something_new_or_every_30_s() {
+        let t0 = std::time::Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let info = json!({"version": "0.4.5", "disk_free_gb": 75.0, "wake": {"running": []}});
+        let mut beat = Beat::default();
+        assert!(beat.due(&info, at(0)), "core has none yet");
+        beat.took(info.clone(), at(0));
+        assert!(!beat.due(&info, at(10)) && !beat.due(&info, at(20)), "nothing new: it waits");
+        assert!(beat.due(&info, at(30)), "30 s on, core stores it again");
+
+        let running = json!({"version": "0.4.5", "disk_free_gb": 75.0,
+                             "wake": {"running": [{"handle": "loupe", "run_id": 7, "thread": 1}]}});
+        assert!(beat.due(&running, at(10)), "a run started: at once");
+        assert!(beat.due(&json!({"version": "0.4.5", "wake": {"running": []}}), at(10)), "no disk any more");
+
+        let disk = |gb: f64| json!({"version": "0.4.5", "disk_free_gb": gb, "wake": {"running": []}});
+        assert!(!beat.due(&disk(74.1), at(10)) && !beat.due(&disk(75.9), at(10)), "under 1 GB: the next one says it");
+        assert!(beat.due(&disk(74.0), at(10)) && beat.due(&disk(80.0), at(10)), "1 GB or more: at once");
     }
 }
