@@ -3847,6 +3847,10 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "linktask" {      // just these: KEYS_SMOKE_ONLY=linktask
+        await linkTaskChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "movetask" {      // just these: KEYS_SMOKE_ONLY=movetask
         await moveTaskChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5631,6 +5635,7 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)       // closing and deleting a task (TaskClose.swift)
         await refCardsChecks(model: model, nav: nav, window: window)        // a task's references by keys (RefCards.swift, MB-610)
         await moveTaskChecks(model: model, nav: nav, window: window)        // moving a task to another project (MoveTaskKeys.swift, MB-627)
+        await linkTaskChecks(model: model, nav: nav, window: window)        // Link to Task… on a post (LinkTaskKeys.swift, MB-536)
         await sideLongChecks(model: model, nav: nav, window: window)        // a long reply in a side thread (SideLong.swift)
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)

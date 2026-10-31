@@ -418,7 +418,7 @@ struct MessageRow: View {
 }
 
 /// A post's menu: right-click (`full`: with Show in Call and Needs You) and the ⋯ on its corner.
-private struct PostMenuItems: View {
+struct PostMenuItems: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let message: Message
