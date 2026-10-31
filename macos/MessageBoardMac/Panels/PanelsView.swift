@@ -567,6 +567,7 @@ private struct PanelBody: View {
                     .environment(\.panelFocused, focused && !onSide)
                 }
                 .environment(\.panelFocused, focused && onSide)
+                .modifier(ThreadMenuAbove())                // the More menu stays in the toolbar from thread to thread (VEL-2)
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
                                        description: Text("A thread picked in the list opens here."))

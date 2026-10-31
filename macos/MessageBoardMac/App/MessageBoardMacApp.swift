@@ -257,7 +257,7 @@ struct BoardCommands: Commands {
 
 /// What the Thread menu asks of the open thread.
 enum ThreadCommand {
-    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive, startCall
+    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive, startCall, stopSync
 }
 
 extension Notification.Name {

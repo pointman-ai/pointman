@@ -13,6 +13,8 @@ struct ThreadView: View {
     @Environment(\.inPanel) private var inPanel
     /// the panel's strip shows all the time (`app.panes.bar`): it has the title, so the thread needn't
     @Environment(\.panelBar) private var bar
+    /// the window's toolbar has the thread's More menu, over this view (ThreadMenuAbove): the view only says what's in it
+    @Environment(\.threadMenuAbove) private var menuAbove
     let threadId: Int
     var focus: Int?
     /// what the thread is about, above its posts in place of its title bar: an item's task card
@@ -332,8 +334,11 @@ struct ThreadView: View {
         }
         .modifier(ThreadWindowTitle(on: !inPanel, title: title ?? thread?.title ?? "Thread",
                                     subtitle: model.channels.first { $0.id == thread?.channelId }?.title ?? ""))
+        .preference(key: ThreadMenuKey.self, value: inPanel || !menuAbove ? nil
+                    : ThreadMoreItems(thread: threadId, channel: thread?.channelId, rename: mine && lead == nil && archive == nil,
+                                      archived: thread != nil && lead == nil ? archive != nil : nil, syncs: thread?.sync != nil))
         .toolbar {
-            if !inPanel { ToolbarItem {
+            if !inPanel && !menuAbove { ToolbarItem {
                 Menu {
                     Button("Copy Link") {
                         Pasteboard.copy(PostActions.thread(threadId))
@@ -402,6 +407,8 @@ struct ThreadView: View {
             case .startCall:                                // ⇧⌘H's picker, under the title bar's Call (VOICE-16)
                 if archive != nil { model.notice = "Unarchive the thread to start a call in it" }
                 else if lead == nil { callPicking = true } else { CallStartAsks.shared.asked = CallStartAsk(thread: threadId) }
+            case .stopSync:                                 // the More menu over the thread (ThreadMenuAbove)
+                if let sync = thread?.sync { Task { await stopSync(sync) } }
             case .attach, .jumpToLatest, .markRead:
                 break                                   // the composer, the scroll view and the list
             }
@@ -1121,6 +1128,66 @@ private struct ThreadWindowTitle: ViewModifier {
     func body(content: Content) -> some View {
         if on { content.navigationTitle(title).navigationSubtitle(subtitle) } else { content }
     }
+}
+
+/// The thread's More menu in the window's toolbar, over a single thread (PanelBody). A thread's view is a new one for
+/// each thread (`.id(thread)`), and while the menu was in it, every open made the toolbar's content again and AppKit
+/// laid the toolbar out again: about a fifth of the main thread's time in an open (VEL-2). Over it, the item stays and
+/// only its menu changes; the thread says what's in it (ThreadMoreItems) and does Rename and Stop Auto-Sync itself.
+struct ThreadMenuAbove: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.inPanel) private var inPanel
+    @State private var items: ThreadMoreItems?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.threadMenuAbove, true)
+            .onPreferenceChange(ThreadMenuKey.self) { now in MainActor.assumeIsolated { items = now } }
+            .toolbar {
+                if !inPanel { ToolbarItem { menu } }
+            }
+    }
+
+    private var menu: some View {
+        Menu {
+            if let items {
+                Button("Copy Link") {
+                    Pasteboard.copy(PostActions.thread(items.thread))
+                    model.notice = "Copied the thread's link"
+                }
+                if items.rename {                           // an item's thread keeps its ref and title
+                    Button("Rename…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.rename) }
+                }
+                ArchiveItem(thread: items.thread, channel: items.channel, archived: items.archived)     // MB-638
+                if items.syncs {
+                    Divider()
+                    Button("Stop Auto-Sync", role: .destructive) {
+                        NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.stopSync)
+                    }
+                }
+            }
+        } label: { Label("More", systemImage: "ellipsis.circle") }
+    }
+}
+
+/// What the More menu over a thread offers, from the thread: Rename while it's yours and open, Archive or Unarchive
+/// once that's known, Stop Auto-Sync while it syncs.
+struct ThreadMoreItems: Equatable {
+    let thread: Int
+    let channel: Int?
+    let rename: Bool
+    let archived: Bool?
+    let syncs: Bool
+}
+
+private struct ThreadMenuKey: PreferenceKey {
+    static let defaultValue: ThreadMoreItems? = nil
+    static func reduce(value: inout ThreadMoreItems?, nextValue: () -> ThreadMoreItems?) { value = value ?? nextValue() }
+}
+
+extension EnvironmentValues {
+    /// the thread's More menu is in the window's toolbar over this view (ThreadMenuAbove), not the thread's own
+    @Entry var threadMenuAbove = false
 }
 
 /// What Add to Chat picked on the page above the thread (PagePane), into the reply, with the reply
