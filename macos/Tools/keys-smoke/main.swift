@@ -3581,6 +3581,9 @@ Task { @MainActor in
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
     if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
     UserDefaults.standard.set("pulse", forKey: Look.key)
+    // Pulse is dark: the app's own windows are WindowGroups, whose `preferredColorScheme` makes them so (`.lookScheme()`); the
+    // smoke builds its windows itself, which keep the Mac's own appearance (the Air runs Light: a light sidebar, near-black row text)
+    NSApp.appearance = NSAppearance(named: .darkAqua)
     UserDefaults.standard.removeObject(forKey: Panels.key)
     LocalFiles.shared.reveal = { _ in }                         // never Finder on the screen (Finder.swift records its own)
     ActiveLook.shared.reload()
