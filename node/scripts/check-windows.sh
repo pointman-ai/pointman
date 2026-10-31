@@ -11,5 +11,5 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="${CARGO_TARGET_X86_64_PC_WINDO
 [ $# -gt 0 ] || set -- check
 cmd=$1
 shift
-cargo "$cmd" --target x86_64-pc-windows-gnu --all-targets "$@"
-cargo "$cmd" --manifest-path ../crates/pointman-vault/Cargo.toml --target x86_64-pc-windows-gnu --all-targets "$@"
+cargo "$cmd" --target x86_64-pc-windows-gnu --all-targets --keep-going "$@"
+cargo "$cmd" --manifest-path ../crates/pointman-vault/Cargo.toml --target x86_64-pc-windows-gnu --all-targets --keep-going "$@"

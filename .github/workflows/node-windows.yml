@@ -48,8 +48,10 @@ jobs:
       # rust-toolchain.toml's Rust, with the Windows target
       - run: cargo --version && rustup target add x86_64-pc-windows-gnu
         working-directory: node
+      # kept when the check fails too, so the next push builds only the node again
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             node -> target
             crates/pointman-vault -> target
