@@ -1035,6 +1035,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     # (a database read left running in a worker thread as the process exits crashes it)
                     await changes.close()
                     await streams.drain(5)
+                    await otel.drain(5)       # nodes' exports still waiting for Grafana go on
         finally:
             task.cancel()
             calls_task.cancel()
