@@ -64,8 +64,8 @@ pub const FAIL_GB: f64 = 20.0;
 const CLEAR_MARGIN_GB: f64 = 2.0;
 /// How far a reading must be past the whole GB the record says, either way, before it says another.
 const SHOWN_MARGIN: u64 = GB / 4;
-/// Growth under this (KiB) isn't worth naming.
-const GREW_AT_LEAST_KB: u64 = 100 * 1024;
+/// Growth under this (KiB, 100 MB) isn't worth naming.
+const GREW_AT_LEAST_KB: u64 = GB / 10 / 1024;
 /// Its record, under the machine.
 pub const KEY: &str = "health/disk";
 pub const PART: &str = "disk";
@@ -757,14 +757,14 @@ mod tests {
         let now = m(&[
             ("/a", 3_000_000),
             ("/b", 500_000),
-            ("/c", 50 + 102_400),
-            ("/d", 10 + 102_399),
+            ("/c", 50 + 97_656),
+            ("/d", 10 + 97_655),
             ("/e", 1),
             ("/f", 9_000_000),
         ]);
         assert_eq!(
             grew(&before, &now),
-            [(PathBuf::from("/a"), 2_000_000), (PathBuf::from("/b"), 500_000), (PathBuf::from("/c"), 102_400)]
+            [(PathBuf::from("/a"), 2_000_000), (PathBuf::from("/b"), 500_000), (PathBuf::from("/c"), 97_656)]
         );
     }
 
