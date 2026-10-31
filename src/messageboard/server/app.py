@@ -435,6 +435,7 @@ class ChangeWatcher:
         self.spaces: dict[int, int] = {}
         self.jobs = 0
         self.inbox = 0                # posts, mentions or a DM's members changed (pg.INBOX): inboxes may have more
+        self.vault: dict[int, int] = {}   # vault changes per workspace (pg.VAULT): its nodes check what they keep
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
         self._calling: asyncio.Task | None = None   # they run beside the feed, never holding it up
@@ -460,6 +461,9 @@ class ChangeWatcher:
                     self.jobs += 1
                 if pg.INBOX in got:
                     self.inbox += 1
+                for w in got.get(pg.VAULT, ()):
+                    if w.isdigit():
+                        self.vault[int(w)] = self.vault.get(int(w), 0) + 1
                 self.cond.notify_all()
             if self.on_change:
                 # beside the feed: a callback awaited here held up every waiter's next wake for as long as

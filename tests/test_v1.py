@@ -1253,7 +1253,8 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     listed = c.get("/v1/node/vault", params={**ask, "prefix": "rota."}, headers=mac).json()
     assert [x["name"] for x in listed] == ["rota.personal", "rota.work"] and listed[0]["version"] == 1
     got = c.get("/v1/node/vault/rota.work", params=ask, headers=mac).json()
-    assert got == {"name": "rota.work", "secret": got["secret"], "version": 1, "sealed": "sealed rota.work for studio"}
+    assert got == {"name": "rota.work", "secret": got["secret"], "version": 1, "sealed": "sealed rota.work for studio",
+                   "cacheable": True}
     assert conn.execute("SELECT i.name FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE s.id = ?",
                         (got["secret"],)).fetchone()[0] == "rota.work"
     # not someone else's items, not another machine's seal, not as a person, not an extension it hasn't

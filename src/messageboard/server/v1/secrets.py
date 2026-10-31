@@ -30,8 +30,8 @@ from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
 from .health import node
-from .models import (NewSecret, NodeSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut, SecretReveal,
-                     SecretRevealed, SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
+from .models import (NewSecret, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
+                     SecretOut, SecretReveal, SecretRevealed, SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
 
 router = APIRouter()
 
@@ -345,20 +345,18 @@ def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection
     return [{"name": r["name"], "version": r["version"]} for r in rows if r["name"].startswith(prefix)]
 
 
-@router.get("/node/vault/{name}", include_in_schema=False)
-def node_vault_seal(name: str, machine: str, extension: str | None = None,
-                    p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """This machine's seal of an extension's item, newest version: only the node's key opens it, with the
-    version's `secret` id (the seal is bound to it). Each open is in the item's log."""
+def _given(c: sqlite3.Connection, p, name: str, machine: str, extension: str | None):
+    """What a node's use of an extension's item needs, checked now: the node's token bound to `machine`, the
+    extension installed there, the grant (named items: its robot's own; `<extension>.<label>`: the extension's), and a
+    seal of the newest version for this machine. Returns (machine, the member the use is logged as, that version, its
+    seal); an ApiError says why not (400 a name that isn't one, 403 no grant or not there, 404 no seal)."""
     m = EXTENSION_ITEM.fullmatch(name)
     robot_id = None
     if extension is not None:
         # The node supplies the caller's identity, never a parameter from the extension.
         # Named items need an explicit grant; owning a manifest isn't a grant.
         machine, ws = _for_extension(c, p, machine, extension)
-        robot = c.execute("""SELECT m.id FROM members m JOIN workspace_members w ON w.member_id = m.id
-                             WHERE m.kind = 'robot' AND m.extension = ? AND w.workspace_id = ?""",
-                          (extension, ws)).fetchone()
+        robot = _robot(c, extension, ws)
         if robot is None or not vault.may_use_item(c, name, robot["id"]):
             raise ApiError(403, "forbidden", "this extension's robot has no grant for that vault item")
         robot_id = robot["id"]
@@ -372,10 +370,125 @@ def node_vault_seal(name: str, machine: str, extension: str | None = None,
     sealed = vault.seal_for(c, cur["id"], machine) if cur is not None and not vault.expired(cur) else None
     if sealed is None:
         raise not_found("secret")
+    return machine, robot_id or p.member_id, cur, sealed
+
+
+def _robot(c: sqlite3.Connection, extension: str, ws: int):
+    return c.execute("""SELECT m.id FROM members m JOIN workspace_members w ON w.member_id = m.id
+                        WHERE m.kind = 'robot' AND m.extension = ? AND w.workspace_id = ?""",
+                     (extension, ws)).fetchone()
+
+
+def _cacheable(cur) -> bool:
+    """Whether the node may keep a seal and use it again without asking (MB-730; shipwright's condition 2, thread
+    26805 [27624]): only a plain grant's, which is all this route gives (a robot's own grant, or an extension's own
+    item on its machine), of a vault item's version with no expiry. One-off shares, tickets, reveals, saves and reseals never come
+    through here, and nothing that needs a person's approval does."""
+    return cur["item"] is not None and cur["expires_at"] is None
+
+
+@router.get("/node/vault/{name}", include_in_schema=False)
+def node_vault_seal(name: str, machine: str, extension: str | None = None,
+                    p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """This machine's seal of an extension's item, newest version: only the node's key opens it, with the
+    version's `secret` id (the seal is bound to it). Each open is in the item's log. `cacheable`: the node may keep it
+    and use it again without asking (MB-730), until a `vault` frame or POST /v1/node/vault/sync says otherwise, an hour
+    at most, and journals each such use (POST /v1/node/journal)."""
+    machine, by, cur, sealed = _given(c, p, name, machine, extension)
     with core_db.transaction(c):
-        vault.log(c, "run", secret=cur, member_id=robot_id or p.member_id, machine=machine,
-                  detail=f"{extension or m.group(1)}, by its node")
-    return {"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed}
+        vault.log(c, "run", secret=cur, member_id=by, machine=machine,
+                  detail=f"{extension or EXTENSION_ITEM.fullmatch(name).group(1)}, by its node")
+    return {"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed,
+            "cacheable": _cacheable(cur)}
+
+
+# why a kept seal is stale, by the status a use of it now would get
+STALE = {400: "refused", 403: "grant_removed", 404: "gone"}     # gone: revoked, or no seal here now
+
+
+@router.post("/node/vault/sync", include_in_schema=False)
+def node_vault_sync(body: NodeVaultSync, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """Which of what a node keeps of the vault is stale (MB-730): each item checked as a use of it now would be (its
+    grant, the extension installed there, this machine's seal), its version still the newest and still one a node may
+    keep. The node asks on every connect and after each `vault` frame, and drops what's named here. Nothing is logged:
+    nothing was used."""
+    stale = []
+    for h in body.held:
+        try:
+            _, _, cur, _ = _given(c, p, h.name, body.machine, h.extension)
+            why = "rotated" if cur["id"] != h.secret else (None if _cacheable(cur) else "not_cacheable")
+        except ApiError as e:
+            why = STALE.get(e.status, "refused")
+        if why is not None:
+            stale.append({"name": h.name, "extension": h.extension, "secret": h.secret, "why": why})
+    return {"stale": stale}
+
+
+JOURNAL_KEEP = 7 * 86400       # a record's key is kept this long: a node sends one again only until core has taken it
+
+
+@router.post("/node/journal", include_in_schema=False)
+def node_journal(body: NodeJournal, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """What a node did without asking core, told afterwards (MB-730): each record `ok` once by its key and `dup` after,
+    or `rejected` with why (the node keeps those aside). A node journals only for its own machine, and only for what
+    runs on it in its workspace (shipwright's condition 5). Today's one kind is `secret.used`."""
+    machine = sessions.clean_machine(body.machine)
+    if not machine:
+        raise ApiError(400, "invalid_request", "machine")
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    if node_binding.machine_of(c, p.token_id) != machine:      # strictly, whatever MB_NODE_BINDING says
+        raise ApiError(403, "forbidden", f"this node's token doesn't speak for {machine}")
+    now = core_db.now()
+    out = []
+    with core_db.transaction(c):
+        mid = names.machine_number(c, machine, make=True)
+        c.execute("DELETE FROM node_journal WHERE received_at < ?", (now - JOURNAL_KEEP,))
+        for r in body.records:
+            if c.execute("SELECT 1 FROM node_journal WHERE machine_id = ? AND key = ?", (mid, r.key)).fetchone():
+                out.append({"key": r.key, "result": "dup"})
+                continue
+            why = (_secret_used(c, p, machine, r, now) if r.kind == "secret.used"
+                   else f"{r.kind!r} isn't a kind core takes")
+            if why is not None:
+                out.append({"key": r.key, "result": "rejected", "why": why})
+                continue
+            c.execute("INSERT INTO node_journal (machine_id, key, kind, at, received_at) VALUES (?, ?, ?, ?, ?)",
+                      (mid, r.key, r.kind, r.at, now))
+            out.append({"key": r.key, "result": "ok"})
+    return {"records": out}
+
+
+def _secret_used(c: sqlite3.Connection, p, machine: str, r, now: float) -> str | None:
+    """A use of a seal the node kept, in the item's log at the node's time (no later than now) and marked with when core
+    heard; None once it's logged, else why not. `by` is the extension it was for, which must be installed on this
+    machine, and its robot in the node's workspace for a named item. The grant isn't checked again: the use was made
+    while the node held it, and the log says when one came after the item was revoked."""
+    name, secret, ext = r.body.get("name"), r.body.get("secret"), r.body.get("extension")
+    if not isinstance(name, str) or type(secret) is not int or not (ext is None or isinstance(ext, str)):
+        return "secret.used names its item (name), version (secret) and extension"
+    m = EXTENSION_ITEM.fullmatch(name)
+    owner = ext if ext is not None else (m.group(1) if m else None)
+    if owner is None or r.by != owner:
+        return "secret.used is by the extension it was used for"
+    try:
+        machine, ws = _for_extension(c, p, machine, owner)
+    except ApiError as e:
+        return e.message
+    robot = _robot(c, owner, ws) if ext is not None else None
+    if ext is not None and robot is None:
+        return f"{owner} has no robot in this workspace"
+    it = c.execute("SELECT * FROM vault_items WHERE name = ? AND workspace_id = ?", (name, ws)).fetchone()
+    s = vault.get(c, secret) if it is not None else None
+    if s is None or s["item_id"] != it["id"]:
+        return f"no version {secret} of {name} here"
+    at = min(r.at, now)
+    after = " after it was revoked" if it["revoked_at"] is not None and it["revoked_at"] < at else ""
+    vault.log(c, "run", secret=s, member_id=robot["id"] if robot else p.member_id, machine=machine,
+              detail=f"{owner}, by its node, from the seal it keeps{after}", at=at, reported_at=now)
+    return None
 
 
 @router.get("/node/jobs/{job}/secrets", include_in_schema=False)
