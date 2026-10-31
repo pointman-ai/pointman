@@ -137,7 +137,13 @@ struct State {
     themes: Option<mpsc::UnboundedSender<Value>>,
     /// Where `call_relay` frames go: agents' live sessions in calls across machines (callrelay.rs, VOICE-23).
     call_relay: Option<mpsc::UnboundedSender<pb::CallRelayFrame>>,
+    /// Called as a `vault` frame is read: the vault changed, so what the node keeps of it stops being used at once,
+    /// before any other frame is read (vault_cache.rs, MB-730).
+    vault: Option<VaultChanged>,
 }
+
+/// What a `vault` frame does ([`Stream::on_vault_frames`]).
+pub type VaultChanged = Arc<dyn Fn() + Send + Sync>;
 
 /// Who this node is, and where core is.
 #[derive(Debug, Clone)]
@@ -326,6 +332,11 @@ impl Stream {
         self.state.lock().unwrap().themes = Some(sink);
     }
 
+    /// From now on each `vault` frame from core calls `changed`, as it's read (MB-730).
+    pub fn on_vault_frames(&self, changed: VaultChanged) {
+        self.state.lock().unwrap().vault = Some(changed);
+    }
+
     /// One frame that isn't a call (a terminal's or a pane's), given as today's object: it goes as its Frame when the
     /// stream is up. False when it wasn't sent: no stream, not one of stream.proto's frames, or over [`MAX_FRAME`].
     pub fn send_frame(&self, frame: String) -> bool {
@@ -512,6 +523,19 @@ impl Stream {
         let said = self.state.lock().unwrap().offered;
         self.attach(tx, said);
         rx
+    }
+
+    /// For other modules' tests: the stream gone, as when core is unreachable.
+    #[cfg(test)]
+    pub(crate) fn disconnect_for_test(&self) {
+        self.detach();
+    }
+
+    /// For other modules' tests: a frame core sent, read as the stream reads it.
+    #[cfg(test)]
+    pub(crate) fn core_sent_for_test(&self, today: &Value) {
+        let (orders, _) = mpsc::unbounded_channel();
+        self.on_frame(&serde_json::to_string(&frames::typed(today).expect("one of stream.proto's")).unwrap(), &orders);
     }
 
     /// For other modules' tests: a frame the node sent, as today's object (`{"t": "call", …}`), as their checks read it.
@@ -768,6 +792,10 @@ impl Stream {
                 }
             }
             K::Error(e) => warn!("core: {}", e.message),
+            K::Vault(_) => match self.state.lock().unwrap().vault.clone() {
+                Some(changed) => changed(),
+                None => debug!("a vault frame, but nothing here keeps the vault"),
+            },
             K::NodeWelcome(_) => debug!("a second welcome"),
             _ => debug!("ignoring a frame that isn't the node's"),
         }

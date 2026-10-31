@@ -373,6 +373,7 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
         "error" => pb::ErrorFrame { message: text(d.get("error")?)?, ..Default::default() }.into(),
         "config" => config(v)?.into(),
         "themes" => themes(v)?.into(),
+        "vault" => vault(v)?.into(),
         "gap" => pb::GapFrame { cursor: id!(EventRef, text(d.get("cursor")?)?).into(), ..Default::default() }.into(),
         "term" => term(v)?.into(),
         "term_ctl" => term_ctl(v)?.into(),
@@ -553,6 +554,11 @@ pub fn config(v: &Value) -> Option<pb::ConfigFrame> {
 /// A themes frame (stream.rs matches it as JSON).
 pub fn themes(v: &Value) -> Option<pb::ThemesFrame> {
     Some(pb::ThemesFrame { version: int(v.get("version")?)?, ..Default::default() })
+}
+
+/// A vault frame (MB-730): the workspace's vault changed, so what the node keeps of it is checked again.
+pub fn vault(v: &Value) -> Option<pb::VaultFrame> {
+    Some(pb::VaultFrame { version: int(v.get("version")?)?, ..Default::default() })
 }
 
 /// A terminal's bytes (terminals.rs reads and writes them as JSON).
@@ -1084,6 +1090,7 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::Error(e) => json!({"t": "error", "error": e.message}),
         K::Config(c) => json!({"t": "config", "version": c.version}),
         K::Themes(c) => json!({"t": "themes", "version": c.version}),
+        K::Vault(c) => json!({"t": "vault", "version": c.version}),
         K::Gap(g) => json!({"t": "gap", "cursor": g.cursor.id}),
         K::Term(t) => json!({"t": "term", "id": t.terminal.id, "seq": t.seq, "data": B64.encode(&t.data)}),
         K::TermCtl(x) => term_ctl_out(x)?,

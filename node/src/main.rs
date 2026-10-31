@@ -42,6 +42,7 @@ mod health;
 mod hooks;
 mod irohpaths;
 mod joined;
+mod journal; // MB-730: what the node did without core, told afterwards
 mod jobparams; // TYPES-6: each job kind's params and result typed, from and to today's JSON
 mod jobs;
 mod limits;
@@ -87,6 +88,7 @@ mod themes;
 mod traces; // MB-669: each run's events to core as it works, its log at its end, and backfill
 mod types; // TYPES-4: core's API as Rust types, from proto/
 mod usage;
+mod vault_cache; // MB-730: the seals of the vault this node keeps, used without asking core
 mod uv;
 mod video;
 mod wakes;
@@ -1181,6 +1183,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let (shutdown_tx, shutdown) = watch::channel(false);
     let config_stop = shutdown.clone(); // app.toml's follower ends with the node too (MB-366)
     let themes_stop = shutdown.clone(); // and the themes folder's (MB-382)
+    let vault_stop = shutdown.clone(); // and the vault cache's syncs and journal (MB-730)
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let machine = link.machine.clone();
     let machine_name = link.machine.clone();
@@ -1300,6 +1303,8 @@ async fn run(a: RunArgs) -> Result<()> {
         // config (a test's starts it at its first call)
         x.start_calls(own_config);
         x.start();
+        // the seals of the vault it keeps, in step with core, and their uses journalled to it (MB-730)
+        x.follow_vault(vault_stop);
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());
         // runs granted an MCP server it serves get it through the node (MB-256)
