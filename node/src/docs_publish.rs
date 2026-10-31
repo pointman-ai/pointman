@@ -367,6 +367,7 @@ async fn run(argv: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<Str
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

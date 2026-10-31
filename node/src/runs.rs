@@ -1749,6 +1749,7 @@ fn read_from(path: &Path, pos: u64) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1796,7 +1797,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn failed_key_preparation_prevents_initial_and_every_retry_launch() {
         use std::os::unix::fs::PermissionsExt;

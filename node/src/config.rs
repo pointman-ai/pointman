@@ -111,6 +111,7 @@ pub fn default_socket() -> PathBuf {
 }
 
 /// This computer's name, before the first dot (as config.py's `os.uname().nodename.split(".")[0]`).
+#[cfg(unix)]
 pub fn short_hostname() -> Option<String> {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer is valid for its whole length; gethostname writes at most that much.
@@ -120,6 +121,14 @@ pub fn short_hostname() -> Option<String> {
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let name = String::from_utf8_lossy(&buf[..end]);
+    let short = name.split('.').next().unwrap_or("").trim();
+    (!short.is_empty()).then(|| short.to_string())
+}
+
+/// Windows: COMPUTERNAME, before the first dot.
+#[cfg(windows)]
+pub fn short_hostname() -> Option<String> {
+    let name = std::env::var("COMPUTERNAME").ok()?;
     let short = name.split('.').next().unwrap_or("").trim();
     (!short.is_empty()).then(|| short.to_string())
 }

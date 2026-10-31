@@ -193,24 +193,6 @@ pub fn end(pid: u32, hard: bool) -> io::Result<()> {
     }
 }
 
-/// This computer's name, whole (gethostname). Windows: COMPUTERNAME.
-pub fn hostname() -> Option<String> {
-    #[cfg(unix)]
-    {
-        let mut buf = [0u8; 256];
-        // SAFETY: the buffer is valid for its whole length; gethostname writes at most that much.
-        if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
-            return None;
-        }
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        Some(String::from_utf8_lossy(&buf[..end]).into_owned())
-    }
-    #[cfg(windows)]
-    {
-        std::env::var("COMPUTERNAME").ok()
-    }
-}
-
 /// Bytes free to this user on the volume `dir` is on (statvfs's f_bavail × f_frsize). Windows: GetDiskFreeSpaceExW.
 pub fn free_bytes(dir: &Path) -> io::Result<u64> {
     #[cfg(unix)]

@@ -117,7 +117,6 @@ pub fn write_program(bytes: &[u8], dest: &Path) -> Result<(), String> {
 /// ((its url, the sha-256 it must have)) only when it has it. Nothing is left beside it either way.
 fn write_streamed(mut from: impl Read, dest: &Path, check: Option<(&str, &str)>) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     let dir = dest.parent().ok_or_else(|| format!("{} has no folder", dest.display()))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

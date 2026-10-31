@@ -56,3 +56,22 @@ jobs:
             node -> target
             crates/pointman-vault -> target
       - run: sh node/scripts/check-windows.sh
+
+  # the same commit still builds clean on Linux (warnings are errors, as the node's suite has them), since the
+  # Windows work moves Unix code about
+  unix:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - run: cargo --version
+        working-directory: node
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: node -> target
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: node

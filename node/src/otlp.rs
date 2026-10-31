@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -112,6 +113,7 @@ impl On {
 }
 
 /// This node's key for the relay: made once, owner-only, and kept.
+#[cfg(unix)]
 fn key(dir: &Path) -> std::io::Result<String> {
     let path = dir.join("otlp.key");
     if let Ok(k) = std::fs::read_to_string(&path) {
@@ -129,6 +131,12 @@ fn key(dir: &Path) -> std::io::Result<String> {
     f.write_all(k.as_bytes())?;
     std::fs::rename(&new, &path)?;
     Ok(k)
+}
+
+/// Windows: the key is owner-only, which isn't there yet (MB-361), so no relay key and no exporter.
+#[cfg(windows)]
+fn key(dir: &Path) -> std::io::Result<String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", dir.join("otlp.key").display())))
 }
 
 /// The relay, once core says it passes telemetry on. Until then, and for good when it never does, sessions

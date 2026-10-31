@@ -848,6 +848,7 @@ pub(crate) async fn start_async(cmd: &mut tokio::process::Command) -> std::io::R
     }
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -1031,7 +1032,6 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert_eq!(installed(&s), []);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_native_claude_the_person_installed_is_theirs() {
         let mut s = scratch("native-theirs");
@@ -1126,7 +1126,6 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert!(at.is_file());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_copy_from_npm_before_is_still_the_node_s_and_its_upgrade_is_the_release() {
         // `pm add codex` from before: npm's package in the node's folder

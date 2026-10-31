@@ -151,6 +151,7 @@ pub fn settings(
            "deniedMcpServers": denied.into_iter().map(|n| json!({"serverName": n})).collect::<Vec<_>>()})
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
