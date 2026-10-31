@@ -14,6 +14,7 @@ final class Panels: TileTree {
             let left = oldValue.panesLeft(for: tree)
             if !left.isEmpty { panesLeft?(left) }
             sides.keep(in: tree)                  // a panel on another thread closes the side thread in it
+            if tree.count != count { count = tree.count }
         }
     }
     private(set) var focused: UUID
@@ -64,9 +65,12 @@ final class Panels: TileTree {
         }
         lastThread = tree.leaves.first { $0.content?.isMainThread == true }?.id
         isSingle = tree.count == 1
+        count = tree.count
     }
 
-    var count: Int { tree.count }
+    /// how many panels: kept as isSingle is, so the split view (its panels up in the header) isn't evaluated again for
+    /// each thread picked (VEL-2)
+    private(set) var count = 1
     /// one panel: kept, not worked out from `tree`, since the Panels menu reads it (a menu that read the tree was
     /// rebuilt on every thread picked, which made clicks slow; 1018 [4469])
     private(set) var isSingle = true

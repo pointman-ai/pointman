@@ -222,7 +222,10 @@ final class Navigator {
             Perf.start("thread-\(id)")
             Requests.shared.clicked("thread \(id)")
         }
-        if thread != id { detailPath = []; pageFull = false }
+        if thread != id {                 // set only when they change: each set re-evaluates what reads them (VEL-2)
+            if !detailPath.isEmpty { detailPath = [] }
+            if pageFull { pageFull = false }
+        }
         thread = id
         self.focus = focus
     }

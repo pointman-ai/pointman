@@ -235,12 +235,7 @@ struct ThreadView: View {
                 }
                 if !Task.isCancelled { land(post) }
             }
-            .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
-                if let jump, jump.thread == threadId { go(to: jump.inThread) }
-            }
-            .onChange(of: ThreadOpens.shared.latest) { _, open in    // opened again while it's open (its row in the list)
-                if let open, open.thread == threadId, open.root == nil { reopened(open) }
-            }
+            .modifier(OpenAsks(threadId: threadId, go: { go(to: $0) }, reopened: { reopened($0) }))
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
                     try? await Task.sleep(for: .milliseconds(300))
@@ -1221,6 +1216,25 @@ struct MessageAttachmentsView: View {
         }
         .navigationTitle("\(message?.attachmentCount ?? 0) files")
         .task { message = try? await model.api?.message(messageId) }
+    }
+}
+
+/// The asks to jump to a post or open a thread, watched in a modifier of their own (VEL-2): read in ThreadView's scroll
+/// view, each click on a thread (an open ask) evaluated the open thread's scroll view again, just before the new thread
+/// took its place.
+private struct OpenAsks: ViewModifier {
+    let threadId: Int
+    let go: (Int) -> Void
+    let reopened: (ThreadOpen) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
+                if let jump, jump.thread == threadId { go(jump.inThread) }
+            }
+            .onChange(of: ThreadOpens.shared.latest) { _, open in    // opened again while it's open (its row in the list)
+                if let open, open.thread == threadId, open.root == nil { reopened(open) }
+            }
     }
 }
 
