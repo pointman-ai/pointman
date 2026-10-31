@@ -38,9 +38,9 @@ from ..server.v1 import common as v1_common, conversations as v1_conv
 from ..server.v1.models import NewDM
 from . import refs, text
 from .doors import descriptors, doors
+from .routes import Call, from_text, kind_of, message, violations
 
 log = logging.getLogger(__name__)
-from .routes import Call, from_text, kind_of, message, violations
 
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
@@ -360,12 +360,14 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 raise ToolError(str(e.detail)) from None
             except ValidationError as e:
                 raise ToolError(str(e)) from None
+            except board.BoardError as e:          # words for the caller ("this post's words are in 3 blocks: …")
+                raise ToolError(str(e)) from None
             except Exception as e:  # noqa: BLE001 - anything else is core's own failure: said in words, with a ref
                 # MB-765: MCP answered only "Error executing tool <name>", and the caller had nothing to go on (MB-763)
                 ref = f"err_{uuid.uuid4().hex[:10]}"
                 log.exception("%s failed (%s)", door["mcp"], ref)
                 raise ToolError(f"Core failed on {door['mcp']} ({type(e).__name__}): its log has the details under "
-                                f"{ref}. Retrying won't help until it's fixed: tell shipwright the ref.") from None
+                                f"{ref}. Retrying won't help until it's fixed: give the ref to whoever runs this Pointman.") from None
             return text.view(out)
 
     params = [inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context)]
