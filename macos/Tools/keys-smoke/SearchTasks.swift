@@ -33,7 +33,8 @@ import SwiftUI
         }
         if method == "POST", path.hasSuffix("/posts:search") {           // as core answers "AGC-16": that task alone
             var found: [String: Any] = ["posts": [post], "threads": [thread], "linked": linked]
-            if !older.withLock({ $0 }) { found["items"] = [["task": TypedJSON.id("task", 16)]] }
+            // an ItemRef: the task's id alone (TYPES-20)
+            if !older.withLock({ $0 }) { found["items"] = [TypedJSON.id("task", 16)] }
             return (200, TypedJSON.data(found))
         }
         if method == "GET", path.contains("/threads/thr_160") { return (200, head) }

@@ -334,6 +334,7 @@ struct ClickStub: ClientTransport {
     for (n, row) in rows.enumerated() {
         guard let s = spots(rowFrame(table, row), px, skip: skip, line: line) else {
             check("clicks: \(place) row \(row) has words to click", false, "frame \(rowFrame(table, row))")
+            keepMarked(px, [], "\(place) row \(row), no words")            // with KEYS_SMOKE_SHOTS: the window as the check saw it
             continue
         }
         let onText = n % 2 == 0, p = onText ? s.text : s.padding

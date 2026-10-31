@@ -595,7 +595,7 @@ final class SidebarCore: @unchecked Sendable {
     /// GetConfig's and UpdateConfig's answer: the settings, and who changed them last (james, in `linked`)
     private func config() -> [String: Any] {
         var c: [String: Any] = ["version": version, "values": values, "updatedBy": ["id": "mem_9"]]
-        if let device { c["device"] = device }
+        if let device { c["device"] = ["name": device] }          // a DeviceRef (TYPES-20)
         return ["config": c, "linked": ["members": [["id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"]]]]
     }
 
@@ -5306,6 +5306,11 @@ Task { @MainActor in
         // and records alike (a post opens its thread, a record leaves it), ↩ on a record presses its button (a terminal
         // this app didn't open says why it can't show it), and e dismisses a done record only, its seen going to core
         // (unreachable here, so it comes back and says so)
+        // core answers ListCalls here, with none (opening thread 101 asks for its call, and an unreachable core's no would be
+        // the first notice, ahead of the one this section waits for)
+        let keptCallsAPI = model.calls.api
+        model.calls.api = CallStartCore()
+        defer { model.calls.api = keptCallsAPI }
         let asked = decode(Message.self, ["id": 9001, "channel_id": 3, "thread_id": 101, "author": member(5, "configurate", "Configurate"),
                                           "body": "@james which one?", "kind": "message", "meta": [:], "created_at": now - 60,
                                           "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],

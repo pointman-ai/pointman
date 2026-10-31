@@ -239,7 +239,7 @@ func controlled(holding: Bool, reason: String? = nil) -> Frame {
     banner.start(model: { model })
     func event(_ machine: String, until: Double?) -> BoardEvent? {   // pane.controlled, as ListEvents sends it (TYPES-11)
         var control: [String: Any] = ["machine": ["name": machine], "extension": ["id": "screen"], "pane": ["id": "pane_31"],
-                                      "by": TypedJSON.id("mem", 9), "device": "James's iPad"]
+                                      "by": TypedJSON.id("mem", 9), "device": ["name": "James's iPad"]]
         if let until { control["until"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: until)) }
         return TypedJSON.event("c1", "pane.controlled", control, linked: ["members": [TypedJSON.james]])
     }
