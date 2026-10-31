@@ -4884,7 +4884,7 @@ Task { @MainActor in
             await settle(0.3)
             zooms.append(AppZoom.current)
         }
-        check("⌘= ⇧⌘= ⌘- ⌘- ⌘0: 110% 125% 110% 100% 100%", zooms == [1.1, 1.25, 1.1, 1, 1], "\(zooms)")
+        check("⌘= ⇧⌘= ⌘- ⌘- ⌘0: 112.5% 125% 112.5% 100% 100%", zooms == [1.125, 1.25, 1.125, 1, 1], "\(zooms)")
         UserDefaults.standard.set(1.5, forKey: AppZoom.key)
         await settle(0.5)
         let zoomed = zoomBox(window.contentView!)
