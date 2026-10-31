@@ -37,10 +37,11 @@ extension AppModel {
         linkAsked = LinkTaskAsk(message: post, inSheet: inSheet)
     }
 
-    /// The tasks a post was given: those it has that its words don't name. Core refuses to unlink the others.
+    /// The tasks a post was given: those it has that its words don't name (core refuses to unlink the others). A ref
+    /// written in the words counts as named, whether or not its project's key is one the app has loaded.
     func unlinkable(_ post: Message) -> [PostTask] {
         guard !post.deleted else { return [] }
-        let named = Set(TaskRefs.refs(in: post.body, keys: Set(projects.projects.compactMap(\.ref)).union(TaskRefs.keys)))
+        let named = Set(post.body.matches(of: /\b[A-Z][A-Z0-9]*-\d+\b/).map { String($0.0) })
         return post.tasks.filter { t in t.ref.map { !named.contains($0) } ?? true }
     }
 
