@@ -94,9 +94,10 @@ class Call:
 
 
 def kind_of(p) -> int:
-    """The caller as options.proto's Caller: a person through an app, a node (node_binding's one rule: a node token, or
-    a daemon's with no kind), or an agent."""
-    return 1 if p.token_kind == "app" else 3 if node_binding.is_node(p) else 2
+    """The caller as options.proto's Caller: a person through an app (or a node reading as its machine's owner,
+    v1/common.py reads_as_owner), a node (node_binding's one rule: a node token, or a daemon's with no kind), or an
+    agent."""
+    return 1 if p.token_kind == "app" or p.reads_for else 3 if node_binding.is_node(p) else 2
 
 
 def not_theirs(req, caller: int) -> str | None:

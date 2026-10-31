@@ -7,6 +7,8 @@ Kept for what matters to safety, not for every read or post (the board itself re
   pointman.ai/privacy says deleted content goes);
 - **apps signed out**, tokens made and revoked;
 - **machines approved or rejected** for the vault, and secrets revoked or taken away;
+- **a node reading as its machine's owner** (their Needs you and events, DMs among them: PT-16), once a machine an
+  hour for each of what it reads;
 - **agents spawned and despawned**, and runs stopped;
 - **decisions answered**.
 Each entry says who (member and, when known, the token and its kind), what, on what, and when.

@@ -90,6 +90,7 @@ class Principal:
     member_name: str
     token_id: int | None = None
     token_kind: str | None = None   # app | node | agent (db.migrate_workspaces); read, a read card's (approvals.py)
+    reads_for: str | None = None    # the machine whose node reads as its owner (v1/common.py reads_as_owner, PT-6)
 
     @property
     def admin(self) -> bool:

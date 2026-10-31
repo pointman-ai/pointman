@@ -127,10 +127,23 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
   too, so an id from another workspace finds nothing.
 - **A node's token reads, never writes** (MB-549; shipwright, thread 2800 [16911]): the routes people and agents
   use (`actor`) take a node's token for a GET, as its machine's own member, an agent, so it sees what an agent
-  in no DM sees, and James's Needs you and DMs only through his read card (below). `actor` checks the method,
-  not a list of routes; any other method is the same 403, "nodes don't read or post; an app or an agent does".
-  None of its GETs writes as a reader (no read mark, presence or seen stamp: tests/test_node_reads.py checks
-  every one). The only write a GET makes is a project file's revision, which is no reader's.
+  in no DM sees, and James's Needs you and DMs only as its machine's owner (next) or through his read card
+  (below). `actor` checks the method, not a list of routes; any other method is the same 403, "nodes don't read
+  or post; an app or an agent does". None of its GETs writes as a reader (no read mark, presence or seen stamp:
+  tests/test_node_reads.py checks every one). The only write a GET makes is a project file's revision, which is
+  no reader's.
+- **A node reads as its machine's owner** (PT-6; James, thread 4555 [28663]): a node's GET with
+  `Pointman-Reads-As: owner` reads as the owner of the machine its token is bound to (`approvals.person_for`, one
+  of the workspace's owners), with no read card, for `pm`'s view: `GET …/needsYou`, `…/needRecords` and `…/events`
+  only, every query as before, in that machine's workspace. Their DMs are among the events, as they are for them.
+  `common.caller` makes it a read card's kind of principal (`read`: GETs only, never MCP) on the node's token, so
+  the rate limit stays the node's; the owner isn't stamped seen, and nothing is written but the audit's row
+  (PT-16): `node.read_as_owner` on the owner, by the node, with `{machine, read}`, at a machine's first read of
+  each kind (Needs you, records, events) in each clock hour, so the owner sees when and from where, DMs included
+  (one a read would be one every few seconds). Any
+  other route or method, a token that isn't a node's, one bound to no machine, another workspace, or a machine
+  with no owner: 403 `forbidden`, saying which. Without the header a node reads as itself
+  (tests/test_node_owner_reads.py).
 
 **Routes so far:**
 
