@@ -1174,6 +1174,9 @@ CREATE INDEX IF NOT EXISTS vault_log_item ON vault_log(item_id, id);
 -- a use a node made of what it keeps of the vault, told afterwards (MB-730): `at` is when the node used it,
 -- reported_at when core heard (NULL for every use core gave out itself)
 ALTER TABLE vault_log ADD COLUMN IF NOT EXISTS reported_at double precision;
+-- when core last gave a version to a machine, which a use the node tells afterwards must follow (v1/secrets.py)
+CREATE INDEX IF NOT EXISTS vault_log_given ON vault_log(secret_id, machine_id, at)
+    WHERE action = 'run' AND reported_at IS NULL;
 -- what nodes told core afterwards (POST /v1/node/journal, MB-730): each record once, by its node's key, so a
 -- journal sent again changes nothing; kept a week, longer than a node keeps a record core has taken
 CREATE TABLE IF NOT EXISTS node_journal (

@@ -81,7 +81,12 @@ the call, as now. A hit takes ~0 ms.
   was for, installed on that machine (and its robot in the workspace for a named item), and the version the item's.
   The grant isn't checked again, since the use was made while the node held it; core logs it in the item's log at the
   node's time (never later than core's), with `vault_log.reported_at` = when core heard, and "after it was revoked"
-  when it was. Rejected records go to `rejected.jsonl` and the node's log.
+  when it was. Its `at` must fall within the hour after core last gave that version to that machine (5 minutes' clock
+  skew allowed), so a node can't date a use before a revoke it came after. Rejected records go to `rejected.jsonl` and
+  the node's log.
+- Core refusing the node's token empties the cache at once, with no offline minutes (shipwright's review [28970]): the
+  stream's handshake answered 401 or 403, a close with 4401 or 4403, a call made with the node's own token answered
+  401, or a 401 or 403 to the sync. A 403 to one item's fetch forgets only that item's seal.
 - `local.vault_offline_minutes` in agent.toml (0 to 60, default 10).
 
 ## 2. Same-machine files (share_file 4.0 s p50 / 12.7 s p95; the app's fetch 161 ms p50 + the download)

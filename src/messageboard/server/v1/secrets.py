@@ -382,8 +382,8 @@ def _robot(c: sqlite3.Connection, extension: str, ws: int):
 def _cacheable(cur) -> bool:
     """Whether the node may keep a seal and use it again without asking (MB-730; shipwright's condition 2, thread
     26805 [27624]): only a plain grant's, which is all this route gives (a robot's own grant, or an extension's own
-    item on its machine), of a vault item's version with no expiry. One-off shares, tickets, reveals, saves and reseals never come
-    through here, and nothing that needs a person's approval does."""
+    item on its machine), of a vault item's version with no expiry. One-off shares, tickets, reveals, saves and
+    reseals never come through here, and nothing that needs a person's approval does."""
     return cur["item"] is not None and cur["expires_at"] is None
 
 
@@ -425,6 +425,8 @@ def node_vault_sync(body: NodeVaultSync, p=Depends(node), c: sqlite3.Connection 
 
 
 JOURNAL_KEEP = 7 * 86400       # a record's key is kept this long: a node sends one again only until core has taken it
+KEPT_AT_MOST = 3600            # a node uses a seal it keeps at most this long after core gave it (vault_cache.rs TTL)
+CLOCK_SKEW = 300               # how far a node's clock may be from core's, for when it says it used one
 
 
 @router.post("/node/journal", include_in_schema=False)
@@ -450,7 +452,7 @@ def node_journal(body: NodeJournal, p=Depends(node), c: sqlite3.Connection = Dep
             if c.execute("SELECT 1 FROM node_journal WHERE machine_id = ? AND key = ?", (mid, r.key)).fetchone():
                 out.append({"key": r.key, "result": "dup"})
                 continue
-            why = (_secret_used(c, p, machine, r, now) if r.kind == "secret.used"
+            why = (_secret_used(c, p, machine, mid, r, now) if r.kind == "secret.used"
                    else f"{r.kind!r} isn't a kind core takes")
             if why is not None:
                 out.append({"key": r.key, "result": "rejected", "why": why})
@@ -461,11 +463,13 @@ def node_journal(body: NodeJournal, p=Depends(node), c: sqlite3.Connection = Dep
     return {"records": out}
 
 
-def _secret_used(c: sqlite3.Connection, p, machine: str, r, now: float) -> str | None:
+def _secret_used(c: sqlite3.Connection, p, machine: str, mid: int, r, now: float) -> str | None:
     """A use of a seal the node kept, in the item's log at the node's time (no later than now) and marked with when core
     heard; None once it's logged, else why not. `by` is the extension it was for, which must be installed on this
     machine, and its robot in the node's workspace for a named item. The grant isn't checked again: the use was made
-    while the node held it, and the log says when one came after the item was revoked."""
+    while the node held it, and the log says when one came after the item was revoked. Its time must be within the
+    hour after core last gave that version to this machine (its clock up to CLOCK_SKEW off), so a node can't date a
+    use before a revoke it came after (shipwright's review, thread 28818 [28970])."""
     name, secret, ext = r.body.get("name"), r.body.get("secret"), r.body.get("extension")
     if not isinstance(name, str) or type(secret) is not int or not (ext is None or isinstance(ext, str)):
         return "secret.used names its item (name), version (secret) and extension"
@@ -484,6 +488,11 @@ def _secret_used(c: sqlite3.Connection, p, machine: str, r, now: float) -> str |
     s = vault.get(c, secret) if it is not None else None
     if s is None or s["item_id"] != it["id"]:
         return f"no version {secret} of {name} here"
+    given = c.execute("""SELECT MAX(at) FROM vault_log WHERE secret_id = ? AND machine_id = ? AND action = 'run'
+                         AND reported_at IS NULL AND at <= ?""", (s["id"], mid, r.at + CLOCK_SKEW)).fetchone()[0]
+    if given is None or r.at > given + KEPT_AT_MOST + CLOCK_SKEW:
+        return (f"secret.used at {r.at:.0f}: core didn't give {machine} version {secret} of {name} in the hour before "
+                "(a kept seal is used an hour at most)")
     at = min(r.at, now)
     after = " after it was revoked" if it["revoked_at"] is not None and it["revoked_at"] < at else ""
     vault.log(c, "run", secret=s, member_id=robot["id"] if robot else p.member_id, machine=machine,

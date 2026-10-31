@@ -196,6 +196,18 @@ impl VaultCache {
         self.st.lock().unwrap().checked.remove(&file);
     }
 
+    /// Core refused this node's token (revoked, or it speaks for another machine): every kept seal is deleted at once,
+    /// so none is used in the offline minutes either (shipwright's review, thread 28818 [28970]).
+    pub fn refused(&self) {
+        let mut st = self.st.lock().unwrap();
+        for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if is_entry(&e.path()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        st.checked.clear();
+    }
+
     /// Core said the vault changed (a `vault` frame): nothing kept is used until core has checked it.
     pub fn changed(&self) {
         let now = (self.clock)();
@@ -449,6 +461,19 @@ mod tests {
         let (asked, held) = f.cache.held();
         f.cache.synced(asked, &held, &[]);
         assert!(f.hit("rota.work", "rota", "node"));
+    }
+
+    #[test]
+    fn a_refused_token_deletes_every_kept_seal_with_no_offline_minutes() {
+        let f = Fixture::new("refused");
+        f.cache.keep("key+token", &f.kept("rota.work", "rota", "node"));
+        f.cache.keep("key+token", &f.kept("MIXPANEL", "spacesheep", "robot"));
+        f.cache.down();
+        assert!(f.hit("rota.work", "rota", "node"), "the offline minutes, before");
+        f.cache.refused();
+        assert!(matches!(f.cache.lookup("key+token", "rota.work", "rota", "node"), Lookup::Miss));
+        assert!(matches!(f.cache.lookup("key+token", "MIXPANEL", "spacesheep", "robot"), Lookup::Miss));
+        assert_eq!(f.cache.held().1.len(), 0, "deleted from disk");
     }
 
     #[test]

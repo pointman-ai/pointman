@@ -2617,6 +2617,10 @@ impl Extensions {
         if status == 404 {
             return Ok(None);
         }
+        if status == 403 {
+            // no grant now: what's kept of this one goes (a 401, the node's token, empties it all: follow_vault)
+            self.vault_cache.forget(name, extension, caller);
+        }
         if status >= 300 {
             return Err(format!("core answered {status} for {name}"));
         }
@@ -2665,6 +2669,12 @@ impl Extensions {
             let body = json!({"machine": self.opts.machine, "held": list});
             let got = match self.core("POST", "/v1/node/vault/sync", Map::new(), Some(body)).await {
                 Ok((200, got)) => got,
+                // the route refuses only the node itself (not a node's token, another machine's): nothing kept is used
+                Ok((status @ (401 | 403), _)) => {
+                    warn!("vault cache: core answered {status} to a sync; every kept seal is deleted");
+                    self.vault_cache.refused();
+                    return false;
+                }
                 Ok((status, _)) => {
                     warn!("vault cache: core answered {status} to a sync; what's kept isn't used until it answers");
                     return false;
@@ -2698,9 +2708,9 @@ impl Extensions {
     }
 
     /// Keeps what's kept of the vault in step with core (MB-730): a `vault` frame stops every use of it as the stream
-    /// reads it, and a sync follows; the stream coming up does the same, and it going down starts the offline limit. A
-    /// sync that fails is tried again a minute later. Uses go to the journal, which this sends to core too. Ends when
-    /// `stop` turns true.
+    /// reads it, and a sync follows; the stream coming up does the same, and it going down starts the offline limit.
+    /// Core refusing the node's token deletes everything kept at once. A sync that fails is tried again a minute later.
+    /// Uses go to the journal, which this sends to core too. Ends when `stop` turns true.
     pub fn follow_vault(self: &Arc<Self>, stop: watch::Receiver<bool>) {
         let nudge = Arc::new(tokio::sync::Notify::new());
         {
@@ -2709,6 +2719,8 @@ impl Extensions {
                 cache.changed();
                 nudge.notify_one();
             }));
+            let cache = self.vault_cache.clone();
+            self.stream.on_refused(Arc::new(move || cache.refused()));
         }
         self.journal.follow(self.stream.clone(), self.opts.machine.clone(), stop.clone());
         let x = self.clone();
@@ -3631,6 +3643,54 @@ env = "VAULT_FIXTURE_KEY"
     }
 
     #[tokio::test]
+    async fn a_refused_token_empties_the_cache_at_once_with_no_offline_minutes() {
+        // shipwright's review [28970]: a revoked node token stops kept uses now, not 10 minutes later
+        let mut n = CacheNode::new("refused", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        // core no longer knows the node's token: a call made with it is answered 401
+        let home = "/v1/node/vault/rota.home";
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(&mut n.rx, &n.x.stream, vec![(home, 401, json!({"detail": "that token isn't recognised"}))])
+        );
+        assert!(got.is_err());
+        assert_eq!(n.kept(), 0, "every kept seal is deleted at once");
+        n.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let error = n.x.open_secret("rota.work", "rota", true).await.unwrap_err();
+        assert!(error.contains("didn't answer") && !error.contains("rota-fixture-secret"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_grant_core_refuses_now_forgets_only_that_seal() {
+        let mut n = CacheNode::new("forbidden", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        let home = n.sealed("home-fixture-secret", 21);
+        let given = json!({"name": "rota.home", "secret": 21, "version": 1, "sealed": home, "cacheable": true});
+        let home_path = "/v1/node/vault/rota.home";
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(&mut n.rx, &n.x.stream, vec![(home_path, 200, given)])
+        );
+        assert_eq!(got.unwrap(), "home-fixture-secret");
+        assert_eq!(n.kept(), 2);
+        // core says the vault changed; then a use of rota.home is refused (its grant is gone): only it goes
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 1}));
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(
+                &mut n.rx,
+                &n.x.stream,
+                vec![(home_path, 403, json!({"detail": "no grant"})), (SYNC, 200, json!({"stale": []}))]
+            )
+        );
+        assert!(got.unwrap_err().contains("403"));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.kept(), 1, "rota.work is still kept");
+    }
+
+    #[tokio::test]
     async fn a_rotated_seal_is_fetched_again_once_and_then_kept() {
         let mut n = CacheNode::new("rotate", "").await;
         n.use_it(vec![(ROTA, 200, n.given("v1", 17, true))]).await.0.unwrap();
@@ -3669,7 +3729,7 @@ env = "VAULT_FIXTURE_KEY"
     }
 
     #[tokio::test]
-    async fn a_kept_seal_costs_well_under_a_millisecond_to_use() {
+    async fn a_kept_seals_use_takes_milliseconds_not_a_trip_to_core() {
         // MB-730's before and after: a use asked core over the stream (~235 ms p50 on mac-m4, step 1's inventory in
         // thread 26805 [27606]); a kept one is opened here, journalled, and given
         let mut n = CacheNode::new("cost", "").await;

@@ -33,7 +33,7 @@ def installed(c, mac, *exts):
 
 def setup(env):
     """rota's own item (rota.work) and a named one spacesheep's robot is granted (MIXPANEL), both sealed for studio,
-    with both extensions installed there."""
+    with both extensions installed there, and each given to studio's node once (as it keeps them)."""
     from messageboard.server import robots, vault
 
     machine_ref(env)
@@ -45,6 +45,8 @@ def setup(env):
     with db.transaction(conn):
         vault.give(conn, "MIXPANEL", robot, jid)
     installed(env["client"], env["mac"], "rota", "spacesheep")
+    for name, q in (("rota.work", {}), ("MIXPANEL", {"extension": "spacesheep"})):
+        ok(env["client"].get(f"/v1/node/vault/{name}", params={"machine": "studio", **q}, headers=env["mac"]))
     return conn, jid, robot, own, named
 
 
@@ -132,6 +134,29 @@ def test_the_journal_logs_each_kept_use_once_at_the_nodes_time_marked_late(env):
     ok(c.post(JOURNAL, json={"machine": "studio", "records": [ahead]}, headers=mac))
     last = conn.execute("SELECT at, reported_at FROM vault_log WHERE reported_at IS NOT NULL ORDER BY id DESC").fetchone()
     assert last["at"] <= last["reported_at"]
+
+
+def test_the_journal_takes_a_use_only_within_the_hour_after_core_gave_that_seal(env):
+    """Shipwright's review [28970]: a node can't date a use before core gave it the seal (so before a revoke it came
+    after), nor longer after than a kept seal is used; a few minutes' clock skew either way is allowed."""
+    conn, _, _, own, _ = setup(env)
+    c, mac = env["client"], env["mac"]
+
+    def result(at):
+        r = record("rota.work", own, "rota", at=at)
+        return ok(c.post(JOURNAL, json={"machine": "studio", "records": [r]}, headers=mac))["records"][0]
+
+    now = time.time()
+    assert result(now - 60)["result"] == "ok", "a node clock a minute behind"
+    early = result(now - 3 * 3600)
+    assert early["result"] == "rejected" and "didn't give studio" in early["why"], early
+    with db.transaction(conn):           # core last gave it two hours ago
+        conn.execute("UPDATE vault_log SET at = at - 7200 WHERE secret_id = ? AND reported_at IS NULL", (own,))
+    late = result(time.time())
+    assert late["result"] == "rejected" and "an hour at most" in late["why"], late
+    assert result(time.time() - 7200 + 3000)["result"] == "ok", "within the hour after it"
+
+
 
 
 def test_the_journal_takes_a_use_made_before_a_revoke_and_says_one_after(env):
