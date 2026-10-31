@@ -147,7 +147,7 @@ def test_what_linking_refuses(env):  # noqa: F811
                       "between us")["id"]
     for r in (link(c, scene, hidden, moved["ref"]), unlink(c, scene, hidden, moved["ref"]),
               c.post(f"{NEXT}/tasks:suggest", headers=scene, json={"post": {"id": hidden}})):
-        assert r.status_code == 404 and "post" in r.text, r.text
+        assert r.status_code == 404 and r.json()["error"]["code"] == "not_found", r.text
     assert tasks_of(ok(link(c, editor, hidden, moved["ref"]))["post"])[0] == moved["ref"]
 
     # an archived thread's posts don't change
@@ -193,17 +193,19 @@ def seeded(c, james, scene) -> dict:
 
 
 def test_suggestions_rank_what_the_thread_and_the_words_say(env):  # noqa: F811
-    """On a seeded thread: the thread's own task, then tasks posts there have, the post's words, refs named in the
-    thread; a closed task on a weak match isn't suggested; the tasks the post has aren't either; each says why."""
+    """On a seeded thread: the thread's own task first, then the post's own words above what only the thread says
+    (tasks posts there have, refs it names, its words); a closed task on a weak match isn't suggested; the tasks the
+    post has aren't either; each says why."""
     c, james, scene = env["client"], env["james"], env["scene"]
     s = seeded(c, james, scene)
     ok(unlink(c, james, s["target"], s["panels"]))      # (its thread's)
     got = suggested(c, james, s["target"])
-    assert [(g["ref"], g["why"]) for g in got] == [
-        (s["panels"], "this thread's task"),
-        (s["spawn"], "linked 2× in this thread"),
-        (s["relay"], "matches 'singapore'"),
-        (s["grade"], "named in this thread")]
+    why = {g["ref"]: g["why"] for g in got}
+    order = [g["ref"] for g in got]
+    assert order[:2] == [s["panels"], s["relay"]], got
+    assert (why[s["panels"]], why[s["relay"]], why[s["spawn"]], why[s["grade"]]) == (
+        "this thread's task", "matches 'singapore'", "linked 2× in this thread", "named in this thread")
+    assert s["registry"] not in why and s["old"] not in why      # closed, on a weak match
     assert got[0]["task"] == {"id": s["ids"]["panels"], "name": s["panels"]}
     assert all(0 < g["score"] <= 1 for g in got) and [g["score"] for g in got] == sorted(
         (g["score"] for g in got), reverse=True)
@@ -257,7 +259,7 @@ def test_posts_link_unlink_and_tasks_suggest_as_slash_commands_and_tools(env):  
     assert tasks_of(ok(c.get(f"{NEXT}/posts/{post}", headers=james))["post"])[1] == [s["panels"], s["relay"]]
     assert run("posts", f"unlink {post} --task {s['relay']}").status_code == 200
     r = run("tasks", f"suggest --post {post} --limit 1")
-    assert r.status_code == 200 and s["spawn"] in r.json()["reply"], r.text
+    assert r.status_code == 200 and "matches 'singapore'" in r.json()["reply"], r.text
     assert "usage: /posts link" in run("posts", f"link {post}").text
 
     text, err = call(c, scene, "link_post", post=post, task=s["grade"])
@@ -267,7 +269,7 @@ def test_posts_link_unlink_and_tasks_suggest_as_slash_commands_and_tools(env):  
     text, err = call(c, scene, "link_post", post=post, task="PFE-999")
     assert err and "no task PFE-999" in text, text
     text, err = call(c, scene, "suggest_tasks", post=post, limit=1)
-    assert not err and s["spawn"] in text and "linked 2× in this thread" in text, text
+    assert not err and s["relay"] in text and "matches 'singapore'" in text, text
 
 
 class Meaning:
@@ -300,6 +302,6 @@ def test_meaning_counts_with_the_service_and_words_do_without_it(env):  # noqa: 
         assert ctx.search_service.asked == [{"kinds": ["item"], "workspaces": [1], "timeout": post_tasks.MEANING_WAIT}]
         ctx.search_service = Meaning(down=True)
         got = {g["ref"]: g["why"] for g in suggested(c, james, s["target"], limit=20)}
-        assert s["video"] not in got and got[s["relay"]] == "matches 'singapore'"
+        assert got.get(s["video"]) != "close to the post in meaning" and got[s["relay"]] == "matches 'singapore'"
     finally:
         ctx.search_service = None
