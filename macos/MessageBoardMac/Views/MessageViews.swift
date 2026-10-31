@@ -281,7 +281,9 @@ struct MessageRow: View {
             if showHeader {
                 profileLink { Avatar(member: message.author, size: 34) }
             } else {
-                Group {
+                // a ZStack, not a Group: an empty Group drops its frame, and the words then sat under the face at rest
+                // and jumped 44 pt on hover, moving every row below (MB-754)
+                ZStack {
                     if hovering { Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary) }
                 }
                 .frame(width: 34).padding(.top, 3)
