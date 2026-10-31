@@ -3,6 +3,9 @@
 //! its arguments, says a tool call, answers its prompt and the posts that follow, then exits when its
 //! input closes.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::os::unix::fs::PermissionsExt;

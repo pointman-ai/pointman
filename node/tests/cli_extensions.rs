@@ -2,6 +2,9 @@
 //! answers by route, packages and all. Each run has a scratch home and only fake `uv`, `launchctl`,
 //! `systemctl` and `claude` on its PATH, so nothing reaches this machine's node, its services or core.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

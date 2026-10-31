@@ -3,6 +3,9 @@
 //! the node with `oauth.load` and `oauth.save`), signed in from core and from a session, sessions'
 //! calls over `mcp.sock` and through `pointman mcp --server`, and two machines with one refresher.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::{Path, PathBuf};

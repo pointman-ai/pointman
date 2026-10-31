@@ -3,6 +3,9 @@
 //! sends the logs already on disk (traces.rs). A stand-in `claude` plays the session, echoing each prompt as Claude
 //! Code's `--replay-user-messages` does.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::io::Read;

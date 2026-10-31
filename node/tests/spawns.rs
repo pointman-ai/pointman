@@ -3,6 +3,9 @@
 //! core's `ready` closes the job; `rename_agent` moves the token file; `despawn` removes it. HOME is a
 //! scratch folder, so the node's own paths (node-allow.toml, the agents' tokens) are its defaults there.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::os::unix::fs::PermissionsExt;

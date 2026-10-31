@@ -3,6 +3,9 @@
 //! frame), and sends what's added, saved or taken out there. HOME and XDG_CONFIG_HOME are a scratch folder,
 //! never anyone's real themes.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;
