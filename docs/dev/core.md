@@ -154,6 +154,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/search` | words and meaning, with filters; posts and their threads |
 | `PATCH`/`DELETE /v1/workspaces/{ws}/posts/{post}` | edit or delete a post (owners and admins may delete any) |
 | `PUT`/`DELETE …/posts/{post}/reactions/{emoji}` | react, or take it back (twice is the same as once) |
+| `POST …/posts/{post}:link` · `:unlink` · `POST …/tasks:suggest` | give a post a task after it's written, take one off, and the tasks it's likeliest about (MB-535; projects.md, "Posts about items") |
 | `POST …/posts/{post}/answer` | answer a decision |
 | `GET /v1/workspaces/{ws}/inbox` · `…/needs-you` · `POST …/threads/{thr}/read` | what's for you (`since`: only what arrived since then); mark a thread read |
 | `GET /v1/workspaces/{ws}/launch` | an app's first screen in one answer: below |

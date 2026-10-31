@@ -1196,11 +1196,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/posts/{post.id}/reactions/{emoji}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}/reactions/{emoji}/delete(deleteReaction)`.
     func deleteReaction(_ input: Operations.DeleteReaction.Input) async throws -> Operations.DeleteReaction.Output
+    /// Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it has none or with `own`, else one of its other tasks. A task it has already changes nothing.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:link/post(linkPost)`.
+    func linkPost(_ input: Operations.LinkPost.Input) async throws -> Operations.LinkPost.Output
     /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:pin/post(pinPost)`.
     func pinPost(_ input: Operations.PinPost.Input) async throws -> Operations.PinPost.Output
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
+    func unlinkPost(_ input: Operations.UnlinkPost.Input) async throws -> Operations.UnlinkPost.Output
     /// Unpin a post you pinned.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unpin`.
@@ -1571,6 +1581,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:rank`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:rank/post(rankTaskByName)`.
     func rankTaskByName(_ input: Operations.RankTaskByName.Input) async throws -> Operations.RankTaskByName.Output
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
+    func suggestTasks(_ input: Operations.SuggestTasks.Input) async throws -> Operations.SuggestTasks.Output
     /// Move a task to another state, with why: the only way its state changes. Undo it with UndoMove.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:transition`.
@@ -5311,6 +5326,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it has none or with `own`, else one of its other tasks. A task it has already changes nothing.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:link`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:link/post(linkPost)`.
+    internal func linkPost(
+        path: Operations.LinkPost.Input.Path,
+        headers: Operations.LinkPost.Input.Headers = .init(),
+        body: Operations.LinkPost.Input.Body
+    ) async throws -> Operations.LinkPost.Output {
+        try await linkPost(Operations.LinkPost.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
@@ -5321,6 +5351,21 @@ extension APIProtocol {
         body: Operations.PinPost.Input.Body
     ) async throws -> Operations.PinPost.Output {
         try await pinPost(Operations.PinPost.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
+    internal func unlinkPost(
+        path: Operations.UnlinkPost.Input.Path,
+        headers: Operations.UnlinkPost.Input.Headers = .init(),
+        body: Operations.UnlinkPost.Input.Body
+    ) async throws -> Operations.UnlinkPost.Output {
+        try await unlinkPost(Operations.UnlinkPost.Input(
             path: path,
             headers: headers,
             body: body
@@ -6411,6 +6456,21 @@ extension APIProtocol {
         body: Operations.RankTaskByName.Input.Body
     ) async throws -> Operations.RankTaskByName.Output {
         try await rankTaskByName(Operations.RankTaskByName.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
+    internal func suggestTasks(
+        path: Operations.SuggestTasks.Input.Path,
+        headers: Operations.SuggestTasks.Input.Headers = .init(),
+        body: Operations.SuggestTasks.Input.Body
+    ) async throws -> Operations.SuggestTasks.Output {
+        try await suggestTasks(Operations.SuggestTasks.Input(
             path: path,
             headers: headers,
             body: body

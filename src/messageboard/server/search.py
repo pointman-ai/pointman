@@ -80,11 +80,12 @@ class Service:
 
     def hits(self, q: str, kinds: list[str], channel_ids: list[int], workspace_ids: list[int], limit: int,
              author_id: int | None = None, after: float | None = None,
-             before: float | None = None) -> list[tuple[str, int, float]]:
-        """(kind, id, cosine) of posts in the channels and items in the workspaces, nearest first."""
+             before: float | None = None, timeout: float | None = None) -> list[tuple[str, int, float]]:
+        """(kind, id, cosine) of posts in the channels and items in the workspaces, nearest first. timeout: less
+        than a search's, for a menu (post_tasks.suggest)."""
         return [(h["kind"], h["id"], h["score"]) for h in self._post("/search", {
             "q": q, "limit": limit, "kinds": kinds, "channel_ids": channel_ids, "workspace_ids": workspace_ids,
-            "author_id": author_id, "after": after, "before": before}, self.timeout)["hits"]]
+            "author_id": author_id, "after": after, "before": before}, timeout or self.timeout)["hits"]]
 
     def count(self) -> int:
         """How many points the index holds (0: new, or a new model)."""
