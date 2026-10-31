@@ -28,8 +28,8 @@ env:
   SHA: ${{ inputs.sha || github.sha }}
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
-  # two rustcs at most: the node and its unit tests checked side by side ran a 7 GB runner out of memory
-  CARGO_BUILD_JOBS: 2
+  # one rustc at a time: the node's unit tests beside anything else run a private repo's 7 GB runner out of memory
+  CARGO_BUILD_JOBS: 1
 
 # a push to a branch replaces the branch's run of an older head
 concurrency:
