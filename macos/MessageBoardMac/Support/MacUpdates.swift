@@ -263,15 +263,6 @@ enum MacUpdates {
         return LoadFailure(e as Error).message
     }
 
-    /// The team that signed the running app: nil when it's signed ad hoc, or not at all.
-    static func runningTeam() -> String? {
-        var me: SecCode?, code: SecStaticCode?, info: CFDictionary?
-        guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &code) == errSecSuccess, let code,
-              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: SecCSFlags.RawValue(kSecCSSigningInformation)), &info) == errSecSuccess
-        else { return nil }
-        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
-    }
-
     // MARK: putting it in
 
     /// A release fetched, unpacked and checked in `cache`/<build>, ready to swap in (other builds' folders there are

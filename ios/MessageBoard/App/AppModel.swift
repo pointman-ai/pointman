@@ -588,10 +588,13 @@ final class AppModel {
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
         }
-        // The Keychain is read off the main thread (MB-739): `loadKeychain` sets the board when it's done, and the
-        // window shows nothing until then. Tests and unpaired launches have nothing to wait for.
+        // The Keychain is read off the main thread (MB-739), from now, not once the main actor gets to it: on 31 Oct the
+        // reads hadn't started 10 s into a launch whose window was stuck (MB-738), and Settings asked first, so it got nil
+        // for the account and read who signed this build on the main thread. `loadKeychain` sets the board when they're
+        // done, and the window shows nothing until then. Tests and unpaired launches have nothing to wait for.
         if PairedBoard.usable, UserDefaults.standard.url(forKey: "serverURL") != nil {
-            Task { await loadKeychain() }
+            let reads = Task.detached(priority: .userInitiated) { await Self.readKeychain() }
+            Task { await loadKeychain(after: reads) }
         } else {
             keychainLoaded = true
         }
@@ -685,12 +688,15 @@ final class AppModel {
 
     /// At launch: reads every item the app keeps (the token, the account, the device key, the trusted machines) once,
     /// off the main thread, so a Keychain prompt waits in the background and the window never does (MB-739).
-    func loadKeychain() async {
+    nonisolated static func readKeychain() async {
         await Keychain.preload(["token", "pointman-account"])
-        await Task.detached(priority: .userInitiated) {
-            DeviceKey.preload()
-            MachineTrust.preload()
-        }.value
+        DeviceKey.preload()
+        MachineTrust.preload()
+    }
+
+    /// Once `reads` (readKeychain) are done: the board, if this device has one.
+    func loadKeychain(after reads: Task<Void, Never>) async {
+        await reads.value
         if api == nil, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
             api = API(baseURL: url, token: token)
         }

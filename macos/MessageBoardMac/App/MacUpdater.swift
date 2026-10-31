@@ -41,8 +41,9 @@ final class MacUpdater {
     /// this app's build (CFBundleVersion) and where it is
     let running: String?
     let bundle: URL
-    /// why this build doesn't update itself, or nil when it does (only the download's does: whyNot)
-    let whyNot: String?
+    /// why this build doesn't update itself, or nil when it does (only the download's does: whyNot). This app's
+    /// (`shared`) says it's still reading who signed it until `signer` has.
+    private(set) var whyNot: String?
     /// where releases are listed, where builds are fetched to, and what they're checked for: the real ones, but in
     /// keys-smoke and tests
     var feed = MacUpdates.feed
@@ -67,12 +68,26 @@ final class MacUpdater {
     @ObservationIgnored private var keys: Any?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var offering: Task<Void, Never>?
+    /// this app's `whyNot`, once who signed it is read
+    @ObservationIgnored private var signer: Task<Void, Never>?
 
-    init(running: String? = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, bundle: URL = Bundle.main.bundleURL,
-         team: String? = MacUpdates.runningTeam()) {
+    init(running: String?, bundle: URL, team: String?) {
         self.running = running
         self.bundle = bundle
         whyNot = Self.whyNot(team: team, bundle: bundle, running: running)
+    }
+
+    /// This Pointman. Who signed it is read in the background: its certificates are a trust evaluation, and on the main
+    /// thread Security logs one as a runtime issue (MB-739: `shared` was made there, at every launch).
+    private init() {
+        running = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        bundle = Bundle.main.bundleURL
+        whyNot = "Pointman is still reading who signed it."
+        signer = Task { [weak self] in
+            let team = await Task.detached { Keychain.signingTeam }.value
+            guard let self else { return }
+            whyNot = Self.whyNot(team: team, bundle: bundle, running: running)
+        }
     }
 
     /// Why a build doesn't update itself, or nil: only the download's does, from where it was put. One built here
@@ -136,6 +151,7 @@ final class MacUpdater {
         case .checking, .fetching, .restarting: return             // one at a time: the prompt shows this one
         default: break
         }
+        if let signer { await signer.value }
         if let whyNot {
             state = .notTheDownload(whyNot)
             return
