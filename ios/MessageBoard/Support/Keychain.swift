@@ -29,7 +29,7 @@ enum Keychain {
         #if os(macOS)
         !usesTheKeychain(bundle: Bundle.main.bundleIdentifier, underTests: NSClassFromString("XCTestCase") != nil
                             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
-                         team: signingTeam())
+                         team: signingTeam)
         #else
         false
         #endif
@@ -44,8 +44,11 @@ enum Keychain {
     }
 
     #if os(macOS)
-    /// The team this process is signed by; nil when ad hoc, or not signed at all.
-    private static func signingTeam() -> String? {
+    /// The team this build is signed by; nil when ad hoc, or not signed at all (MacUpdater asks too). Read once, and never
+    /// first on the main thread (MB-739): its certificates are a trust evaluation, and Security logs one there as a
+    /// runtime issue (the 12 lines at every launch were MacUpdater's copy of this). AppModel's first Keychain read, off
+    /// the main thread, reads it.
+    static let signingTeam: String? = {
         var code: SecCode?
         var staticCode: SecStaticCode?
         var info: CFDictionary?
@@ -54,7 +57,7 @@ enum Keychain {
               SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
         else { return nil }
         return (info as NSDictionary?)?[kSecCodeInfoTeamIdentifier as String] as? String
-    }
+    }()
     #endif
 
     /// What the Keychain gave for each key, read once a launch (MB-739): a read of an item that trusts another build asks for
