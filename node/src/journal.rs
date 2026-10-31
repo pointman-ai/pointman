@@ -211,13 +211,21 @@ fn now() -> f64 {
 }
 
 /// `dir`, made if it's missing, with only its owner allowed in (0700).
+#[cfg(unix)]
 pub(crate) fn owner_only_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
+/// Windows: owner-only folders aren't there yet (MB-361), so the journal is refused, never left open to others.
+#[cfg(windows)]
+pub(crate) fn owner_only_dir(dir: &Path) -> std::io::Result<()> {
+    Err(crate::compat::not_yet(&format!("making {} owner-only", dir.display())))
+}
+
 /// A file only its owner reads or writes (0600), for appending or from the start.
+#[cfg(unix)]
 pub(crate) fn owner_only_file(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut o = std::fs::OpenOptions::new();
@@ -230,6 +238,12 @@ pub(crate) fn owner_only_file(path: &Path, append: bool) -> std::io::Result<std:
     o.open(path)
 }
 
+/// Windows: owner-only files aren't there yet (MB-361), as for the folder.
+#[cfg(windows)]
+pub(crate) fn owner_only_file(path: &Path, _append: bool) -> std::io::Result<std::fs::File> {
+    Err(crate::compat::not_yet(&format!("making {} owner-only", path.display())))
+}
+
 /// `bytes` as the whole of `path` (0600), all or nothing: written beside it, fsynced, then moved over it.
 pub(crate) fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
@@ -239,7 +253,8 @@ pub(crate) fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()>
     std::fs::rename(&tmp, path)
 }
 
-#[cfg(test)]
+// Unix only: they check the 0700/0600 modes, and on Windows the journal is refused (MB-361)
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

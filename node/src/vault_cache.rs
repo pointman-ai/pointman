@@ -300,7 +300,8 @@ fn exclude_from_backups(dir: &Path) {
     }
 }
 
-#[cfg(test)]
+// Unix only: they check the cache's 0700/0600 modes, and on Windows the journal under it is refused (MB-361)
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
