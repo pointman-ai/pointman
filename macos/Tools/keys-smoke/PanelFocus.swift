@@ -27,7 +27,7 @@ import SwiftUI
     func marks() -> (panels: [Int], part: WindowPart?) {
         let parts = KeysEdge.drawn.filter { $0.value }.map(\.key)
         check("panel focus: no more than one of the sidebar and the list is marked", parts.count <= 1, "\(parts)")
-        return (ids.indices.filter { PanelEdge.drawn[ids[$0]] == true }, parts.first)
+        return (ids.indices.filter { PanelEdge.drawn[ids[$0]]?.marked == true }, parts.first)
     }
     func one(_ what: String, panel: Int?, part: WindowPart?) {
         let m = marks()
@@ -37,12 +37,11 @@ import SwiftUI
               "panels marked \(m.panels), keys in \(String(describing: m.part)), wanted \(panel.map { "panel \($0)" } ?? "\(String(describing: part))")")
     }
 
-    /// The window as drawn, for the review (PANELFOCUS_SHOTS=<folder>): a panel, the list and the sidebar each with the keys.
+    /// The window as the window server draws it, for the review (KEYS_SMOKE_SHOTS=<folder>, as panelfocus-*.png).
     func shot(_ name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["PANELFOCUS_SHOTS"], let view = window.contentView,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appending(path: "\(name).png"))
+        guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window) else { return }
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: dir).appending(path: "panelfocus-\(name).png"))
     }
 
     nav.panels.focus(ids[2])
@@ -73,7 +72,7 @@ import SwiftUI
         let m = marks()
         back.append((m.panels.first, m.part))
         one("⌥L step \(step + 1)", panel: m.part == nil ? m.panels.first : nil, part: m.part)
-        if m.part == nil, m.panels.first == 0 { shot("thread") }
+        if m.part == nil, m.panels.first == 0 { shot("panel-thread") }
         if m.part == nil, m.panels.first == 2 { break }
     }
     check("panel focus: ⌥L comes back through the thread, the list and the pane", back.last?.0 == 2 && back.last?.1 == nil, "\(back)")
@@ -85,4 +84,21 @@ import SwiftUI
     nav.keysLeaveParts()
     await settle(0.2)
     one("a click back in a panel", panel: ids.firstIndex(of: nav.panels.focused), part: nil)
+
+    // a window of one panel (the commonest): the thread has the keys, then the list, the sidebar, and back
+    for id in ids.dropFirst() { nav.panels.close(id) }
+    await settle(0.6)
+    check("panel focus: a closed panel leaves no mark behind", PanelEdge.drawn.keys.allSatisfy { $0 == ids[0] }, "\(PanelEdge.drawn.keys.count)")
+    nav.panels.focus(ids[0])
+    nav.enterPanel()
+    await settle(0.6)
+    one("a lone panel with the keys", panel: 0, part: nil)
+    shot("lone-panel")
+    await press("opt+h", window: window, gap: 0.5)
+    one("a lone panel: ⌥H goes to the list", panel: nil, part: .list)
+    await press("opt+h", window: window, gap: 0.5)
+    one("a lone panel: ⌥H again goes to the sidebar", panel: nil, part: .sidebar)
+    await press("opt+l", window: window, gap: 0.5)
+    await press("opt+l", window: window, gap: 0.5)
+    one("a lone panel: ⌥L twice comes back to it", panel: 0, part: nil)
 }

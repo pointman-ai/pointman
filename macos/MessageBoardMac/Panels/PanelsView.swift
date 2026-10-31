@@ -327,14 +327,22 @@ struct PanelEdge: View {
     let id: UUID
     let shape: RoundedRectangle
     let focused: Bool
+    /// a window of one panel: no edge of its own, only the mark while it has the keys
+    var lone = false
+    /// this view's own token, so a closed panel's entry goes but a view that replaced it keeps its own
+    @State private var token = UUID()
     /// What each panel's edge shows now (the keys-smoke reads it: exactly one is true).
-    @MainActor static var drawn: [UUID: Bool] = [:]
+    @MainActor static var drawn: [UUID: (token: UUID, marked: Bool)] = [:]
 
     var body: some View {
         let marked = focused && nav.keysIn == nil
-        shape.strokeBorder(marked ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: marked ? 1.5 : 1)
+        shape.strokeBorder(marked ? AnyShapeStyle(Tone.working) : lone ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LookEdge()),
+                           lineWidth: marked ? 1.5 : 1)
+            .padding(lone ? 2 : 0)
             .allowsHitTesting(false)
-            .onChange(of: marked, initial: true) { _, now in Self.drawn[id] = now }
+            .onChange(of: marked, initial: true) { _, now in Self.drawn[id] = (token, now) }
+            .onAppear { Self.drawn[id] = (token, marked) }      // back after a disappear: the same view, its mark unchanged
+            .onDisappear { if Self.drawn[id]?.token == token { Self.drawn[id] = nil } }
     }
 }
 
@@ -401,11 +409,7 @@ private struct PanelFrame: View {
             // takes clicks only inside the panel's own shape: what it draws past it (a glow) is clipped from view but
             // not from clicks, and a panel drawn later covered its left neighbour's edge with one (1018 [6952])
             .background { if chrome { PaneSky(opacity: opacity).clipShape(shape).contentShape(shape) } }
-            .overlay {
-                if chrome {
-                    PanelEdge(id: panel.id, shape: shape, focused: focused)
-                }
-            }
+            .overlay { PanelEdge(id: panel.id, shape: shape, focused: focused, lone: !chrome) }
             // its strip, or with the strip turned off the band where it would be (James, 5966 [6043]), picks it up:
             // PanelPickup (PanelKeys.swift), from the press itself, whatever the panel shows; it's told where the
             // strip's buttons are in this space (MB-645)
