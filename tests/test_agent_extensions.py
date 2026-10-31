@@ -96,6 +96,32 @@ def test_in_a_thread(catalogue):
     assert "mcp_server.add" in audit and "agent.extension" in audit
 
 
+def test_a_registered_sessions_agent_takes_the_command_too(catalogue):
+    """MB-777: an agent its session made, then registered (shipwright: a session of @claude's, with a folder in the
+    registry), is the registry's, so /agent finds it as GET …/agents does. A session's member that isn't registered
+    still isn't an agent to set up."""
+    from messageboard.server import agent_extensions, db, mcp_servers
+    c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
+    make_token(catalogue["data"], "drift", "member", "agent")
+    conn = db.connect(catalogue["data"] / "board.db")
+    with db.transaction(conn):
+        conn.execute("UPDATE members SET session_id = 'S-scene', session_status = 'open' WHERE handle = 'scene'")
+        conn.execute("UPDATE members SET session_id = 'S-drift', session_status = 'open' WHERE handle = 'drift'")
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, folder, source, updated_at)
+                        VALUES (?, 1, '/home/scene', 'core', ?)
+                        ON CONFLICT (member_id) DO UPDATE SET folder = excluded.folder""", (scene, db.now()))
+    try:
+        assert "scene" in agent_extensions.agents(conn, 1) and "drift" not in agent_extensions.agents(conn, 1)
+        assert "scene" in mcp_servers.agents_of(conn, 1) and "drift" not in mcp_servers.agents_of(conn, 1)
+    finally:
+        conn.close()
+    thr = new_thread(c, james, "Bosun", "hi")["id"]
+    r = ok(c.post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": "/agent scene profile none"}}]},
+                  headers=james), 201)
+    assert text_of(r["post"]).startswith("🧩 **scene** isn't from a profile now"), text_of(r["post"])
+
+
 def test_the_menu(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
     agent = commands(c, james)["agent"]

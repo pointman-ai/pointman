@@ -61,10 +61,11 @@ def profiles(registry, conn, workspace_id: int) -> list[str]:
 
 
 def agents(conn, workspace_id: int) -> list[str]:
-    """The workspace's agents, by handle (not their sessions, nor despawned ones)."""
+    """The workspace's agents, by handle: the registry's (agent_registry.IN_REGISTRY), not despawned ones."""
     return [r["handle"] for r in conn.execute(
-        """SELECT m.handle FROM members m JOIN workspace_members w ON w.member_id = m.id
-           WHERE w.workspace_id = ? AND m.kind = 'agent' AND m.session_id IS NULL AND m.despawned_at IS NULL
+        f"""SELECT m.handle FROM members m JOIN workspace_members w ON w.member_id = m.id
+           LEFT JOIN agent_settings s ON s.member_id = m.id
+           WHERE w.workspace_id = ? AND m.kind = 'agent' AND {agent_registry.IN_REGISTRY} AND m.despawned_at IS NULL
            ORDER BY m.handle""", (workspace_id,))]
 
 
