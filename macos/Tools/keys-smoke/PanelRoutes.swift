@@ -10,9 +10,12 @@ extension Navigator {
     /// the route of the panel with the keys, else the last one on screen
     @MainActor var lastRoute: Route? { Self.route(of: panels.focusedPanel?.content) ?? routes.last }
 
-    /// closes the panels that show a route, as the checks reset the window between cases
+    /// closes the panels that show a route, as the checks reset the window between cases; as ⌘W does, the panel that
+    /// takes the focus takes the keys (a board's cards after its card's panel goes)
     @MainActor func closeRoutes() {
+        let was = panels.focused
         for leaf in panels.tree.leaves where Self.route(of: leaf.content) != nil { panels.close(leaf.id) }
+        if panels.focused != was { enterPanel() }
     }
 
     static func route(of content: PanelContent?) -> Route? {

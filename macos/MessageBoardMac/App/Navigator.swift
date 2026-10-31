@@ -206,8 +206,11 @@ final class Navigator {
         }
     }
 
-    /// A jump from a task card's Posts (MB-526): the card over the thread gives way to the thread.
+    /// A jump from a task card's Posts (MB-526): the card gives way to the thread. Its panel closes first (MB-737), so the
+    /// thread opens where the card's panel hands the focus, as the page over the thread once did; a card on a project's
+    /// board stays on its board.
     func go(fromCard jump: PostJump) {
+        if panels.focusedPanel?.content?.kind == .item { withAnimation(.snappy(duration: 0.2)) { panels.close() } }
         go(jump)
     }
 

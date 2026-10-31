@@ -214,7 +214,10 @@ struct MacActions {
         case "panels.new": withAnimation(snappy) { panels.open(nil) }
         case "panels.split_right": withAnimation(snappy) { panels.split(.h) }
         case "panels.split_down": withAnimation(snappy) { panels.split(.v) }
-        case "panels.close": withAnimation(snappy) { panels.close() }
+        case "panels.close":                                // the panel that takes the focus takes the keys, as a focus move gives them
+            let typing = Navigator.typing, was = panels.focused
+            withAnimation(snappy) { panels.close() }
+            if panels.focused != was { nav.enterPanel(typing: typing) }
         case "panels.reopen": withAnimation(snappy) { panels.reopen() }
         case "panels.side_out": return withAnimation(snappy) { panels.moveSideOut() }
         case "panels.zoom": withAnimation(snappy) { panels.toggleZoom() }
