@@ -75,5 +75,5 @@ jobs:
         with:
           cache-on-failure: true
           workspaces: node -> target
-      - run: cargo check --all-targets --locked
+      - run: cargo check --bins --locked && cargo check --all-targets --locked
         working-directory: node
