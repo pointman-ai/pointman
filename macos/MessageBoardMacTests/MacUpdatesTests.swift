@@ -202,7 +202,7 @@ final class MacUpdatesTests: XCTestCase {
 
     /// Restart Now closes the prompt before it quits: AppKit ignores terminate while a sheet is up, and the Air sat at
     /// "Restarting into Pointman 202610310503" with its new build in place (MB-775). Still running after the quit, the
-    /// prompt says the new build is installed and how to open it, read from the build on disk.
+    /// prompt says the new build is installed (read from disk), and Restart Pointman closes it and quits again.
     @MainActor
     func testRestartNowClosesThePromptThenQuitsAndSaysWhenItDidnt() async throws {
         let applications = root.appending(path: "Applications")
@@ -222,12 +222,18 @@ final class MacUpdatesTests: XCTestCase {
         XCTAssertEqual(updater.state, .restarting(release))
         for _ in 0..<50 where updater.state == .restarting(release) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(quits.prompting, [false], "the prompt closed before the quit")
-        XCTAssertEqual(updater.state, .failed("It didn't restart by itself. Press ⌘Q, then open Pointman again."))
+        XCTAssertEqual(updater.state, .failed("It didn't restart by itself."))
         XCTAssertTrue(updater.prompting, "it says so, rather than sitting at Restarting… for good")
         XCTAssertEqual(updater.installed, "202610210530")
         let prompt = UpdatePrompt(updater: updater)
         XCTAssertEqual(prompt.title, "Pointman 202610210530 is installed")
-        XCTAssertEqual(prompt.detail, "It didn't restart by itself. Press ⌘Q, then open Pointman again.")
+        XCTAssertEqual(prompt.detail, "It didn't restart by itself. Restart Pointman to use it.")
+
+        updater.restartInstalled()                              // Restart Pointman: the same close, then quit
+        for _ in 0..<50 where quits.prompting.count < 2 || !updater.prompting { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(quits.prompting, [false, false], "the prompt closed before this quit too")
+        XCTAssertEqual(updater.state, .failed("It didn't restart by itself."))
+        XCTAssertTrue(updater.prompting)
     }
 
     /// An install that fails never gets to the quit, says why, and the build on disk is still the one running.
@@ -250,6 +256,9 @@ final class MacUpdatesTests: XCTestCase {
         let prompt = UpdatePrompt(updater: updater)
         XCTAssertEqual(prompt.title, "Pointman couldn't update")
         XCTAssertEqual(prompt.detail, "The stand-in didn't swap anything. The Pointman you have stays as it is.")
+        updater.restartInstalled()                              // nothing new on disk: no Restart Pointman
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(quits.count, 0)
     }
 
     /// What's installed is read from disk: nothing when the bundle there is the build running, or can't be read.

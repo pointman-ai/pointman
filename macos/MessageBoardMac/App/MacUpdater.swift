@@ -51,9 +51,9 @@ final class MacUpdater {
     /// what Restart Now does with a build that's ready, in place of checking it once more and swapping it in:
     /// keys-smoke's stand-in
     @ObservationIgnored var install: ((MacRelease, URL) async throws -> Void)?
-    /// what Restart Now does once it's in place and the prompt has closed, in place of opening it after this app has
-    /// quit and quitting: keys-smoke's and the tests' stand-in
-    @ObservationIgnored var quit: (@MainActor (MacRelease) throws -> Void)?
+    /// what Restart Now (and Restart Pointman) do once the build is in place and the prompt has closed, in place of
+    /// opening it after this app has quit and quitting: keys-smoke's and the tests' stand-in, given the build
+    @ObservationIgnored var quit: (@MainActor (String) throws -> Void)?
     /// Restart Now waits this long for the prompt to close before it quits (AppKit ignores terminate while a sheet is
     /// up, MB-775), and this long for the quit, before it says this one didn't quit
     var closeFor: Duration = .seconds(2)
@@ -189,17 +189,41 @@ final class MacUpdater {
         Task {
             do {
                 if let install { try await install(release, app) } else { try await swapIn(release, app) }
-                await closePrompt()
-                if let quit { try quit(release) } else { try reopenAndQuit(release) }
-                try? await Task.sleep(for: quitFor)
-                throw MacUpdates.Problem("It didn't restart by itself. Press ⌘Q, then open Pointman again.")
+                try await quitInto(release.build)
             } catch {
-                state = .failed(LoadFailure(error).message)
-                MacUpdates.log.error("UPDATE didn't go in: \(LoadFailure(error).message, privacy: .public)")
-                asked = true
-                prompting = true
+                failed(error)
             }
         }
+    }
+
+    /// Restart Pointman: the new build is installed but this one is still running (it didn't quit, or couldn't open
+    /// the new one), so the same close-then-quit, quitting even if the new one won't open: then it opens by hand.
+    func restartInstalled() {
+        guard case .failed = state, let build = installed else { return }
+        Task {
+            do {
+                try await quitInto(build, anyway: true)
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// The prompt closed, then this app quit as `build` opens (`anyway`: quit even if it can't be opened). Still
+    /// running `quitFor` after, it throws: the prompt says so rather than sitting at "Restarting…" for good (MB-775).
+    private func quitInto(_ build: String, anyway: Bool = false) async throws {
+        await closePrompt()
+        if let quit { try quit(build) } else { try reopenAndQuit(build, anyway: anyway) }
+        try? await Task.sleep(for: quitFor)
+        throw MacUpdates.Problem("It didn't restart by itself.")
+    }
+
+    /// A step of Restart Now (or Restart Pointman) that didn't work: the prompt says why.
+    private func failed(_ error: Error) {
+        state = .failed(LoadFailure(error).message)
+        MacUpdates.log.error("UPDATE didn't go in: \(LoadFailure(error).message, privacy: .public)")
+        asked = true
+        prompting = true
     }
 
     /// The build where this app was put, when it isn't the one running: a step after the swap that failed (it didn't
@@ -239,14 +263,15 @@ final class MacUpdater {
         }
     }
 
-    /// Opened once this app has quit, and this app quit.
-    private func reopenAndQuit(_ release: MacRelease) throws {
+    /// Opened once this app has quit, and this app quit (`anyway`: even if it can't be opened).
+    private func reopenAndQuit(_ build: String, anyway: Bool) throws {
         do {
             try MacUpdates.reopen(bundle, after: getpid())
         } catch {
-            throw MacUpdates.Problem("It couldn't open itself (\(LoadFailure(error).message)). Press ⌘Q, then open Pointman again.")
+            MacUpdates.log.error("UPDATE couldn't open \(build, privacy: .public) again: \(LoadFailure(error).message, privacy: .public)")
+            guard anyway else { throw MacUpdates.Problem("It couldn't open itself (\(LoadFailure(error).message)).") }
         }
-        MacUpdates.log.notice("UPDATE quitting into \(release.build, privacy: .public)")
+        MacUpdates.log.notice("UPDATE quitting into \(build, privacy: .public)")
         NSApp.terminate(nil)
     }
 

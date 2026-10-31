@@ -4,8 +4,8 @@ import SwiftUI
 /// The Mac app updating itself (MB-548): which builds update themselves, and the prompt's keys on the main window. A
 /// build that's ready waits while a reply is half typed and for a quiet moment after the last key; its keys wait a
 /// moment after it shows; Esc is Later, Return is Restart Now (a stand-in install here: nothing swapped, nothing
-/// opened), and the prompt closes before the (stand-in) quit; ⌃⌘U checks at once. No network: this build is signed ad
-/// hoc, so it never asks GitHub.
+/// opened), and the prompt closes before the (stand-in) quit, and again for Restart Pointman; ⌃⌘U checks at once. No
+/// network: this build is signed ad hoc, so it never asks GitHub.
 @MainActor func updateChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     let put = URL(filePath: NSTemporaryDirectory()).appending(path: "keys-smoke-updates/Pointman.app")
     let adHoc = MacUpdater.whyNot(team: nil, bundle: put, running: "202610210520") ?? ""
@@ -86,7 +86,7 @@ import SwiftUI
 
     // one that goes in (a stand-in swap: the new build's Info.plist where this app is said to be): the prompt closes
     // before the quit (AppKit ignores terminate while a sheet is up, MB-775), and one still running after says the new
-    // build is installed and how to open it, rather than sitting at "Restarting…" for good
+    // build is installed, rather than sitting at "Restarting…" for good
     final class Quits { var sheets: [Bool] = [] }
     let quits = Quits(), quitForWas = updater.quitFor, bundleWas = updater.bundle
     let swappedIn = URL(filePath: NSTemporaryDirectory()).appending(path: "keys-smoke-updates/swapped/Pointman.app")
@@ -117,14 +117,25 @@ import SwiftUI
     let didntQuit: String? = if case .failed(let why) = updater.state { why } else { nil }
     let words = UpdatePrompt(updater: updater)
     let title = words.title, detail = words.detail
+    await settle(1.4)                                            // its keys wait a moment too
     await updateShot("update-didnt-quit", stuck)
-    if let stuck { await press("enter", window: stuck, gap: 1.0) }
-    check("Restart Now closes the prompt before it quits (a sheet up keeps the app from quitting); one that didn't quit says the new build is installed and how to open it; Return closes it",
+    check("Restart Now closes the prompt before it quits (a sheet up keeps the app from quitting); one that didn't quit says the new build is installed",
           closed && quits.sheets == [false] && installed.builds == ["202610210530", "202610210530"]
-          && didntQuit == "It didn't restart by itself. Press ⌘Q, then open Pointman again."
-          && title == "Pointman 202610210530 is installed" && detail == didntQuit
-          && stuck != nil && window.attachedSheet == nil,
-          "closed \(closed), sheet up at quit \(quits.sheets), installs \(installed.builds), said \(title.debugDescription) / \(detail.debugDescription), shown again \(stuck != nil), closed after \(window.attachedSheet == nil)")
+          && didntQuit == "It didn't restart by itself." && title == "Pointman 202610210530 is installed"
+          && detail == "It didn't restart by itself. Restart Pointman to use it." && stuck != nil,
+          "closed \(closed), sheet up at quit \(quits.sheets), installs \(installed.builds), said \(title.debugDescription) / \(detail.debugDescription), shown again \(stuck != nil)")
+
+    // Return there is Restart Pointman: the same close, then quit; Esc is Later
+    if let stuck { await press("enter", window: stuck, gap: 0.3) }
+    for _ in 0..<20 where window.attachedSheet != nil { await settle(0.1) }
+    let closedAgain = window.attachedSheet == nil
+    let fourth = await sheet()
+    await settle(1.4)
+    if let fourth { await press("escape", window: fourth, gap: 1.0) }
+    check("Return on that prompt is Restart Pointman: it closes before the quit too; Esc is Later and closes it",
+          closedAgain && quits.sheets == [false, false] && installed.builds.count == 2 && fourth != nil
+          && window.attachedSheet == nil && !updater.prompting,
+          "closed \(closedAgain), sheet up at quits \(quits.sheets), installs \(installed.builds), shown again \(fourth != nil), closed after \(window.attachedSheet == nil)")
 
     // ⌃⌘U, Check for Updates…: asked, the prompt shows at once, here why this build doesn't update itself
     window.makeFirstResponder(nil)
