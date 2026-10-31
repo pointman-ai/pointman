@@ -86,9 +86,15 @@ buffa-descriptor = "0.9.2"
 core-foundation = "0.10"
 security-framework = "3"
 
-# compat.rs (MB-359, Windows nodes): whether a process is running, ending one, a volume's free space
+# compat.rs (MB-359, Windows nodes): whether a process is running, ending one, a volume's free space; stream.rs's
+# clock that goes on while the machine sleeps
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 [profile.release]
 opt-level = 3

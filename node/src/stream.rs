@@ -832,6 +832,7 @@ pub fn ping_interval(asked: Option<f64>) -> Duration {
 /// A clock that goes on while the machine sleeps (macOS's CLOCK_MONOTONIC, Linux's CLOCK_BOOTTIME), unlike
 /// tokio's: on a Mac that stops with the machine (CLOCK_UPTIME_RAW), so a Mac that slept 30 minutes in short dark
 /// wakes would never add up a minute of silence (MB-577: James's Air kept a dead stream for 31 minutes).
+#[cfg(unix)]
 pub fn asleep_or_awake() -> Duration {
     #[cfg(target_os = "linux")]
     const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
@@ -843,6 +844,13 @@ pub fn asleep_or_awake() -> Duration {
         return Duration::ZERO;
     }
     Duration::new(ts.tv_sec.max(0) as u64, ts.tv_nsec.clamp(0, 999_999_999) as u32)
+}
+
+/// Windows: GetTickCount64, which goes on while the machine sleeps.
+#[cfg(windows)]
+pub fn asleep_or_awake() -> Duration {
+    // SAFETY: takes nothing and can't fail
+    Duration::from_millis(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() })
 }
 
 /// When core was last heard, on [`asleep_or_awake`]'s clock.
