@@ -5129,6 +5129,10 @@ Task { @MainActor in
               "loaded \(loadedOnce) times, keys at \(gitHubAt), sheet \(gitHubSheet != nil), closed \(gitHubClosed)")
         settingsWindow.makeKey()
         await settle(0.4)
+        // the GitHub row's own link is a stop after it (MB-660 D: a Settings page's named things are ↓ stops, SettingStop.swift),
+        // so ↓ goes past it first; the servers follow
+        await press("down", window: settingsWindow, gap: 0.6)
+        let refAt = settingsNav.keysAt ?? "nowhere"
         var mcpAt: [String] = []
         for key in ["down", "down", "down"] {
             await press(key, window: settingsWindow, gap: 0.6)
@@ -5147,10 +5151,10 @@ Task { @MainActor in
         await press("down", window: settingsWindow, gap: 0.6)
         let afterCommand = settingsNav.keysAt ?? "nowhere"
         check("MCP servers among Extensions: ↓ ↓ ↓ through the servers to Add MCP Server…, Return opens the form on Name, Return types \"git\" there, Return goes on, → ↓ is Command",
-              mcpLoads == ["linear", "notion"]
+              mcpLoads == ["linear", "notion"] && refAt.contains(".ref.")
               && mcpAt == ["agents.extension.linear", "agents.extension.notion", SettingsItem.addMcpServer.id] && formAt == "mcp.edit.name" && mcpTyping
               && typedName == "git" && afterName == "mcp.edit.transport" && afterCommand == "mcp.edit.command",
-              "servers \(mcpLoads), keys at \(mcpAt), form at \(formAt), typing \(mcpTyping), typed \(typedName.debugDescription), then \(afterName) (\(afterNameAt)), \(afterCommand)")
+              "servers \(mcpLoads), GitHub's link at \(refAt), keys at \(mcpAt), form at \(formAt), typing \(mcpTyping), typed \(typedName.debugDescription), then \(afterName) (\(afterNameAt)), \(afterCommand)")
         let beforeEscAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
         await press("escape", window: settingsWindow, gap: 0.8)
         let cancelledTo = settingsNav.keysAt ?? "nowhere"
