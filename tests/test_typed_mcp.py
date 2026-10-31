@@ -357,7 +357,7 @@ def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monke
     assert ref and "Core failed on list_channels (ValueError)" in said, said
     assert "Traceback" not in said and "key=value" not in said, said            # the details stay in core's log
     assert any(ref.group(0) in r.getMessage() and r.exc_info for r in caplog.records), caplog.text
-    # a BoardError's words are for the caller, as they were
+    # a BoardError's words are for the caller, as they were (after the MCP library's prefix, on every tool error)
     from messageboard.server import board
 
     def refused(**_):
@@ -365,4 +365,6 @@ def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monke
 
     monkeypatch.setattr(conversations, "list_channels", refused)
     said, failed = call(env["client"], env["scene"], "list_channels")
-    assert failed and said == "this post's words are in 3 blocks: change them with UpdatePost or UpdateBlock", said
+    assert failed and said == (
+        "Error executing tool list_channels: this post's words are in 3 blocks: change them with UpdatePost or UpdateBlock"
+    ), said
