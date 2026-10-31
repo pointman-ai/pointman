@@ -249,12 +249,12 @@ message VaultFrame {
 }
 
 // Notes on files in the node's workspaces were added, changed, resolved or deleted (GET /v1/node/notes): sent when they
-// change, and once after its welcome for what changed while it was away, so no extension polls them (VEL-9). A note
-// marked synced isn't a change.
+// change, so no extension polls them (VEL-9). Nothing comes at the welcome: the node tells its extensions itself each
+// time its stream comes up, for what changed while it was away. A note marked synced isn't a change.
 message NotesFrame {}
 
-// The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, and once after its
-// welcome. A sync backfilled or published into isn't a change.
+// The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, as NotesFrame. A sync
+// backfilled or published into isn't a change.
 message SyncsFrame {}
 
 // An event, as GET /v1/workspaces/{ws}/events gives them, as its person may see it.

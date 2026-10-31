@@ -710,7 +710,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         async def push_changes() -> None:
             """What its extensions read from core, pushed (VEL-9): a `notes` frame when a note on a file in one of its
             workspaces changes, a `syncs` frame when the syncs do (pg.NOTES, pg.SYNCS), so they read them then and
-            never poll. Both once first, for what changed while it was away."""
+            never poll. Nothing at the welcome: the node tells its extensions itself each time its stream comes up,
+            for what changed while it was away."""
 
             def workspaces() -> list[int]:
                 conn = db.connect(db_path)
@@ -726,8 +727,6 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 return sum(changes.notes.get(w, 0) for w in mine)
 
             seen_notes, seen_syncs = notes(), changes.syncs
-            await send(wire.Frame(notes=wire.S.NotesFrame()))
-            await send(wire.Frame(syncs=wire.S.SyncsFrame()))
             while not changes.closing:
                 await changes.until(lambda: notes() > seen_notes or changes.syncs > seen_syncs, 300)
                 if notes() > seen_notes:
