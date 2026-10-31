@@ -113,4 +113,18 @@ import SwiftUI
     await press("opt+l", window: window, gap: 0.5)
     await press("opt+l", window: window, gap: 0.5)
     one("a lone panel: ⌥L twice comes back to it", panel: 0, part: nil)
+
+    // and by night: the run's own theme (Pulse) draws the mark in its Ink, Night in the theme's accent. Last, with the theme
+    // and the window's look put back, as the other sets' night shots do.
+    guard ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil else { return }
+    let theme = UserDefaults.standard.string(forKey: Look.key), appearance = window.appearance
+    UserDefaults.standard.set("night", forKey: Look.key)
+    ActiveLook.shared.reload()
+    window.appearance = NSAppearance(named: .darkAqua)
+    await settle(0.9)
+    shot("lone-panel-night")
+    UserDefaults.standard.set(theme, forKey: Look.key)
+    ActiveLook.shared.reload()
+    window.appearance = appearance
+    await settle(0.4)
 }
