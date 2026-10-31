@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.5"     # session.prepare's key_label: which of a client's sealed keys a run uses (EXT-113; rota 0.17.0 asks for >=0.4.5)
+version = "0.4.6"     # notes.changed and syncs.changed: core pushes them, so no extension polls (VEL-9; dailies 0.4.0 and resolve 0.12.0 ask for >=0.4.6)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
