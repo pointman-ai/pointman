@@ -115,10 +115,13 @@ final class MacUpdater {
         }
     }
 
-    /// How long until the next check, after one that ended in `state`.
+    /// How long until the next check, after one that ended in `state`. `.checking` is Check for Updates…'s check still
+    /// going (the loop's own returned at once): its end is read in ten minutes, whatever it finds.
     static func wait(after state: State) -> Duration {
-        if case .failed = state { return retry }
-        return every
+        switch state {
+        case .failed, .checking: return retry
+        default: return every
+        }
     }
 
     /// Checks for a newer build, and fetches and checks it. `asked` (Check for Updates…): the prompt shows at once,
