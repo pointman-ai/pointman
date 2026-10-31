@@ -422,11 +422,16 @@ def dm_members(conn, channel_id: int) -> list[sqlite3.Row]:
 
 UNREAD_THREAD = """
     t.last_post_id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0)
-    AND EXISTS (SELECT 1 FROM messages r WHERE (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
-                AND r.author_id != :me AND (r.side_of IS NULL OR r.also_in_thread)
-                AND r.id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0))
+    AND ((t.deleted = 0 AND t.author_id != :me AND (t.side_of IS NULL OR t.also_in_thread)
+          AND t.id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0))
+         OR EXISTS (SELECT 1 FROM messages r WHERE r.thread_id = t.id AND r.deleted = 0
+                    AND r.author_id != :me AND (r.side_of IS NULL OR r.also_in_thread)
+                    AND r.id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0)))
 """
 # (a thread's unread is its main stream's: a side thread's are on its root, replies.sides)
+# (the root itself, else a reply found by messages_thread: one EXISTS on `r.id = t.id OR r.thread_id = t.id` scanned
+# messages_pkey for every id above last_read, 27k rows for each of an agent's 440 threads, 430 ms of its 434 ms
+# channel list on production's data: VEL-9)
 
 
 # a channel's (c) badges for a member (:me): threads with new posts from someone else, and unread posts

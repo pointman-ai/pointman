@@ -58,7 +58,7 @@ ROUTES = {
     "nodes": (f"{W}/nodes", {}), "inbox": (f"{W}/inbox", {}), "members": (f"{W}/members", {}),
     "needsYou": (f"{W}/needsYou", {}), "agents": (f"{W}/agents", {}), "channels": (f"{W}/channels", {}),
     "extensions": (f"{W}/extensions", {}), "available": (f"{W}/available", {}),
-    "threads": (f"{W}/channels/{ch}/threads", {}),
+    "threads": (f"{W}/threads", {"channel": ch}),        # ListThreads' typed path (the plain one is gone)
     "me": ("/v1/me", {}),
 }
 only = set(filter(None, args.only.split(",")))
