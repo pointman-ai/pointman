@@ -2598,7 +2598,8 @@ fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Re
     Ok(())
 }
 
-/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault.
+/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault, and so the only labels a
+/// fixed credential item takes (`/grok add work`, EXT-115).
 fn valid_key_label(l: &str) -> bool {
     (1..=32).contains(&l.len())
         && l.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())

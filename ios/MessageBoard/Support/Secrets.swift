@@ -410,7 +410,7 @@ struct SecretSheet: View {
                     Text("That doesn't look like a \(f.form.title)\(f.form.placeholder.map { " (\($0))" } ?? "").")
                         .foregroundStyle(Tone.needsYou)
                 }
-                if !signs { labelProblem(f) }
+                if !signs || !f.form.asksLabel { labelProblem(f) }   // a fixed item's label came with the command
                 // the extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words
                 Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
                      + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
@@ -434,8 +434,8 @@ struct SecretSheet: View {
     }
 
     @ViewBuilder private func labelProblem(_ f: ExtensionForm) -> some View {
-        if !draft.label.isEmpty && !CredentialForm.validLabel(draft.label) {
-            Text("A label is lowercase letters, digits, - and _.").foregroundStyle(Tone.needsYou)
+        if !draft.label.isEmpty && !f.form.labelOK(draft.label) {
+            Text(f.form.labelRule).foregroundStyle(Tone.needsYou)
         }
     }
 

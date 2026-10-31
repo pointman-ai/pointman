@@ -742,6 +742,11 @@ class Client(_Strict):
         return self
 
 
+# A label after a fixed credential item (grok.key.work, EXT-115): the one a session hook names a client's key by,
+# SessionPrepareResponse.key_label's pattern, which the node and the apps keep too.
+KEY_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
 class Credential(_Strict):
     """Something the extension needs from a person, as a form the apps draw (MB-154, James in thread 2255
     [2737]): rota's Claude accounts. The value is kept in the vault as `item` (`{label}` asked for), so the
@@ -776,10 +781,12 @@ class Credential(_Strict):
         return self.item.endswith("{label}")
 
     def matches(self, name: str) -> bool:
-        """Whether a vault item's name is one of these: a fixed item's labelled ones (grok.key.work) count."""
-        if not self.labelled and name == self.item:
-            return True
-        prefix = self.item[: -len("{label}")] if self.labelled else f"{self.item}."
+        """Whether a vault item's name is one of these: a fixed item's labelled ones (grok.key.work) count, with a
+        label a session hook can name (KEY_LABEL), so a key no run can use isn't counted."""
+        if not self.labelled:
+            return name == self.item or (name.startswith(f"{self.item}.")
+                                         and bool(KEY_LABEL.fullmatch(name[len(self.item) + 1:])))
+        prefix = self.item[: -len("{label}")]
         return name.startswith(prefix) and bool(re.fullmatch(r"[A-Za-z0-9_.-]+", name[len(prefix):]))
 
 

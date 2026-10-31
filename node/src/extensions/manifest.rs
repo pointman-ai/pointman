@@ -211,7 +211,8 @@ pub struct Credential {
 
 impl Credential {
     /// The vault item for a label, as the apps name it: `rota.{label}` needs one; a fixed item takes one for another
-    /// beside it, `grok.key` + work = `grok.key.work`, the item `/secrets add grok.key.work` makes (EXT-115).
+    /// beside it, `grok.key` + work = `grok.key.work`, the item `/secrets add grok.key.work` makes (EXT-115). A fixed
+    /// item's label is one a session hook can name (`valid_key_label`), so no key is sealed that a run can't use.
     pub fn name(&self, label: &str) -> Result<String, String> {
         let label = label.trim().to_lowercase();
         let ok = (1..=32).contains(&label.len())
@@ -219,20 +220,20 @@ impl Credential {
             && label.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c));
         match self.item.strip_suffix("{label}") {
             Some(prefix) if ok => Ok(format!("{prefix}{label}")),
+            Some(_) => Err("a label: lowercase letters, digits, . _ -".into()),
             None if label.is_empty() => Ok(self.item.clone()),
-            None if ok => Ok(format!("{}.{label}", self.item)),
-            _ => Err("a label: lowercase letters, digits, . _ -".into()),
+            None if super::valid_key_label(&label) => Ok(format!("{}.{label}", self.item)),
+            None => Err("a label here: lowercase letters, digits and -".into()),
         }
     }
 
-    /// Whether a vault item is one of these: a fixed item's labelled ones count toward it.
+    /// Whether a vault item is one of these: a fixed item's labelled ones count toward it, as `key_labels` lists them.
     pub fn counts(&self, name: &str) -> bool {
         match self.item.strip_suffix("{label}") {
             Some(prefix) => name.starts_with(prefix) && name.len() > prefix.len(),
-            None => {
-                name == self.item
-                    || name.strip_prefix(self.item.as_str()).is_some_and(|r| r.len() > 1 && r.starts_with('.'))
-            }
+            None => name
+                .strip_prefix(self.item.as_str())
+                .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(super::valid_key_label)),
         }
     }
 }
@@ -486,8 +487,12 @@ mod tests {
         assert_eq!(grok.name(" Work "), Ok("grok.key.work".into()));
         assert_eq!(rota.name("work"), Ok("rota.work".into()));
         assert!(rota.name("").is_err() && grok.name("../x").is_err() && grok.name(&"a".repeat(33)).is_err());
-        let counted = ["grok.key", "grok.key.work", "grok.key.", "grok.keys", "rota.work"].map(|n| grok.counts(n));
-        assert_eq!(counted, [true, true, false, false, false]);
+        // a fixed item's label is one a session hook can name: no _ or . (rota's keep theirs)
+        assert!(grok.name("my_key").is_err() && grok.name("a.b").is_err());
+        assert_eq!(rota.name("my_key"), Ok("rota.my_key".into()));
+        let names =
+            ["grok.key", "grok.key.work", "grok.key.", "grok.keys", "grok.key.my_key", "grok.key.a.b", "rota.work"];
+        assert_eq!(names.map(|n| grok.counts(n)), [true, true, false, false, false, false, false]);
         assert!(rota.counts("rota.work") && !rota.counts("rota."));
     }
 

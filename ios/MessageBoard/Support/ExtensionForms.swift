@@ -36,8 +36,16 @@ struct CredentialForm: Codable, Hashable {
         return label.isEmpty ? item : "\(item).\(label)"
     }
 
-    /// Whether the label will do: one a form asks for must be there; a fixed item's may be left out.
-    func labelOK(_ label: String) -> Bool { (!asksLabel && label.isEmpty) || Self.validLabel(label) }
+    /// Whether the label will do: one a form asks for must be there; a fixed item's may be left out, and is one a
+    /// session hook can name (`validKeyLabel`), so no key is sealed that a run can't use.
+    func labelOK(_ label: String) -> Bool {
+        asksLabel ? Self.validLabel(label) : label.isEmpty || Self.validKeyLabel(label)
+    }
+
+    /// What a label here may be, for when it won't do.
+    var labelRule: String {
+        asksLabel ? "A label is lowercase letters, digits, - and _." : "A label here is lowercase letters, digits and -."
+    }
 
     /// Whether a pasted value fits the form's pattern (all of it); no pattern takes anything.
     func accepts(_ v: String) -> Bool {
@@ -48,6 +56,10 @@ struct CredentialForm: Codable, Hashable {
 
     /// A label as a vault name's part: lowercase letters, digits, - and _.
     static func validLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9_\-]{0,31}/) != nil }
+
+    /// A fixed item's label, after its "." (grok.key.work): the one a session hook names a client's key by
+    /// (SessionPrepareResponse.key_label), so no _ or ".".
+    static func validKeyLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9\-]{0,31}/) != nil }
 }
 
 /// An extension a node runs, as `NodeOut.extensions` has it.

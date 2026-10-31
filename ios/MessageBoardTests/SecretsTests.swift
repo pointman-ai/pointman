@@ -630,6 +630,8 @@ final class FixedItemLabelTests: XCTestCase {
         XCTAssertEqual(rota.name(label: "work"), "rota.work")
         XCTAssertTrue(grok.labelOK("") && grok.labelOK("work-2"))
         XCTAssertFalse(grok.labelOK("Work account"))
+        XCTAssertFalse(grok.labelOK("my_key") || grok.labelOK("a.b"), "a fixed item's label is one a session hook can name")
+        XCTAssertTrue(rota.labelOK("my_key"), "a form that asks for a label keeps its rule")
         XCTAssertFalse(rota.labelOK(""), "a form that asks for one needs it")
     }
 
