@@ -407,11 +407,14 @@ pub fn agents(wake_toml: &Path, agents_dir: &Path) -> Vec<String> {
     out
 }
 
+/// What [`publishing`] copies to the heartbeat's top from the dailies' status event.
+const PUBLISHING: [&str; 6] = ["root", "queue", "failures", "last_scan", "baseline", "last_error"];
+
 /// The dailies' folder status (its `dailies.status` event) as the Python node's own publishing said it.
 fn publishing(extensions: &Value) -> Option<Map<String, Value>> {
     let status = extensions.as_array()?.iter().find(|e| e["id"] == "dailies")?["events"].get("dailies.status")?;
     let mut out = Map::new();
-    for k in ["root", "queue", "failures", "last_scan", "baseline", "last_error"] {
+    for k in PUBLISHING {
         if let Some(v) = status.get(k) {
             out.insert(k.into(), v.clone());
         }
@@ -449,7 +452,11 @@ impl Beat {
     }
 }
 
-/// Whether `now` says more than `was` did: anything in it, but free disk only once it moved DISK_STEP_GB.
+/// Whether `now` says more than `was` did: anything in it, but free disk only once it moved DISK_STEP_GB, and
+/// extensions' events (with the dailies' status copied to the top) not at all. An extension whose events change
+/// often, progress or counts, made every tick new (velocity, VEL-9): they go with the next heartbeat, BEAT_EVERY at
+/// most, so a panel they refresh (rota's Accounts) goes stale up to 30 s after, not 10 s. Its state, error and
+/// version still go at once.
 fn says_new(was: &Value, now: &Value) -> bool {
     let disk = |i: &Value| i["disk_free_gb"].as_f64();
     let moved = match (disk(was), disk(now)) {
@@ -460,6 +467,14 @@ fn says_new(was: &Value, now: &Value) -> bool {
         let mut i = i.clone();
         if let Some(o) = i.as_object_mut() {
             o.remove("disk_free_gb");
+            for k in PUBLISHING.into_iter().chain(["dailies"]) {
+                o.remove(k);
+            }
+        }
+        if let Some(extensions) = i.get_mut("extensions").and_then(Value::as_array_mut) {
+            for e in extensions.iter_mut().filter_map(Value::as_object_mut) {
+                e.remove("events");
+            }
         }
         i
     };
@@ -955,5 +970,42 @@ mod tests {
         let disk = |gb: f64| json!({"version": "0.4.5", "disk_free_gb": gb, "wake": {"running": []}});
         assert!(!beat.due(&disk(74.1), at(10)) && !beat.due(&disk(75.9), at(10)), "under 1 GB: the next one says it");
         assert!(beat.due(&disk(74.0), at(10)) && beat.due(&disk(80.0), at(10)), "1 GB or more: at once");
+    }
+
+    #[test]
+    fn an_extensions_events_wait_for_the_next_heartbeat_but_its_state_error_and_version_go_at_once() {
+        // the info around its extensions as Reports::info makes it, the dailies' status copied to its top
+        let info = |extensions: Value| {
+            let mut info = json!({"version": "0.4.5", "wake": {"running": []}});
+            if let (Some(publishing), Some(i)) = (publishing(&extensions), info.as_object_mut()) {
+                i.extend(publishing);
+            }
+            info["extensions"] = extensions;
+            info
+        };
+        let rota = |version: &str, state: &str, error: Value, accounts: u64| {
+            info(json!([{"id": "rota", "version": version, "state": state, "error": error,
+                         "events": {"rota.accounts": {"accounts": accounts}}}]))
+        };
+        let was = rota("0.17.0", "running", Value::Null, 1);
+        assert!(!says_new(&was, &rota("0.17.0", "running", Value::Null, 2)), "only its events changed");
+        assert!(says_new(&was, &rota("0.17.0", "failed", Value::Null, 1)), "its state changed");
+        assert!(says_new(&was, &rota("0.17.0", "running", json!("it stopped"), 1)), "an error");
+        assert!(says_new(&was, &rota("0.17.1", "running", Value::Null, 1)), "a new version");
+        assert!(says_new(&was, &info(json!([]))), "it went");
+
+        let t0 = std::time::Instant::now();
+        let mut beat = Beat::default();
+        beat.took(was, t0);
+        let later = rota("0.17.0", "running", Value::Null, 2);
+        assert!(!beat.due(&later, t0 + Duration::from_secs(10)), "new events wait");
+        assert!(beat.due(&later, t0 + Duration::from_secs(30)), "and go with the next heartbeat");
+
+        let dailies = |queued: u64| {
+            info(json!([{"id": "dailies", "version": "0.3.0", "state": "running", "error": null,
+                         "events": {"dailies.status": {"root": "/videos", "queue": {"queued": queued}}}}]))
+        };
+        assert_eq!(dailies(2)["queue"]["queued"], 2, "copied to the top, for the Machines page");
+        assert!(!says_new(&dailies(1), &dailies(2)), "its copy waits too");
     }
 }
