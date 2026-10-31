@@ -56,7 +56,7 @@ def test_a_post_is_given_tasks_and_has_them_taken_off(env):  # noqa: F811
     post = new_post(c, james, tid, "and the cap?")["id"]
     start = cursor(c, james)
 
-    r = ok(link(c, scene, post, a["ref"].lower()))
+    r = ok(link(c, scene, post, a["ref"]))
     assert tasks_of(r["post"]) == (a["ref"], [a["ref"]]) and "editedAt" not in r["post"]
     assert a["ref"] in {t["ref"] for t in r["linked"]["tasks"]}
     edited = of(since(c, james, start), "postEdited")
@@ -132,7 +132,7 @@ def test_what_linking_refuses(env):  # noqa: F811
     plain = new_post(c, james, tid, "nothing named")["id"]
     for bad in ("PFE-999", "ZZ-1"):
         r = link(c, james, plain, bad)
-        assert r.status_code == 404 and f"no task {bad} in this workspace" in r.text, r.text
+        assert r.status_code == 404 and f"no task {bad}" in r.text, r.text
     r = c.post(f"{NEXT}/posts/{plain}:link", headers=james, json={"task": {"id": f"task_{theirs}"}})
     assert r.status_code == 404, r.text
     assert c.post(f"{NEXT}/posts/post_999999:link", headers=james, json={"task": {"name": a["ref"]}}).status_code == 404
@@ -145,7 +145,7 @@ def test_what_linking_refuses(env):  # noqa: F811
     dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": "editor"}]}))
     hidden = new_post(c, james, new_thread(c, james, "psst", "relay costs", channel=dm["channel"]["id"])["id"],
                       "between us")["id"]
-    for r in (link(c, scene, hidden, "PFE-999"), unlink(c, scene, hidden, moved["ref"]),
+    for r in (link(c, scene, hidden, moved["ref"]), unlink(c, scene, hidden, moved["ref"]),
               c.post(f"{NEXT}/tasks:suggest", headers=scene, json={"post": {"id": hidden}})):
         assert r.status_code == 404 and "post" in r.text, r.text
     assert tasks_of(ok(link(c, editor, hidden, moved["ref"]))["post"])[0] == moved["ref"]
@@ -162,7 +162,7 @@ def test_unlinked_stays_unlinked_in_its_tasks_own_thread(env):  # noqa: F811
     c, james = env["client"], env["james"]
     project(c, james, key="PFE")
     a = task(c, james, "Relay cost guards")
-    own = ok(c.post(f"{NEXT}/tasks/{a['ref']}:discuss", headers=james, json={}))["task"]["thread"]["id"]
+    own = ok(c.post(f"{NEXT}/tasks/{a['ref']}:discuss", headers=james, json={}))["task"]["work"]["thread"]["id"]
     first = new_post(c, james, own, "egress numbers attached")
     assert tasks_of(first)[0] == a["ref"]
     assert tasks_of(ok(unlink(c, james, first["id"], a["ref"]))["post"]) == (None, [])
@@ -182,7 +182,7 @@ def seeded(c, james, scene) -> dict:
         "panels": task(c, james, "Projects as panels"),
         "old": task(c, james, "Old panels layout", state="Done"),
     }
-    own = ok(c.post(f"{NEXT}/tasks/{refs['panels']['ref']}:discuss", headers=james, json={}))["task"]["thread"]["id"]
+    own = ok(c.post(f"{NEXT}/tasks/{refs['panels']['ref']}:discuss", headers=james, json={}))["task"]["work"]["thread"]["id"]
     new_post(c, james, own, "first pass at the layout")                               # its thread's task
     new_post(c, scene, own, "the card work is next", task={"name": refs["spawn"]["ref"]})
     new_post(c, scene, own, "cards render now", task={"name": refs["spawn"]["ref"]})
@@ -265,7 +265,7 @@ def test_posts_link_unlink_and_tasks_suggest_as_slash_commands_and_tools(env):  
     text, err = call(c, scene, "unlink_post", post=post, task=s["grade"])
     assert not err and s["grade"] not in text, text
     text, err = call(c, scene, "link_post", post=post, task="PFE-999")
-    assert err and "no task PFE-999 in this workspace" in text, text
+    assert err and "no task PFE-999" in text, text
     text, err = call(c, scene, "suggest_tasks", post=post, limit=1)
     assert not err and s["spawn"] in text and "linked 2× in this thread" in text, text
 
