@@ -21,7 +21,7 @@ final class MacUpdater {
         case restarting(MacRelease)
         /// the newest build is the one running (or older), as at `checked`
         case upToDate
-        /// a step didn't work, and why: the running app stays as it is
+        /// a step didn't work, and why: the running app stays as it is, or after the swap the new build is `installed`
         case failed(String)
         /// this build doesn't update itself, and why
         case notTheDownload(String)
@@ -38,9 +38,9 @@ final class MacUpdater {
     /// `app.mac.updates` as this Mac reads it (UpdatePrompt keeps it current)
     var automatic = true
 
-    /// this app's build (CFBundleVersion) and where it is
+    /// this app's build (CFBundleVersion) and where it is (keys-smoke's swap stand-in puts a build somewhere else)
     let running: String?
-    let bundle: URL
+    var bundle: URL
     /// why this build doesn't update itself, or nil when it does (only the download's does: whyNot). This app's
     /// (`shared`) says it's still reading who signed it until `signer` has.
     private(set) var whyNot: String?
@@ -49,8 +49,16 @@ final class MacUpdater {
     var feed = MacUpdates.feed
     var cache = URL.cachesDirectory.appending(path: "\(MacUpdates.bundleID)/Updates")
     var checks = MacUpdates.Checks.download
-    /// what Restart Now does with a build that's ready, in place of swapping it in and opening it: keys-smoke's stand-in
+    /// what Restart Now does with a build that's ready, in place of checking it once more and swapping it in:
+    /// keys-smoke's stand-in
     @ObservationIgnored var install: ((MacRelease, URL) async throws -> Void)?
+    /// what Restart Now (and Restart Pointman) do once the build is in place and the prompt has closed, in place of
+    /// opening it after this app has quit and quitting: keys-smoke's and the tests' stand-in, given the build
+    @ObservationIgnored var quit: (@MainActor (String) throws -> Void)?
+    /// Restart Now waits this long for the prompt to close before it quits (AppKit ignores terminate while a sheet is
+    /// up, MB-775), and this long for the quit, before it says this one didn't quit
+    var closeFor: Duration = .seconds(2)
+    var quitFor: Duration = .seconds(10)
 
     /// the first check, after launch, and the next ones
     static let first: Duration = .seconds(60)
@@ -201,20 +209,57 @@ final class MacUpdater {
         return true
     }
 
-    /// Restart Now: the build ready swapped in and opened. If that fails, this one stays, and the prompt says why.
+    /// Restart Now: the build ready swapped in, the prompt closed, and this app quit as the new one opens. If a step
+    /// fails, or this one is still running `quitFor` after the quit, the prompt says why: it never sits at
+    /// "Restarting…" for good (MB-775).
     func restartNow() {
         guard case .ready(let release, let app) = state else { return }
         state = .restarting(release)
         Task {
             do {
-                if let install { try await install(release, app) } else { try await swapAndReopen(release, app) }
+                if let install { try await install(release, app) } else { try await swapIn(release, app) }
+                try await quitInto(release.build)
             } catch {
-                state = .failed(LoadFailure(error).message)
-                MacUpdates.log.error("UPDATE didn't go in: \(LoadFailure(error).message, privacy: .public)")
-                asked = true
-                prompting = true
+                failed(error)
             }
         }
+    }
+
+    /// Restart Pointman: the new build is installed but this one is still running (it didn't quit, or couldn't open
+    /// the new one), so the same close-then-quit, quitting even if the new one won't open: then it opens by hand.
+    func restartInstalled() {
+        guard case .failed = state, let build = installed else { return }
+        Task {
+            do {
+                try await quitInto(build, anyway: true)
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// The prompt closed, then this app quit as `build` opens (`anyway`: quit even if it can't be opened). Still
+    /// running `quitFor` after, it throws: the prompt says so rather than sitting at "Restarting…" for good (MB-775).
+    private func quitInto(_ build: String, anyway: Bool = false) async throws {
+        await closePrompt()
+        if let quit { try quit(build) } else { try reopenAndQuit(build, anyway: anyway) }
+        try? await Task.sleep(for: quitFor)
+        throw MacUpdates.Problem("It didn't restart by itself.")
+    }
+
+    /// A step of Restart Now (or Restart Pointman) that didn't work: the prompt says why.
+    private func failed(_ error: Error) {
+        state = .failed(LoadFailure(error).message)
+        MacUpdates.log.error("UPDATE didn't go in: \(LoadFailure(error).message, privacy: .public)")
+        asked = true
+        prompting = true
+    }
+
+    /// The build where this app was put, when it isn't the one running: a step after the swap that failed (it didn't
+    /// quit, or couldn't open the new one) leaves the new build installed. Read from disk, not kept (MB-775).
+    var installed: String? {
+        guard let there = MacUpdates.bundleVersion(bundle), there != running else { return nil }
+        return there
     }
 
     /// Later (or Esc): a build that's ready goes in when Pointman quits. Any other end of the prompt just closes it.
@@ -224,18 +269,38 @@ final class MacUpdater {
         if case .ready = state { atQuit = true }
     }
 
-    /// Checked once more, swapped in, and opened once this app has quit.
-    private func swapAndReopen(_ release: MacRelease, _ app: URL) async throws {
+    /// Checked once more and swapped in.
+    private func swapIn(_ release: MacRelease, _ app: URL) async throws {
         let checks = checks, bundle = bundle, running = running ?? ""
         try await Task.detached {
             try MacUpdates.verify(app, build: release.build, checks: checks)
             try MacUpdates.swap(app, into: bundle, running: running)
         }.value
+    }
+
+    /// The prompt closed, and any sheet still up after `closeFor` ended: AppKit ignores terminate while a window has
+    /// one, so the Air sat at "Restarting into Pointman 202610310503" with its new build in place (MB-775).
+    private func closePrompt() async {
+        prompting = false
+        asked = false
+        let until = ContinuousClock.now + closeFor
+        while ContinuousClock.now < until, NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
+    }
+
+    /// Opened once this app has quit, and this app quit (`anyway`: even if it can't be opened).
+    private func reopenAndQuit(_ build: String, anyway: Bool) throws {
         do {
             try MacUpdates.reopen(bundle, after: getpid())
         } catch {
-            throw MacUpdates.Problem("Pointman \(release.build) is in place, but couldn't be opened (\(LoadFailure(error).message)): quit Pointman and open it again.")
+            MacUpdates.log.error("UPDATE couldn't open \(build, privacy: .public) again: \(LoadFailure(error).message, privacy: .public)")
+            guard anyway else { throw MacUpdates.Problem("It couldn't open itself (\(LoadFailure(error).message)).") }
         }
+        MacUpdates.log.notice("UPDATE quitting into \(build, privacy: .public)")
         NSApp.terminate(nil)
     }
 
