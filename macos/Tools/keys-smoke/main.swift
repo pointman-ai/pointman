@@ -1194,6 +1194,37 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
     @MainActor func playerView() -> ZoomingPlayerView? { views(window.contentView!).lazy.compactMap { $0 as? ZoomingPlayerView }.first }
     for _ in 0..<40 where (playerView()?.player?.currentItem?.status ?? .unknown) != .readyToPlay { await settle(0.25) }
     await settle(1)
+    func hasPicture(_ layer: CALayer?) -> Bool {
+        guard let layer else { return false }
+        if layer is AVPlayerLayer { return true }
+        for sub in layer.sublayers ?? [] where hasPicture(sub) { return true }
+        return false
+    }
+    /// What a scroll at `p` meets, for a failure to say: the panels, the player's place and how much of it shows, its
+    /// page's scroll and picture layer (without either it passes the scroll on), and the media views and the click there.
+    @MainActor func metAt(_ video: ZoomingPlayerView, _ p: NSPoint) -> String {
+        func fmt(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))×\(Int(r.height))" }
+        let room: CGSize = nav.panels.room
+        let frames: [UUID: CGRect] = nav.panels.tree.frames(in: CGRect(origin: .zero, size: room), gap: PanelsView.gap)
+        var laid: [String] = []
+        for leaf in nav.panels.tree.leaves {
+            let kind: String = leaf.content.map { String(describing: $0.kind) } ?? "empty"
+            let place: String = frames[leaf.id].map(fmt) ?? "?"
+            laid.append("\(kind) \(place)")
+        }
+        var at: [String] = []
+        for v in views(window.contentView!) where v is ZoomingPlayerView || v is MediaCatcher.CatcherView {
+            if !v.isHiddenOrHasHiddenAncestor && v.convert(v.bounds, to: nil).contains(p) { at.append(String(describing: type(of: v))) }
+        }
+        let target: String = ZoomedClicks.target(at: p, in: window).map { String(describing: type(of: $0)) } ?? "nil"
+        let parts: [String] = [
+            "window \(Int(window.frame.width))×\(Int(window.frame.height)), panels in \(Int(room.width))×\(Int(room.height)): \(laid.joined(separator: ", "))",
+            "player \(fmt(video.convert(video.bounds, to: nil))) in the window, \(fmt(video.visibleRect)) of it showing",
+            "page scrolled \(video.pageScrolled), picture layer \(hasPicture(video.layer)), keys here \(video.keysHere)",
+            "at the pointer \(at.isEmpty ? "no media view" : at.joined(separator: ", ")), a click goes to \(target)",
+        ]
+        return parts.joined(separator: "; ")
+    }
     var videoZooms: [String] = []
     for z in [1.0, 1.5] {
         UserDefaults.standard.set(z, forKey: AppZoom.key)
@@ -1202,6 +1233,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         let r = video.convert(video.videoBounds, to: nil)
         let p = NSPoint(x: r.minX + r.width * 0.3, y: r.midY), q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
         let fitted = await steady(window, [p, q])
+        let met = metAt(video, p)
         await wheel(window, p, 4)
         let zoomed = capture(window), scale = video.zoom.scale
         await click(window, p, 2)
@@ -1216,7 +1248,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
             let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
                                         colour(zoomed, window, q), colour(refitted, window, q))
             let (was, now) = (String(format: "%.2f", scale), String(format: "%.2f", video.zoom.scale))
-            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×")
+            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×; \(met)")
         }
     }
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
