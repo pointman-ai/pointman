@@ -136,11 +136,13 @@ enum LocalTimes {
     private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern + #"|[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]>]*"#)
     private static let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }()
 
-    /// One time found: where it is, as written, and the moment it names.
+    /// One time found: where it is, as written, the moment it names, and whether it's drawn with its seconds: only when
+    /// they aren't :00 (MB-769: "11:30:00Z" reads 19:30, and "+00:00" is the zone, not seconds).
     struct Found: Equatable {
         let range: NSRange
         let written: String
         let at: Date
+        var seconds = false
     }
 
     /// The UTC times in `text`, each resolved against `posted` (the post's time; a time with no day is on its UTC day,
@@ -172,15 +174,16 @@ enum LocalTimes {
                     c.year = at > posted ? y - 1 : y + 1
                     at = utc.date(from: c) ?? at
                 }
-                return Found(range: m.range, written: ns.substring(with: m.range), at: at)
+                return Found(range: m.range, written: ns.substring(with: m.range), at: at, seconds: (c.second ?? 0) != 0)
             }
             guard let hour = c.hour, hour < 24, let minute = c.minute, minute < 60, let at = utc.date(from: c) else { return nil }
-            return Found(range: m.range, written: ns.substring(with: m.range), at: at)
+            return Found(range: m.range, written: ns.substring(with: m.range), at: at, seconds: (c.second ?? 0) != 0)
         }
     }
 
     /// How a time reads where you are: "19:30"; "Wed 07:30" on another day than the post's, here; "3 Nov 19:30" more
-    /// than six days from it. Seconds when it was written with them.
+    /// than six days from it. Seconds when it was written with ones that aren't :00. The hour's digits and the space
+    /// before AM/PM are the locale's, so they differ between iOS versions ("1:00" or "01:00").
     static func shown(_ at: Date, posted: Date, seconds: Bool = false, zone: TimeZone = .current, locale: Locale = .current) -> String {
         var here = Calendar(identifier: .gregorian)
         here.timeZone = zone
@@ -200,12 +203,11 @@ enum LocalTimes {
         var out = text
         for f in find(text, posted: posted).reversed() {
             guard let range = Range(f.range, in: out) else { continue }
-            let seconds = f.written.filter { $0 == ":" }.count > 1
             var link = URLComponents()
             (link.scheme, link.host) = ("pointman", "time")
             link.queryItems = [URLQueryItem(name: "as", value: f.written), URLQueryItem(name: "at", value: f.at.ISO8601Format())]
             guard let url = link.url else { continue }
-            out.replaceSubrange(range, with: "[\(shown(f.at, posted: posted, seconds: seconds, zone: zone, locale: locale))](\(url.absoluteString))")
+            out.replaceSubrange(range, with: "[\(shown(f.at, posted: posted, seconds: f.seconds, zone: zone, locale: locale))](\(url.absoluteString))")
         }
         return out
     }
@@ -216,8 +218,7 @@ enum LocalTimes {
         var out = text
         for f in find(text, posted: posted).reversed() {
             guard let range = Range(f.range, in: out) else { continue }
-            out.replaceSubrange(range, with: shown(f.at, posted: posted, seconds: f.written.filter { $0 == ":" }.count > 1,
-                                                   zone: zone, locale: locale))
+            out.replaceSubrange(range, with: shown(f.at, posted: posted, seconds: f.seconds, zone: zone, locale: locale))
         }
         return out
     }
