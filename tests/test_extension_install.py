@@ -261,6 +261,39 @@ def test_what_any_node_runs_goes_to_every_node_unless_narrowed(env):  # noqa: F8
     conn.close()
 
 
+def test_a_range_sent_to_named_machines_stays_theirs(env):  # noqa: F811
+    """MB-752: github's `==0.9.0`, sent to nixos alone, became the range every node was sent, and took mac-m4 back
+    from 0.11.0 when it reconnected. A range given with `nodes` goes in those machines' jobs only: the scope keeps
+    its own, and a node that connects later is sent that."""
+    from messageboard.server import db
+    from tests.test_node_adds_extensions import node_token
+
+    c, data = env["client"], env["data"]
+    james = app_token(data, "james", "iPhone")
+    studio, _ = node_token(data, "studio"), node_token(data, "loft")
+    conn = db.connect(data / "board.db")
+    sent = lambda: [(r[0], db.loads(r[1], {}).get("want")) for r in conn.execute(  # noqa: E731
+        f"SELECT {names.machine_named('machine_id')}, params FROM requests WHERE kind = 'extension.install' "
+        "ORDER BY id")]
+    kept = lambda: conn.execute("SELECT want FROM extension_scopes WHERE extension = 'spacesheep'").fetchone()[0]  # noqa: E731
+    assert c.post(f"{WS}/extensions/spacesheep:install", json={"want": ">=0.2"}, headers=james).status_code == 200
+    assert kept() == ">=0.2"
+    # one machine pinned: its job says so, every node's range stays
+    r = c.post(f"{WS}/extensions/spacesheep:install", json={"nodes": [MACHINES["loft"]], "want": "==0.2.1"},
+               headers=james)
+    assert r.status_code == 200 and r.json()["scope"] == {"all": True}, r.text
+    assert (sent(), kept()) == ([("loft", "==0.2.1")], ">=0.2")
+    # another node connects without it: it's sent every node's range, not loft's
+    with stream_node(c, studio, node="studio", machine="studio", kinds=["extension.install", "extension.remove"]) as n:
+        cmd = n.command()
+        assert (cmd["params"]["id"], cmd["params"].get("want")) == ("spacesheep", ">=0.2")
+    assert sent() == [("loft", "==0.2.1"), ("studio", ">=0.2")]
+    # a range for every node is every node's
+    assert c.post(f"{WS}/extensions/spacesheep:install", json={"want": ""}, headers=james).status_code == 200
+    assert kept() == ""
+    conn.close()
+
+
 def test_the_backfill_puts_what_nodes_ran_on_every_node(env):  # noqa: F811
     """At core's start, what each node's last heartbeat said it runs, with no scope yet, is on every node: the
     extensions installed before scopes (rota, Spacesheep, on mac-m4) follow to a new machine."""
