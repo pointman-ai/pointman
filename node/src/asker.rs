@@ -147,6 +147,12 @@ fn process(pid: i32) -> Option<Process> {
     Some(Process { args: words("cmdline").unwrap_or_default(), env: words("environ"), parent, tty: tty_name(tty_nr) })
 }
 
+/// Windows: reading another process isn't there yet (MB-358), so no read card, as for a process the node can't read.
+#[cfg(windows)]
+fn process(_pid: i32) -> Option<Process> {
+    None
+}
+
 /// A Linux `tty_nr` as its name: `pts/3`, `tty2`, or None for no terminal.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn tty_name(nr: u64) -> Option<String> {

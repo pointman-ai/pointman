@@ -5,6 +5,9 @@
 //! answers what the test sets. One test, ignored unless `POINTMAN_REAL_CLAUDE` names a Claude Code to run, does the
 //! same with the real one (on haiku): `POINTMAN_REAL_CLAUDE=$(command -v claude) cargo test --test live -- --ignored`.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::os::unix::fs::PermissionsExt;

@@ -2,6 +2,9 @@
 //! and core's own commands, `core token` and `pair` among them (thread 10562 [11241]: a token is never made
 //! from a machine), which only say where they run, with nothing handed to Python or core.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;

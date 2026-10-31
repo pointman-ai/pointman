@@ -2,6 +2,9 @@
 //! when it connects and when core says they changed (a `config` frame), and sends what's saved in the
 //! file. HOME and XDG_CONFIG_HOME are a scratch folder, never anyone's real settings.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::sync::{Arc, Mutex};

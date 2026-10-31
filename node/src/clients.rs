@@ -19,7 +19,6 @@
 //!   every [`EVERY`] and at once after an install or removal here, and node health reports again.
 
 use std::io::Read;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -401,18 +400,15 @@ impl Lock {
             .write(true)
             .open(&file)
             .map_err(|e| format!("{}: {e}", file.display()))?;
-        // SAFETY: a file descriptor this File owns, for as long as it's open
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(format!("locking {}: {}", file.display(), std::io::Error::last_os_error()));
-        }
+        f.lock().map_err(|e| format!("locking {}: {e}", file.display()))?;
         Ok(Lock(f))
     }
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        // SAFETY: as above; closing the file would release it too
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        // closing the file would release it too
+        let _ = self.0.unlock();
     }
 }
 
@@ -593,8 +589,7 @@ fn download(
     let before = our_version(search, c);
     let ours = search.ours(c.name);
     fetch::save_checked(&url.replace("{platform}", platform), sha, &ours, fetch::WAIT).map_err(cant)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&ours, std::fs::Permissions::from_mode(0o755)).map_err(|e| cant(e.to_string()))?;
+    crate::compat::set_mode(&ours, 0o755).map_err(|e| cant(e.to_string()))?;
     let after = our_version(search, c);
     let at = tilde(&search.dir.join(c.name), &search.home);
     Ok(said(c, machine, before, after, &format!("its maker's download, in {at}")))
@@ -848,6 +843,7 @@ pub(crate) async fn start_async(cmd: &mut tokio::process::Command) -> std::io::R
     }
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

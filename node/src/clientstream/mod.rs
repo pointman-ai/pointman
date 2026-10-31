@@ -1,6 +1,7 @@
 //! Turn-at-a-time client streams. Keep the vendor's NDJSON and decode only its documented events.
 
 use std::io::{BufRead, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -38,6 +39,7 @@ pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
     keep_with_startup_timeout(logs, run, argv, protocol, Duration::from_secs(120))
 }
 
+#[cfg(unix)]
 fn keep_with_startup_timeout(
     logs: &Path,
     run: i64,
@@ -262,8 +264,23 @@ fn keep_with_startup_timeout(
     code
 }
 
+/// Windows: a run's output is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+fn keep_with_startup_timeout(
+    logs: &Path,
+    run: i64,
+    _argv: &[String],
+    _protocol: Protocol,
+    _startup_timeout: Duration,
+) -> i32 {
+    eprintln!("run {run}: {}", crate::compat::not_yet("keeping a run"));
+    let _ = std::fs::write(logs.join(format!("run-{run}.exit")), "1");
+    1
+}
+
 /// Wait for actual stdout, rather than a newline or a vendor event. Polling the pipe avoids
 /// leaving a blocked reader thread behind when a silent child (or its descendants) holds it open.
+#[cfg(unix)]
 fn first_stdout_byte(
     child: &mut std::process::Child,
     stdout: &mut std::process::ChildStdout,
@@ -322,6 +339,7 @@ fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

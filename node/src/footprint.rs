@@ -45,9 +45,17 @@ pub struct Usage {
 }
 
 /// Where Claude Code keeps its sessions' scratch folders: `/tmp/claude-<uid>` (/private/tmp on a Mac).
+#[cfg(unix)]
 pub fn claude_tmp() -> PathBuf {
     let dir = PathBuf::from("/tmp").join(format!("claude-{}", unsafe { libc::getuid() }));
     dir.canonicalize().unwrap_or(dir)
+}
+
+/// Windows: Claude Code's scratch folders there aren't known yet (MB-358), so a folder of that name in the temp
+/// folder, which is only read.
+#[cfg(windows)]
+pub fn claude_tmp() -> PathBuf {
+    std::env::temp_dir().join("claude")
 }
 
 /// A session's scratch folder: `<root>/<project>/<session id>`, whichever project it's under.
@@ -209,6 +217,7 @@ fn mb(kb: u64) -> f64 {
 
 /// The space a folder takes, in MB to one place, and whether all of it was walked (at most `cap` entries):
 /// its files' blocks, a hard-linked file once, never following a link or crossing onto another disk.
+#[cfg(unix)]
 pub fn size_mb(dir: &Path, cap: usize) -> (f64, bool) {
     use std::os::unix::fs::MetadataExt;
     let Ok(top) = std::fs::symlink_metadata(dir) else { return (0.0, true) };
@@ -232,6 +241,12 @@ pub fn size_mb(dir: &Path, cap: usize) -> (f64, bool) {
         }
     }
     (mb(blocks / 2), true)
+}
+
+/// Windows: folders aren't sized yet (MB-358).
+#[cfg(windows)]
+pub fn size_mb(_dir: &Path, _cap: usize) -> (f64, bool) {
+    (0.0, true)
 }
 
 /// The scratch folders' sizes, kept between sizings.
@@ -308,6 +323,7 @@ mod tests {
         assert_eq!(field_kb("Rss:  2048 kB\nPss:    1536 kB\n", "Pss:"), Some(1536));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_is_sized_by_its_blocks_once_per_file_and_not_past_its_links() {
         let d = std::env::temp_dir().join(format!("mbn-footprint-{}", std::process::id()));

@@ -702,7 +702,7 @@ impl Fake {
 
     /// A Pointman running the app at `app`, as `pid`.
     pub fn launch_from(&self, app: &Path, pid: i32, quits: bool) {
-        use std::os::unix::fs::MetadataExt;
+        use crate::compat::fs::MetadataExt;
         let from = app.join(PROGRAM);
         let ino = std::fs::metadata(&from).unwrap().ino();
         self.running.lock().unwrap().push(Running { pid, from, ino, quits });
@@ -728,7 +728,7 @@ impl World for Fake {
     /// As the kernel says: the program's file followed through renames, where it can be now (where it started, the
     /// app, or the old one in the node's folder), its whole path, and none once it's removed.
     fn program(&self, pid: i32) -> Option<PathBuf> {
-        use std::os::unix::fs::MetadataExt;
+        use crate::compat::fs::MetadataExt;
         let running = self.running.lock().unwrap();
         let r = running.iter().find(|r| r.pid == pid)?;
         let old = self.app.with_file_name(STAGE).join("Pointman.app").join(PROGRAM);

@@ -8,6 +8,9 @@
 //! MB_NODE_REAL_CLAUDE=1 cargo test --test sessions real_claude -- --ignored --nocapture
 //! ```
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::io::Write as _;

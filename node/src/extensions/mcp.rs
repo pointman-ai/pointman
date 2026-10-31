@@ -33,7 +33,6 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
@@ -41,6 +40,7 @@ use super::host::{Host, Launch, NodeMethods};
 use super::manifest::Manifest;
 use super::wire::{self, Call, Reply};
 use super::{read_json, stop_and_wait, write_json, Extensions};
+use crate::ipc::UnixStream;
 use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;

@@ -502,7 +502,7 @@ pub fn keep_stream(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
                         grace.as_secs()
                     );
                 }
-                unsafe { libc::kill(pid, libc::SIGKILL) };
+                let _ = crate::compat::end(pid as u32, true);
                 // and the keeper goes now, rather than wait for an output pipe something it started may hold
                 let _ = std::fs::write(&exit, "-1");
                 std::process::exit(1);
@@ -551,11 +551,38 @@ enum Keeper {
     Gone,
 }
 
+/// Whether a keeper's pid is gone: signal 0 refused, whatever the reason.
+#[cfg(unix)]
+fn pid_gone(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) != 0 }
+}
+
+#[cfg(windows)]
+fn pid_gone(pid: i32) -> bool {
+    !crate::compat::alive(pid as u32)
+}
+
+/// A run's input pipe, owner-only.
+#[cfg(unix)]
+fn input_pipe(path: &Path) -> Result<(), String> {
+    let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    if unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) } != 0 {
+        return Err(format!("the run's input pipe: {}", std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// Windows: no named FIFOs there; a run's input pipe comes with the named pipes (MB-360).
+#[cfg(windows)]
+fn input_pipe(path: &Path) -> Result<(), String> {
+    Err(format!("the run's input pipe: {}", crate::compat::not_yet(&path.display().to_string())))
+}
+
 impl Keeper {
     fn gone(&mut self) -> bool {
         match self {
             Keeper::Child(c) => !matches!(c.try_wait(), Ok(None)),
-            Keeper::Pid(pid) => unsafe { libc::kill(*pid, 0) != 0 },
+            Keeper::Pid(pid) => pid_gone(*pid),
             Keeper::Gone => true,
         }
     }
@@ -619,6 +646,7 @@ impl Out {
 
 /// Ends a run's process group: the keeper, the session and what it started. A keeper that hasn't made its
 /// session yet (it does first thing) has started nothing: the keeper alone.
+#[cfg(unix)]
 fn end_group(pid: u32) {
     let pid = pid as i32;
     let end = move |sig: libc::c_int| unsafe {
@@ -631,6 +659,12 @@ fn end_group(pid: u32) {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         end(libc::SIGKILL);
     });
+}
+
+/// Windows: no process groups yet (MB-358's Job Objects), so the keeper alone, at once.
+#[cfg(windows)]
+fn end_group(pid: u32) {
+    let _ = crate::compat::end(pid, true);
 }
 
 /// A run's input pipe: one writer at a time (a post, or its turn's end), and which part of the run it's on,
@@ -656,6 +690,7 @@ enum Said {
 /// reads, however long (half a line given up on would run into the next one). NotIn only when none went
 /// in, so a line refused never went in; Lost when its keeper went partway. `still` says whether it's still
 /// wanted (the end of a part's turn isn't, once that part has ended).
+#[cfg(unix)]
 fn say_whole(fifo: &Path, line: &str, wait: std::time::Duration, still: impl Fn() -> bool) -> Said {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -689,6 +724,12 @@ fn say_whole(fifo: &Path, line: &str, wait: std::time::Duration, still: impl Fn(
         }
     }
     Said::In
+}
+
+/// Windows: no input pipes yet (MB-360), so nothing goes in.
+#[cfg(windows)]
+fn say_whole(_fifo: &Path, _line: &str, _wait: std::time::Duration, _still: impl Fn() -> bool) -> Said {
+    Said::NotIn
 }
 
 /// What a run's `run-<id>.meta.json` keeps, so a node started later picks it up.
@@ -870,7 +911,7 @@ impl Runs {
             // started before this machine booted: its keeper is gone, whatever has its pid now
             let before_boot = e.metadata().and_then(|m| m.modified()).ok().zip(boot_time()).is_some_and(|(m, b)| m < b);
             let mut meta = meta;
-            let keeper = if before_boot || unsafe { libc::kill(pid as i32, 0) } != 0 {
+            let keeper = if before_boot || pid_gone(pid as i32) {
                 meta.keeper = None; // a stop never signals whatever has the old pid now
                 Keeper::Gone
             } else {
@@ -913,10 +954,7 @@ impl Runs {
             std::fs::write(self.system_file(s.run_id), system).map_err(|e| format!("the run's system prompt: {e}"))?;
         }
         let _ = std::fs::remove_file(p("in"));
-        let fifo = std::ffi::CString::new(p("in").as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
-        if unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) } != 0 {
-            return Err(format!("the run's input pipe: {}", std::io::Error::last_os_error()));
-        }
+        input_pipe(&p("in"))?;
         let launch = Launch {
             argv: s.argv.clone(),
             env: s.env.clone(),
@@ -1749,6 +1787,7 @@ fn read_from(path: &Path, pos: u64) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,6 +7,9 @@
 //! The files say what the node does today: one that changes is a change in behaviour. `POINTMAN_GOLDEN_UPDATE=1`
 //! writes them again from what the node does now.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::collections::BTreeMap;

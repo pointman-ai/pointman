@@ -1551,6 +1551,7 @@ impl Node {
         std::fs::read_to_string(&self.log).unwrap_or_default()
     }
 
+    #[cfg(unix)]
     pub async fn socket_ready(&self) {
         for _ in 0..200 {
             if tokio::net::UnixStream::connect(&self.socket).await.is_ok() {

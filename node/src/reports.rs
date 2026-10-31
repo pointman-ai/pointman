@@ -65,12 +65,18 @@ async fn post(stream: &Stream, path: &str, body: &Value) -> Result<u16, String> 
 
 // ------------------------------------------------------------------------------- sessions
 
+#[cfg(unix)]
 fn alive(pid: i64) -> bool {
     if pid <= 0 || pid > i32::MAX as i64 {
         return false;
     }
     let r = unsafe { libc::kill(pid as i32, 0) };
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn alive(pid: i64) -> bool {
+    u32::try_from(pid).is_ok_and(crate::compat::alive)
 }
 
 fn token_hash(server: &Value) -> Option<String> {
@@ -241,6 +247,7 @@ pub fn mac_sample() -> Value {
 
 /// The home volume's space in use, in %, as `df` counts it (of what isn't kept back for root): for the telemetry
 /// dashboard's machines (thread 15619).
+#[cfg(unix)]
 fn disk() -> Option<f64> {
     let home = std::ffi::CString::new(crate::config::home().into_os_string().into_encoded_bytes()).ok()?;
     // SAFETY: statvfs fills the struct it's given
@@ -251,6 +258,12 @@ fn disk() -> Option<f64> {
     let used = s.f_blocks.saturating_sub(s.f_bfree) as f64;
     let room = used + s.f_bavail as f64;
     (room > 0.0).then(|| (used * 1000.0 / room).round() / 10.0)
+}
+
+/// Windows: the volume's use isn't read yet (MB-358).
+#[cfg(windows)]
+fn disk() -> Option<f64> {
+    None
 }
 
 /// "nominal", or the warning level macOS has recorded (`pmset -g therm`); None when it can't say.
@@ -311,6 +324,7 @@ pub fn linux_sample() -> Value {
 
 /// The OS and its version, as Python's `platform.platform(terse=True)` says them: "macOS-26.5",
 /// "Linux-6.6.52".
+#[cfg(unix)]
 pub fn platform() -> String {
     if cfg!(target_os = "macos") {
         let v = run("sw_vers", &["-productVersion"]);
@@ -328,7 +342,14 @@ pub fn platform() -> String {
     format!("{}-{}", field(&u.sysname), field(&u.release))
 }
 
+/// Windows: "Windows", as Python's `platform.platform(terse=True)` starts.
+#[cfg(windows)]
+pub fn platform() -> String {
+    "Windows".into()
+}
+
 /// Free space where the node keeps its work, in GB to one place (the Python node's `disk_free_gb`).
+#[cfg(unix)]
 pub fn disk_free_gb(path: &Path) -> Option<f64> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: statvfs fills the struct it's given, from a NUL-terminated path
@@ -337,6 +358,12 @@ pub fn disk_free_gb(path: &Path) -> Option<f64> {
         return None;
     }
     let free = st.f_bavail as f64 * st.f_frsize as f64;
+    Some((free / 1e8).round() / 10.0)
+}
+
+#[cfg(windows)]
+pub fn disk_free_gb(path: &Path) -> Option<f64> {
+    let free = crate::compat::free_bytes(path).ok()? as f64;
     Some((free / 1e8).round() / 10.0)
 }
 

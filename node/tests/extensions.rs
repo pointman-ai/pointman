@@ -1,6 +1,9 @@
 //! Extensions on the Rust node, end to end against the mock core: a stand-in extension (a small
 //! Python script speaking the protocol as the SDK does) installed in a scratch extensions folder.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;

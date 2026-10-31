@@ -22,7 +22,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,6 +33,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
+use crate::compat::fs::MetadataExt;
 use crate::extensions::wire;
 use crate::files::Files;
 use crate::types::pointman::v1 as pb;
@@ -370,6 +370,7 @@ pub fn masks_file(logs: &Path, run: i64) -> PathBuf {
 }
 
 /// Notes secrets a run was given, as hashes, in its masks file (owner-only).
+#[cfg(unix)]
 pub fn note_given(logs: &Path, run: i64, given: &[Hashed]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     if given.is_empty() {
@@ -382,6 +383,15 @@ pub fn note_given(logs: &Path, run: i64, given: &[Hashed]) -> std::io::Result<()
         text.push('\n');
     }
     f.write_all(text.as_bytes())
+}
+
+/// Windows: the masks file is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn note_given(logs: &Path, run: i64, given: &[Hashed]) -> std::io::Result<()> {
+    if given.is_empty() {
+        return Ok(());
+    }
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", masks_file(logs, run).display())))
 }
 
 /// What a run's masks file holds.
@@ -1506,6 +1516,7 @@ mod tests {
         assert!(!kept.contains("9f8e7d6c5b4a"), "{kept}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_secret_given_through_the_masks_file_is_hidden() {
         let dir = std::env::temp_dir().join(format!("tn-masks-{}", std::process::id()));

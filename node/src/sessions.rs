@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -635,8 +636,8 @@ impl Sessions {
             return;
         }
         info!("session in {pane} (pid {pid}) is ended: its keeper won't talk to this node");
-        // SAFETY: a signal to the session's own program, which Claude Code takes as a request to exit
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        // a signal to the session's own program, which Claude Code takes as a request to exit
+        let _ = crate::compat::end(pid, false);
     }
 
     /// `session.list`.
@@ -830,6 +831,7 @@ impl Sessions {
     }
 
     /// A new keeper for the session (its program started in it), told what it holds, its output read from now on.
+    #[cfg(unix)]
     async fn keeper_for(&self, spec: &termkeep::Spec, handle: &str, label: &str) -> Result<Arc<Live>, String> {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -867,6 +869,13 @@ impl Sessions {
         Ok(live)
     }
 
+    /// Windows: a session's keeper holds a PTY, which isn't there yet (MB-358).
+    #[cfg(windows)]
+    async fn keeper_for(&self, _spec: &termkeep::Spec, handle: &str, _label: &str) -> Result<Arc<Live>, String> {
+        Err(format!("@{handle}'s session's keeper: {}", crate::compat::not_yet("terminals")))
+    }
+
+    #[cfg(unix)]
     fn write_launch(&self, launch: &Launch) -> Result<String, String> {
         let dir = self.opts.state_dir.join("launch");
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| e.to_string())?;
@@ -882,6 +891,12 @@ impl Sessions {
             .map_err(|e| format!("writing the launch file: {e}"))?;
         f.write_all(body.to_string().as_bytes()).map_err(|e| format!("writing the launch file: {e}"))?;
         Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// Windows: the launch file is owner-only, which isn't there yet (MB-361).
+    #[cfg(windows)]
+    fn write_launch(&self, _launch: &Launch) -> Result<String, String> {
+        Err(crate::compat::not_yet("writing a session's launch file owner-only").to_string())
     }
 
     /// Past starting up: answers the questions the node answers, and stops once the session's hooks report
@@ -1154,6 +1169,7 @@ fn check_launch(req: &SocketSessionStartRequest) -> Result<Launch, String> {
 
 /// `pointman-node session-exec <file>`: in the session's terminal, reads and deletes the launch file and
 /// becomes `argv` (in `folder`, with `env` added). Only returns if that fails.
+#[cfg(unix)]
 pub fn exec_launch(file: &Path) -> i32 {
     use std::os::unix::process::CommandExt;
     let text = std::fs::read_to_string(file);
@@ -1188,10 +1204,19 @@ pub fn exec_launch(file: &Path) -> i32 {
     127
 }
 
+/// Windows: sessions run in the node's terminals, which aren't there yet (MB-358).
+#[cfg(windows)]
+pub fn exec_launch(file: &Path) -> i32 {
+    let _ = std::fs::remove_file(file);
+    eprintln!("pointman-node: {}", crate::compat::not_yet("a session's launch"));
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_programs_commands_are_its_childrens_own_process_groups() {
         // claude 100 (its group), its MCP servers 101 and 102 in it, a Bash call 103 in its own group, and that
@@ -1332,6 +1357,7 @@ mod tests {
         assert!(check_launch(&bad_env).unwrap_err().starts_with("env"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn exec_launch_reads_and_removes_its_file() {
         let dir = std::env::temp_dir().join(format!("pointman-node-exec-{}", std::process::id()));

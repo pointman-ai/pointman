@@ -620,6 +620,7 @@ fn build(cfg: &Setup, src: &Path, rel: &str, root: &Path, work: &Path, report: b
     }
 }
 
+#[cfg(unix)]
 fn check_disk(dir: &Path, min_free_gb: f64) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
@@ -635,6 +636,12 @@ fn check_disk(dir: &Path, min_free_gb: f64) -> Result<()> {
             py_g(min_free_gb)
         );
     }
+    Ok(())
+}
+
+/// Windows: free space isn't checked yet (MB-358), as when it can't be read.
+#[cfg(windows)]
+fn check_disk(_dir: &Path, _min_free_gb: f64) -> Result<()> {
     Ok(())
 }
 

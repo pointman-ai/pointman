@@ -182,6 +182,7 @@ trait Zone {
 /// The node's own zone: `TZ`, else `/etc/localtime` (macOS's and NixOS's link into a zoneinfo folder).
 struct Machine;
 
+#[cfg(unix)]
 impl Zone for Machine {
     fn name(&self) -> Option<String> {
         let tz = std::env::var("TZ").ok().map(|t| t.trim_start_matches(':').to_string()).filter(|t| !t.is_empty());
@@ -210,6 +211,21 @@ impl Zone for Machine {
         tm.tm_isdst = -1; // whether summer time is on then: mktime knows
         let t = unsafe { libc::mktime(&mut tm) };
         (t != -1).then_some(t as i64)
+    }
+}
+
+/// Windows: the machine's zone isn't read yet (MB-358), so no wall time is placed: a reset said in local time is
+/// left unknown, as when the zone can't be told.
+#[cfg(windows)]
+impl Zone for Machine {
+    fn name(&self) -> Option<String> {
+        None
+    }
+    fn date(&self, _t: i64) -> (i32, u32, u32) {
+        (1970, 1, 1)
+    }
+    fn epoch(&self, _w: Wall) -> Option<i64> {
+        None
     }
 }
 

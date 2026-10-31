@@ -382,6 +382,7 @@ struct PageFile {
 
 impl PageFile {
     /// The file, or the status to answer (404, 413).
+    #[cfg(unix)]
     fn open(folder: &Path, path: &str) -> Result<PageFile, u16> {
         use std::os::unix::fs::OpenOptionsExt;
         if !valid_page_path(path) {
@@ -407,6 +408,13 @@ impl PageFile {
             return Err(413);
         }
         Ok(PageFile { file: file.take(meta.len()), mime: mime_of(&real) })
+    }
+
+    /// Windows: a page's files aren't served yet (MB-358): opening one without following a link put in its
+    /// place needs what Unix's O_NOFOLLOW gives.
+    #[cfg(windows)]
+    fn open(_folder: &Path, _path: &str) -> Result<PageFile, u16> {
+        Err(404)
     }
 
     /// The next part, at most [`PART`] bytes, and whether it's the last: short when the file shrank.
@@ -1667,6 +1675,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn page_files_come_only_from_the_folder() {
         let dir = std::env::temp_dir().join(format!("mbn-pagefiles-{}", std::process::id()));

@@ -29,6 +29,7 @@
 //! - **The node stopping** closes the endpoint, so apps see the drop at once.
 
 use std::net::SocketAddr;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -89,6 +90,7 @@ pub fn key_file() -> PathBuf {
 /// owner-only folder), so its ID is the same from one start to the next.
 /// One that others can read is made owner-only again, and said so. A new one is written whole to a file of
 /// its own, then renamed, so a crash never leaves half a key.
+#[cfg(unix)]
 pub fn key(path: &Path) -> Result<SecretKey, String> {
     let shown = path.display();
     match std::fs::read(path) {
@@ -125,6 +127,12 @@ pub fn key(path: &Path) -> Result<SecretKey, String> {
         .map_err(|e| format!("{shown}: {e}"))?;
     info!("iroh: a new key in {shown}");
     Ok(key)
+}
+
+/// Windows: the key is owner-only, which isn't there yet (MB-361), so no iroh paths there.
+#[cfg(windows)]
+pub fn key(path: &Path) -> Result<SecretKey, String> {
+    Err(crate::compat::not_yet(&format!("keeping {} owner-only", path.display())).to_string())
 }
 
 /// QUIC as a terminal's paths need it: no unidirectional streams, no datagrams, a few bidirectional ones,
@@ -620,6 +628,7 @@ pub async fn try_start(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_key_is_made_once_and_kept() {
         let dir = std::env::temp_dir().join(format!("pointman-iroh-key-{}", std::process::id()));

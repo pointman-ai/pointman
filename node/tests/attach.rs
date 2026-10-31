@@ -2,6 +2,9 @@
 //! folder) behind a mock core, and this test in the Pointman app's place: the socket, the hello, the key
 //! line, then every frame passed on unchanged, both ways, as the Mac's AttachRelay does.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;

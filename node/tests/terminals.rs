@@ -2,6 +2,9 @@
 //! (tests/mock) and, for agents' sessions, a resident session in a keeper of the node's own whose screen the test
 //! draws (tests/fixtures/standin_claude.rs, `--pane`). Shells are /bin/sh in a scratch folder.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;

@@ -24,13 +24,12 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
 use crate::config;
+use crate::ipc::{OwnedWriteHalf, UnixStream};
 use crate::proto::VERSION;
 use crate::socketwire;
 use crate::types::pointman::node::v1::{SocketCallAnswer, SocketCallRequest};
@@ -74,11 +73,18 @@ pub struct Live {
 impl Live {
     /// For a session the node started (`MB_SESSION`): its Claude Code process, this relay's parent (Claude
     /// Code starts stdio servers itself; nothing further up, which could be another session). None for any other.
+    #[cfg(unix)]
     pub fn find() -> Option<Live> {
         env_nonempty("MB_SESSION")?;
         let registry = config::home().join(".claude/sessions");
         let pid = i64::from(std::os::unix::process::parent_id());
         registry.join(format!("{pid}.json")).is_file().then_some(Live { registry, pid, looked: None })
+    }
+
+    /// Windows: a process's parent isn't read yet (MB-358), so no live session.
+    #[cfg(windows)]
+    pub fn find() -> Option<Live> {
+        None
     }
 
     /// Its session id now, when it's time to look again.

@@ -9,9 +9,9 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::time::Instant;
 
+use crate::ipc::UnixStream;
 use crate::relay::base_headers;
 
 fn params(method: &str) -> Value {

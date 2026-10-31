@@ -219,6 +219,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_uv_is_the_app_bundles_else_the_nodes_own_and_never_paths() {
         let d = scratch("find");
@@ -253,6 +254,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[cfg(unix)]
     #[test]
     fn its_uv_is_fetched_checked_and_stamped_once_per_archive() {
         let d = scratch("ensure");

@@ -82,6 +82,7 @@ pub fn run(
 }
 
 /// A new folder only this user can enter, in the temporary folder.
+#[cfg(unix)]
 fn private_dir() -> Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let base = std::env::temp_dir();
@@ -98,6 +99,13 @@ fn private_dir() -> Result<PathBuf> {
     bail!("couldn't make a private folder in {}", base.display())
 }
 
+/// Windows: owner-only folders aren't there yet (MB-361).
+#[cfg(windows)]
+fn private_dir() -> Result<PathBuf> {
+    bail!("{}", crate::compat::not_yet("a private folder for a secret"))
+}
+
+#[cfg(unix)]
 fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -106,6 +114,13 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_private(path: &Path, _data: &[u8]) -> Result<()> {
+    bail!("{}", crate::compat::not_yet(&format!("writing {} owner-only", path.display())))
+}
+
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

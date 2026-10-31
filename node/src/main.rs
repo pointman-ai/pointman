@@ -4,6 +4,10 @@
 //! that act on the board call core's /v1 (`cli`). Core's own run where core is.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
+// Windows is partial (MB-358): what only the Unix halves use is imported, or left, for nothing there. Linux and macOS
+// still warn of every unused import and dead function.
+#![cfg_attr(windows, allow(unused_imports, dead_code))]
+
 mod appconfig;
 mod approvals;
 mod asker; // PT-5: who asked for a read card
@@ -23,6 +27,7 @@ mod clients;
 mod clientmanifest;
 mod clientstream;
 mod clientspec;
+mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;
 mod connectors;
@@ -40,6 +45,7 @@ mod gemini;
 mod guarded;
 mod health;
 mod hooks;
+mod ipc; // MB-359: the local socket, as the node reaches it
 mod irohpaths;
 mod joined;
 mod journal; // MB-730: what the node did without core, told afterwards
@@ -83,7 +89,11 @@ mod spawns;
 mod status;
 mod stream;
 mod terminals;
+#[cfg(unix)]
 mod termkeep;
+#[cfg(windows)]
+#[path = "termkeep_windows.rs"]
+mod termkeep; // MB-359: terminals aren't on Windows yet
 mod themes;
 mod traces; // MB-669: each run's events to core as it works, its log at its end, and backfill
 mod types; // TYPES-4: core's API as Rust types, from proto/
@@ -92,7 +102,11 @@ mod vault_cache; // MB-730: the seals of the vault this node keeps, used without
 mod uv;
 mod video;
 mod wakes;
+#[cfg(unix)]
 mod workflow_run; // FLOW-37: a workflow's `run` step
+#[cfg(windows)]
+#[path = "workflow_run_windows.rs"]
+mod workflow_run; // MB-359: a step's process group isn't on Windows yet
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -1685,7 +1699,7 @@ async fn run(a: RunArgs) -> Result<()> {
 async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     use anyhow::Context;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let s = tokio::net::UnixStream::connect(&socket)
+    let s = ipc::UnixStream::connect(&socket)
         .await
         .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
@@ -1708,12 +1722,24 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 type StopSignals = (std::io::Result<tokio::signal::unix::Signal>, std::io::Result<tokio::signal::unix::Signal>);
 
+/// Windows: Ctrl-C, or the console closing (Ctrl-Break), taken from now on.
+#[cfg(windows)]
+type StopSignals =
+    (std::io::Result<tokio::signal::windows::CtrlC>, std::io::Result<tokio::signal::windows::CtrlBreak>);
+
 /// SIGINT and SIGTERM, taken from now on (their default action no longer stops the process).
+#[cfg(unix)]
 fn stop_signals() -> StopSignals {
     use tokio::signal::unix::{signal, SignalKind};
     (signal(SignalKind::interrupt()), signal(SignalKind::terminate()))
+}
+
+#[cfg(windows)]
+fn stop_signals() -> StopSignals {
+    (tokio::signal::windows::ctrl_c(), tokio::signal::windows::ctrl_break())
 }
 
 /// SIGINT or SIGTERM.

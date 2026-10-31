@@ -5,6 +5,9 @@
 //! node health says so. A spawn from a profile this node lacks fails before anything is made. The extensions
 //! are in the scratch folder (the mock's agent.toml), and no allowlist names them (649 [12181]).
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::os::unix::fs::PermissionsExt;

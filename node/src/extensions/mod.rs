@@ -3198,6 +3198,7 @@ mod tests {
 
     /// MB-708 (James, thread 8446 [27013]): each extension's `[sessions] path` folders go first on a run's PATH, by
     /// extension id, and only real folders inside its own state folder; with none, PATH is left as it is.
+    #[cfg(unix)]
     #[test]
     fn an_extensions_own_folders_go_first_on_a_runs_path() {
         let root = std::env::temp_dir().join(format!("mbn-session-path-{}", std::process::id()));

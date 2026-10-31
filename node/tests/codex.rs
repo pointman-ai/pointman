@@ -1,4 +1,7 @@
 //! The actual node/keeper protocol, with a stand-in Codex CLI. No provider calls or live board writes.
+
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
 mod mock;
 
 use mock::{Ctl, Mock, Node, Opts, Scratch, TOKEN};

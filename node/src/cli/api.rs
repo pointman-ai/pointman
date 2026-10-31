@@ -3,7 +3,6 @@
 //! core's tests check against its routes (tests/test_rust_cli.py), so the two can't drift apart.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +10,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::ipc::blocking::UnixStream;
 use crate::socketwire;
 use crate::types::pointman::node::v1::{
     SocketPersonAskRequest, SocketPersonCallAnswer, SocketPersonCallRequest, SocketRoute,

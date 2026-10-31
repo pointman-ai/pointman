@@ -40,6 +40,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -333,6 +334,7 @@ pub fn set_require_signed(file: &Path, what: &[String]) -> Result<Option<Vec<Str
 }
 
 /// Rewrites the allowlist with `change` made to it, owner-only; every other setting in it stays.
+#[cfg(unix)]
 fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
@@ -360,6 +362,12 @@ fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), 
     f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Windows: node-allow.toml is owner-only (0600), which isn't there yet (MB-361).
+#[cfg(windows)]
+fn edit_allow(file: &Path, _change: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {}", file.display())).to_string())
 }
 
 // ------------------------------------------------------------------------------- a wake's fields
@@ -743,6 +751,7 @@ pub fn channel_server(exe: &Path, board_url: &str, token: &str) -> Value {
 }
 
 /// Written owner-only (it holds the agent's token), one per agent.
+#[cfg(unix)]
 pub fn write_mcp_config(dir: &Path, handle: &str, config: &Value) -> Result<PathBuf, String> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{handle}.json"));
@@ -756,6 +765,12 @@ pub fn write_mcp_config(dir: &Path, handle: &str, config: &Value) -> Result<Path
     f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(config.to_string().as_bytes()).map_err(|e| format!("writing the MCP config: {e}"))?;
     Ok(path)
+}
+
+/// Windows: the MCP config holds the agent's token, owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn write_mcp_config(dir: &Path, handle: &str, _config: &Value) -> Result<PathBuf, String> {
+    Err(crate::compat::not_yet(&format!("writing {}", dir.join(format!("{handle}.json")).display())).to_string())
 }
 
 /// argv for a wake: the prompt first (`--mcp-config` takes several values and would swallow it),
@@ -1192,10 +1207,19 @@ fn with_mcp_flags(argv: &[String], settings: &Value, strict: bool) -> Vec<String
 
 /// Which build of the node a program file is: its inode, size and modification time, so an install (a new
 /// file renamed over the old) or a build written in place is another. None when it can't be read.
+#[cfg(unix)]
 pub fn build_of(exe: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(exe).ok()?;
     Some(format!("{:x}-{:x}-{:x}.{:x}", m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
+/// Windows: its size and modification time (no inode there).
+#[cfg(windows)]
+pub fn build_of(exe: &Path) -> Option<String> {
+    let m = std::fs::metadata(exe).ok()?;
+    let at = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{:x}-{:x}.{:x}", m.len(), at.as_secs(), at.subsec_nanos()))
 }
 
 /// The account a session should move to: the hooks' pick when it isn't the one it's on. A session the
@@ -3716,6 +3740,7 @@ mod tests {
     }
 
     /// Any absolute folder, made when it isn't there yet, and resolved; never a relative one (thread 649 [12181]).
+    #[cfg(unix)]
     #[test]
     fn an_agent_runs_in_any_absolute_folder() {
         let d = scratch("folders");
@@ -3752,6 +3777,7 @@ mod tests {
         assert!(old_clients_line(&file).is_some());
     }
 
+    #[cfg(unix)]
     #[test]
     fn questions_are_off_until_the_file_says_so() {
         let d = scratch("questions");
@@ -3767,6 +3793,7 @@ mod tests {
     }
 
     /// MB-269: devices pinned at the machine, the workspace they sign for, and what needs a signature.
+    #[cfg(unix)]
     #[test]
     fn devices_are_pinned_here_and_decide_what_needs_signing() {
         let d = scratch("devices");
@@ -3805,6 +3832,7 @@ mod tests {
         std::fs::remove_dir_all(d).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_board_token_and_mcp_config() {
         let d = scratch("board");

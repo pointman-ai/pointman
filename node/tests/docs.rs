@@ -2,6 +2,9 @@
 //! checkout and deployed with the Spacesheep CLI (a stand-in, tests/fixtures/spacesheep.py), each page
 //! into its own space, and only those that changed.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;
