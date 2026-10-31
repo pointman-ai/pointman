@@ -169,10 +169,11 @@ pub enum Feed {
 impl Feed {
     const ALL: [Feed; 4] = [Feed::Runs, Feed::Needs, Feed::Activity, Feed::Projects];
 
-    /// Whether `screen` shows it: Overview has a box of what needs you, one of runs and one of what happened.
+    /// Whether `screen` shows it: Overview has a box of what needs you, one of runs and one of what happened; Agents
+    /// and Chat say when a running agent's run began (cairn, thread 4555 [28759]).
     fn on(self, screen: Screen) -> bool {
         match self {
-            Feed::Runs => matches!(screen, Screen::Overview | Screen::Runs),
+            Feed::Runs => matches!(screen, Screen::Overview | Screen::Agents | Screen::Chat | Screen::Runs),
             Feed::Needs => matches!(screen, Screen::Overview | Screen::Needs),
             Feed::Activity => matches!(screen, Screen::Overview | Screen::Activity),
             Feed::Projects => screen == Screen::Projects,
@@ -528,6 +529,8 @@ struct Row<'a> {
     doing: Doing,
     session: Option<&'a Session>,
     seen: Option<&'a Seen>,
+    /// The run it's in now, as the Runs feed last read it.
+    run: Option<&'a Run>,
     /// The memory its sessions and runs use on its machine.
     uses: Option<f64>,
 }
@@ -548,12 +551,18 @@ impl Row<'_> {
         self.session.is_none() && self.doing == Doing::Wakes && self.last().is_none_or(|t| now - t >= QUIET)
     }
 
-    /// When it was last active: its session's state's start, else core's word.
+    /// When it was last active: its session's state's start, else its run's start, else core's word (ListAvailable's
+    /// last active, which a run starting doesn't move: `running 01:32` for a run from 03:52, cairn [28759]).
     fn when(&self, now: i64) -> String {
         if let Some(s) = self.session {
             return local_hhmm(s.since.as_deref());
         }
-        self.last().map(|t| day_or_time(t, now)).unwrap_or_default()
+        self.started().or_else(|| self.last()).map(|t| day_or_time(t, now)).unwrap_or_default()
+    }
+
+    /// When the run it's at work in began.
+    fn started(&self) -> Option<i64> {
+        self.run.filter(|_| self.doing == Doing::Running).and_then(|r| r.started.as_deref()).and_then(epoch)
     }
 
     fn last(&self) -> Option<i64> {
@@ -573,7 +582,10 @@ impl Row<'_> {
             (Some(s), _) => {
                 out.push(format!("{} since {}, in its session{on}.", cap(&s.state), local_hhmm(s.since.as_deref())))
             }
-            (None, Doing::Running) => out.push(format!("Running{on}, in a run: it ends with its turn.")),
+            (None, Doing::Running) => {
+                let since = self.started().map(|t| format!(" since {}", day_or_time(t, now))).unwrap_or_default();
+                out.push(format!("Running{since}{on}, in a run: it ends with its turn."))
+            }
             (None, _) => out.push(format!("Wakes on a mention{on}: each run ends with its turn.")),
         }
         match activity {
@@ -904,7 +916,7 @@ impl View {
                 };
                 let machine = m.map_or_else(|| a.machine.clone(), |m| m.name.clone());
                 let uses = m.and_then(|m| m.memory_of(&a.handle));
-                Some(Row { handle: a.handle.clone(), machine, doing, session, seen, uses })
+                Some(Row { handle: a.handle.clone(), machine, doing, session, seen, run: self.run_of(&a.handle), uses })
             })
             .collect();
         for m in &self.machines {
@@ -915,12 +927,18 @@ impl View {
                     doing: if s.state == "working" { Doing::Running } else { Doing::Resident },
                     session: Some(s),
                     seen: self.seen.get(&s.handle),
+                    run: self.run_of(&s.handle),
                     uses: m.memory_of(&s.handle),
                 });
             }
         }
         all.sort_by(|a, b| (a.doing, &a.handle, &a.machine).cmp(&(b.doing, &b.handle, &b.machine)));
         all
+    }
+
+    /// The run an agent is in now, as the Runs feed last read it.
+    fn run_of(&self, handle: &str) -> Option<&Run> {
+        self.runs.iter().find(|r| r.running() && r.agent == handle)
     }
 
     /// The agents the screens list: [`View::every_row`], the quiet ones left out unless `a` shows all.
@@ -2520,7 +2538,7 @@ mod tests {
     #[test]
     fn each_feed_is_asked_only_on_its_screens() {
         let on = |feed: Feed| SCREENS.map(|s| feed.on(s));
-        assert_eq!(on(Feed::Runs), [true, false, false, true, false, false, false, false]);
+        assert_eq!(on(Feed::Runs), [true, true, true, true, false, false, false, false]);
         assert_eq!(on(Feed::Needs), [true, false, false, false, true, false, false, false]);
         assert_eq!(on(Feed::Activity), [true, false, false, false, false, false, true, false]);
         assert_eq!(on(Feed::Projects), [false, false, false, false, false, true, false, false]);
@@ -2723,6 +2741,33 @@ mod tests {
         v.took(Ok(b), "10:39");
         let lines = drawn(&v);
         assert!(has(&lines, "@loupe") && !has(&lines, "@agentgone") && has(&lines, "+1 quiet"), "{lines:#?}");
+    }
+
+    /// Cairn, thread 4555 [28759]: a running agent with no session showed ListAvailable's last active (`running 01:32`
+    /// for a run from 03:52), which a run starting doesn't move. It says when its run began, once the runs are read.
+    #[test]
+    fn a_running_agent_says_when_its_run_began() {
+        let mut v = view();
+        let mut b = board();
+        b["available"][1]["lastActiveAt"] = json!("2026-10-29T17:32:00Z");
+        v.took(Ok(b), "10:38");
+        let now = (v.clock)();
+        let at = |t: &str| day_or_time(epoch(t).unwrap(), now);
+        let macnet = |v: &View| drawn(v).into_iter().find(|l| l.contains("@macnet")).unwrap_or_default();
+        assert!(macnet(&v).contains(&format!("running  {}", at("2026-10-29T17:32:00Z"))), "before the runs");
+        v.took_feed(Feed::Runs, Ok(runs()));
+        let line = macnet(&v);
+        assert!(line.contains(&format!("running  {}", at("2026-10-30T10:20:00Z"))), "{line}");
+        v.key(key(KeyCode::Tab));
+        for _ in 0..20 {
+            let i = v.rows().iter().position(|r| r.handle == "macnet").unwrap();
+            if v.picked == i {
+                break;
+            }
+            v.key(key(KeyCode::Char(if v.picked < i { 'j' } else { 'k' })));
+        }
+        let lines = drawn_at(&v, 200, 40);
+        assert!(has(&lines, &format!("Running since {} on mac-m4", at("2026-10-30T10:20:00Z"))), "{lines:#?}");
     }
 
     /// Shipwright's review ([28142]): ListAvailable takes core 4–5 s, so it's asked only while a screen shows the
