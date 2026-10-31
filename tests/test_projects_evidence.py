@@ -75,6 +75,17 @@ def test_pr_changes_requested_sends_it_back_to_work():
     assert move_for({**TASK, "state": "In review"}, "pr.changes_requested")["to"] == "In progress"
 
 
+def test_a_done_when_in_plain_words_is_met_by_no_event():
+    # MB-763: MB-726's done_when is three sentences (the API takes any text); the last child closing (children.closed)
+    # raised on "commit", and the child's move to Done failed with it
+    words = ["A commit made in a run a person started shows the person as author", "A run no person started stays App-only"]
+    item = {**TASK, "done_when": words, "state": "In progress"}
+    for event in ("children.closed", "pr.merged", "commit.pushed"):
+        assert move_for(item, event) is None
+    # a plain-words line beside a rule never lets the rule close it alone
+    assert move_for({**item, "done_when": ["pr.merged", words[0]]}, "pr.merged") is None
+
+
 def test_code_moves_tasks_only():
     epic = {"ref": "MB-1", "level": "epic", "kind": "epic", "state": "Planned"}
     for event in ("branch.created", "commit.pushed", "pr.opened", "pr.merged"):
