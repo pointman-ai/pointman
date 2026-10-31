@@ -183,7 +183,7 @@ impl Offers {
             }
             let tmp = self.file.with_extension("json.new");
             std::fs::write(&tmp, serde_json::to_vec(&list).unwrap_or_default())?;
-            std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+            crate::compat::set_mode(&tmp, 0o600)?;
             std::fs::rename(&tmp, &self.file)
         };
         if let Err(e) = write() {

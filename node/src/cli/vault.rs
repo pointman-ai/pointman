@@ -110,6 +110,7 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn private_files() {
         use std::os::unix::fs::PermissionsExt;

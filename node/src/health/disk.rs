@@ -897,6 +897,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_s_measured_leaves_out_library_and_guarded_folders_without_an_agent() {
         let home = std::env::temp_dir().join(format!("mbn-disk-{}", std::process::id()));

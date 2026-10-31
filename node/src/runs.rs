@@ -1796,6 +1796,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn failed_key_preparation_prevents_initial_and_every_retry_launch() {
         use std::os::unix::fs::PermissionsExt;

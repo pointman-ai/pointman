@@ -594,7 +594,7 @@ fn download(
     let ours = search.ours(c.name);
     fetch::save_checked(&url.replace("{platform}", platform), sha, &ours, fetch::WAIT).map_err(cant)?;
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&ours, std::fs::Permissions::from_mode(0o755)).map_err(|e| cant(e.to_string()))?;
+    crate::compat::set_mode(&ours, 0o755).map_err(|e| cant(e.to_string()))?;
     let after = our_version(search, c);
     let at = tilde(&search.dir.join(c.name), &search.home);
     Ok(said(c, machine, before, after, &format!("its maker's download, in {at}")))
@@ -1031,6 +1031,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert_eq!(installed(&s), []);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_native_claude_the_person_installed_is_theirs() {
         let mut s = scratch("native-theirs");
@@ -1125,6 +1126,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert!(at.is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_copy_from_npm_before_is_still_the_node_s_and_its_upgrade_is_the_release() {
         // `pm add codex` from before: npm's package in the node's folder

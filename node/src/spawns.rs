@@ -351,6 +351,7 @@ mod tests {
 
     /// James, thread 649 [12181]: no list of folders. Any absolute folder, made if it isn't there, and through a
     /// symlink as it resolves; never a relative one.
+    #[cfg(unix)]
     #[test]
     fn a_spawn_goes_in_any_absolute_folder_made_if_need_be() {
         let d = scratch("new");
@@ -377,6 +378,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_token_file_is_owner_only_and_written_whole() {
         use std::os::unix::fs::PermissionsExt;

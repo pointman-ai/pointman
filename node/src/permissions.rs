@@ -135,7 +135,7 @@ pub fn write(path: &Path, settings: &Map<String, Value>) -> Result<(), String> {
             f.write_all(text.as_bytes())?;
             f.sync_all()
         })
-        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
+        .and_then(|_| crate::compat::set_mode(&tmp, mode))
         .and_then(|_| std::fs::rename(&tmp, &real));
     if let Err(e) = wrote {
         let _ = std::fs::remove_file(&tmp);
@@ -453,6 +453,7 @@ mod tests {
         d
     }
 
+    #[cfg(unix)]
     #[test]
     fn adds_keeping_everything_else() {
         let d = tmp("keep");
@@ -470,6 +471,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o644);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_new_auto_mode_list_keeps_the_defaults() {
         let d = tmp("auto");
@@ -482,6 +484,7 @@ mod tests {
         assert!(add(&f, "autoMode.allow", "$defaults").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn writes_through_a_symlink() {
         let d = tmp("link");

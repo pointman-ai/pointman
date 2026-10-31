@@ -289,6 +289,7 @@ pub async fn store(
 }
 
 /// A file only its owner reads, in a folder only they open.
+#[cfg(unix)]
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -299,6 +300,12 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(dir)?;
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
     f.write_all(bytes)
+}
+
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_private(path: &Path, _bytes: &[u8]) -> std::io::Result<()> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())))
 }
 
 /// The agent's answer when its post wasn't sent: a tool error, as core's own are.
@@ -444,6 +451,7 @@ mod tests {
         assert!(refused(&format!("/secrets add ../x {VALUE}")).contains("isn't a secret's name"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_file_store_secret_reads() {
         let dir = std::env::temp_dir().join(format!("pointman-secret-posts-{}", std::process::id()));

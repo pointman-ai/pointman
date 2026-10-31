@@ -1192,6 +1192,7 @@ pub fn exec_launch(file: &Path) -> i32 {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_programs_commands_are_its_childrens_own_process_groups() {
         // claude 100 (its group), its MCP servers 101 and 102 in it, a Bash call 103 in its own group, and that
@@ -1332,6 +1333,7 @@ mod tests {
         assert!(check_launch(&bad_env).unwrap_err().starts_with("env"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn exec_launch_reads_and_removes_its_file() {
         let dir = std::env::temp_dir().join(format!("pointman-node-exec-{}", std::process::id()));

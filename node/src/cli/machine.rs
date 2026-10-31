@@ -230,6 +230,7 @@ mod tests {
         assert!(!missing.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_signing_key_is_made_once_root_only_and_never_replaced() {
         use std::os::unix::fs::PermissionsExt;
@@ -256,6 +257,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn signing_needs_root() {
         // SAFETY: geteuid has no preconditions

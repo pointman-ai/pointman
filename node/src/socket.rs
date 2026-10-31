@@ -86,7 +86,7 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
     let staged = private.join("s");
     let placed = (|| -> Result<UnixListener> {
         let listener = UnixListener::bind(&staged).with_context(|| format!("listening on {}", path.display()))?;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+        crate::compat::set_mode(&staged, 0o600)?;
         std::fs::rename(&staged, path).with_context(|| format!("placing {}", path.display()))?;
         Ok(listener)
     })();
@@ -602,6 +602,7 @@ mod tests {
         assert!(v["error"].as_str().unwrap().starts_with("not a report"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn bind_is_private_and_replaces_stale_sockets() {
         let dir = std::env::temp_dir().join(format!("pointman-node-sock-{}", std::process::id()));

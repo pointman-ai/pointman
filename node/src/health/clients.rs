@@ -501,6 +501,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_node_s_own_copy_is_updated_from_its_vendor_never_with_the_machine_s_npm() {
         // `pm add gemini` put it in the node's folder (clients.rs): the node updates it there with its own Node.js

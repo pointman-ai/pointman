@@ -879,7 +879,7 @@ fn write_keeping_mode(path: &Path, text: &str) -> Result<(), String> {
         std::process::id()
     ));
     std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
+        .and_then(|_| crate::compat::set_mode(&tmp, mode))
         .and_then(|_| std::fs::rename(&tmp, path))
         .map_err(|e| format!("writing {}: {e}", tilde(path)))
 }
@@ -1185,6 +1185,7 @@ description = "A built checkout."
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn agent_toml_tables_move_once() {
         use std::os::unix::fs::PermissionsExt;
@@ -1268,6 +1269,7 @@ description = "A built checkout."
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_read_only_agent_toml_moves_its_tables_once_and_keeps_no_copies() {
         use std::os::unix::fs::PermissionsExt;

@@ -1506,6 +1506,7 @@ mod tests {
         assert!(!kept.contains("9f8e7d6c5b4a"), "{kept}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_secret_given_through_the_masks_file_is_hidden() {
         let dir = std::env::temp_dir().join(format!("tn-masks-{}", std::process::id()));

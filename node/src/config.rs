@@ -349,6 +349,7 @@ mod tests {
     use super::*;
 
     /// MB-117: a home folder of its own, never this machine's ~/.config.
+    #[cfg(unix)]
     #[test]
     fn the_old_config_folder_moves_once() {
         use std::os::unix::fs::PermissionsExt;

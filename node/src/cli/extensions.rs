@@ -794,7 +794,7 @@ fn write_keeping(path: &Path, text: &str, mode: u32) -> Result<()> {
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
     let mode = std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(mode);
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+    crate::compat::set_mode(&tmp, mode)?;
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
 }
 
@@ -1145,7 +1145,7 @@ fn unpack(gz: &[u8], dest: &Path) -> Result<()> {
                 }
                 std::fs::write(&path, body).with_context(|| format!("unpacking {}", rel.display()))?;
                 let mode = octal(&h[100..108]).unwrap_or(0o644) as u32;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode((mode & 0o755) | 0o600))?;
+                crate::compat::set_mode(&path, (mode & 0o755) | 0o600)?;
             }
             b'5' => std::fs::create_dir_all(&path)?,
             _ => bail!("the package has {}, which isn't a plain file (links aren't unpacked)", rel.display()),
@@ -2368,7 +2368,7 @@ fn install_binary(raw: &Raw, bin_dir: &Path) -> Result<Option<String>> {
     std::fs::create_dir_all(bin_dir)?;
     let new = bin_dir.join(".pointman-node.new");
     std::fs::write(&new, &r.body)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    crate::compat::set_mode(&new, 0o755)?;
     std::fs::rename(&new, bin_dir.join("pointman-node"))?;
     Ok(Some(name))
 }
@@ -2759,6 +2759,7 @@ mod tests {
         assert_eq!(g("rota"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_behind_a_link_stays_a_link() {
         let d = scratch("links");
@@ -2773,6 +2774,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn unpacks_plain_files_and_folders_only() {
         let dest = scratch("unpack");

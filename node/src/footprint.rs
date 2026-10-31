@@ -308,6 +308,7 @@ mod tests {
         assert_eq!(field_kb("Rss:  2048 kB\nPss:    1536 kB\n", "Pss:"), Some(1536));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_is_sized_by_its_blocks_once_per_file_and_not_past_its_links() {
         let d = std::env::temp_dir().join(format!("mbn-footprint-{}", std::process::id()));

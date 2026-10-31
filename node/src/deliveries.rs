@@ -1615,6 +1615,7 @@ mod tests {
         de.close().await;
     }
 
+    #[cfg(unix)]
     #[test]
     fn names_and_folders_stay_in_the_inbox() {
         assert_eq!(clean_name("C0028 window.mov").unwrap(), "C0028 window.mov");

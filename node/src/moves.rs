@@ -1305,6 +1305,7 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_suspended_process_is_told_from_a_running_one() {
         let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();

@@ -97,7 +97,7 @@ pub fn key(path: &Path) -> Result<SecretKey, String> {
             let mode = std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600);
             if mode & 0o077 != 0 {
                 warn!("iroh: {shown} was readable by others ({mode:o}); owner-only now");
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                crate::compat::set_mode(path, 0o600)
                     .map_err(|e| format!("{shown}: {e}"))?;
             }
             return Ok(SecretKey::from_bytes(&raw));
@@ -620,6 +620,7 @@ pub async fn try_start(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_key_is_made_once_and_kept() {
         let dir = std::env::temp_dir().join(format!("pointman-iroh-key-{}", std::process::id()));

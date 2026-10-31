@@ -628,7 +628,7 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
             f.write_all(text.as_bytes())?;
             f.sync_all()
         })
-        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
+        .and_then(|_| crate::compat::set_mode(&tmp, mode))
         .and_then(|_| std::fs::rename(&tmp, &real));
     if let Err(e) = wrote {
         let _ = std::fs::remove_file(&tmp);
@@ -868,6 +868,7 @@ mod tests {
         assert!(calls[2].starts_with("claude mcp add-json github") && calls[2].contains(GITHUB_6));
     }
 
+    #[cfg(unix)]
     #[test]
     fn codex_and_gemini_servers_are_parts_too() {
         let codex = json!([
@@ -949,6 +950,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_config_stays_a_symlink() {
         let env = test_env("mcp-link", Arc::new(Fake::new(&[])), &[], json!({}));

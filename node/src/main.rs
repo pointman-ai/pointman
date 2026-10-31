@@ -23,6 +23,7 @@ mod clients;
 mod clientmanifest;
 mod clientstream;
 mod clientspec;
+mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;
 mod connectors;
@@ -40,6 +41,7 @@ mod gemini;
 mod guarded;
 mod health;
 mod hooks;
+mod ipc; // MB-359: the local socket, as the node reaches it
 mod irohpaths;
 mod joined;
 mod jobparams; // TYPES-6: each job kind's params and result typed, from and to today's JSON

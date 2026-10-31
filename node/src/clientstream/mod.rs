@@ -326,6 +326,7 @@ fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn opencode_silent_startup_is_bounded_and_the_process_is_reaped() {
         for (case, before_sleep) in [

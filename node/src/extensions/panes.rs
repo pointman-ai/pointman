@@ -1667,6 +1667,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn page_files_come_only_from_the_folder() {
         let dir = std::env::temp_dir().join(format!("mbn-pagefiles-{}", std::process::id()));

@@ -1259,6 +1259,7 @@ mod tests {
         assert_eq!(paths, ["/v1/node/uploads", "/v1/node/uploads", "/v1/node/publish"]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn publish_refuses_a_file_outside_its_roots_before_sending_anything() {
         let (dir, elsewhere) = (Scratch::new("roots"), Scratch::new("elsewhere"));

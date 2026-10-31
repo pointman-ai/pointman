@@ -884,6 +884,7 @@ mod tests {
         assert!(c.ready.is_set());
     }
 
+    #[cfg(unix)]
     #[test]
     fn it_only_relays_when_the_session_has_it_as_a_channel() {
         let ch = "server:message-board-channel";

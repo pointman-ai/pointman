@@ -383,7 +383,7 @@ fn write_template(path: &Path, server: &str, token: &str, root: &Path) -> Result
         .mode(0o600)
         .open(path)
         .with_context(|| format!("writing {}", path.display()))?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    crate::compat::set_file_mode(&f, 0o600)?;
     f.write_all(template(server, token, root).as_bytes())?;
     Ok(())
 }
@@ -1619,7 +1619,7 @@ pub(crate) fn uuid4() -> String {
 /// A file only its owner can read, from the moment it exists.
 fn write_private(path: &Path, text: &str) -> Result<()> {
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    crate::compat::set_file_mode(&f, 0o600)?;
     f.write_all(text.as_bytes())?;
     Ok(())
 }
@@ -2102,6 +2102,7 @@ mod tests {
 
     /// `--kinds all` (thread 6653 [7761]): a build's own list, so a new kind reaches the node on its next
     /// start; and `upgrade` writes again a service file from before, keeping its name, and loads it.
+    #[cfg(unix)]
     #[test]
     fn an_older_service_file_is_written_again_with_its_name_and_loaded() {
         let given = expand_kinds(vec!["all".into(), "extra".into()]);
@@ -2191,6 +2192,7 @@ mod tests {
         (|| Some(vec![]), |_: &str| panic!("nothing to pin"))
     }
 
+    #[cfg(unix)]
     #[test]
     fn init_writes_agent_toml_and_installs_the_rust_nodes_service() {
         let home = scratch("init");
@@ -2643,6 +2645,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_apps_node_takes_over_from_the_one_init_set_up() {
         let home = scratch("takeover");
@@ -2750,6 +2753,7 @@ mod tests {
         assert_eq!(token_from(&mut "".as_bytes()).unwrap_err().to_string(), "--token -: no token on stdin");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_apps_node_links_pointman_only_where_there_is_none() {
         let home = scratch("applink");
@@ -3048,6 +3052,7 @@ mod tests {
         assert_eq!((slept, opened.get()), (Duration::ZERO, false));
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_agent_opens_here_through_the_node() {
         let home = scratch("open");

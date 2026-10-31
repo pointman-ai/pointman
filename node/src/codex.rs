@@ -123,7 +123,7 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
         .mode(0o600)
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    crate::compat::set_file_mode(&f, 0o600).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -137,7 +137,7 @@ pub type Run = (Vec<String>, Vec<(String, String)>);
 pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
     let home = Codex.agent_home(state, &wake.handle).ok_or("no Codex home")?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    crate::compat::set_mode(&home, 0o700).map_err(|e| e.to_string())?;
     let source =
         std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(".codex"));
     let auth = home.join("auth.json");

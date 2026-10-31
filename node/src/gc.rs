@@ -1143,6 +1143,7 @@ mod tests {
         assert_eq!(r.named_in("mb-pm-target", ""), Some("pm"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn act_removes_only_real_folders_inside_its_bounds_and_stops_only_the_same_process() {
         let d = scratch("act");

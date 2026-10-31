@@ -1010,7 +1010,7 @@ fn install(server: &str, token: &str, exe: &Path) -> Result<String, String> {
     let new = dir.join(format!(".{name}.new"));
     std::fs::write(&new, &body).map_err(|e| format!("writing {}: {e}", new.display()))?;
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    crate::compat::set_mode(&new, 0o755).map_err(|e| e.to_string())?;
     std::fs::rename(&new, exe).map_err(|e| format!("moving it to {}: {e}", exe.display()))?;
     Ok(commit)
 }

@@ -477,6 +477,7 @@ mod tests {
         assert!(merge(&mut odd, &ours).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_hook_sends_one_line_and_waits_for_the_answer() {
         let dir = std::env::temp_dir().join(format!("pointman-hook-{}", std::process::id()));
@@ -517,6 +518,7 @@ mod tests {
         assert_eq!(one_line(&"x".repeat(10), 5), "xxxx…");
     }
 
+    #[cfg(unix)]
     #[test]
     fn this_process_has_a_parent_with_a_name() {
         let (ppid, name) = parent_and_name(std::process::id()).unwrap();

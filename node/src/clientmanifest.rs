@@ -598,7 +598,7 @@ impl ManifestClient {
     fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
         let home = state.join("homes").join(self.client.name).join(handle);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
-        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        crate::compat::set_mode(&home, 0o700).map_err(|e| e.to_string())?;
         Ok(home)
     }
 
@@ -757,7 +757,7 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
         .mode(0o600)
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    crate::compat::set_file_mode(&f, 0o600).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -1260,6 +1260,7 @@ settings = { compat = { claude = { mcps = false } } }
         let _ = std::fs::remove_dir_all(home);
     }
 
+    #[cfg(unix)]
     #[test]
     fn managed_client_keys_are_private_isolated_rotated_and_removed() {
         let text = TOY.to_string()
@@ -1371,6 +1372,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         assert!(ManifestClient::new(dir, &native).err().unwrap().contains("own installer"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn its_command_line_is_its_args_with_the_wakes_words_in() {
         let isolated = TOY.replace("[client.run]", "[client.run]\nenv = { VENDOR_HOME = \"{home}/.vendor\" }");
@@ -1466,6 +1468,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
     }
 
     /// A text run's keeper reads every line it prints, bytes that aren't UTF-8 and all, to its end.
+    #[cfg(unix)]
     #[test]
     fn a_text_runs_keeper_reads_past_a_line_that_isnt_utf8() {
         let logs = std::env::temp_dir().join(format!("mb-keep-text-{}", std::process::id()));

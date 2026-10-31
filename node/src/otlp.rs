@@ -405,6 +405,7 @@ mod tests {
         assert!(env("codex", "thumbs").is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_key_is_made_once_owner_only_and_kept() {
         use std::os::unix::fs::PermissionsExt;

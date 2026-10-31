@@ -2646,6 +2646,7 @@ mod tests {
 
     /// A node slower than the read timeout to answer `session.keys` gets them once, never again (pm-cli's review,
     /// thread 4555 [25757]: on fa96129b it got Enter twice).
+    #[cfg(unix)]
     #[test]
     fn a_slow_node_gets_keys_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
