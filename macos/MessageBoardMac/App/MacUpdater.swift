@@ -2,10 +2,10 @@ import AppKit
 import Foundation
 
 /// The app's side of updating itself (MB-548; the steps are MacUpdates'): a check a minute after launch and every
-/// four hours while `app.mac.updates` is on for this Mac, and whenever Check for Updates… asks. A newer build is
-/// fetched and checked first, then offered once, quietly: the prompt (UpdatePrompt) waits until no key has been
-/// pressed for a while and no reply is half typed. Restart Now swaps it in and opens it; Later swaps it in when
-/// Pointman quits.
+/// four hours (ten minutes after one that failed) while `app.mac.updates` is on for this Mac, and whenever Check for
+/// Updates… asks. A newer build is fetched and checked first, then offered once, quietly: the prompt (UpdatePrompt)
+/// waits until no key has been pressed for a while and no reply is half typed. Restart Now swaps it in and opens it;
+/// Later swaps it in when Pointman quits.
 @MainActor @Observable
 final class MacUpdater {
     static let shared = MacUpdater()
@@ -54,6 +54,10 @@ final class MacUpdater {
     /// the first check, after launch, and the next ones
     static let first: Duration = .seconds(60)
     static let every: Duration = .seconds(4 * 60 * 60)
+    /// the next after one that failed (MB-767): a Mac waking from sleep checks before its network is back ("This device
+    /// is offline"), and GitHub refuses an address that has asked too often for a while (403). Four hours after each
+    /// left the Air on an old build for hours.
+    static let retry: Duration = .seconds(10 * 60)
     /// the prompt waits until no key has been pressed for this long
     var quietFor: TimeInterval = 30
     /// Return and Esc wait this long after it shows, so a key meant for something else doesn't answer it
@@ -94,8 +98,8 @@ final class MacUpdater {
         return (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
     }
 
-    /// The checks from now on: a minute after launch, then every four hours, while `automatic`. And the keys
-    /// pressed, for when the prompt may show.
+    /// The checks from now on: a minute after launch, then every four hours (ten minutes after a failed one), while
+    /// `automatic`. And the keys pressed, for when the prompt may show.
     func start() {
         guard loop == nil else { return }
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -106,9 +110,15 @@ final class MacUpdater {
             try? await Task.sleep(for: Self.first)
             while !Task.isCancelled, let self {
                 if self.automatic, self.whyNot == nil { await self.check() }
-                try? await Task.sleep(for: Self.every)
+                try? await Task.sleep(for: Self.wait(after: self.state))
             }
         }
+    }
+
+    /// How long until the next check, after one that ended in `state`.
+    static func wait(after state: State) -> Duration {
+        if case .failed = state { return retry }
+        return every
     }
 
     /// Checks for a newer build, and fetches and checks it. `asked` (Check for Updates…): the prompt shows at once,
