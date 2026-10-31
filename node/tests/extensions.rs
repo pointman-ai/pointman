@@ -361,15 +361,84 @@ async fn secret_list_takes_any_prefix_its_permissions_cover() {
         let refused = answers[n]["error"]["message"].as_str().unwrap_or("");
         assert_eq!(refused, "secret.list takes a prefix demo may list: \"demo.\", \"github.\"", "{answers}");
     }
-    let asked: Vec<Value> = core
+    let mut asked: Vec<String> = core
         .history
         .lock()
         .unwrap()
         .iter()
         .filter(|f| f["path"] == "/v1/node/vault")
-        .map(|f| f["query"]["prefix"].clone())
+        .map(|f| f["query"]["prefix"].as_str().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(asked, [json!("github."), json!("demo.")], "core is asked only for those");
+    asked.sort();
+    asked.dedup(); // demo's credentials are counted under "demo." too, as it starts (VEL-15)
+    assert_eq!(asked, ["demo.", "github."], "core is asked only for those");
+}
+
+/// VEL-15: an extension's credentials are counted once it's running, once for a burst of `vault` frames (so one added
+/// in the app shows its count within seconds), and again when the stream comes back, since a frame sent while it was
+/// down is lost; not every minute. Counts are read from core's history, not waited for as calls: one can land while
+/// the test is still waiting for the extension's `running` update (the Air at load 7, velocity [30078]).
+#[tokio::test]
+async fn credentials_are_counted_when_the_vault_changes_not_each_minute() {
+    let dir = Scratch::new("recount");
+    setup(&dir);
+    let opts = Opts::default();
+    let vault = opts.vault.clone();
+    vault.lock().unwrap().names = vec!["demo.work".to_string()];
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running")
+        .await
+        .unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let history = core.history.clone();
+    let history = &history;
+    let counts = move || {
+        let counted = |f: &&Value| f["method"] == "GET" && f["path"] == "/v1/node/vault" && f["query"]["prefix"] == "demo.";
+        history.lock().unwrap().iter().filter(counted).count()
+    };
+    let socket: &Path = &node.socket;
+    let have = move || async move {
+        let got = socket_op(socket, json!({"id": 1, "op": "node.extensions"})).await;
+        got["extensions"][0]["credentials"][0]["have"].as_u64()
+    };
+    let have_soon = move |n: u64| async move {
+        for _ in 0..100 {
+            if have().await == Some(n) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    };
+    // no count made for 3 s: what asked has all been counted
+    let settled = move || async move {
+        let mut n = counts();
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let now = counts();
+            if now == n {
+                return n;
+            }
+            n = now;
+        }
+    };
+    assert!(have_soon(1).await, "not counted once running: {:?}\n{}", have().await, node.log_text());
+    let before = settled().await;
+
+    // one added in the app: core's frames, a burst of them, and the new count follows in seconds, counted once
+    vault.lock().unwrap().names.push("demo.home".to_string());
+    for version in [2, 3, 4] {
+        ctl.send(Ctl::Send(json!({"t": "vault", "version": version}))).unwrap();
+    }
+    assert!(have_soon(2).await, "a vault frame wasn't counted: {:?}\n{}", have().await, node.log_text());
+    assert_eq!(settled().await, before + 1, "a burst of frames is one count");
+
+    // a frame sent while the stream is down is lost: it's counted again as it comes back
+    vault.lock().unwrap().names.retain(|n| n != "demo.work");
+    ctl.send(Ctl::Close).unwrap();
+    let (_, _, _, _ctl) = core.hello(10.0).await.expect("the node comes back");
+    assert!(have_soon(1).await, "not counted as it came back: {:?}\n{}", have().await, node.log_text());
 }
 
 /// A post an extension made through `files.publish` it may read back with `core.call`, as its reactions alone (a ✅

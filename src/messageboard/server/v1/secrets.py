@@ -328,7 +328,8 @@ def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[st
 def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> list[dict]:
     """An extension's items this machine holds a seal of (`prefix`: "rota."): their names and newest
     versions, never a value. Those it has no seal of yet are sealed for it by a machine that holds them
-    (ext_vault.follow; MB-585), and listed once that's done."""
+    (ext_vault.follow; MB-585), and listed once that's done. A node lists them at least hourly (VEL-15), so this is
+    also the retry for an item none of its holders was online to seal when the extension went on the machine."""
     ext = prefix[:-1] if prefix.endswith(".") else ""
     if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", ext):
         raise ApiError(400, "invalid_request", 'prefix: an extension\'s id and a dot, like "rota."')
