@@ -9,15 +9,24 @@ import SwiftUI
 // (KeptViewHost undoes it): the same keys change its font or its page zoom while it has the focus (MacActions).
 
 enum AppZoom {
-    /// a browser's steps
-    static let steps: [Double] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+    /// a browser's steps, each a whole number of sixteenths (MB-738): 50, 68.75, 75, 81.25, 87.5, 100, 112.5, 125, 150,
+    /// 175 and 200%.
+    /// The content is laid out at the window's size over the zoom, and at a zoom a double can't hold (1.1, 1.2, even
+    /// 32/29) SwiftUI's AppKit fields came out with their min over their max (18 pt over 1.1 = 16.363636…): the window
+    /// asked for Update Constraints passes until AppKit threw (30 Oct) or took no clicks (31 Oct, James, thread 1018
+    /// [28812]). RenderBench logged none at 1, 1.125, 1.25, 1.5 or 2, and some at each of 1.1, 1.2, 32/29 and 256/233.
+    static let steps: [Double] = [8, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32].map { $0 / 16 }
     /// this Mac's zoom (ios/settings.toml)
     static let key = "appZoom"
 
-    /// The zoom as kept, in 50%…200% (`defaults write` can give any number).
+    /// The zoom as kept, at its nearest step: `defaults write`, or a build before MB-738's steps (1.1), can give any number.
     static var current: Double { clamped(UserDefaults.standard.object(forKey: key) as? Double ?? 1) }
 
-    static func clamped(_ zoom: Double) -> Double { zoom.isFinite ? min(max(zoom, steps[0]), steps[steps.count - 1]) : 1 }
+    /// The step nearest `zoom`, 50%…200%; 100% for one that isn't a number.
+    static func clamped(_ zoom: Double) -> Double {
+        guard zoom.isFinite else { return 1 }
+        return steps.min { abs($0 - zoom) < abs($1 - zoom) } ?? 1
+    }
 
     /// The step after `zoom` up (1) or down (-1), nil past the last; from between two steps, the next one that way.
     static func step(_ by: Int, from zoom: Double) -> Double? {

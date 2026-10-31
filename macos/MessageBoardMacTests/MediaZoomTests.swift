@@ -137,3 +137,32 @@ final class MediaZoomTests: XCTestCase {
         XCTAssertEqual(asked, 2)
     }
 }
+
+/// The app's zoom steps (MB-738): each a whole number of sixteenths, which a double holds exactly, so SwiftUI's AppKit
+/// fields laid out at the window's size over the zoom keep their min at or under their max; and a zoom kept from before
+/// (1.1, which hung the window on 31 Oct) is read as its nearest step.
+final class AppZoomStepsTests: XCTestCase {
+    func testEveryStepIsAWholeNumberOfSixteenths() {
+        for step in AppZoom.steps { XCTAssertEqual(step * 16, (step * 16).rounded(), "\(step)") }
+        XCTAssertEqual(AppZoom.steps.first, 0.5)
+        XCTAssertEqual(AppZoom.steps.last, 2)
+        XCTAssertTrue(AppZoom.steps.contains(1))
+    }
+
+    func testAKeptZoomIsReadAsItsNearestStep() {
+        XCTAssertEqual(AppZoom.clamped(1.1), 1.125)
+        XCTAssertEqual(AppZoom.clamped(0.9), 0.875)
+        XCTAssertEqual(AppZoom.clamped(0.67), 0.6875)
+        XCTAssertEqual(AppZoom.clamped(1.25), 1.25)
+        XCTAssertEqual(AppZoom.clamped(5), 2)
+        XCTAssertEqual(AppZoom.clamped(0.1), 0.5)
+        XCTAssertEqual(AppZoom.clamped(.nan), 1)
+    }
+
+    func testTheKeysStepFromOneStepToTheNext() {
+        XCTAssertEqual(AppZoom.step(1, from: 1), 1.125)
+        XCTAssertEqual(AppZoom.step(-1, from: 1), 0.875)
+        XCTAssertEqual(AppZoom.step(1, from: 1.1), 1.125)      // from between two steps, the next one that way
+        XCTAssertNil(AppZoom.step(1, from: 2))
+    }
+}
