@@ -4,6 +4,8 @@ blocks.proto's Chart; the apps' timings are recorded by a person's app and read 
 
 import time
 
+import pytest
+
 from messageboard.server.admin import hash_token
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
@@ -104,3 +106,26 @@ def test_what_the_typed_usage_routes_refuse(env):  # noqa: F811
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (path, r.text)
     for who in (env["scene"], env["mac"]):                         # people, agents and nodes (a node's read, 294a09cb)
         assert c.get(f"{NEXT}/usage", headers=who).status_code == 200
+
+
+@pytest.mark.parametrize("query", ["group_by", "groupBy"])
+def test_typed_telemetry_group_by_query_and_validation(env, query):  # noqa: F811
+    c, james = env["client"], env["james"]
+    some_usage(env)
+    for group in (None, "agent", "model", "client", "machine", "total"):
+        params = {"days": 1, "tz": 480, **({query: group} if group is not None else {})}
+        r = c.get(f"{NEXT}/telemetry", headers=james, params=params)
+        assert r.status_code == 200, r.text
+        panels = {p["panel"]: p["chart"] for p in r.json()["telemetry"]["panels"]}
+        for pid in ("tokens_by_day", "api_cost_by_day", "working_time_by_day"):
+            ch = panels[pid]
+            if group == "total":
+                assert "series" not in ch["encoding"]
+            else:
+                assert ch["encoding"]["series"]["field"] == (group or "agent")
+                assert ch["options"]["stacked"]
+        tokens = panels["tokens_by_day"]
+        assert sum(row[-1] for row in tokens["data"]["rows"]) == 500
+    for invalid in ("", "tool", "bad"):
+        r = c.get(f"{NEXT}/telemetry", headers=james, params={query: invalid})
+        assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "group_by", r.text

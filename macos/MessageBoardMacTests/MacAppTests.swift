@@ -4188,3 +4188,244 @@ final class SettingRefsTests: XCTestCase {
         XCTAssertFalse(SettingsView.landsHere(URL(string: "https://github.com/pointman-ai")!))
     }
 }
+
+/// MB-697: refreshes drain cancelled requests, including transports that ignore cancellation.
+@MainActor
+final class TelemetryRefreshTests: XCTestCase {
+    func testNewSelectionWaitsForOldRequestAndDiscardsItsResult() async {
+        let state = TelemetryRequestState()
+        var release: CheckedContinuation<Void, Never>?
+        var firstStarted = false
+        var secondStarted = false
+        var secondEntered = false
+        let first = Task {
+            await state.load {
+                firstStarted = true
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "old", size: "full")])
+            }
+        }
+        while !firstStarted { await Task.yield() }
+        let second = Task {
+            secondEntered = true
+            await state.load {
+                secondStarted = true
+                return TelemetryBoard(panels: [], layout: [.init(panel: "new", size: "full")])
+            }
+        }
+        while !secondEntered { await Task.yield() }
+        XCTAssertFalse(secondStarted)
+        release?.resume()
+        await first.value
+        await second.value
+        XCTAssertTrue(secondStarted)
+        XCTAssertEqual(state.board?.layout?.first?.panel, "new")
+        XCTAssertFalse(state.loading)
+    }
+
+    func testOffscreenCancellationDiscardsLateResponseAndKeepsExistingBoard() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: [], layout: [.init(panel: "cached", size: "full")]))
+        var release: CheckedContinuation<Void, Never>?
+        let load = Task {
+            await state.load {
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "late", size: "full")])
+            }
+        }
+        while release == nil { await Task.yield() }
+        state.cancel()
+        XCTAssertFalse(state.loading)
+        release?.resume()
+        await load.value
+        XCTAssertEqual(state.board?.layout?.first?.panel, "cached")
+        XCTAssertNil(state.error)
+    }
+
+    func testParentCancellationDoesNotShowError() async {
+        let state = TelemetryRequestState()
+        var started = false
+        let load = Task {
+            await state.load {
+                started = true
+                try await Task.sleep(for: .seconds(60))
+                return TelemetryBoard(panels: [])
+            }
+        }
+        while !started { await Task.yield() }
+        load.cancel()
+        await load.value
+        XCTAssertNil(state.board)
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+
+    func testFailedRefreshRetainsBoardAndRetryClearsError() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: []))
+        await state.load { throw URLError(.notConnectedToInternet) }
+        XCTAssertNotNil(state.board)
+        XCTAssertNotNil(state.error)
+        await state.load { TelemetryBoard(panels: []) }
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+}
+
+/// Render the production panel grid with six stacked series (top five plus Other).
+@MainActor
+final class TelemetryRenderTests: XCTestCase {
+    func testRenderTelemetryBreakdown() throws {
+        // Use the built-in palette so a person's monochrome/custom theme cannot mask missing bars.
+        let defaults = UserDefaults.standard
+        let previousLook = defaults.object(forKey: Look.key)
+        defer {
+            if let previousLook { defaults.set(previousLook, forKey: Look.key) }
+            else { defaults.removeObject(forKey: Look.key) }
+            ActiveLook.shared.reload()
+        }
+        let names = ["loupe", "shipwright", "boardsmith", "telemetry", "scene", "Other"]
+        let rows: [[Any]] = (0..<3).flatMap { day in
+            names.enumerated().map { index, name in
+                ["2026-10-\(25 + day)", name, (index + 1) * (day + 1) * 12500] as [Any]
+            }
+        }
+        let json: [String: Any] = [
+            "type": "bar", "title": "Output tokens", "palette": "categorical", "annotations": [],
+            "data": ["columns": ["day", "agent", "tokens"], "rows": rows],
+            "encoding": ["x": ["field": "day", "type": "temporal"],
+                         "y": ["field": "tokens", "type": "quantitative"],
+                         "series": ["field": "agent", "type": "nominal"]],
+            "options": ["stacked": true, "normalized": false, "grouped": false, "legend": true, "sort_direction": "asc"]
+        ]
+        let spec = try JSONDecoder().decode(ChartSpec.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertTrue(spec.options.stacked)
+        XCTAssertEqual(ChartTheme.unique(rows.compactMap { $0[1] as? String }).count, 6)
+        let board = TelemetryBoard(panels: [.init(panel: "output_tokens", size: "full", spec: spec, drill: nil)])
+        for width in [CGFloat(390), 800] {
+            for scheme in [ColorScheme.light, .dark] {
+                let theme = try XCTUnwrap(ThemeRegistry.shared.theme(scheme == .dark ? "night" : "day"))
+                defaults.set(theme.id, forKey: Look.key)
+                ActiveLook.shared.reload()
+                XCTAssertEqual(ActiveLook.shared.shown(scheme).id, theme.id)
+                // Resolve the same six colours as the chart, including dynamic system colours.
+                let expectedColors = try ChartTheme.scale(spec, names: names).range.map { color in
+                    let swatch = ImageRenderer(content: Rectangle().fill(color).frame(width: 8, height: 8)
+                        .environment(\.colorScheme, scheme))
+                    let image = try XCTUnwrap(swatch.cgImage)
+                    let pixels = try XCTUnwrap(Self.rgbaPixels(image))
+                    let center = (image.height / 2 * image.width + image.width / 2) * 4
+                    return Array(pixels[center..<(center + 3)])
+                }
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    let content = TelemetryPanels(panels: board.panels, width: width - 32)
+                        .padding(16)
+                        .dynamicTypeSize(size)
+                        .frame(width: width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background { SkyBackground() }
+                        .lookPalette(theme)
+                        .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: content)
+                    renderer.scale = 2
+                    let cgImage = try XCTUnwrap(renderer.cgImage)
+                    let counts = Self.seriesPixelCounts(cgImage, colors: expectedColors)
+                    XCTAssertEqual(counts.count, 6)
+                    XCTAssertTrue(counts.allSatisfy { $0 >= 4 },
+                                  "All six series must be visible (bar or legend): \(counts); \(width), \(scheme), \(size)")
+                    #if os(macOS)
+                    let image = try XCTUnwrap(renderer.nsImage)
+                    let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    #else
+                    let png = try XCTUnwrap(renderer.uiImage?.pngData())
+                    #endif
+                    let name = "telemetry-\(Int(width))-\(scheme)-\(size.isAccessibilitySize ? "ax5" : "default").png"
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                    try png.write(to: url)
+                    print("telemetry render:", url.path)
+                }
+            }
+        }
+    }
+
+    /// Read every pixel at native resolution: thin bars and small legend swatches must survive.
+    private static func rgbaPixels(_ image: CGImage) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                                              | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// Match the chart's expected colours, not how much of the image the bars fill.
+    /// Four interior pixels per series tolerate antialiasing but still reject blank/placeholder images.
+    private static func seriesPixelCounts(_ image: CGImage, colors: [[UInt8]]) -> [Int] {
+        guard let pixels = rgbaPixels(image) else { return [] }
+        var counts = [Int](repeating: 0, count: colors.count)
+        var remaining = colors.count
+        for pixel in stride(from: 0, to: pixels.count, by: 4) where pixels[pixel + 3] >= 250 {
+            for (index, color) in colors.enumerated() where counts[index] < 4 {
+                if abs(Int(pixels[pixel]) - Int(color[0])) <= 8,
+                   abs(Int(pixels[pixel + 1]) - Int(color[1])) <= 8,
+                   abs(Int(pixels[pixel + 2]) - Int(color[2])) <= 8 {
+                    counts[index] += 1
+                    if counts[index] == 4 { remaining -= 1 }
+                    if remaining == 0 { return counts }
+                }
+            }
+        }
+        return counts
+    }
+
+    private static let testColors: [[UInt8]] = [
+        [0, 112, 143], [238, 92, 42], [10, 13, 20], [154, 82, 0], [85, 93, 112], [0, 199, 190]
+    ]
+
+    private static func containsSeriesPixels(_ image: CGImage) -> Bool {
+        let counts = seriesPixelCounts(image, colors: testColors)
+        return counts.count == 6 && counts.allSatisfy { $0 >= 4 }
+    }
+
+    func testImageCheckRejectsBackgroundOnlyRenders() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8,
+                                              bytesPerRow: 640, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for white in [CGFloat(0), 1] {
+            context.setFillColor(CGColor(gray: white, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
+            XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+        }
+        let gradient = try XCTUnwrap(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                                colors: [CGColor(red: 0.02, green: 0.04, blue: 0.2, alpha: 1),
+                                                         CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)] as CFArray,
+                                                locations: [0, 1]))
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 160, y: 120), options: [])
+        XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+        // An unsupported-view warning adds one hue, which must not count as a chart.
+        context.setFillColor(CGColor(red: 1, green: 0.3, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 70, y: 45, width: 20, height: 30))
+        XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+    }
+
+    func testImageCheckAcceptsThinSeriesAndRejectsMissingSeries() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1600, height: 600, bitsPerComponent: 8,
+                                              bytesPerRow: 6400, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 600))
+        for (index, color) in Self.testColors.enumerated() {
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                      components: color.map { CGFloat($0) / 255 } + [1])))
+            context.fill(CGRect(x: index * 10, y: 20, width: 1, height: 8))
+            let image = try XCTUnwrap(context.makeImage())
+            if index < 5 { XCTAssertFalse(Self.containsSeriesPixels(image)) }
+            else { XCTAssertTrue(Self.containsSeriesPixels(image)) }
+        }
+    }
+
+}

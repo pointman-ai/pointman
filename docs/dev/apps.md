@@ -364,10 +364,12 @@ Requests queue while the Mac is offline ("runs when the Mac is back").
 ### Telemetry (usage)
 
 `TelemetryView` (`Charts/TelemetryView.swift`, shared):
-- Loads `GET /api/telemetry?days=1|7|30&tz=<minutes from UTC>`: an ordered list of panels, each `{panel, size, spec}`.
+- Loads `GetTelemetry` (`GET /v1/workspaces/{workspace}/telemetry`) with `days=1|7|30`, `tz` (minutes east of UTC), and `group_by` (Swift: `groupBy`).
+- The breakdown picker selects Agent (default), Model, Client, Machine or Total. Client is the transcript's reported client (`usage.tool`).
+- Refreshes about once per minute while visible and the app is active, and when the period or breakdown changes.
+- Output tokens, working time and API-price cost over time show the top five groups for each metric across the selected period, plus Other. Today uses quarter hours; longer periods use days. Total combines all groups.
 - Lays them out in a grid of 4 columns, or 2 when narrower than 560 pt. Small takes one column, medium two, full the whole row.
-- A board without the telemetry layout gets `GET /api/usage` charts instead.
-- The layout lives on the server: change it with `PUT /api/telemetry/layout` or the `update_telemetry_layout` MCP tool.
+- The layout lives on the server: change it with `UpdateTelemetryLayout` (`PATCH /v1/workspaces/{workspace}/telemetry/layout`) or the `update_telemetry_layout` MCP tool.
 
 ### Terminals: questions as cards, sessions, shells (MB-265)
 

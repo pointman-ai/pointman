@@ -2,6 +2,10 @@
 
 import time
 
+import pytest
+
+from tests.test_board import env  # noqa: F401
+
 from fastapi.testclient import TestClient
 
 from messageboard.server.app import create_app
@@ -92,3 +96,131 @@ def test_each_machines_newest_sample_is_kept_for_otel(tmp_path, monkeypatch):
                                     "nixos": {"t": now - 10, "cpu": 5, "gpu": 90}}
         send("studio", {"t": now + 60, "cpu": 45, "disk": 62})
         assert telemetry.latest["studio"] == {"t": now + 60, "cpu": 45, "disk": 62}
+
+
+@pytest.mark.parametrize("group_by", ["agent", "model", "client", "machine", "total"])
+def test_usage_time_series_rank_each_metric_over_the_whole_period(env, monkeypatch, group_by):  # noqa: F811
+    """Seven groups change rank between days and between metrics; Other keeps all remaining usage."""
+    from collections import defaultdict
+    from datetime import datetime, timezone
+
+    from messageboard.server import db, prices, telemetry, usage
+
+    now = datetime(2026, 10, 28, 12, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(db, "now", lambda: now)
+    monkeypatch.setattr(usage, "_agents", lambda c: {f"S{i}": f"agent{i}" for i in range(6)})
+    models = ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5-5", "claude-opus-4-1",
+              "claude-sonnet-5", "claude-fable-5-1", "unpriced-model"]
+    expected = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        for day in range(2):
+            for i, model in enumerate(models):
+                row = {"session_id": f"S{i}", "hour": now - day * 86400, "model": model,
+                       "tool": f"client{i}", "cwd": "/work/offboard", "output": (7 - i) * 100 + day * i * 10,
+                       "input": i * 1_000_000, "active_seconds": i * 600 + 60}
+                usage.record(conn, f"machine{i}", [row])
+                label = {"agent": f"@agent{i}" if i < 6 else "offboard (not on the board)",
+                         "model": model, "client": row["tool"], "machine": f"machine{i}", "total": "total"}[group_by]
+                at = datetime.fromtimestamp(row["hour"], timezone.utc).strftime("%Y-%m-%d")
+                for metric, value in (("output", row["output"]), ("active_seconds", row["active_seconds"]),
+                                      ("api_usd", prices.api_usd(model, row["input"], row["output"], 0, 0) or 0)):
+                    expected[metric][at][label] += value
+        board = telemetry.board(conn, days=7, group_by=group_by)
+        specs = {p["panel"]: p["spec"] for p in board["panels"]}
+        assert "working_time_by_day" in {p["panel"] for p in board["available"]}
+        assert "working_time_by_day" in {p["panel"] for p in board["layout"]}
+        selections = []
+        for panel, metric, divisor in (("tokens_by_day", "output", 1), ("api_cost_by_day", "api_usd", 1),
+                                       ("working_time_by_day", "active_seconds", 3600)):
+            spec = specs[panel]
+            usage.validated(spec)
+            if group_by == "total":
+                assert not spec["encoding"].get("series")
+                assert len(spec["data"]["columns"]) == 2
+            else:
+                assert spec["options"]["stacked"] and spec["encoding"]["series"]["field"] == group_by
+                totals = defaultdict(float)
+                for groups in expected[metric].values():
+                    for name, value in groups.items():
+                        totals[name] += value
+                ranked = sorted((name for name in totals if totals[name]), key=lambda name: (-totals[name], name))
+                selected = ranked[:5] + ["Other"]
+                selections.append(selected)
+                for at in expected[metric]:
+                    day_rows = [r for r in spec["data"]["rows"] if r[0] == at]
+                    assert [r[1] for r in day_rows] == selected
+                    assert day_rows[-1][-1] == pytest.approx(
+                        sum(expected[metric][at][name] for name in ranked[5:]) / divisor)
+            for at, groups in expected[metric].items():
+                assert sum(r[-1] for r in spec["data"]["rows"] if r[0] == at) == pytest.approx(sum(groups.values()) / divisor)
+        if group_by != "total":
+            assert selections[0] != selections[1] and selections[0] != selections[2]
+        # An unknown model keeps its tokens/time and is never assigned a made-up price or board agent.
+        summary = usage.summary(conn)
+        assert summary["tokens"]["unpriced"] == ["unpriced-model"]
+        assert "offboard (not on the board)" in {r["agent"] for r in summary["tokens"]["by_agent"]}
+    finally:
+        conn.close()
+
+
+def test_grouped_today_preserves_timezone_quarters_and_boundary_usage(env, monkeypatch):  # noqa: F811
+    from datetime import datetime, timedelta, timezone
+
+    from messageboard.server import db, telemetry, usage
+
+    tz = timezone(timedelta(minutes=345))  # Kathmandu: a quarter-hour offset, east of UTC
+    local = datetime(2026, 10, 28, 1, 17, tzinfo=tz)
+    now = local.timestamp()
+    since = local.replace(hour=0, minute=0).timestamp()
+    monkeypatch.setattr(db, "now", lambda: now)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        usage.record(conn, "studio", [
+            {"session_id": "boundary", "hour": since - 300, "model": "claude-opus-5-5", "output": 7},
+            {"session_id": "outside", "hour": since - 900, "model": "claude-opus-5-5", "output": 1000},
+            {"session_id": "recent", "hour": since + 4500, "model": "claude-opus-5-5", "output": 11}])
+        grouped = telemetry.board(conn, days=1, tz_minutes=345, group_by="machine")
+        total = telemetry.board(conn, days=1, tz_minutes=345, group_by="total")
+        def tokens(board):
+            return next(p["spec"] for p in board["panels"] if p["panel"] == "tokens_by_day")
+        spec = tokens(grouped)
+        assert spec["encoding"]["x"]["time_unit"] == "minute"
+        rows = spec["data"]["rows"]
+        assert len(rows) == 6 and all(r[0].endswith("+05:45") for r in rows)
+        assert rows[0][-1] == 7 and rows[-1][-1] == 11 and sum(r[-1] for r in rows) == 18
+        assert [r[0] for r in rows] == [r[0] for r in tokens(total)["data"]["rows"]]
+    finally:
+        conn.close()
+
+
+def test_legacy_telemetry_selector_defaults_to_agent_and_rejects_unknown(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    for group_by in (None, "agent", "model", "client", "machine", "total"):
+        r = c.get("/api/telemetry", headers=james, params={} if group_by is None else {"group_by": group_by})
+        assert r.status_code == 200, r.text
+        spec = next(p["spec"] for p in r.json()["panels"] if p["panel"] == "tokens_by_day")
+        if group_by == "total":
+            assert not spec["encoding"].get("series")
+        else:
+            assert spec["encoding"]["series"]["field"] == (group_by or "agent")
+    for invalid in ("", "tool", "nope"):
+        assert c.get("/api/telemetry", headers=james, params={"group_by": invalid}).status_code == 422
+
+
+def test_time_series_ties_and_other_name_do_not_lose_groups(env, monkeypatch):  # noqa: F811
+    from messageboard.server import db, telemetry, usage
+
+    monkeypatch.setattr(usage, "_agents", lambda c: {})
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        # Equal totals sort by name, independently of insertion order. A real client named Other stays distinct.
+        for name in ("z", "e", "d", "c", "b", "a", "Other"):
+            usage.record(conn, "studio", [{"session_id": name, "tool": name, "hour": time.time(),
+                                           "model": "unknown", "output": 1}])
+        board = telemetry.board(conn, group_by="client")
+        spec = next(p["spec"] for p in board["panels"] if p["panel"] == "tokens_by_day")
+        assert [r[1] for r in spec["data"]["rows"]] == ["Other", "a", "b", "c", "d", "Other (remaining)"]
+        assert [r[-1] for r in spec["data"]["rows"]] == [1, 1, 1, 1, 1, 2]
+    finally:
+        conn.close()

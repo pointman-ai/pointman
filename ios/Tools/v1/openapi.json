@@ -38376,6 +38376,15 @@
        "format": "int32",
        "type": "integer"
       }
+     },
+     {
+      "description": "Time-series breakdown: agent (default), model, client (the reported tool), machine or total.",
+      "in": "query",
+      "name": "group_by",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
