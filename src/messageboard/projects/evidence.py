@@ -68,7 +68,13 @@ def find_refs(text: str, keys: Iterable[str], *, closing_by_default: bool = Fals
 
 
 def _matches(rule: str, event: str, detail: dict) -> bool:
-    name, where = m.parse_rule(rule)
+    """Whether the event meets `rule` (`pr.merged`, `link.added host=youtube.com`). A done_when line in plain words,
+    as the API takes (MB-726's "A commit made in a run…"), is for people to judge and meets no event: it raised, and
+    every move of the item's children failed with it (MB-763)."""
+    try:
+        name, where = m.parse_rule(rule)
+    except ValueError:
+        return False
     return name == event and all(str(detail.get(k, "")).lower() == v.lower() for k, v in where.items())
 
 
