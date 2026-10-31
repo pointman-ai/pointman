@@ -763,6 +763,32 @@ def stop_run(conn, run_id: int) -> int | None:
     return _queue(conn, "agent.stop", {"handle": r["handle"]}, r["machine"], r["member_id"])
 
 
+# how long a run of an agent that's gone stays quiet before core ends it (end_unreachable)
+UNREACHABLE_AFTER = 3600.0
+GONE = "its agent left the board, so no node could end it"
+
+
+def end_unreachable(conn, now: float | None = None) -> list[int]:
+    """Runs no node will end, ended by core (MB-785): their agent was despawned or isn't in the registry any more
+    (agent_registry.IN_REGISTRY), and they've been quiet an hour. Only a node ends a run (PATCH /api/runs) and a
+    person's Stop only asks it to, so one of these went on for good: run 105, @loft-pipeline's, stopping since
+    30 Sep and still at work in Runs. Cancelled, with why as its error; its agent isn't woken again, it's gone.
+    Hourly (core's janitor). The ids."""
+    from .agent_registry import IN_REGISTRY
+
+    t = db.now() if now is None else now
+    with db.transaction(conn):
+        ended = [r[0] for r in conn.execute(
+            f"""UPDATE agent_runs SET status = 'cancelled', finished_at = ?, error = COALESCE(error, ?)
+                WHERE status IN ('running', 'cancelling') AND COALESCE(activity_at, started_at) < ?
+                AND member_id IN (SELECT m.id FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+                                  WHERE m.kind = 'agent' AND (m.despawned_at IS NOT NULL OR NOT {IN_REGISTRY}))
+                RETURNING id""", (t, GONE, t - UNREACHABLE_AFTER)).fetchall()]
+    if ended:
+        log.info("waking: ended runs %s, whose agents are gone", ended)
+    return sorted(ended)
+
+
 def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
     resumes them."""

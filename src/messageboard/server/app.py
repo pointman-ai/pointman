@@ -762,6 +762,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(prune_impressions)
                 except Exception:
                     log.exception("search impressions pruning failed")
+                try:
+                    await asyncio.to_thread(end_unreachable_runs)
+                except Exception:
+                    log.exception("ending gone agents' runs failed")
                 await asyncio.sleep(3600)
 
         async def refs_backfill():
@@ -1903,6 +1907,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn = db.connect(db_path)
         try:
             return search.prune_impressions(conn)
+        finally:
+            conn.close()
+
+    def end_unreachable_runs() -> list[int]:
+        """Runs whose agent is gone, which no node will end (waking.end_unreachable, MB-785)."""
+        conn = db.connect(db_path)
+        try:
+            return waking.end_unreachable(conn)
         finally:
             conn.close()
 
