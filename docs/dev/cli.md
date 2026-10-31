@@ -208,12 +208,16 @@ https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
   <kbd>a</kbd> shows them or folds them again. Chat lists this machine's agents: Enter opens one with a session
   (PT-12); the rest have none to open. It asks for the machines every 5 seconds; what the agents are up to every 30
   seconds, and only while Overview, Agents or Chat shows them (the registry itself each minute).
-- **Runs, Activity and Projects** (PT-6) read as an agent does, with the node's own token (PT-3): the runs at work
-  and the newest 30, each with where it is, what it's on and what woke it; what happened, newest first, from about a
-  quarter of an hour before the view opened (presence, statuses and runs left out); and each project's tasks in
-  progress and in review. Each is asked only while a screen shows it: runs every 30 seconds, what happened every 10
+- **Runs and Projects** (PT-6) read as an agent does, with the node's own token (PT-3): the runs at work and the
+  newest 30, each with where it is, what it's on and what woke it; and each project's tasks in progress and in
+  review.
+- **Needs you and Activity** are yours, read as this machine's owner with no card (below): what waits on you, newest
+  first (decisions, questions and requests for you, runs your posts woke that are stuck, and records raised for you),
+  the picked one's words whole beside them, and in a box on Overview; and what happened, your DMs too ("in a DM"),
+  newest first, from about a quarter of an hour before the view opened (presence, statuses and runs left out).
+- Each is asked only while a screen shows it: runs every 30 seconds, Needs you every 15, what happened every 10
   (from a cursor), projects each minute.
-- **Coming:** your own Needs you and DMs, once it's settled how the machine reads them. Keys that act come with PT-7.
+- **Coming:** keys that act, with PT-7.
 - **Only for people at a terminal:** `pm` opens the view only when its input and output are both a terminal.
   Through a pipe or in a script it prints help, as before. The node sets `POINTMAN_VIEW=off` in every agent's
   session and run, so an agent's plain `pm` prints help even in a terminal of its own.
@@ -1094,9 +1098,15 @@ token of yours or its own, so a command that would act as you is refused there b
 is made: `… this would act as this machine's person, which an agent's run never does`. Agents act through the
 board's tools, and their machine's node, instead.
 
-**A read card** is the view's (`pm` alone): your own Needs you and DMs, read while the view is open, never written
-(PT-5, with core's PT-3 and PT-10). It lasts until the view quits, 12 hours at most, and a machine has one live at a
-time.
+**The view reads what's yours with no card** (PT-6; James, thread 4555 [28663]: "Machine reads them, no card"): your
+Needs you (its posts and records) and what happened, your DMs too. Its node's token asks with `Pointman-Reads-As:
+owner` (api::OWNER_READS), and core answers those reads (ListNeedsYou, ListNeedRecords, ListEvents) as the machine's
+owner, reading only; it refuses the header on any other route, or from any token but a node's. So any agent on the
+machine may read them too, since it runs the same `pm`: James's call, put to him in [28200].
+
+**A read card** (PT-5, with core's PT-3 and PT-10) was the view's before that, and nothing asks for one now; it goes
+in PT-15. It read your own Needs you and DMs while the view was open, never written, until the view quit, 12 hours
+at most, one live per machine.
 - The node gives one only to `pm` in a terminal: the asking process has a controlling terminal, and neither it nor
   any process above it carries the `POINTMAN_VIEW=off` mark the node puts on agents' sessions and runs.
 - That's a first filter, not the wall. An agent can start a process outside its own tree, with a terminal of its
