@@ -1,0 +1,56 @@
+# The Rust node builds for Windows (MB-359, Windows nodes MB-358): node/scripts/check-windows.sh, `cargo check --target
+# x86_64-pc-windows-gnu` for node/ and crates/, tests included, cross-compiled on Linux. It runs on a push that touches
+# either, so Unix-only code that isn't cfg-gated fails here rather than on someone's Windows machine. It doesn't run
+# anything on Windows: that's MB-363's.
+name: node windows
+run-name: node windows ${{ inputs.sha || github.sha }}
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'node/**'
+      - 'crates/**'
+      - 'proto/**'
+      - 'src/pointman/descriptors.pb'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/node-windows.yml'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to check
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+# a push to a branch replaces the branch's run of an older head
+concurrency:
+  group: node-windows-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  check:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      # ring's and zstd's build scripts compile C for the target
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64
+      # rust-toolchain.toml's Rust, with the Windows target
+      - run: cargo --version && rustup target add x86_64-pc-windows-gnu
+        working-directory: node
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            node -> target
+            crates/pointman-vault -> target
+      - run: sh node/scripts/check-windows.sh
