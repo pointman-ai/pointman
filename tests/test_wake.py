@@ -188,7 +188,8 @@ def test_a_report_wanted_at_a_time_sets_the_wake_timer_in_the_first_reply():
     item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
             "body": "update me in the morning", "length": 24, "root": 7, "context": []}
     rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "wake timer" in line)
-    assert "first reply" in rule and "`expect`" in rule and "each later post" in rule
+    assert "first reply" in rule and "`expect`" in rule
+    assert "any later post of yours in that thread, side replies too, sets it again" in rule
     assert "Never end a turn with work still owed and nothing set to wake you" in rule
 
 
