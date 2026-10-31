@@ -15,8 +15,8 @@ from .routes import Call
 Node = nodes_pb2.Node
 
 
-def node_pb(c, n) -> nodes_pb2.Node:
-    """Today's NodeOut as a Node."""
+def node_pb(c, n, agents: dict[str, str] | None = None) -> nodes_pb2.Node:
+    """Today's NodeOut as a Node; `agents`: member_ids of its sessions' handles, read for a whole list at once."""
     out = Node(id=n.id, name=n.name, online=n.online, opens=n.opens,
                via=enum(Node.Via, n.via), kinds=n.kinds)
     if n.machine:
@@ -49,7 +49,8 @@ def node_pb(c, n) -> nodes_pb2.Node:
             fail = pub.failures.add(path=f.path)
             put(fail, "error", f.error)
             put(fail, "attempts", f.attempts)
-    agents = member_ids(c, [s.handle for s in n.sessions])
+    if agents is None:
+        agents = member_ids(c, [s.handle for s in n.sessions])
     for s in n.sessions:
         rs = out.sessions.add(state=enum(Node.ResidentSession.State, s.state))
         if s.handle in agents:
@@ -67,7 +68,9 @@ def node_pb(c, n) -> nodes_pb2.Node:
 
 def ListNodes(req: svc.ListNodesRequest, x: Call) -> svc.ListNodesResponse:
     got, nxt = page(v1_people.list_nodes(x.request, w=x.w, c=x.c), req.page, key=lambda n: n.id)
-    nodes = [node_pb(x.c, n) for n in got]
+    # the sessions' agents in one statement for the page, not one a node (VEL-9)
+    agents = member_ids(x.c, [s.handle for n in got for s in n.sessions])
+    nodes = [node_pb(x.c, n, agents) for n in got]
     return paged(svc.ListNodesResponse(nodes=nodes, linked=linked(x, *nodes)), nxt)
 
 

@@ -95,32 +95,46 @@ def attached_file(asset_id: int, title: str, kind: str, v: dict | None) -> Attac
 
 
 def attached(c: sqlite3.Connection, ctx, message_ids: list[int]) -> dict[int, list[AttachedFileOut]]:
-    """Each post's files, in order: three queries however many posts (attachments, versions, files)."""
+    """Each post's files, in order: three queries however many posts (attachments, versions, files), and none for
+    posts the answer read them for already (answer.py: a thread's page read its first post's twice; VEL-9)."""
     if not message_ids:
         return {}
-    rows = c.execute(f"""SELECT x.message_id, x.asset_id, COALESCE(x.version_id, a.latest_version_id) AS version_id,
-                                a.title, a.kind FROM message_attachments x JOIN assets a ON a.id = x.asset_id
-                         WHERE x.message_id IN ({marks(message_ids)}) ORDER BY x.message_id, x.position""",
-                     message_ids).fetchall()
-    vids = sorted({r["version_id"] for r in rows if r["version_id"]})
-    versions = {v["id"]: v for v in ctx.versions_out(c, c.execute(
-        f"SELECT * FROM versions WHERE id IN ({marks(vids)})", vids).fetchall())} if vids else {}
-    out: dict[int, list[AttachedFileOut]] = {}
-    for r in rows:
-        out.setdefault(r["message_id"], []).append(
-            attached_file(r["asset_id"], r["title"], r["kind"], versions.get(r["version_id"])))
-    return out
+    have = answer.rows()
+    kept = have.attached if have is not None else {}
+    if want := [m for m in dict.fromkeys(message_ids) if m not in kept]:
+        rows = c.execute(f"""SELECT x.message_id, x.asset_id, COALESCE(x.version_id, a.latest_version_id) AS version_id,
+                                    a.title, a.kind FROM message_attachments x JOIN assets a ON a.id = x.asset_id
+                             WHERE x.message_id IN ({marks(want)}) ORDER BY x.message_id, x.position""",
+                         want).fetchall()
+        vids = sorted({r["version_id"] for r in rows if r["version_id"]})
+        versions = {v["id"]: v for v in ctx.versions_out(c, c.execute(
+            f"SELECT * FROM versions WHERE id IN ({marks(vids)})", vids).fetchall())} if vids else {}
+        got: dict[int, list[AttachedFileOut]] = {m: [] for m in want}
+        for r in rows:
+            got[r["message_id"]].append(attached_file(r["asset_id"], r["title"], r["kind"], versions.get(r["version_id"])))
+        if have is None:
+            return {m: files for m, files in got.items() if files}
+        kept.update(got)
+    return {m: list(kept[m]) for m in dict.fromkeys(message_ids) if kept[m]}
+
+
+AUTHOR = {"id", "handle", "name", "kind", "session_id", "machine", "avatar_sha", "client_extension"}
 
 
 def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
+    """Members as posts show them; those the answer read with these columns already aren't read again (VEL-9)."""
     ids = list(set(ids))
     if not ids:
         return {}
+    have = answer.rows()
+    known = {n: r for n in ids if have is not None and (r := have.members.get(n)) is not None and AUTHOR <= r.keys()}
+    rest = [n for n in ids if n not in known]
     rows = c.execute(f"SELECT m.id, m.handle, m.name, m.kind, m.session_id, {names.machine_named('m.machine_id')}, "
                      f"m.avatar_sha, {agent_registry.member_client_columns()} FROM members m "
-                     f"{agent_registry.member_client_joins()} WHERE m.id IN ({marks(ids)})", ids).fetchall()
+                     f"{agent_registry.member_client_joins()} WHERE m.id IN ({marks(rest)})", rest).fetchall() \
+        if rest else []
     answer.members(rows)
-    return {r["id"]: r for r in rows}
+    return {**known, **{r["id"]: r for r in rows}}
 
 
 def avatar_url(x, sha: str | None) -> str | None:
@@ -136,6 +150,9 @@ def author_out(a: sqlite3.Row, x=None) -> AuthorOut:
 def preview(text: str | None, n: int = 140) -> str:
     text = re.sub(r"[*_`>#]+", "", text or "").replace("\n", " ").strip()
     return text if len(text) <= n else text[: n - 1] + "…"
+
+
+LAST = {"id", "thread_id", "channel_id", "author_id", "deleted", "body", "created_at"}
 
 
 def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -> list[ThreadOut]:
@@ -161,8 +178,12 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
             JOIN mentions x ON x.message_id = m.id AND x.member_id = ? {newer}
             GROUP BY COALESCE(m.thread_id, m.id)""", (me, me, *ids, *ids))}
     last_ids = [r["last_post_id"] for r in roots if r["last_post_id"] and r["last_post_id"] != r["id"]]
-    lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, channel_id, author_id, deleted, body, created_at "
-                                          f"FROM messages WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
+    # (the newest post as the answer read it already, a thread page's posts: VEL-9)
+    have = answer.rows()
+    lasts = {n: r for n in last_ids if have is not None and (r := have.messages.get(n)) is not None and LAST <= r.keys()}
+    rest = [n for n in last_ids if n not in lasts]
+    lasts |= {r["id"]: r for r in c.execute(f"SELECT id, thread_id, channel_id, author_id, deleted, body, created_at "
+                                           f"FROM messages WHERE id IN ({marks(rest)})", rest)} if rest else {}
     answer.messages(lasts.values())
     authors = authors_of(c, [r["author_id"] for r in roots] + [r["author_id"] for r in lasts.values()]
                          + [r["archived_by"] for r in roots if r["archived_by"]])
@@ -658,11 +679,13 @@ def get_thread(thr: str,
     if want - set(INCLUDE):
         raise ApiError(400, "invalid_request", f"include takes {', '.join(INCLUDE)}")
     root = thread_row(c, w, p, thr)
+    # its posts first (with the thread already found and checked, not looked up again), so the thread's own summary
+    # takes its first and newest posts' authors and files from what they read, not reading them again (VEL-9)
+    page = posts_page(c, x, p, root, after=None, limit=limit, order="newest") if "posts" in want else None
     out = thread_out(c, x, p.member_id, root)
     out.present = present_out(c, x, root["id"])
     out.status = status_out(c, x, root["id"])
-    if "posts" in want:              # with the thread already found and checked, not looked up again
-        page = posts_page(c, x, p, root, after=None, limit=limit, order="newest")
+    if page is not None:
         out.posts, out.earlier = page.items[::-1], page.next
     if "pins" in want:
         out.pins = pins_out(c, root)

@@ -80,10 +80,18 @@ def marks(ids) -> str:
 
 
 def items(c, ids) -> dict[int, refs_pb2.ObjectRef]:
-    """Today's items (item_412) as the typed id their level gives: task_412, epic_40, project_3, init_2."""
+    """Today's items (item_412) as the typed id their level gives: task_412, epic_40, project_3, init_2. Those the
+    answer read already aren't read again, and those read here are kept for its next call (VEL-9: the thread page asked
+    four times)."""
     ids = sorted({i for i in ids if i})
+    have = answer.rows()
+    known = [r for i in ids if have is not None and (r := have.items.get(i)) is not None and "level" in r]
+    rest = [i for i in ids if i not in {r["id"] for r in known}]
+    read = c.execute(f"SELECT id, workspace_id, level FROM items WHERE id IN ({marks(rest)})", rest).fetchall() \
+        if rest else []
+    answer.items(read)
     out = {}
-    for r in c.execute(f"SELECT id, level FROM items WHERE id IN ({marks(ids)})", ids) if ids else []:
+    for r in sorted([*known, *read], key=lambda r: r["id"]):
         field, cls, prefix = LEVELS.get(r["level"], LEVELS["task"])
         out[r["id"]] = refs_pb2.ObjectRef(**{field: cls(id=f"{prefix}_{r['id']}")})
     return out
