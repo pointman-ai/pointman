@@ -300,7 +300,8 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://terminal/")!))
         XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://thread/12")!))
         XCTAssertNil(AppModel.terminalID(in: URL(string: "https://example.com/terminal/term_1")!))
-        XCTAssertNil(AppModel.route(for: URL(string: "pointman://terminal/term_42")!), "not a route: the terminal's own")
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://terminal/term_42")!), .terminal("term_42"),
+                       "a route since MB-660, which opens the same terminal (showTerminal, the Mac's terminalLink)")
     }
 
     /// A terminal this app opened: its link shows it, in the sheet, or where `place` puts it (a tile, a panel) with
