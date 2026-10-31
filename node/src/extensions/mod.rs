@@ -115,6 +115,9 @@ const LOOK_WAIT: Duration = Duration::from_secs(3);
 const CREDENTIALS_EVERY: Duration = Duration::from_secs(3600);
 /// How long a re-count waits after what asked for it, so a burst of vault changes is one count of every extension.
 const RECOUNT_SETTLE: Duration = Duration::from_secs(2);
+/// How long an extension that started is waited for to be running, to count its credentials then (VEL-15): one slower
+/// than this is counted at the hour.
+const RUNNING_WAIT: Duration = Duration::from_secs(600);
 /// How long a new version gets to start beside the old one before it's given up (START_WAIT).
 const START_WAIT: Duration = Duration::from_secs(30);
 /// What each extension with `[sessions]` gets to prepare a run: a run never waits longer on one.
@@ -1122,7 +1125,7 @@ impl Extensions {
     }
 
     /// Starts what's wanted, and keeps up with it every 10 s; counts credentials when asked to
-    /// ([`Extensions::recount`]) and every hour.
+    /// ([`Extensions::recount`]), as each extension with credentials is running, and every hour.
     pub fn start(self: &Arc<Self>) {
         self.panes.start();
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
@@ -1146,7 +1149,6 @@ impl Extensions {
                 if !done.is_empty() {
                     info!("extensions: {}", done.join(", "));
                     me.changed.notify_one();
-                    me.recount(); // one that started is counted now, not at the hour
                 }
                 if counted.elapsed() >= CREDENTIALS_EVERY {
                     counted = Instant::now();
@@ -1261,6 +1263,7 @@ impl Extensions {
                 continue;
             }
             new.start();
+            self.count_once_running(&new);
             match old {
                 None => {
                     self.hosts.lock().unwrap().insert(id.clone(), new.clone());
@@ -1356,6 +1359,7 @@ impl Extensions {
             }
             None => {
                 new.start();
+                self.count_once_running(&new);
                 format!("started {id} {} again", new.manifest.version())
             }
         };
@@ -2446,6 +2450,20 @@ impl Extensions {
     /// count, and one made while a count is going gets another after it. Never waits.
     pub fn recount(&self) {
         let _ = self.recount_ask.try_send(()); // full: a count is asked for already
+    }
+
+    /// Counts every extension's credentials once `host` is running (VEL-15), not at the hour: the count passes over
+    /// one still starting, and a start returns before it's running (a Python extension on a loaded Mac takes seconds).
+    fn count_once_running(self: &Arc<Self>, host: &Arc<Host>) {
+        if host.manifest.credentials.is_empty() {
+            return;
+        }
+        let (me, host) = (self.clone(), host.clone());
+        tokio::spawn(async move {
+            if host.wait_ready(RUNNING_WAIT).await {
+                me.recount();
+            }
+        });
     }
 
     /// Counts each extension's credentials (MB-154): how many of the vault's items this machine
