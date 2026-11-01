@@ -207,10 +207,18 @@ var results: [(String, Bool, String)] = []
     home.window.setFrameOrigin(home.origin)
 }
 
+/// Under each FAIL: whether the app was active and its main window key, and how many screens there were. A run where the posts
+/// never get the keys reads the same as one with no key window, and nothing else in the log tells them apart.
+@MainActor func printKeyState() {
+    let main = mainWindowHome?.window
+    print("INFO key state: NSApp.isActive \(NSApp.isActive), keyWindow is the main window \(main != nil && NSApp.keyWindow === main), main window isKeyWindow \(main?.isKeyWindow ?? false), screens \(NSScreen.screens.count)")
+}
+
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
     MainActor.assumeIsolated { keepMainWindowHome() }
     results.append((what, ok, detail))
     print(ok ? "PASS" : "FAIL", what, detail)
+    if !ok { MainActor.assumeIsolated { printKeyState() } }
 }
 
 let codes: [String: UInt16] = [
