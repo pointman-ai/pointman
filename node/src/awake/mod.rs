@@ -643,3 +643,135 @@ mod tests {
         assert_eq!(v["assertions"], serde_json::json!(["PreventUserIdleSystemSleep"]));
     }
 }
+
+/// On this machine's own power, not a fake (Mac: IOKit; Linux: logind): they hold and let go for real, so they're
+/// left out of the usual run. `cargo test --bin pointman -- awake::real --ignored --test-threads=1 --nocapture`.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod real {
+    use super::*;
+    use std::time::Instant;
+
+    /// What the system lists as holding it awake: `pmset -g assertions`, or `systemd-inhibit --list`.
+    fn listed() -> String {
+        let out = if cfg!(target_os = "macos") {
+            std::process::Command::new("pmset").args(["-g", "assertions"]).output()
+        } else {
+            std::process::Command::new("systemd-inhibit").args(["--list", "--no-pager"]).output()
+        };
+        String::from_utf8_lossy(&out.expect("the system lists what holds it awake").stdout).into_owned()
+    }
+
+    /// Whether process `pid`'s hold of `what` is listed: on a Mac by its pid, on Linux by its WHO (the lock is its
+    /// systemd-inhibit child's).
+    fn held(pid: u32, what: &str) -> bool {
+        let list = listed();
+        if cfg!(target_os = "macos") {
+            list.lines().any(|l| l.contains(&format!("pid {pid}(")) && l.contains(what))
+        } else {
+            list.lines().any(|l| l.contains("Pointman") && l.contains("sleep:idle"))
+        }
+    }
+
+    fn wait_for(what: &str, ok: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < end, "{what}, after 20 s:\n{}", listed());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pm-awake-real-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.join(crate::nodetoml::FILE)
+    }
+
+    /// Each mode set as `pointman config set node.keep_awake.*` sets it (nodetoml::put), and what the system lists
+    /// before and after.
+    #[test]
+    #[ignore]
+    fn each_mode_holds_and_lets_go_for_real() {
+        let f = scratch("modes");
+        let me = std::process::id();
+        let system = if cfg!(target_os = "macos") { "PreventUserIdleSystemSleep" } else { "sleep:idle" };
+        let k = Keeper::new(f.clone(), power());
+        let work = Arc::new(Mutex::new(Busy::default()));
+        let w = work.clone();
+        k.set_busy(Arc::new(move || *w.lock().unwrap()));
+        let set = |key: &str, v: Option<&str>| {
+            crate::nodetoml::put(&f, &format!("keep_awake.{key}"), v).unwrap();
+            k.look();
+            eprintln!("{key} = {v:?}: {}", serde_json::to_string(&k.status()).unwrap());
+        };
+        k.look();
+        assert!(!held(me, system), "before: nothing of ours\n{}", listed());
+        set("on_battery", Some("true")); // so a laptop off its charger still shows each mode
+        set("mode", Some("always"));
+        wait_for("always: held", || held(me, system));
+        if cfg!(target_os = "macos") {
+            set("display", Some("true"));
+            wait_for("display: held", || held(me, "PreventUserIdleDisplaySleep"));
+            set("display", None);
+            wait_for("display: let go", || !held(me, "PreventUserIdleDisplaySleep"));
+        }
+        set("mode", Some("off"));
+        wait_for("off: let go", || !held(me, system));
+        set("linger", Some("0"));
+        set("mode", Some("working"));
+        assert!(!held(me, system), "working with no work: nothing\n{}", listed());
+        work.lock().unwrap().runs = 1;
+        k.look();
+        wait_for("working, a run: held", || held(me, system));
+        work.lock().unwrap().runs = 0;
+        k.look();
+        wait_for("working, the run over: let go", || !held(me, system));
+        set("windows", Some(r#"[{ days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from = "00:00", to = "24:00" }]"#));
+        set("mode", Some("schedule"));
+        wait_for("schedule, inside its window: held", || held(me, system));
+        set("windows", None);
+        set("mode", Some("schedule"));
+        wait_for("schedule, no windows: let go", || !held(me, system));
+        set("session.awake", Some("true"));
+        wait_for("a session: held", || held(me, system));
+        set("session", None);
+        wait_for("the session gone: let go", || !held(me, system));
+        eprintln!("others: {:?}", k.status().others);
+    }
+
+    /// The holder for the kill test: holds as a node with `mode = "always"` would, until it's killed.
+    #[test]
+    #[ignore]
+    fn holder() {
+        let Some(file) = std::env::var_os("PM_AWAKE_HOLDER") else { return };
+        let k = Keeper::new(PathBuf::from(file), power());
+        k.look();
+        eprintln!("holding: {}", serde_json::to_string(&k.status()).unwrap());
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// A node killed with SIGKILL leaves nothing held: macOS drops a dead process's assertions, and on Linux the
+    /// lock's systemd-inhibit child sees its pipe close.
+    #[test]
+    #[ignore]
+    fn a_killed_node_leaves_nothing_held() {
+        let f = scratch("kill");
+        crate::nodetoml::put(&f, "keep_awake.mode", Some("always")).unwrap();
+        crate::nodetoml::put(&f, "keep_awake.on_battery", Some("true")).unwrap();
+        let system = if cfg!(target_os = "macos") { "PreventUserIdleSystemSleep" } else { "sleep:idle" };
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["awake::real::holder", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .env("PM_AWAKE_HOLDER", &f)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        wait_for("the holder holds", || held(pid, system));
+        child.kill().unwrap(); // SIGKILL
+        child.wait().unwrap();
+        wait_for("killed: let go", || !held(pid, system));
+        eprintln!("killed {pid}: nothing of its held");
+    }
+}
+
