@@ -79,11 +79,11 @@ extension AppModel {
     /// Core's answer to link and unlink has the post and its tasks but no activity, so what it doesn't carry (reactions,
     /// mentions, named, a first post's reply count) stays as the cached post has it: only `task` and `items` are taken.
     func put(_ answered: Message, was post: Message) {
-        let cached = (answered.threadId ?? post.threadId).flatMap { threadCache[$0]?.posts.first { $0.id == answered.id } }
+        let cached = (answered.threadId ?? post.threadId ?? answered.id).flatMap { threadCache[$0]?.posts.first { $0.id == answered.id } }
         var m = cached ?? post
         m.task = answered.task
         m.items = answered.items
-        guard let thread = m.threadId ?? post.threadId else { return }
+        let thread = m.threadId ?? post.threadId ?? m.id        // a thread's first post has no threadId: its thread is its own id
         if let kept = threadCache[thread], let i = kept.posts.firstIndex(where: { $0.id == m.id }) {
             var posts = kept.posts
             posts[i] = m
