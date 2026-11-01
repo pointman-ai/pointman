@@ -248,6 +248,12 @@ def _offer(d: dict) -> S.NodeOffer:
     for c in _list(d.get("clients"), "clients"):
         out.clients.add(id=_str(c["id"], "clients.id"), version=_str(c.get("version") or "", "clients.version"),
                         how=_str(c.get("how") or "", "clients.how"))
+    # its node.toml, its version and its keep-awake status (MB-782): the messages' standard JSON in the dict
+    for k in ("settings", "awake"):
+        if d.get(k) is not None:
+            json_format.ParseDict(d[k], getattr(out, k))
+    if d.get("settings_version") is not None:
+        out.settings_version = _str(d["settings_version"], "settings_version")
     return out
 
 
@@ -675,8 +681,15 @@ def _offer_out(o: S.NodeOffer) -> dict:
         if e.today:
             x["today"] = [{"id": t.id, "title": t.title, "pane": t.pane, "target": as_json(t.target)} for t in e.today]
         exts.append(x)
-    return {"kinds": list(o.kinds), "extensions": exts,
-            "clients": [{"id": c.id, "version": c.version, "how": c.how} for c in o.clients]}
+    out = {"kinds": list(o.kinds), "extensions": exts,
+           "clients": [{"id": c.id, "version": c.version, "how": c.how} for c in o.clients]}
+    # only those it sent: an update without them (a node from before MB-782) leaves core's as they were
+    for k in ("settings", "awake"):
+        if o.HasField(k):
+            out[k] = json_format.MessageToDict(getattr(o, k))
+    if o.HasField("settings_version"):
+        out["settings_version"] = o.settings_version
+    return out
 
 
 def _node_hello(h: S.NodeHelloFrame) -> dict:

@@ -27,7 +27,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
-from . import audit, board, call_relay, db, ext_scope, names, node_binding, numbers, otel, panes, terminals
+from . import (audit, board, call_relay, db, ext_scope, names, node_binding, node_settings, numbers, otel, panes,
+               terminals)
 from .v1 import events as v1_events
 from .v1.common import decode
 from .workflow_runs import RUN_KIND     # a workflow's run step: never sent to a node twice (FLOW-37)
@@ -81,6 +82,11 @@ class Node:
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
     bound: bool = False                 # its token is bound to `machine` (node_binding.py): terminals need that
     workspace_id: int | None = None     # its token's workspace: a terminal's jobs go only to a node of the same
+    # its node.toml (NodeSettings), the file's version and its KeepAwakeStatus, as it last said them (MB-782): each
+    # message's standard JSON, None until it says it; kept per machine too (node_settings.py), for when it's offline
+    settings: dict | None = None
+    settings_version: str | None = None
+    awake: dict | None = None
 
     def out(self) -> dict:
         return {"node": self.name, "machine": self.machine, "version": self.version, "via": "stream",
@@ -219,6 +225,17 @@ def _today(value) -> list[dict]:
     return out[:8]
 
 
+def _settings(node: Node, msg: dict) -> bool:
+    """What a hello or update says of its machine's node.toml, kept on the node: whether it said any of it (an older
+    node says none, and what it said before stays)."""
+    said = False
+    for k in ("settings", "settings_version", "awake"):
+        if msg.get(k) is not None:
+            setattr(node, k, msg[k][:node_settings.MAX_VERSION] if k == "settings_version" else msg[k])
+            said = True
+    return said
+
+
 def is_node(p) -> bool:
     """A node's own token: kind 'node' (db.migrate_workspaces), or, made before kinds, the daemon role."""
     return p.token_kind == "node" or (p.token_kind is None and p.role == "daemon")
@@ -311,6 +328,25 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     streams.panes = panes.Relay(streams, db_path)
     streams.calls = call_relay.Relay(streams, db_path)
     r = APIRouter()
+
+    async def settings_said(node: Node) -> None:
+        """Its machine's node.toml as it just said it, kept for the machine (node_settings.py): the apps show an
+        offline machine's from it. Before nodes_changed, so its node.updated has them."""
+        if not node.machine or node.workspace_id is None:
+            return
+
+        def keep() -> None:
+            conn = db.connect(db_path)
+            try:
+                with db.transaction(conn):
+                    node_settings.keep(conn, node.workspace_id, node.machine, settings=node.settings,
+                                       version=node.settings_version, awake=node.awake)
+            finally:
+                conn.close()
+        try:
+            await asyncio.to_thread(keep)
+        except Exception:  # noqa: BLE001 - its next report keeps them
+            log.exception("stream: keeping %s's settings failed", node.name)
 
     def nodes_changed(workspace_id: int | None) -> None:
         """A node came, went or changed what it runs: the workspace's nodes looked at again, beside the
@@ -534,6 +570,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
                     clients=_clients(hello.get("clients")), send=send, bound=bound, workspace_id=workspace_id)
+        if _settings(node, hello):
+            await settings_said(node)
         streams.nodes[conn_id] = node
         nodes_changed(workspace_id)         # node.updated for the apps
         streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
@@ -791,6 +829,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         node.extensions = _extensions(msg.get("extensions"))
                     if "clients" in msg:
                         node.clients = _clients(msg.get("clients"))
+                    if _settings(node, msg):                 # its node.toml or keep-awake changed (MB-782)
+                        await settings_said(node)
                     nodes_changed(node.workspace_id)
                     poke.set()
                     log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")
