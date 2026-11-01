@@ -58,6 +58,21 @@ final class LinkTaskTests: XCTestCase {
         XCTAssertEqual(found.tasks?.map(\.ref), ["MB-3"])
     }
 
+    /// Core's answer to link has no activity: the cached post keeps its reactions and what its words name.
+    func testLinkKeepsWhatTheAnswerDoesNotCarry() async throws {
+        let (model, _) = try await board("keeps")
+        var post = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        post.named = ["MB-9"]
+        post.reactions = [Reaction(emoji: "\u{1F44D}", count: 1, handles: ["james"], mine: false)]
+        model.threadCache[900] = ThreadDetail(thread: try XCTUnwrap(model.threadCache[900]).thread, posts: [post])
+        await model.link(post, to: PostTask(id: "item_3", ref: "MB-3", title: "Relay logs", state: "Todo", category: "todo"))
+        let after = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        XCTAssertEqual(after.tasks.map(\.ref), ["MB-3"])
+        XCTAssertEqual(after.named, ["MB-9"])
+        XCTAssertEqual(after.reactions.count, 1)
+        XCTAssertEqual(model.edited[900]?.first?.named, ["MB-9"])
+    }
+
     /// Unlink MB-12 for each task it was given, none for one its words name.
     func testUnlinkOffersOnlyTheTasksItWasGiven() async throws {
         let (model, _) = try await board("offers", words: "see MB-2", given: ["MB-2", "MB-3"])
