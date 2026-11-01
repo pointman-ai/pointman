@@ -2186,6 +2186,18 @@ CREATE TABLE IF NOT EXISTS node_health (
     reported_at double precision NOT NULL,
     PRIMARY KEY (workspace_id, machine_id)
 );
+-- each machine's node.toml as its node last reported it (node_settings.py, MB-782): Node.settings, settings_version
+-- and awake, so an offline machine's Node still has them. settings and awake are their messages' standard JSON; a
+-- report without one leaves it as it was
+CREATE TABLE IF NOT EXISTS node_settings (
+    workspace_id bigint NOT NULL,
+    machine_id bigint NOT NULL REFERENCES machines(id),
+    settings text,
+    version text,
+    awake text,
+    reported_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, machine_id)
+);
 -- what the apps time (MB-199; timings.py, MB-245): a thread opening, launch, send…, kept 30 days for the
 -- latency bench (MB-197)
 CREATE TABLE IF NOT EXISTS app_timings (
