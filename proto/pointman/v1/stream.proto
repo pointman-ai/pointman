@@ -12,6 +12,7 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
 import "pointman/v1/jobs.proto";
+import "pointman/v1/node_settings.proto";
 import "pointman/v1/panes.proto";
 import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
@@ -71,7 +72,7 @@ message Frame {
   }
 }
 
-// What a node takes: in its hello, and again whenever it changes.
+// What a node takes and says of itself: in its hello, and again whenever it changes.
 message NodeOffer {
   // The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most
   // 64 characters.
@@ -80,6 +81,11 @@ message NodeOffer {
   repeated Extension extensions = 2;
   // The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
   repeated Client clients = 3;
+  // Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's
+  // Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included.
+  optional NodeSettings settings = 4;
+  optional string settings_version = 5 [(buf.validate.field).string.max_len = 200];
+  optional KeepAwakeStatus awake = 6;
 
   message Extension {
     string id = 1 [

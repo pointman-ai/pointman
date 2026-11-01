@@ -6,6 +6,7 @@ from __future__ import annotations
 from pointman.v1 import refs_pb2, nodes_pb2, nodes_service_pb2 as svc
 
 from ..server import names
+from ..server.v1.common import ApiError
 from ..server.v1 import health as v1_health, people as v1_people
 from ..server.v1.models import HealthCheck, HealthFix, MachineDecision
 from .agents import body, enum, member_id, member_ids, page, paged, put, word
@@ -152,6 +153,14 @@ def CheckHealth(req: svc.CheckHealthRequest, x: Call) -> svc.CheckHealthResponse
     return svc.CheckHealthResponse(jobs=jobs_pb(v1_health.health_check(b, w=x.w, p=x.p, c=x.c)))
 
 
+def UpdateNodeSettings(req: svc.UpdateNodeSettingsRequest, x: Call) -> svc.UpdateNodeSettingsResponse:
+    raise ApiError(501, "not_implemented", "UpdateNodeSettings comes with MB-782's core half")
+
+
+def KeepAwakeSession(req: svc.KeepAwakeSessionRequest, x: Call) -> svc.KeepAwakeSessionResponse:
+    raise ApiError(501, "not_implemented", "KeepAwakeSession comes with MB-782's core half")
+
+
 IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
-    ("NodeService", (ListNodes,)), ("MachineService", (ListMachines, ApproveMachine, RejectMachine)),
+    ("NodeService", (ListNodes, UpdateNodeSettings, KeepAwakeSession)), ("MachineService", (ListMachines, ApproveMachine, RejectMachine)),
     ("HealthService", (ListHealth, FixHealth, CheckHealth))) for fn in fns}

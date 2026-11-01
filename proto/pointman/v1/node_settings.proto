@@ -5,6 +5,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/options.proto";
@@ -15,8 +16,14 @@ import "pointman/v1/refs.proto";
 // file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a
 // number named `…_gb` is in GB. Each is optional, as unset is its default. A message is a table of the file
 // (`[keep_awake]`), its fields `node.keep_awake.<key>`. The node reads and writes the file from this message's
-// descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it.
+// descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it. Core keeps each node's
+// as it last reported (Node.settings), keyed by its machine, and changes it with UpdateNodeSettings (MB-782).
 message NodeSettings {
+  option (google.api.resource) = {
+    type: "pointman.ai/NodeSettings"
+    pattern: "workspaces/{workspace}/node-settings/{machine}"
+    plural: "nodeSettings"
+  };
   // 1 was `bool keep_awake` (MB-577), on or off; it's KeepAwake's table now, under the same key (MB-781): the
   // node moved `keep_awake = true` to `mode = "always"` once.
   reserved 1;
@@ -109,7 +116,7 @@ message KeepAwake {
 }
 
 // What the node does about keeping its machine awake, now: in node health's `node/awake`, the local API's
-// `node.state` (its `awake`), and later core's Node.awake (step 2).
+// `node.state` (its `awake`), and core's Node.awake (MB-782).
 message KeepAwakeStatus {
   // Whether the node holds the machine awake now.
   bool holding = 1;

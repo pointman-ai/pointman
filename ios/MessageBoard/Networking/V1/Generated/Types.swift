@@ -326,6 +326,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/available`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/available/get(listAvailable)`.
     func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output
+    /// Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/awake-sessions:keep`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/awake-sessions:keep/post(keepAwakeSession)`.
+    func keepAwakeSession(_ input: Operations.KeepAwakeSession.Input) async throws -> Operations.KeepAwakeSession.Output
     /// Calls in threads you can see, the newest first: a thread's, or the live ones.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
@@ -1041,6 +1046,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needsYou:clear`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou:clear/post(clearNeedsYou)`.
     func clearNeedsYou(_ input: Operations.ClearNeedsYou.Input) async throws -> Operations.ClearNeedsYou.Output
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings/{machine.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings/{machine.id}/patch(updateNodeSettings)`.
+    func updateNodeSettings(_ input: Operations.UpdateNodeSettings.Input) async throws -> Operations.UpdateNodeSettings.Output
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings:update/patch(updateNodeSettingsByName)`.
+    func updateNodeSettingsByName(_ input: Operations.UpdateNodeSettingsByName.Input) async throws -> Operations.UpdateNodeSettingsByName.Output
     /// The nodes that run this workspace's agents, online first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/nodes`.
@@ -2776,6 +2791,21 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/awake-sessions:keep`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/awake-sessions:keep/post(keepAwakeSession)`.
+    internal func keepAwakeSession(
+        path: Operations.KeepAwakeSession.Input.Path,
+        headers: Operations.KeepAwakeSession.Input.Headers = .init(),
+        body: Operations.KeepAwakeSession.Input.Body
+    ) async throws -> Operations.KeepAwakeSession.Output {
+        try await keepAwakeSession(Operations.KeepAwakeSession.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Calls in threads you can see, the newest first: a thread's, or the live ones.
@@ -4872,6 +4902,36 @@ extension APIProtocol {
         body: Operations.ClearNeedsYou.Input.Body
     ) async throws -> Operations.ClearNeedsYou.Output {
         try await clearNeedsYou(Operations.ClearNeedsYou.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings/{machine.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings/{machine.id}/patch(updateNodeSettings)`.
+    internal func updateNodeSettings(
+        path: Operations.UpdateNodeSettings.Input.Path,
+        headers: Operations.UpdateNodeSettings.Input.Headers = .init(),
+        body: Operations.UpdateNodeSettings.Input.Body
+    ) async throws -> Operations.UpdateNodeSettings.Output {
+        try await updateNodeSettings(Operations.UpdateNodeSettings.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings:update/patch(updateNodeSettingsByName)`.
+    internal func updateNodeSettingsByName(
+        path: Operations.UpdateNodeSettingsByName.Input.Path,
+        headers: Operations.UpdateNodeSettingsByName.Input.Headers = .init(),
+        body: Operations.UpdateNodeSettingsByName.Input.Body
+    ) async throws -> Operations.UpdateNodeSettingsByName.Output {
+        try await updateNodeSettingsByName(Operations.UpdateNodeSettingsByName.Input(
             path: path,
             headers: headers,
             body: body

@@ -744,6 +744,26 @@
       "typed": true
     },
     {
+      "name": "node-settings",
+      "usage": "/node-settings update --version <text> (--machine <machine name> | --machine-id <machine id>) [flags]",
+      "summary": "node-settings: update",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "awake-sessions",
+      "usage": "/awake-sessions keep --hours <number> --why <text> [flags]",
+      "summary": "awake-sessions: keep",
+      "verbs": [
+        "keep"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
       "name": "machines",
       "usage": "/machines list [flags] · /machines approve <machine> --fingerprint <text> [flags] · /machines reject <machine> [flags]",
       "summary": "machines: list, approve, reject",

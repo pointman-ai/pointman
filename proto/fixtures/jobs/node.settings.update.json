@@ -1,0 +1,149 @@
+{
+  "kind": "node.settings.update",
+  "params": {
+    "settings": {
+      "keep_awake": {
+        "mode": "schedule",
+        "linger": 900,
+        "windows": [
+          {
+            "days": [
+              "mon",
+              "fri"
+            ],
+            "from": "08:00",
+            "to": "23:00"
+          }
+        ],
+        "session": {
+          "awake": true,
+          "until": "2026-11-01T09:00:00Z",
+          "by": "james",
+          "why": "rendering the cut"
+        }
+      }
+    },
+    "update_mask": [
+      "keep_awake.mode",
+      "keep_awake.windows",
+      "keep_awake.linger",
+      "keep_awake.session"
+    ],
+    "version": "9f2c41d0a7b3e815"
+  },
+  "typed": {
+    "nodeSettingsUpdate": {
+      "settings": {
+        "keepAwake": {
+          "mode": "MODE_SCHEDULE",
+          "linger": "900s",
+          "windows": [
+            {
+              "days": [
+                "WEEKDAY_MON",
+                "WEEKDAY_FRI"
+              ],
+              "from": "08:00",
+              "to": "23:00"
+            }
+          ],
+          "session": {
+            "awake": true,
+            "until": "2026-11-01T09:00:00Z",
+            "by": {
+              "name": "james"
+            },
+            "why": "rendering the cut"
+          }
+        }
+      },
+      "updateMask": [
+        "keep_awake.mode",
+        "keep_awake.windows",
+        "keep_awake.linger",
+        "keep_awake.session"
+      ],
+      "version": "9f2c41d0a7b3e815"
+    }
+  },
+  "result": {
+    "settings": {
+      "keep_awake": {
+        "mode": "schedule",
+        "linger": 900,
+        "windows": [
+          {
+            "days": [
+              "mon",
+              "fri"
+            ],
+            "from": "08:00",
+            "to": "23:00"
+          }
+        ],
+        "session": {
+          "awake": true,
+          "until": "2026-11-01T09:00:00Z",
+          "by": "james",
+          "why": "rendering the cut"
+        }
+      }
+    },
+    "version": "4be0c7a19d22f3e6",
+    "awake": {
+      "holding": true,
+      "mode": "always",
+      "why": "until 09:00 (@james: rendering the cut)",
+      "until": "2026-11-01T09:00:00Z",
+      "assertions": [
+        "PreventUserIdleSystemSleep"
+      ],
+      "others": [
+        "caffeinate (Claude Code)"
+      ],
+      "hint": "A closed lid on battery sleeps whatever this says."
+    }
+  },
+  "typedResult": {
+    "nodeSettingsUpdate": {
+      "settings": {
+        "keepAwake": {
+          "mode": "MODE_SCHEDULE",
+          "linger": "900s",
+          "windows": [
+            {
+              "days": [
+                "WEEKDAY_MON",
+                "WEEKDAY_FRI"
+              ],
+              "from": "08:00",
+              "to": "23:00"
+            }
+          ],
+          "session": {
+            "awake": true,
+            "until": "2026-11-01T09:00:00Z",
+            "by": {
+              "name": "james"
+            },
+            "why": "rendering the cut"
+          }
+        }
+      },
+      "version": "4be0c7a19d22f3e6",
+      "awake": {
+        "holding": true,
+        "mode": "MODE_ALWAYS",
+        "why": "until 09:00 (@james: rendering the cut)",
+        "until": "2026-11-01T09:00:00Z",
+        "assertions": [
+          "PreventUserIdleSystemSleep"
+        ],
+        "others": [
+          "caffeinate (Claude Code)"
+        ],
+        "hint": "A closed lid on battery sleeps whatever this says."
+      }
+    }
+  }
+}

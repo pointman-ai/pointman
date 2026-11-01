@@ -14,6 +14,7 @@ import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/calls.proto";
 import "pointman/v1/extensions.proto";
+import "pointman/v1/node_settings.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
@@ -124,6 +125,7 @@ message JobParams {
     CallShareParams call_share = 42;
     CallUnshareParams call_unshare = 43;
     WorkflowRunParams workflow_run = 44;
+    NodeSettingsUpdateParams node_settings_update = 45;
     // An extension's own command's (rota.status): what its manifest says it takes, free-form here.
     google.protobuf.Struct extension = 100;
   }
@@ -165,6 +167,7 @@ message JobResult {
     DocsPublishResult docs_publish = 35;
     RenderJoinResult render_join = 36;
     WorkflowRunResult workflow_run = 44;
+    NodeSettingsUpdateResult node_settings_update = 45;
     // An extension's own command's answer.
     google.protobuf.Struct extension = 100;
   }
@@ -675,6 +678,33 @@ message PermissionListResult {
   string file = 2;
   // Each list as its file holds it.
   map<string, google.protobuf.ListValue> lists = 3;
+}
+
+// ---------------------------------------------------------------- node.toml
+
+// node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still
+// at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.
+message NodeSettingsUpdateParams {
+  // The new values of the fields `update_mask` names.
+  NodeSettings settings = 1;
+  // NodeSettings' paths, as UpdateNodeSettings' update_mask has them (keep_awake.mode, keep_awake.session): a
+  // message's path replaces it whole, and one unset in `settings` takes it off the file.
+  repeated string update_mask = 2 [
+    (buf.validate.field).repeated = {min_items: 1, max_items: 50, items: {string: {pattern: "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)*$"}}}
+  ];
+  // The version it was made from (Node.settings_version); unset: over whatever the file holds (an agent's session).
+  optional string version = 3;
+}
+// What the file holds after it, as written. A conflict (the file wasn't at `version`) fails the job with nothing
+// written, and gives the file as it is.
+message NodeSettingsUpdateResult {
+  NodeSettings settings = 1;
+  // The file's version now.
+  string version = 2;
+  // What the node does about keeping its machine awake, after the change.
+  KeepAwakeStatus awake = 3;
+  // The file was at another version: nothing was written.
+  bool conflict = 4;
 }
 
 // ---------------------------------------------------------------- health

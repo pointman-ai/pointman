@@ -4446,6 +4446,77 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/awake-sessions:keep`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/awake-sessions:keep/post(keepAwakeSession)`.
+    internal func keepAwakeSession(_ input: Operations.KeepAwakeSession.Input) async throws -> Operations.KeepAwakeSession.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.KeepAwakeSession.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/awake-sessions:keep",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.KeepAwakeSession.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.KeepAwakeSessionResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Calls in threads you can see, the newest first: a thread's, or the live ones.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
@@ -14740,6 +14811,149 @@ internal struct Client: APIProtocol {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
                             Components.Schemas.ClearNeedsYouResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings/{machine.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings/{machine.id}/patch(updateNodeSettings)`.
+    internal func updateNodeSettings(_ input: Operations.UpdateNodeSettings.Input) async throws -> Operations.UpdateNodeSettings.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateNodeSettings.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/node-settings/{}",
+                    parameters: [
+                        input.path.workspace_id,
+                        input.path.machine_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateNodeSettings.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateNodeSettingsResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings:update/patch(updateNodeSettingsByName)`.
+    internal func updateNodeSettingsByName(_ input: Operations.UpdateNodeSettingsByName.Input) async throws -> Operations.UpdateNodeSettingsByName.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UpdateNodeSettingsByName.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/node-settings:update",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .patch
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UpdateNodeSettingsByName.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.UpdateNodeSettingsResponse.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)

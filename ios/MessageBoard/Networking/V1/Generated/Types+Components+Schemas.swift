@@ -3439,6 +3439,31 @@ extension Components {
                 case url
             }
         }
+        /// A machine's keep-awake session (node.toml's `[keep_awake.session]`, MB-782), keyed by its machine as Health is: what an agent starts with KeepAwakeSession.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AwakeSession`.
+        internal struct AwakeSession: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AwakeSession/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// - Remark: Generated from `#/components/schemas/AwakeSession/session`.
+            internal var session: Components.Schemas.KeepAwakeSession?
+            /// Creates a new `AwakeSession`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            ///   - session:
+            internal init(
+                machine: Components.Schemas.MachineRef? = nil,
+                session: Components.Schemas.KeepAwakeSession? = nil
+            ) {
+                self.machine = machine
+                self.session = session
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case session
+            }
+        }
         /// A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change through the pane's own updates, not through these routes, since panels aren't stored in core.
         ///
         /// - Remark: Generated from `#/components/schemas/Block`.
@@ -18188,6 +18213,8 @@ extension Components {
             internal var mcpChanged: Components.Schemas.McpChangedParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/nodePing`.
             internal var nodePing: Components.Schemas.NodePingParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/nodeSettingsUpdate`.
+            internal var nodeSettingsUpdate: Components.Schemas.NodeSettingsUpdateParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/oauthCode`.
             internal var oauthCode: Components.Schemas.OauthCodeParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/oauthStart`.
@@ -18254,6 +18281,7 @@ extension Components {
             ///   - healthFix:
             ///   - mcpChanged:
             ///   - nodePing:
+            ///   - nodeSettingsUpdate:
             ///   - oauthCode:
             ///   - oauthStart:
             ///   - paneOpen:
@@ -18300,6 +18328,7 @@ extension Components {
                 healthFix: Components.Schemas.HealthFixParams? = nil,
                 mcpChanged: Components.Schemas.McpChangedParams? = nil,
                 nodePing: Components.Schemas.NodePingParams? = nil,
+                nodeSettingsUpdate: Components.Schemas.NodeSettingsUpdateParams? = nil,
                 oauthCode: Components.Schemas.OauthCodeParams? = nil,
                 oauthStart: Components.Schemas.OauthStartParams? = nil,
                 paneOpen: Components.Schemas.PaneOpenParams? = nil,
@@ -18346,6 +18375,7 @@ extension Components {
                 self.healthFix = healthFix
                 self.mcpChanged = mcpChanged
                 self.nodePing = nodePing
+                self.nodeSettingsUpdate = nodeSettingsUpdate
                 self.oauthCode = oauthCode
                 self.oauthStart = oauthStart
                 self.paneOpen = paneOpen
@@ -18393,6 +18423,7 @@ extension Components {
                 case healthFix
                 case mcpChanged
                 case nodePing
+                case nodeSettingsUpdate
                 case oauthCode
                 case oauthStart
                 case paneOpen
@@ -18472,6 +18503,8 @@ extension Components {
             internal var mcpChanged: Components.Schemas.McpChangedResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/nodePing`.
             internal var nodePing: Components.Schemas.NodePingResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/nodeSettingsUpdate`.
+            internal var nodeSettingsUpdate: Components.Schemas.NodeSettingsUpdateResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/oauthCode`.
             internal var oauthCode: Components.Schemas.OauthCodeResult?
             /// - Remark: Generated from `#/components/schemas/JobResult/oauthStart`.
@@ -18526,6 +18559,7 @@ extension Components {
             ///   - healthFix:
             ///   - mcpChanged:
             ///   - nodePing:
+            ///   - nodeSettingsUpdate:
             ///   - oauthCode:
             ///   - oauthStart:
             ///   - paneOpen:
@@ -18561,6 +18595,7 @@ extension Components {
                 healthFix: Components.Schemas.HealthFixResult? = nil,
                 mcpChanged: Components.Schemas.McpChangedResult? = nil,
                 nodePing: Components.Schemas.NodePingResult? = nil,
+                nodeSettingsUpdate: Components.Schemas.NodeSettingsUpdateResult? = nil,
                 oauthCode: Components.Schemas.OauthCodeResult? = nil,
                 oauthStart: Components.Schemas.OauthStartResult? = nil,
                 paneOpen: Components.Schemas.PaneOpenResult? = nil,
@@ -18596,6 +18631,7 @@ extension Components {
                 self.healthFix = healthFix
                 self.mcpChanged = mcpChanged
                 self.nodePing = nodePing
+                self.nodeSettingsUpdate = nodeSettingsUpdate
                 self.oauthCode = oauthCode
                 self.oauthStart = oauthStart
                 self.paneOpen = paneOpen
@@ -18632,6 +18668,7 @@ extension Components {
                 case healthFix
                 case mcpChanged
                 case nodePing
+                case nodeSettingsUpdate
                 case oauthCode
                 case oauthStart
                 case paneOpen
@@ -18796,6 +18833,324 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case device
+            }
+        }
+        /// node.toml's `[keep_awake]`: a Mac's node holds a power assertion (as `caffeinate -i` does), a Linux node a logind lock, while its mode says so.
+        ///
+        /// - Remark: Generated from `#/components/schemas/KeepAwake`.
+        internal struct KeepAwake: Codable, Hashable, Sendable {
+            /// Keep the display awake too, not only the machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/display`.
+            internal var display: Swift.Bool?
+            /// How long working mode keeps it awake after the last work here ends.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/linger`.
+            internal var linger: Swift.String?
+            /// When to keep this machine awake: off (the system decides), working (while an agent run, an extension job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or output), always (while the node runs), or schedule (within `windows`).
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/mode`.
+            internal var mode: Components.Schemas.KeepAwakeMode?
+            /// Let the mode keep it awake on battery too (a session does anyway). Even then it stops below `stop_below_percent` and in Low Power Mode.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/onBattery`.
+            internal var onBattery: Swift.Bool?
+            /// For a while, whatever the mode says: `[keep_awake.session]`. The node removes it when it ends.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/session`.
+            internal var session: Components.Schemas.KeepAwakeSession?
+            /// On battery, stop under this much charge left (a session started under it carries on).
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/stopBelowPercent`.
+            internal var stopBelowPercent: Swift.Int64?
+            /// When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in this machine's own time: `days = ["mon", "tue"]`, `from = "08:00"`, `to = "23:00"` (one that ends before it starts goes on past midnight).
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwake/windows`.
+            internal var windows: [Components.Schemas.KeepAwakeWindow]?
+            /// Creates a new `KeepAwake`.
+            ///
+            /// - Parameters:
+            ///   - display: Keep the display awake too, not only the machine.
+            ///   - linger: How long working mode keeps it awake after the last work here ends.
+            ///   - mode: When to keep this machine awake: off (the system decides), working (while an agent run, an extension job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or output), always (while the node runs), or schedule (within `windows`).
+            ///   - onBattery: Let the mode keep it awake on battery too (a session does anyway). Even then it stops below `stop_below_percent` and in Low Power Mode.
+            ///   - session: For a while, whatever the mode says: `[keep_awake.session]`. The node removes it when it ends.
+            ///   - stopBelowPercent: On battery, stop under this much charge left (a session started under it carries on).
+            ///   - windows: When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in this machine's own time: `days = ["mon", "tue"]`, `from = "08:00"`, `to = "23:00"` (one that ends before it starts goes on past midnight).
+            internal init(
+                display: Swift.Bool? = nil,
+                linger: Swift.String? = nil,
+                mode: Components.Schemas.KeepAwakeMode? = nil,
+                onBattery: Swift.Bool? = nil,
+                session: Components.Schemas.KeepAwakeSession? = nil,
+                stopBelowPercent: Swift.Int64? = nil,
+                windows: [Components.Schemas.KeepAwakeWindow]? = nil
+            ) {
+                self.display = display
+                self.linger = linger
+                self.mode = mode
+                self.onBattery = onBattery
+                self.session = session
+                self.stopBelowPercent = stopBelowPercent
+                self.windows = windows
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case display
+                case linger
+                case mode
+                case onBattery
+                case session
+                case stopBelowPercent
+                case windows
+            }
+        }
+        /// Known values: MODE_UNSPECIFIED, MODE_OFF, MODE_WORKING, MODE_ALWAYS, MODE_SCHEDULE
+        ///
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeMode`.
+        internal typealias KeepAwakeMode = Swift.String
+        /// Keep awake (or let it sleep) for a while, over the mode: "for 2 hours", "until 09:00", "until I turn it off".
+        ///
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeSession`.
+        internal struct KeepAwakeSession: Codable, Hashable, Sendable {
+            /// true: keep it awake; false: let it sleep, whatever the mode says.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSession/awake`.
+            internal var awake: Swift.Bool?
+            /// Who started it: a handle, `by = "james"`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSession/by`.
+            internal var by: Components.Schemas.MemberRef?
+            /// When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this machine's). Unset: until it's removed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSession/until`.
+            internal var until: Foundation.Date?
+            /// What for, in a few words.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSession/why`.
+            internal var why: Swift.String?
+            /// Creates a new `KeepAwakeSession`.
+            ///
+            /// - Parameters:
+            ///   - awake: true: keep it awake; false: let it sleep, whatever the mode says.
+            ///   - by: Who started it: a handle, `by = "james"`.
+            ///   - until: When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this machine's). Unset: until it's removed.
+            ///   - why: What for, in a few words.
+            internal init(
+                awake: Swift.Bool? = nil,
+                by: Components.Schemas.MemberRef? = nil,
+                until: Foundation.Date? = nil,
+                why: Swift.String? = nil
+            ) {
+                self.awake = awake
+                self.by = by
+                self.until = until
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case awake
+                case by
+                case until
+                case why
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionRequest`.
+        internal struct KeepAwakeSessionRequest: Codable, Hashable, Sendable {
+            /// For how long: more than 0 hours, at most 4.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionRequest/hours`.
+            internal var hours: Swift.Double?
+            /// The machine; unset: the one you run on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionRequest/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// What for, in a few words: people see it beside the machine ("rendering the cut").
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionRequest/why`.
+            internal var why: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `KeepAwakeSessionRequest`.
+            ///
+            /// - Parameters:
+            ///   - hours: For how long: more than 0 hours, at most 4.
+            ///   - machine: The machine; unset: the one you run on.
+            ///   - why: What for, in a few words: people see it beside the machine ("rendering the cut").
+            ///   - workspace:
+            internal init(
+                hours: Swift.Double? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                why: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.hours = hours
+                self.machine = machine
+                self.why = why
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case hours
+                case machine
+                case why
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionResponse`.
+        internal struct KeepAwakeSessionResponse: Codable, Hashable, Sendable {
+            /// The node.settings.update job that writes it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionResponse/job`.
+            internal var job: Components.Schemas.Job?
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The node, with its awake as it reported once it had.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionResponse/node`.
+            internal var node: Components.Schemas.Node?
+            /// The session as the node wrote it; unset while the job waits for an offline node.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeSessionResponse/session`.
+            internal var session: Components.Schemas.AwakeSession?
+            /// Creates a new `KeepAwakeSessionResponse`.
+            ///
+            /// - Parameters:
+            ///   - job: The node.settings.update job that writes it.
+            ///   - linked:
+            ///   - node: The node, with its awake as it reported once it had.
+            ///   - session: The session as the node wrote it; unset while the job waits for an offline node.
+            internal init(
+                job: Components.Schemas.Job? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                node: Components.Schemas.Node? = nil,
+                session: Components.Schemas.AwakeSession? = nil
+            ) {
+                self.job = job
+                self.linked = linked
+                self.node = node
+                self.session = session
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+                case linked
+                case node
+                case session
+            }
+        }
+        /// What the node does about keeping its machine awake, now: in node health's `node/awake`, the local API's `node.state` (its `awake`), and core's Node.awake (MB-782).
+        ///
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus`.
+        internal struct KeepAwakeStatus: Codable, Hashable, Sendable {
+            /// The assertions or locks it holds: PreventUserIdleSystemSleep, PreventUserIdleDisplaySleep, sleep:idle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/assertions`.
+            internal var assertions: [Swift.String]?
+            /// What stops it holding when the mode says it should: "on battery", "battery at 18%", "Low Power Mode", or why the system refused.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/blocked`.
+            internal var blocked: Swift.String?
+            /// What only an administrator can change: on a Mac, that a closed lid on battery sleeps whatever this says.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/hint`.
+            internal var hint: Swift.String?
+            /// Whether the node holds the machine awake now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/holding`.
+            internal var holding: Swift.Bool?
+            /// The mode in effect: the session's (always while it keeps it awake, off while it lets it sleep), else node.toml's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/mode`.
+            internal var mode: Components.Schemas.KeepAwakeMode?
+            /// Who else holds the machine awake now, by name: "caffeinate (Claude Code)", "coreaudiod".
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/others`.
+            internal var others: [Swift.String]?
+            /// When what it does now ends, if it knows: a session's end, a window's, working mode's linger.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/until`.
+            internal var until: Foundation.Date?
+            /// Why it holds or doesn't, in a few words: "2 agent runs", "until 09:00 (@james: rendering)".
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeStatus/why`.
+            internal var why: Swift.String?
+            /// Creates a new `KeepAwakeStatus`.
+            ///
+            /// - Parameters:
+            ///   - assertions: The assertions or locks it holds: PreventUserIdleSystemSleep, PreventUserIdleDisplaySleep, sleep:idle.
+            ///   - blocked: What stops it holding when the mode says it should: "on battery", "battery at 18%", "Low Power Mode", or why the system refused.
+            ///   - hint: What only an administrator can change: on a Mac, that a closed lid on battery sleeps whatever this says.
+            ///   - holding: Whether the node holds the machine awake now.
+            ///   - mode: The mode in effect: the session's (always while it keeps it awake, off while it lets it sleep), else node.toml's.
+            ///   - others: Who else holds the machine awake now, by name: "caffeinate (Claude Code)", "coreaudiod".
+            ///   - until: When what it does now ends, if it knows: a session's end, a window's, working mode's linger.
+            ///   - why: Why it holds or doesn't, in a few words: "2 agent runs", "until 09:00 (@james: rendering)".
+            internal init(
+                assertions: [Swift.String]? = nil,
+                blocked: Swift.String? = nil,
+                hint: Swift.String? = nil,
+                holding: Swift.Bool? = nil,
+                mode: Components.Schemas.KeepAwakeMode? = nil,
+                others: [Swift.String]? = nil,
+                until: Foundation.Date? = nil,
+                why: Swift.String? = nil
+            ) {
+                self.assertions = assertions
+                self.blocked = blocked
+                self.hint = hint
+                self.holding = holding
+                self.mode = mode
+                self.others = others
+                self.until = until
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case assertions
+                case blocked
+                case hint
+                case holding
+                case mode
+                case others
+                case until
+                case why
+            }
+        }
+        /// Known values: WEEKDAY_UNSPECIFIED, WEEKDAY_MON, WEEKDAY_TUE, WEEKDAY_WED, WEEKDAY_THU, WEEKDAY_FRI, WEEKDAY_SAT, WEEKDAY_SUN
+        ///
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeWeekday`.
+        internal typealias KeepAwakeWeekday = Swift.String
+        /// A time schedule mode keeps the machine awake, in its own time.
+        ///
+        /// - Remark: Generated from `#/components/schemas/KeepAwakeWindow`.
+        internal struct KeepAwakeWindow: Codable, Hashable, Sendable {
+            /// The days it starts on: mon, tue, wed, thu, fri, sat or sun.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeWindow/days`.
+            internal var days: [Components.Schemas.KeepAwakeWeekday]
+            /// When it starts: "08:00".
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeWindow/from`.
+            internal var from: Swift.String?
+            /// When it ends: "23:00", or "24:00" for midnight.
+            ///
+            /// - Remark: Generated from `#/components/schemas/KeepAwakeWindow/to`.
+            internal var to: Swift.String?
+            /// Creates a new `KeepAwakeWindow`.
+            ///
+            /// - Parameters:
+            ///   - days: The days it starts on: mon, tue, wed, thu, fri, sat or sun.
+            ///   - from: When it starts: "08:00".
+            ///   - to: When it ends: "23:00", or "24:00" for midnight.
+            internal init(
+                days: [Components.Schemas.KeepAwakeWeekday],
+                from: Swift.String? = nil,
+                to: Swift.String? = nil
+            ) {
+                self.days = days
+                self.from = from
+                self.to = to
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case days
+                case from
+                case to
             }
         }
         /// Known values: LEVEL_UNSPECIFIED, LEVEL_INITIATIVE, LEVEL_PROJECT, LEVEL_EPIC, LEVEL_TASK
@@ -23560,6 +23915,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Node`.
         internal struct Node: Codable, Hashable, Sendable {
+            /// What the node does about keeping its machine awake, as it last reported: whether it holds, why, until when.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Node/awake`.
+            internal var awake: Components.Schemas.KeepAwakeStatus?
             /// - Remark: Generated from `#/components/schemas/Node/diskFreeGb`.
             internal var diskFreeGb: Swift.Double?
             /// The extensions it runs, as it last reported them.
@@ -23598,6 +23957,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Node/sessions`.
             internal var sessions: [Components.Schemas.NodeResidentSession]?
+            /// Its node.toml as the node last reported it (MB-782): core keeps a copy, and the file on the machine stays the truth. A hand edit there shows here within seconds. Change it with UpdateNodeSettings.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Node/settings`.
+            internal var settings: Components.Schemas.NodeSettings?
+            /// node.toml's version as the node last reported it: a hash of the file. UpdateNodeSettings takes it back, so a change made from an older copy is refused.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Node/settingsVersion`.
+            internal var settingsVersion: Swift.String?
             /// What each Claude Code session open on it uses, the most memory first.
             ///
             /// - Remark: Generated from `#/components/schemas/Node/usage`.
@@ -23611,6 +23978,7 @@ extension Components {
             /// Creates a new `Node`.
             ///
             /// - Parameters:
+            ///   - awake: What the node does about keeping its machine awake, as it last reported: whether it holds, why, until when.
             ///   - diskFreeGb:
             ///   - extensions: The extensions it runs, as it last reported them.
             ///   - id:
@@ -23623,10 +23991,13 @@ extension Components {
             ///   - platform:
             ///   - publishing: What its folder-watching is doing (the Python node's).
             ///   - sessions: Its resident agents' sessions.
+            ///   - settings: Its node.toml as the node last reported it (MB-782): core keeps a copy, and the file on the machine stays the truth. A hand edit there shows here within seconds. Change it with UpdateNodeSettings.
+            ///   - settingsVersion: node.toml's version as the node last reported it: a hash of the file. UpdateNodeSettings takes it back, so a change made from an older copy is refused.
             ///   - usage: What each Claude Code session open on it uses, the most memory first.
             ///   - version:
             ///   - via: How it's connected.
             internal init(
+                awake: Components.Schemas.KeepAwakeStatus? = nil,
                 diskFreeGb: Swift.Double? = nil,
                 extensions: [Components.Schemas.NodeExtension]? = nil,
                 id: Swift.String? = nil,
@@ -23639,10 +24010,13 @@ extension Components {
                 platform: Swift.String? = nil,
                 publishing: Components.Schemas.NodePublishing? = nil,
                 sessions: [Components.Schemas.NodeResidentSession]? = nil,
+                settings: Components.Schemas.NodeSettings? = nil,
+                settingsVersion: Swift.String? = nil,
                 usage: [Components.Schemas.NodeSessionUsage]? = nil,
                 version: Swift.String? = nil,
                 via: Components.Schemas.NodeVia? = nil
             ) {
+                self.awake = awake
                 self.diskFreeGb = diskFreeGb
                 self.extensions = extensions
                 self.id = id
@@ -23655,11 +24029,14 @@ extension Components {
                 self.platform = platform
                 self.publishing = publishing
                 self.sessions = sessions
+                self.settings = settings
+                self.settingsVersion = settingsVersion
                 self.usage = usage
                 self.version = version
                 self.via = via
             }
             internal enum CodingKeys: String, CodingKey {
+                case awake
                 case diskFreeGb
                 case extensions
                 case id
@@ -23672,6 +24049,8 @@ extension Components {
                 case platform
                 case publishing
                 case sessions
+                case settings
+                case settingsVersion
                 case usage
                 case version
                 case via
@@ -23858,10 +24237,12 @@ extension Components {
                 case version
             }
         }
-        /// What a node takes: in its hello, and again whenever it changes.
+        /// What a node takes and says of itself: in its hello, and again whenever it changes.
         ///
         /// - Remark: Generated from `#/components/schemas/NodeOffer`.
         internal struct NodeOffer: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/awake`.
+            internal var awake: Components.Schemas.KeepAwakeStatus?
             /// The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOffer/clients`.
@@ -23874,25 +24255,43 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOffer/kinds`.
             internal var kinds: [Swift.String]?
+            /// Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/settings`.
+            internal var settings: Components.Schemas.NodeSettings?
+            /// - Remark: Generated from `#/components/schemas/NodeOffer/settingsVersion`.
+            internal var settingsVersion: Swift.String?
             /// Creates a new `NodeOffer`.
             ///
             /// - Parameters:
+            ///   - awake:
             ///   - clients: The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
             ///   - extensions: The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
             ///   - kinds: The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most 64 characters.
+            ///   - settings: Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included.
+            ///   - settingsVersion:
             internal init(
+                awake: Components.Schemas.KeepAwakeStatus? = nil,
                 clients: [Components.Schemas.NodeOfferClient]? = nil,
                 extensions: [Components.Schemas.NodeOfferExtension]? = nil,
-                kinds: [Swift.String]? = nil
+                kinds: [Swift.String]? = nil,
+                settings: Components.Schemas.NodeSettings? = nil,
+                settingsVersion: Swift.String? = nil
             ) {
+                self.awake = awake
                 self.clients = clients
                 self.extensions = extensions
                 self.kinds = kinds
+                self.settings = settings
+                self.settingsVersion = settingsVersion
             }
             internal enum CodingKeys: String, CodingKey {
+                case awake
                 case clients
                 case extensions
                 case kinds
+                case settings
+                case settingsVersion
             }
         }
         /// - Remark: Generated from `#/components/schemas/NodeOfferClient`.
@@ -24319,6 +24718,123 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case mb
                 case name
+            }
+        }
+        /// This machine's node settings: `~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set), `node.*` on the command line (`pointman config set node.<key>`, `unset`). A field's name is its key in the file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a number named `…_gb` is in GB. Each is optional, as unset is its default. A message is a table of the file (`[keep_awake]`), its fields `node.keep_awake.<key>`. The node reads and writes the file from this message's descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it. Core keeps each node's as it last reported (Node.settings), keyed by its machine, and changes it with UpdateNodeSettings (MB-782).
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeSettings`.
+        internal struct NodeSettings: Codable, Hashable, Sendable {
+            /// Under this much room left on home's disk, node health's `disk` part fails.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettings/diskFailGb`.
+            internal var diskFailGb: Swift.Double?
+            /// Under this much room left on home's disk, a Needs you card for this machine's person, which names the folders that grew most (node health's `disk`). It clears 2 GB over it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettings/diskWarnGb`.
+            internal var diskWarnGb: Swift.Double?
+            /// Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's `node/awake` says what it does now, and why.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettings/keepAwake`.
+            internal var keepAwake: Components.Schemas.KeepAwake?
+            /// Creates a new `NodeSettings`.
+            ///
+            /// - Parameters:
+            ///   - diskFailGb: Under this much room left on home's disk, node health's `disk` part fails.
+            ///   - diskWarnGb: Under this much room left on home's disk, a Needs you card for this machine's person, which names the folders that grew most (node health's `disk`). It clears 2 GB over it.
+            ///   - keepAwake: Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's `node/awake` says what it does now, and why.
+            internal init(
+                diskFailGb: Swift.Double? = nil,
+                diskWarnGb: Swift.Double? = nil,
+                keepAwake: Components.Schemas.KeepAwake? = nil
+            ) {
+                self.diskFailGb = diskFailGb
+                self.diskWarnGb = diskWarnGb
+                self.keepAwake = keepAwake
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case diskFailGb
+                case diskWarnGb
+                case keepAwake
+            }
+        }
+        /// node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateParams`.
+        internal struct NodeSettingsUpdateParams: Codable, Hashable, Sendable {
+            /// The new values of the fields `update_mask` names.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateParams/settings`.
+            internal var settings: Components.Schemas.NodeSettings?
+            /// NodeSettings' paths, as UpdateNodeSettings' update_mask has them (keep_awake.mode, keep_awake.session): a message's path replaces it whole, and one unset in `settings` takes it off the file.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateParams/updateMask`.
+            internal var updateMask: [Swift.String]
+            /// The version it was made from (Node.settings_version); unset: over whatever the file holds (an agent's session).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateParams/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodeSettingsUpdateParams`.
+            ///
+            /// - Parameters:
+            ///   - settings: The new values of the fields `update_mask` names.
+            ///   - updateMask: NodeSettings' paths, as UpdateNodeSettings' update_mask has them (keep_awake.mode, keep_awake.session): a message's path replaces it whole, and one unset in `settings` takes it off the file.
+            ///   - version: The version it was made from (Node.settings_version); unset: over whatever the file holds (an agent's session).
+            internal init(
+                settings: Components.Schemas.NodeSettings? = nil,
+                updateMask: [Swift.String],
+                version: Swift.String? = nil
+            ) {
+                self.settings = settings
+                self.updateMask = updateMask
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case settings
+                case updateMask
+                case version
+            }
+        }
+        /// What the file holds after it, as written. A conflict (the file wasn't at `version`) fails the job with nothing written, and gives the file as it is.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateResult`.
+        internal struct NodeSettingsUpdateResult: Codable, Hashable, Sendable {
+            /// What the node does about keeping its machine awake, after the change.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateResult/awake`.
+            internal var awake: Components.Schemas.KeepAwakeStatus?
+            /// The file was at another version: nothing was written.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateResult/conflict`.
+            internal var conflict: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateResult/settings`.
+            internal var settings: Components.Schemas.NodeSettings?
+            /// The file's version now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeSettingsUpdateResult/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodeSettingsUpdateResult`.
+            ///
+            /// - Parameters:
+            ///   - awake: What the node does about keeping its machine awake, after the change.
+            ///   - conflict: The file was at another version: nothing was written.
+            ///   - settings:
+            ///   - version: The file's version now.
+            internal init(
+                awake: Components.Schemas.KeepAwakeStatus? = nil,
+                conflict: Swift.Bool? = nil,
+                settings: Components.Schemas.NodeSettings? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.awake = awake
+                self.conflict = conflict
+                self.settings = settings
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case awake
+                case conflict
+                case settings
+                case version
             }
         }
         /// Known values: VIA_UNSPECIFIED, VIA_STREAM, VIA_HTTP
@@ -39678,6 +40194,88 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case memory
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest`.
+        internal struct UpdateNodeSettingsRequest: Codable, Hashable, Sendable {
+            /// The machine whose node.toml it is.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/machine`.
+            internal var machine: Components.Schemas.MachineRef
+            /// The new values of the fields `update_mask` names; the rest is ignored.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/settings`.
+            internal var settings: Components.Schemas.NodeSettings?
+            /// What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default).
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/updateMask`.
+            internal var updateMask: Swift.String?
+            /// The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the answer is a conflict (409): read it again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/version`.
+            internal var version: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `UpdateNodeSettingsRequest`.
+            ///
+            /// - Parameters:
+            ///   - machine: The machine whose node.toml it is.
+            ///   - settings: The new values of the fields `update_mask` names; the rest is ignored.
+            ///   - updateMask: What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default).
+            ///   - version: The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the answer is a conflict (409): read it again.
+            ///   - workspace:
+            internal init(
+                machine: Components.Schemas.MachineRef,
+                settings: Components.Schemas.NodeSettings? = nil,
+                updateMask: Swift.String? = nil,
+                version: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.machine = machine
+                self.settings = settings
+                self.updateMask = updateMask
+                self.version = version
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case settings
+                case updateMask
+                case version
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsResponse`.
+        internal struct UpdateNodeSettingsResponse: Codable, Hashable, Sendable {
+            /// The node.settings.update job: done once the node has written the file, queued while it's offline.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsResponse/job`.
+            internal var job: Components.Schemas.Job?
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The node, with its settings, settings_version and awake as written once it has, else as last reported.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsResponse/node`.
+            internal var node: Components.Schemas.Node?
+            /// Creates a new `UpdateNodeSettingsResponse`.
+            ///
+            /// - Parameters:
+            ///   - job: The node.settings.update job: done once the node has written the file, queued while it's offline.
+            ///   - linked:
+            ///   - node: The node, with its settings, settings_version and awake as written once it has, else as last reported.
+            internal init(
+                job: Components.Schemas.Job? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                node: Components.Schemas.Node? = nil
+            ) {
+                self.job = job
+                self.linked = linked
+                self.node = node
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
+                case linked
+                case node
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateNoteRequest`.

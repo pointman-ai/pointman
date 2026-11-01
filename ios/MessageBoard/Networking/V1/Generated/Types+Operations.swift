@@ -8518,6 +8518,143 @@ internal enum Operations {
             }
         }
     }
+    /// Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/awake-sessions:keep`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/awake-sessions:keep/post(keepAwakeSession)`.
+    internal enum KeepAwakeSession {
+        internal static let id: Swift.String = "keepAwakeSession"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.KeepAwakeSession.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.KeepAwakeSession.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.KeepAwakeSession.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.KeepAwakeSession.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.KeepAwakeSessionRequest)
+            }
+            internal var body: Operations.KeepAwakeSession.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.KeepAwakeSession.Input.Path,
+                headers: Operations.KeepAwakeSession.Input.Headers = .init(),
+                body: Operations.KeepAwakeSession.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/awake-sessions:keep/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.KeepAwakeSessionResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.KeepAwakeSessionResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.KeepAwakeSession.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.KeepAwakeSession.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// KeepAwakeSessionResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/awake-sessions:keep/post(keepAwakeSession)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.KeepAwakeSession.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.KeepAwakeSession.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Calls in threads you can see, the newest first: a thread's, or the live ones.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
@@ -28992,6 +29129,287 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.ClearNeedsYou.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings/{machine.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings/{machine.id}/patch(updateNodeSettings)`.
+    internal enum UpdateNodeSettings {
+        internal static let id: Swift.String = "updateNodeSettings"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/path/machine.id`.
+                internal var machine_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                ///   - machine_id:
+                internal init(
+                    workspace_id: Swift.String,
+                    machine_id: Swift.String
+                ) {
+                    self.workspace_id = workspace_id
+                    self.machine_id = machine_id
+                }
+            }
+            internal var path: Operations.UpdateNodeSettings.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateNodeSettings.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateNodeSettings.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UpdateNodeSettings.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.UpdateNodeSettingsRequest)
+            }
+            internal var body: Operations.UpdateNodeSettings.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UpdateNodeSettings.Input.Path,
+                headers: Operations.UpdateNodeSettings.Input.Headers = .init(),
+                body: Operations.UpdateNodeSettings.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings/{machine.id}/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UpdateNodeSettingsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.UpdateNodeSettingsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UpdateNodeSettings.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UpdateNodeSettings.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// UpdateNodeSettingsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings/{machine.id}/patch(updateNodeSettings)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.UpdateNodeSettings.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.UpdateNodeSettings.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings:update`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings:update/patch(updateNodeSettingsByName)`.
+    internal enum UpdateNodeSettingsByName {
+        internal static let id: Swift.String = "updateNodeSettingsByName"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.UpdateNodeSettingsByName.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateNodeSettingsByName.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UpdateNodeSettingsByName.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UpdateNodeSettingsByName.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.UpdateNodeSettingsRequest)
+            }
+            internal var body: Operations.UpdateNodeSettingsByName.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UpdateNodeSettingsByName.Input.Path,
+                headers: Operations.UpdateNodeSettingsByName.Input.Headers = .init(),
+                body: Operations.UpdateNodeSettingsByName.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/node-settings:update/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UpdateNodeSettingsResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.UpdateNodeSettingsResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UpdateNodeSettingsByName.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UpdateNodeSettingsByName.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// UpdateNodeSettingsResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings:update/patch(updateNodeSettingsByName)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.UpdateNodeSettingsByName.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.UpdateNodeSettingsByName.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
