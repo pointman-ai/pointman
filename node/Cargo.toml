@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.7"     # pm's view: Needs you says today's time once, Activity names who or what, Agents running from the Runs feed (PT-17)
+version = "0.4.8"     # keep-awake: [keep_awake] modes and sessions (MB-781), and node.settings.update with its settings in the offer (MB-782)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
