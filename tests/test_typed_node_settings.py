@@ -24,7 +24,7 @@ W = "/v1/workspaces/ws_1"
 KIND = "node.settings.update"
 FIXTURE = json.loads((Path(__file__).parents[1] / "proto/fixtures/jobs/node.settings.update.json").read_text())
 SETTINGS = {"keepAwake": {"mode": "MODE_WORKING", "linger": "600s"}}          # as the node reports them
-AWAKE = {"holding": False, "mode": "MODE_WORKING", "why": "nothing running here"}
+AWAKE = {"mode": "MODE_WORKING", "why": "nothing running here"}      # (holding false: the JSON leaves it out)
 NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.4.8", "kinds": [KIND],
         "settings": SETTINGS, "settings_version": "v1", "awake": AWAKE}
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
