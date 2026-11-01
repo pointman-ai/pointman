@@ -29,7 +29,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tracing::{debug, info, warn};
 
 use crate::frames;
-use crate::proto::{Call, Hello, Offer, OfferChange, Order, Update, PROTOCOL};
+use crate::proto::{Call, Hello, Offer, OfferChange, Order, SettingsReport, Update, PROTOCOL};
 use crate::types::pointman::v1::{self as pb, frame::Kind as K};
 
 /// How long a call waits for the stream to come (back) up before giving up.
@@ -420,6 +420,21 @@ impl Stream {
         if let Some(c) = change.clients {
             st.offer.clients = c;
         }
+        let sent = self.offer_changed(&mut st);
+        info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
+        (st.offer.clone(), sent)
+    }
+
+    /// What the node says of its machine's settings changed (nodesettings.rs, MB-782): core hears at once, in an
+    /// `update` with the whole offer, when the stream is up, else in the next `hello`. Whether it went now.
+    pub fn report(&self, report: SettingsReport) -> bool {
+        let mut st = self.state.lock().unwrap();
+        st.offer.report = Some(report);
+        self.offer_changed(&mut st)
+    }
+
+    /// The offer changed: counted, so a connection whose hello said an older one hears it, and sent if one is up.
+    fn offer_changed(&self, st: &mut State) -> bool {
         st.offered += 1;
         let frame = encode(pb::UpdateFrame::from(&Update::new(&st.offer)));
         let n = frame.len();
@@ -427,8 +442,7 @@ impl Stream {
         if sent {
             self.queued.fetch_add(n, Ordering::Relaxed);
         }
-        info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
-        (st.offer.clone(), sent)
+        sent
     }
 
     /// One request to core's HTTP API, over the stream. Waits for the stream if it's down.

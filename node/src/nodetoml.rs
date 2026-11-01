@@ -639,16 +639,30 @@ fn shown(v: &toml::Value) -> String {
 /// old `keep_awake = true` is refused with the words of its new form: the node moves it once, as it starts
 /// ([`move_old`]).
 pub fn read(file: &Path) -> Result<NodeToml, String> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(NodeToml::default()),
-        Err(e) => return Err(format!("{}: {e}", tilde(file))),
+    read_bytes(file).1
+}
+
+/// [`read`]'s, with the bytes it read (none with no file): node.toml's version is theirs (nodesettings.rs).
+pub fn read_bytes(file: &Path) -> (Vec<u8>, Result<NodeToml, String>) {
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (vec![], Ok(NodeToml::default())),
+        Err(e) => return (vec![], Err(format!("{}: {e}", tilde(file)))),
     };
-    from_text(&text).map_err(|e| format!("{}: {e}", tilde(file)))
+    let read = match std::str::from_utf8(&bytes) {
+        Ok(text) => from_text(text).map_err(|e| format!("{}: {e}", tilde(file))),
+        Err(e) => Err(format!("{}: {e}", tilde(file))),
+    };
+    (bytes, read)
 }
 
 fn from_text(text: &str) -> Result<NodeToml, String> {
-    let table = toml::from_str::<toml::Table>(text).map_err(|e| e.message().to_string())?;
+    from_table(toml::from_str::<toml::Table>(text).map_err(|e| e.message().to_string())?)
+}
+
+/// What a table of the file's keys says, checked as the file is when it's read: its keys, their kinds and their
+/// limits; why not, in the words reading the file would say.
+pub fn from_table(table: toml::Table) -> Result<NodeToml, String> {
     if let Some(toml::Value::Boolean(b)) = table.get("keep_awake") {
         return Err(old_form(*b));
     }
@@ -712,7 +726,7 @@ fn number(v: f64) -> String {
 
 impl NodeToml {
     /// The keys set, as the file holds them.
-    fn table(&self) -> toml::Table {
+    pub fn table(&self) -> toml::Table {
         let mut t = toml::Table::try_from(self).expect("node.toml's values are TOML");
         t.iter_mut().for_each(|(_, v)| datetimes(v));
         t
@@ -775,7 +789,7 @@ impl NodeToml {
 }
 
 /// Sets (Some) or removes (None) the value at a dotted key, making the tables on the way; a table left empty goes.
-fn put_at(table: &mut toml::Table, name: &str, value: Option<toml::Value>) {
+pub fn put_at(table: &mut toml::Table, name: &str, value: Option<toml::Value>) {
     match name.split_once('.') {
         None => {
             match value {
