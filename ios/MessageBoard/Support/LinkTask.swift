@@ -42,7 +42,7 @@ extension AppModel {
     /// words read here as well: more than core counts is fine, as hiding an Unlink that would work is, offering one that 409s isn't.
     func unlinkable(_ post: Message) -> [PostTask] {
         guard !post.deleted else { return [] }
-        var named = Set(post.named)
+        var named = Set(post.named ?? [])
         named.formUnion(post.body.matches(of: /\b[A-Z][A-Z0-9]*-\d+\b/).map { String($0.0) })
         return post.tasks.filter { t in t.ref.map { !named.contains($0) } ?? true }
     }
