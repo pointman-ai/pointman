@@ -34,10 +34,10 @@ enum LinkTaskCore {
         let refs = (given.withLock { $0[id] } ?? []) + named
         var extra: [String: Any] = refs.isEmpty ? [:] : ["tasks": refs.map { ["id": "task_\($0.dropFirst(3))"] }]
         // the words that name a task further in: a second text block (7803), or after a heading that comes first (7804)
-        if id == 7803 { extra["blocks"] = [TypedJSON.text("Done.", block: id * 100 + 1), TypedJSON.text("MB-3 is live", block: id * 100 + 2)] }
+        if id == 7803 { extra["blocks"] = [["id": "block_\(id * 100 + 1)", "text": ["markdown": "Done."]], ["id": "block_\(id * 100 + 2)", "text": ["markdown": "MB-3 is live"]]] }
         if id == 7804 {
             extra["blocks"] = [["id": "block_\(id * 100 + 1)", "text": ["markdown": "Status", "heading": ["level": 2]]],
-                               TypedJSON.text("MB-4 is blocked", block: id * 100 + 2)]
+                               ["id": "block_\(id * 100 + 2)", "text": ["markdown": "MB-4 is blocked"]]]
         }
         return TypedJSON.post(id, thread: 7800, by: 9, text(id), at: at, extra: extra)
     }

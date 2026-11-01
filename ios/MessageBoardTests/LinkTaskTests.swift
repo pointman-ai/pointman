@@ -79,14 +79,15 @@ final class LinkTaskTests: XCTestCase {
         let posted = try XCTUnwrap(model.threadCache[900]?.posts.first)
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(posted)) as? [String: Any])
         json.removeValue(forKey: "threadId")
+        json["id"] = 900        // a thread's first post is its thread's own id
         let first = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(first.threadId)
-        model.threadCache[first.id] = ThreadDetail(thread: try XCTUnwrap(model.threadCache[900]).thread, posts: [first])
+        model.threadCache[900] = ThreadDetail(thread: try XCTUnwrap(model.threadCache[900]).thread, posts: [first])
         var answered = first
         answered.items = [PostTask(id: "item_3", ref: "MB-3", title: "Relay logs", state: "Todo", category: "todo")]
         model.put(answered, was: first)
-        XCTAssertEqual(model.threadCache[first.id]?.posts.first?.tasks.map(\.ref), ["MB-3"])
-        XCTAssertEqual(model.edited[first.id]?.first?.tasks.map(\.ref), ["MB-3"])
+        XCTAssertEqual(model.threadCache[900]?.posts.first?.tasks.map(\.ref), ["MB-3"])
+        XCTAssertEqual(model.edited[900]?.first?.tasks.map(\.ref), ["MB-3"])
     }
 
     /// Unlink MB-12 for each task it was given, none for one its words name.
