@@ -258,11 +258,14 @@ final class ExtensionsPageTests: XCTestCase {
         let (one, two) = await (a, b)
         XCTAssertFalse(try XCTUnwrap(one).isEmpty)
         XCTAssertEqual(one, two)
+        // counted before the next ask: NSCache may let the bytes go at any time (it does under memory pressure, as on a
+        // test machine mid-build), and then the next ask fetches them again, rightly
+        XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=one" }.count }, 1,
+                       "two faces at once: one fetch")
         let again = await cache.data(first)
         XCTAssertEqual(again, one)
         let changed = await cache.data(next)
         XCTAssertNotNil(changed)
-        XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=one" }.count }, 1)
         XCTAssertEqual(ExtensionsPageIndex.lock.withLock { ExtensionsPageIndex.asked.filter { $0 == "/badge.png?v=two" }.count }, 1)
         let missing = ExtensionsPageIndex.base.appendingPathComponent("absent")
         let failed = await cache.data(missing)
