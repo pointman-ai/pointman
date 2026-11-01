@@ -386,6 +386,8 @@ final class AppModel {
     var archiveAsked: ArchiveAsk?
     /// a task Duplicate of… or Delete… was asked on: its picker or its confirm shows (Support/Projects.swift, MB-576)
     var taskAsked: TaskAsk?
+    /// Link to Task… asked on a post (Support/LinkTask.swift): its picker shows while this is set
+    var linkAsked: LinkTaskAsk?
     /// a pointman://workspace/<name> link to sign in to (the console's Open; openWorkspace(_:), SignInViews.swift)
     var workspaceLink: WorkspaceLink?
     private var following: URL?

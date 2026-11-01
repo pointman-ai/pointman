@@ -3272,8 +3272,8 @@ final class PostTextMenuTests: XCTestCase {
         XCTAssertEqual(texts.count, 3, "the posts' text, and the second's code")
         for text in texts {
             let (menu, _) = try XCTUnwrap(PostTextMenus.menu(for: rightClick(text)), "\(text.stringValue)")
-            // Pin is the post's own (MB-624), after React and before the copies; its author opens (MB-660)
-            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Open @patchbay", "Pin", "Copy Text", "Copy Link"])
+            // Link to Task… is the post's own (MB-536), after React; Pin (MB-624) before the copies; its author opens (MB-660)
+            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Link to Task…", "Open @patchbay", "Pin", "Copy Text", "Copy Link"])
         }
         let reply = try XCTUnwrap(fields.first { $0.isEditable })
         XCTAssertNil(PostTextMenus.menu(for: rightClick(reply)), "the reply box keeps its text menu")

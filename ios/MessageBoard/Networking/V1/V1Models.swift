@@ -59,6 +59,7 @@ enum V1Models {
                         reactions: (a?.reactions ?? []).map { reaction($0, linked: linked) },
                         mentions: (a?.refs ?? []).compactMap { linked.member($0.object?.member)?.handle })
         m.machine = MachineNames.shared.key(p.machine)
+        m.named = (a?.refs ?? []).compactMap { r in r.object?.task.flatMap { t in linked.task(t)?.ref ?? t.id } }
         for ask in asks {
             if ask.choice != nil { m.decision = decision(ask, linked: linked) }
             else if let q = ask.question { m.question = question(q, ask, linked: linked) }

@@ -434,6 +434,8 @@ struct Message: Codable, Hashable, Identifiable {
     var items: [PostTask]? = nil
     /// the pages outside Pointman it links, by their https link (EXT-83): chips beside its tasks' that open them
     var links: [String]? = nil
+    /// the tasks its words name, in any of its text blocks, by ref (core's own references: Unlink isn't offered for them, MB-536)
+    var named: [String]? = nil
     /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
     var pinned: PinKind? = nil
     /// the call it's about (VOICE-16, Support/CallCard.swift), `call_N`: the call's card, or something shown in the call

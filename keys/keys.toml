@@ -799,6 +799,13 @@ doc = "Open the selected post's task card, when it's about one (its chip says wh
 on = ["mac"]
 
 [[action]]
+id = "post.link_task"
+name = "Link to Task…"
+keys = ["shift+t"]
+doc = "Give the selected post a task to be about: core's suggestions, then a search of the board's tasks (t opens its task, shift+t links one)"
+on = ["mac"]
+
+[[action]]
 id = "post.workflow"
 name = "Open Its Workflow"
 keys = ["w"]

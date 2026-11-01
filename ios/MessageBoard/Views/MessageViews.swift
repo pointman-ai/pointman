@@ -229,6 +229,8 @@ struct MessageRow: View {
     var sideRoot = false
     /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
     @Environment(\.threadArchived) private var archived
+    /// set in a card's sheet (CardSheet): what it asks (Link to task…) shows over it
+    @Environment(\.closeCardSheet) private var closeCardSheet
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
@@ -442,6 +444,12 @@ struct MessageRow: View {
                 if let link = task.link {
                     Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
                 }
+            }
+        }
+        if model.canLinkTask(message), !archived {      // Link to task…, and Unlink for each task it was given (MB-536)
+            Button { model.askLinkTask(message, inSheet: closeCardSheet != nil) } label: { Label("Link to task…", systemImage: "link.badge.plus") }
+            ForEach(model.unlinkable(message), id: \.id) { task in
+                Button { Task { await model.unlink(message, from: task) } } label: { Label("Unlink \(task.ref ?? "task")", systemImage: "link.badge.minus") }
             }
         }
         if inThread {                                   // Pin, Unpin, Pin with side thread (MB-624)

@@ -871,6 +871,7 @@ struct ThreadView: View {
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.link_task": model.askLinkTask(m)       // Link to Task… (MB-536)
         case "post.workflow":                           // its first workflow, as its chip opens it (MB-657)
             if let link = WorkflowRefs.links(in: MessageText.attributed(m.body)).first { openURL(link) }
             else { model.notice = "That post doesn't link a workflow" }

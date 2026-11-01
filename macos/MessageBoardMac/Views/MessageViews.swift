@@ -418,7 +418,7 @@ struct MessageRow: View {
 }
 
 /// A post's menu: right-click (`full`: with Show in Call and Needs You) and the ⋯ on its corner.
-private struct PostMenuItems: View {
+struct PostMenuItems: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let message: Message
@@ -439,6 +439,7 @@ private struct PostMenuItems: View {
         if !archived { Menu("React") { ForEach(MessageRow.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
         replyItems
         openTask
+        linkTask
         openRefs
         PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
         if full, let needs = model.needsItem(post: message.id) {    // it's in your Needs you (MB-616)
@@ -487,6 +488,17 @@ private struct PostMenuItems: View {
         if !message.deleted {
             ForEach(message.tasks, id: \.id) { task in
                 if let link = task.link { Button("Open \(task.ref ?? "Its Task")") { openURL(link) } }
+            }
+        }
+    }
+
+    /// Link to Task… (MB-536; post.link_task: ⇧T on the selected post), and Unlink for each task it was given: not one its
+    /// words name, which core won't take off (edit the post instead).
+    @ViewBuilder private var linkTask: some View {
+        if model.canLinkTask(message), !archived {
+            Button("Link to Task…") { model.askLinkTask(message) }
+            ForEach(model.unlinkable(message), id: \.id) { task in
+                Button("Unlink \(task.ref ?? "Task")") { Task { await model.unlink(message, from: task) } }
             }
         }
     }
