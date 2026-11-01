@@ -251,6 +251,28 @@ def test_offline_it_waits_for_the_node_which_takes_it_when_its_back(core):
         assert f"job_{cmd['id']}" == got["job"]["id"] and cmd["params"]["update_mask"] == ["keep_awake.mode"]
 
 
+def test_an_old_node_back_fails_what_waited_for_it_and_one_of_today_leaves_it(core):
+    """A node from before node.settings.update (neither the kind nor its settings in its hello) back on the machine
+    fails the changes queued while it was away, since nothing would ever claim them. A node of today without the kind
+    (no --reports: its settings said) leaves them for the machine's node that takes them."""
+    c = core["c"]
+    with stream(c, core["mac"], NODE):             # it reported once, and went
+        pass
+    eventually(lambda: listed(core)["via"] == "VIA_HTTP")
+    r = update(core, core["james"], MODE, ["keepAwake.mode"])
+    assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_QUEUED", r.text
+
+    def waiting():
+        return rows(core, "SELECT status, message FROM requests WHERE kind = ?", (KIND,))
+    with stream(c, core["mac"], {**NODE, "kinds": ["node_ping"]}):
+        assert waiting() == [{"status": "queued", "message": None}]
+    old = {k: v for k, v in NODE.items() if k not in ("settings", "settings_version", "awake")}
+    with stream(c, core["mac"], {**old, "kinds": ["node_ping"]}):
+        assert waiting() == [{"status": "failed", "message": typed_nodes.TOO_OLD}]
+    got = c.get(f"{W}/jobs/{r.json()['job']['id']}", headers=core["james"])
+    assert got.status_code == 200 and got.json()["job"]["state"] == "STATE_FAILED", got.text
+
+
 def test_a_node_slower_than_the_wait_leaves_it_running(core, monkeypatch):
     monkeypatch.setattr(typed_nodes, "WAIT", 0.5)
     with stream(core["c"], core["mac"], NODE) as node:

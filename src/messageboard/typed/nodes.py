@@ -185,10 +185,10 @@ def CheckHealth(req: svc.CheckHealthRequest, x: Call) -> svc.CheckHealthResponse
 
 # ---------------------------------------------------------------- node.toml from the apps and agents (MB-782)
 
-KIND = "node.settings.update"
+KIND = node_settings.KIND
 WAIT = 10              # seconds core waits for an online node to write the file before it answers with the job
 SESSION = "keep_awake.session"
-TOO_OLD = "this machine's node is too old to change its settings from here: update it"
+TOO_OLD = node_settings.TOO_OLD
 CONFLICT = "node.toml changed since you read it: read it again"
 MAX_PATHS = 50         # NodeSettingsUpdateParams.update_mask's limit
 

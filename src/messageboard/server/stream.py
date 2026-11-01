@@ -631,6 +631,24 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     log.info("stream: %s came back without %d run step(s): failed, not run again", node.name, lost)
             except Exception:  # noqa: BLE001 - they fail at their timeout instead, never sent again
                 log.exception("stream: failing %s's lost run steps failed", node.name)
+        if node.machine and workspace_id is not None and node.settings_version is None and not any(
+                node_settings.KIND in n.kinds for n in streams.nodes.values() if n.machine == node.machine):
+            # node.settings.update's jobs wait for a node of their machine that takes them (MB-782): one back from
+            # before them (no settings_version said, nor the kind), with none here that takes them, fails the queued
+            # ones now, as UpdateNodeSettings answers 422 up front for one online. A node of today without --reports
+            # (not the kind, but its settings said) leaves them for the machine's node that has it
+            def settings_too_old() -> int:
+                conn = db.connect(db_path)
+                try:
+                    with db.transaction(conn):
+                        return node_settings.too_old(conn, workspace_id, node.machine)
+                finally:
+                    conn.close()
+            try:
+                if failed := await asyncio.to_thread(settings_too_old):
+                    log.info("stream: %s is too old for %s: %d queued failed", node.name, node_settings.KIND, failed)
+            except Exception:  # noqa: BLE001 - they wait for a node that takes them
+                log.exception("stream: failing %s's queued settings changes failed", node.name)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
         welcome = {"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,

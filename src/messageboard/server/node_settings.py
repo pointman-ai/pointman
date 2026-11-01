@@ -12,6 +12,8 @@ from google.protobuf import json_format
 from . import db, names
 
 MAX_VERSION = 200      # NodeOffer.settings_version's limit
+KIND = "node.settings.update"      # the job that changes node.toml (typed/nodes.py)
+TOO_OLD = "this machine's node is too old to change its settings from here: update it"
 
 
 def as_json(msg) -> dict:
@@ -54,3 +56,12 @@ def fingerprint(k: dict | None) -> list | None:
     if not k:
         return None
     return [k["version"], json.dumps(k["awake"], sort_keys=True) if k["awake"] is not None else None]
+
+
+def too_old(conn, workspace_id: int, machine: str) -> int:
+    """The machine's queued node.settings.update jobs failed with TOO_OLD: its node came back too old to take them
+    (stream.py, at its hello), so nothing waits on a job no node will claim. How many."""
+    return conn.execute("""UPDATE requests SET status = 'failed', message = ?, updated_at = ?
+                           WHERE kind = ? AND status = 'queued' AND workspace_id = ?
+                                 AND machine_id = (SELECT id FROM machines WHERE name = ?)""",
+                        (TOO_OLD, db.now(), KIND, workspace_id, machine)).rowcount
