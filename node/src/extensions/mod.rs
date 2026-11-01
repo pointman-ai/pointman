@@ -729,7 +729,6 @@ impl Extensions {
         *self.agents.lock().unwrap() = Some(agents);
     }
 
-    /// What agents see of the calls' shares (call_sight.rs): set before [`Extensions::start_calls`].
     /// Calls agents here are in now: their panes (keep-awake's working mode counts them: awake/).
     pub fn calls_going(&self) -> usize {
         let lives = self.lives.lock().unwrap();
@@ -737,6 +736,7 @@ impl Extensions {
         panes.len()
     }
 
+    /// What agents see of the calls' shares (call_sight.rs): set before [`Extensions::start_calls`].
     pub fn set_sight(&self, sight: Arc<crate::call_sight::Sight>) {
         let _ = self.sight.set(sight);
     }
