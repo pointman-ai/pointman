@@ -28,7 +28,7 @@ struct LinkTaskAsk: Identifiable, Equatable {
 }
 
 extension AppModel {
-    /// Whether a post can be given a task: one that's there and not deleted, in a thread that isn't archived.
+    /// Whether a post can be given a task: one that's there and not deleted (its callers leave an archived thread's out).
     func canLinkTask(_ post: Message) -> Bool { !post.deleted && post.id > 0 }
 
     /// Link to Task…: the picker for this post.
@@ -37,11 +37,13 @@ extension AppModel {
         linkAsked = LinkTaskAsk(message: post, inSheet: inSheet)
     }
 
-    /// The tasks a post was given: those it has that its words don't name (core refuses to unlink the others). A ref
-    /// written in the words counts as named, whether or not its project's key is one the app has loaded.
+    /// The tasks a post was given: those it has that its words don't name (core refuses to unlink the others, so the menu
+    /// leaves Unlink out for them). Named is core's own list for every text block of the post, with the first block's
+    /// words read here as well: more than core counts is fine, as hiding an Unlink that would work is, offering one that 409s isn't.
     func unlinkable(_ post: Message) -> [PostTask] {
         guard !post.deleted else { return [] }
-        let named = Set(post.body.matches(of: /\b[A-Z][A-Z0-9]*-\d+\b/).map { String($0.0) })
+        var named = Set(post.named)
+        named.formUnion(post.body.matches(of: /\b[A-Z][A-Z0-9]*-\d+\b/).map { String($0.0) })
         return post.tasks.filter { t in t.ref.map { !named.contains($0) } ?? true }
     }
 

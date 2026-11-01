@@ -30,9 +30,25 @@ enum LinkTaskCore {
 
     @Sendable static func post(_ id: Int) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 1000) * 60))
-        let named = id == 7802 ? ["MB-2"] : []
+        let named = id == 7802 ? ["MB-2"] : id == 7803 ? ["MB-3"] : id == 7804 ? ["MB-4"] : []
         let refs = (given.withLock { $0[id] } ?? []) + named
-        return TypedJSON.post(id, thread: 7800, by: 9, text(id), at: at, extra: refs.isEmpty ? [:] : ["tasks": refs.map { ["id": "task_\($0.dropFirst(3))"] }])
+        var extra: [String: Any] = refs.isEmpty ? [:] : ["tasks": refs.map { ["id": "task_\($0.dropFirst(3))"] }]
+        // the words that name a task further in: a second text block (7803), or after a heading that comes first (7804)
+        if id == 7803 { extra["blocks"] = [TypedJSON.text("Done.", block: id * 100 + 1), TypedJSON.text("MB-3 is live", block: id * 100 + 2)] }
+        if id == 7804 {
+            extra["blocks"] = [["id": "block_\(id * 100 + 1)", "text": ["markdown": "Status", "heading": ["level": 2]]],
+                               TypedJSON.text("MB-4 is blocked", block: id * 100 + 2)]
+        }
+        return TypedJSON.post(id, thread: 7800, by: 9, text(id), at: at, extra: extra)
+    }
+
+    /// core's own references for the posts that write a task in a later block (what makes a task "named")
+    static var activity: [[String: Any]] {
+        [(7803, "MB-3", 3, 7803 * 100 + 2), (7804, "MB-4", 4, 7804 * 100 + 2)].map { id, ref, task, block in
+            ["post": ["id": "post_\(id)"],
+             "refs": [["block": ["id": "block_\(block)"], "start": 0, "end": ref.count, "written": ref,
+                       "object": ["task": ["id": "task_\(task)"]], "state": "STATE_OPEN"]]]
+        }
     }
 }
 
@@ -72,8 +88,8 @@ enum LinkTaskCore {
         if method == "GET", path.contains("/threads/thr_7800/") { return (200, json([String: Any]())) }
         if method == "GET", path.contains("/threads/thr_7800") {
             return (200, json(["thread": ["id": "thr_\(7800)", "channel": TypedJSON.id("ch", 3), "title": "Links", "createdAt": at,
-                                          "replies": 3, "lastPostAt": at, "startedBy": TypedJSON.id("mem", 9)],
-                               "posts": (7800...7803).map(LinkTaskCore.post), "linked": LinkTaskCore.linked]))
+                                          "replies": 4, "lastPostAt": at, "startedBy": TypedJSON.id("mem", 9)],
+                               "posts": (7800...7804).map(LinkTaskCore.post), "activity": LinkTaskCore.activity, "linked": LinkTaskCore.linked]))
         }
         if method == "GET", path.contains("/follows") { return (200, json([String: Any]())) }
         if method == "PATCH", path.hasSuffix("/readState") { return (200, json([String: Any]())) }
@@ -155,6 +171,12 @@ enum LinkTaskCore {
     let named = menuTitles(7802)
     check("a post whose words name MB-2 has Link to Task… but no Unlink MB-2",
           named.contains("Link to Task…") && !named.contains { $0.hasPrefix("Unlink") } && tasks(7802) == ["MB-2"], "menu \(named); \(said())")
+    // core counts a ref in any text block as written, so no Unlink for it (a second block's, and one after a heading)
+    for (id, ref) in [(7803, "MB-3"), (7804, "MB-4")] {
+        let t = menuTitles(id)
+        check("a post that writes \(ref) in a later text block has Link to Task\u{2026} but no Unlink \(ref)",
+              t.contains("Link to Task\u{2026}") && !t.contains { $0.hasPrefix("Unlink") } && tasks(id) == [ref], "menu \(t); tasks \(tasks(id))")
+    }
     if let m = model.threadCache[7800]?.posts.first(where: { $0.id == 7801 }) {
         let menu = NSHostingMenu(rootView: PostMenuItems(message: m, full: true, mine: false, archived: false, sideRoot: false, onReply: nil,
                                                          onQuoteInThread: nil, onReact: { _ in }, onEdit: {}, onDelete: {}).environment(model))

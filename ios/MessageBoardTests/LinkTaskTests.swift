@@ -65,6 +65,31 @@ final class LinkTaskTests: XCTestCase {
         XCTAssertEqual(model.unlinkable(post).map(\.ref), ["MB-3"])
     }
 
+    /// A ref in a later text block, or after a heading that comes first, is written too (core reads every text block):
+    /// the menu leaves Unlink out for it. Its refs come with the post's activity, not from the first block's words.
+    func testUnlinkIsLeftOutForATaskNamedInALaterBlock() async throws {
+        let (model, _) = try await board("later", words: "Done.", given: ["MB-3"])
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(LinkCore(words: "x", given: []).linked)))
+        func post(_ blocks: [[String: Any]], block: Int) throws -> Message {
+            let typed = try BoardV1.decode(Components.Schemas.Post.self, from: Typed.json(
+                Typed.post(6, text: nil, blocks: blocks, extra: ["tasks": [["id": "task_3"]]])))
+            let activity = try BoardV1.decode(Components.Schemas.PostActivity.self, from: Typed.json(
+                ["post": ["id": "post_6"], "refs": [["block": ["id": "block_\(block)"], "start": 0, "end": 4, "written": "MB-3",
+                                                      "object": ["task": ["id": "task_3"]], "state": "STATE_OPEN"]]] as [String: Any]))
+            return try XCTUnwrap(V1Models.message(typed, activity: activity, linked: linked, channel: 3))
+        }
+        let second = try post([Typed.text("Done.", block: 601), Typed.text("MB-3 is live", block: 602)], block: 602)
+        XCTAssertEqual(second.body, "Done.")
+        XCTAssertEqual(model.unlinkable(second).map(\.ref), [])
+        let heading: [String: Any] = ["id": "block_601", "text": ["markdown": "Status", "heading": ["level": 2]]]
+        let afterHeading = try post([heading, Typed.text("MB-3 is blocked", block: 602)], block: 602)
+        XCTAssertEqual(afterHeading.body, "")
+        XCTAssertEqual(model.unlinkable(afterHeading).map(\.ref), [])
+        // a task only given, written nowhere, keeps its Unlink
+        let given = try XCTUnwrap(model.threadCache[900]?.posts.first)
+        XCTAssertEqual(model.unlinkable(given).map(\.ref), ["MB-3"])
+    }
+
     // MARK: the picker's rows
 
     private let one = PostTask(id: "item_1", ref: "MB-1", title: "Ship the relay", state: "In progress", category: "active")
