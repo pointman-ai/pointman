@@ -31,9 +31,9 @@ service NodeService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends
-  // its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back.
-  // For the person who approved the machine's key and the workspace's owners.
+  // Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their
+  // values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline
+  // node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
   rpc UpdateNodeSettings(UpdateNodeSettingsRequest) returns (UpdateNodeSettingsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -99,7 +99,9 @@ message UpdateNodeSettingsRequest {
   // The new values of the fields `update_mask` names; the rest is ignored.
   NodeSettings settings = 3;
   // What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it
-  // whole, and a path left unset in `settings` takes it off the file (back to its default).
+  // whole, and a path left unset in `settings` takes it off the file (back to its default). Without a mask, the
+  // settings `settings` gives are what changes, key by key inside [keep_awake] (`{"keep_awake": {"mode": ...}}`
+  // changes keep_awake.mode alone); taking a setting off the file needs the mask. No mask and no settings is an error.
   google.protobuf.FieldMask update_mask = 4;
   // The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the
   // answer is a conflict (409): read it again.

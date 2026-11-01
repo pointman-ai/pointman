@@ -14832,7 +14832,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings/{machine.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings/{machine.id}/patch(updateNodeSettings)`.
@@ -14904,7 +14904,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Change a machine's node.toml (MB-782): the fields `update_mask` names, to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+    /// Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/node-settings:update`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/node-settings:update/patch(updateNodeSettingsByName)`.

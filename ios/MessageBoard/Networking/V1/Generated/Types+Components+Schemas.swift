@@ -40206,7 +40206,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/settings`.
             internal var settings: Components.Schemas.NodeSettings?
-            /// What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default).
+            /// What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default). Without a mask, the settings `settings` gives are what changes, key by key inside [keep_awake] (`{"keep_awake": {"mode": ...}}` changes keep_awake.mode alone); taking a setting off the file needs the mask. No mask and no settings is an error.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateNodeSettingsRequest/updateMask`.
             internal var updateMask: Swift.String?
@@ -40221,7 +40221,7 @@ extension Components {
             /// - Parameters:
             ///   - machine: The machine whose node.toml it is.
             ///   - settings: The new values of the fields `update_mask` names; the rest is ignored.
-            ///   - updateMask: What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default).
+            ///   - updateMask: What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default). Without a mask, the settings `settings` gives are what changes, key by key inside [keep_awake] (`{"keep_awake": {"mode": ...}}` changes keep_awake.mode alone); taking a setting off the file needs the mask. No mask and no settings is an error.
             ///   - version: The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the answer is a conflict (409): read it again.
             ///   - workspace:
             internal init(
