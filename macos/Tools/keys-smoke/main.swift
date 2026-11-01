@@ -1107,6 +1107,55 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
     }
     @MainActor func imageViewer() -> MediaCatcher.CatcherView? { views(window.contentView!).lazy.compactMap { $0 as? MediaCatcher.CatcherView }.first }
 
+    func hasPicture(_ layer: CALayer?) -> Bool {
+        guard let layer else { return false }
+        if layer is AVPlayerLayer { return true }
+        for sub in layer.sublayers ?? [] where hasPicture(sub) { return true }
+        return false
+    }
+    @MainActor func kindName(_ id: UUID?) -> String {
+        guard let id, let panel = nav.panels.tree.panel(id) else { return "none" }
+        guard let content = panel.content else { return "empty" }
+        return String(describing: content.kind)
+    }
+    @MainActor func typeName(_ view: NSView?) -> String { view.map { String(describing: type(of: $0)) } ?? "nil" }
+    /// What a scroll or a press at `p` meets, for a failure to say: the panels (the focused and zoomed ones too), the
+    /// viewer's place and how much of it shows (a video's page scroll and picture layer: without either it passes a scroll
+    /// on), the media views there, where a click goes as the app has it, AppKit's own hit test there, and the panel the
+    /// press focuses.
+    @MainActor func metAt(_ viewer: NSView, _ p: NSPoint) -> String {
+        func fmt(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))×\(Int(r.height))" }
+        let room: CGSize = nav.panels.room
+        let frames: [UUID: CGRect] = nav.panels.tree.frames(in: CGRect(origin: .zero, size: room), gap: PanelsView.gap)
+        var laid: [String] = []
+        for leaf in nav.panels.tree.leaves {
+            let place: String = frames[leaf.id].map(fmt) ?? "?"
+            laid.append("\(kindName(leaf.id)) \(place)")
+        }
+        var at: [String] = []
+        for v in views(window.contentView!) where v is ZoomingPlayerView || v is MediaCatcher.CatcherView {
+            if !v.isHiddenOrHasHiddenAncestor && v.convert(v.bounds, to: nil).contains(p) {
+                let showing: Bool = v.visibleRect.contains(v.convert(p, from: nil))
+                at.append("\(typeName(v)) \(showing ? "showing" : "hidden") there")
+            }
+        }
+        let pressed: UUID? = PanelKeys.panel(at: p, in: window)
+        var under = ""
+        if let id = pressed, let f = PanelKeys.frames[id], let inPanels = PanelKeys.point(p, in: window) {
+            under = ", \(Int(inPanels.y - f.minY)) points under its top"
+        }
+        var parts: [String] = [
+            "window \(Int(window.frame.width))×\(Int(window.frame.height)), panels in \(Int(room.width))×\(Int(room.height)): \(laid.joined(separator: ", ")); focused \(kindName(nav.panels.focused)), zoomed \(kindName(nav.panels.zoomed))",
+            "viewer \(fmt(viewer.convert(viewer.bounds, to: nil))) in the window, \(fmt(viewer.visibleRect)) of it showing",
+        ]
+        if let video = viewer as? ZoomingPlayerView {
+            parts.append("page scrolled \(video.pageScrolled), picture layer \(hasPicture(video.layer)), keys here \(video.keysHere)")
+        }
+        parts.append("at the pointer \(at.isEmpty ? "no media view" : at.joined(separator: ", ")), a click goes to \(typeName(ZoomedClicks.target(at: p, in: window))), AppKit's hit test \(typeName(window.contentView?.superview?.hitTest(p)))")
+        parts.append("a press there focuses \(kindName(pressed))\(under)")
+        return parts.joined(separator: "; ")
+    }
+
     // the image: a wheel's clicks zoom in at the pointer, 30% across and halfway down, where the image runs edge to edge
     // across the viewer, so no edge holds it; a spot 15% further across moves away
     await openFile(90)
@@ -1119,8 +1168,10 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         let p = NSPoint(x: r.minX + r.width * 0.3, y: r.midY), q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
         let fitted = await steady(window, [p, q]), pageScroll = viewer.enclosingScrollView.map(ObjectIdentifier.init)
         let handed = pageScroll.map { scrollsTo[$0, default: 0] } ?? 0
+        let met = metAt(viewer, p)
         await wheel(window, p, 4)
         let zoomed = capture(window), leaked = (pageScroll.map { scrollsTo[$0, default: 0] } ?? 0) - handed
+        let zoomedAt = "zoomed in, a click there goes to \(typeName(ZoomedClicks.target(at: p, in: window)))"
         await click(window, p, 2)
         let refitted = await steady(window, [p, q])
         keep(fitted, "image-\(Int(z * 100))-1-fit")
@@ -1132,7 +1183,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         if !(held <= 6 && grew >= 15 && back <= 6 && leaked == 0 && pageScroll != nil) {
             let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
                                         colour(zoomed, window, q), colour(refitted, window, q))
-            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls")
+            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls; \(met); \(zoomedAt), and after the double-click the focused panel is \(kindName(nav.panels.focused))")
         }
     }
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
@@ -1194,37 +1245,6 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
     @MainActor func playerView() -> ZoomingPlayerView? { views(window.contentView!).lazy.compactMap { $0 as? ZoomingPlayerView }.first }
     for _ in 0..<40 where (playerView()?.player?.currentItem?.status ?? .unknown) != .readyToPlay { await settle(0.25) }
     await settle(1)
-    func hasPicture(_ layer: CALayer?) -> Bool {
-        guard let layer else { return false }
-        if layer is AVPlayerLayer { return true }
-        for sub in layer.sublayers ?? [] where hasPicture(sub) { return true }
-        return false
-    }
-    /// What a scroll at `p` meets, for a failure to say: the panels, the player's place and how much of it shows, its
-    /// page's scroll and picture layer (without either it passes the scroll on), and the media views and the click there.
-    @MainActor func metAt(_ video: ZoomingPlayerView, _ p: NSPoint) -> String {
-        func fmt(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))×\(Int(r.height))" }
-        let room: CGSize = nav.panels.room
-        let frames: [UUID: CGRect] = nav.panels.tree.frames(in: CGRect(origin: .zero, size: room), gap: PanelsView.gap)
-        var laid: [String] = []
-        for leaf in nav.panels.tree.leaves {
-            let kind: String = leaf.content.map { String(describing: $0.kind) } ?? "empty"
-            let place: String = frames[leaf.id].map(fmt) ?? "?"
-            laid.append("\(kind) \(place)")
-        }
-        var at: [String] = []
-        for v in views(window.contentView!) where v is ZoomingPlayerView || v is MediaCatcher.CatcherView {
-            if !v.isHiddenOrHasHiddenAncestor && v.convert(v.bounds, to: nil).contains(p) { at.append(String(describing: type(of: v))) }
-        }
-        let target: String = ZoomedClicks.target(at: p, in: window).map { String(describing: type(of: $0)) } ?? "nil"
-        let parts: [String] = [
-            "window \(Int(window.frame.width))×\(Int(window.frame.height)), panels in \(Int(room.width))×\(Int(room.height)): \(laid.joined(separator: ", "))",
-            "player \(fmt(video.convert(video.bounds, to: nil))) in the window, \(fmt(video.visibleRect)) of it showing",
-            "page scrolled \(video.pageScrolled), picture layer \(hasPicture(video.layer)), keys here \(video.keysHere)",
-            "at the pointer \(at.isEmpty ? "no media view" : at.joined(separator: ", ")), a click goes to \(target)",
-        ]
-        return parts.joined(separator: "; ")
-    }
     var videoZooms: [String] = []
     for z in [1.0, 1.5] {
         UserDefaults.standard.set(z, forKey: AppZoom.key)
@@ -1236,6 +1256,8 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         let met = metAt(video, p)
         await wheel(window, p, 4)
         let zoomed = capture(window), scale = video.zoom.scale
+        let inside = video.superview.map { typeName(video.hitTest($0.convert(p, from: nil))) } ?? "no superview"
+        let zoomedAt = "zoomed in, a click there goes to \(typeName(ZoomedClicks.target(at: p, in: window))), the player's own hit test \(inside)"
         await click(window, p, 2)
         let refitted = await steady(window, [p, q])
         keep(fitted, "video-\(Int(z * 100))-1-fit")
@@ -1248,7 +1270,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
             let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
                                         colour(zoomed, window, q), colour(refitted, window, q))
             let (was, now) = (String(format: "%.2f", scale), String(format: "%.2f", video.zoom.scale))
-            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×; \(met)")
+            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×; \(met); \(zoomedAt)")
         }
     }
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
