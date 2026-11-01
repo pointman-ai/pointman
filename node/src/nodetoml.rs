@@ -852,10 +852,33 @@ pub fn write(file: &Path, t: &NodeToml) -> Result<(), String> {
     );
     let set = t.table();
     write_table(&mut text, &set, "");
-    if let Some(dir) = file.parent() {
+    replace(file, &text)
+}
+
+/// The file written whole to a new file beside it, then renamed over it (through a symlink, to where it points),
+/// keeping its permissions: a crash mid-write leaves the old file or the new one, never half of one, which wouldn't
+/// read (MB-782: the apps' changes and a session's end write it too, and a file that doesn't read refuses them).
+fn replace(file: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let real = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    if let Some(dir) = real.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", tilde(dir)))?;
     }
-    std::fs::write(file, text).map_err(|e| format!("{}: {e}", tilde(file)))
+    let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = real.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let was = std::fs::metadata(&real).ok().map(|m| m.permissions());
+    let wrote = std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|_| was.map_or(Ok(()), |p| std::fs::set_permissions(&tmp, p)))
+        .and_then(|_| std::fs::rename(&tmp, &real));
+    if let Err(e) = wrote {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tilde(file)));
+    }
+    Ok(())
 }
 
 /// One table's keys (`table`: "" for the file's own), then its lists, then the tables under it.
@@ -968,6 +991,43 @@ mod tests {
 
     fn ka(mode: Mode) -> KeepAwakeToml {
         KeepAwakeToml { mode: Some(mode), ..Default::default() }
+    }
+
+    /// Written to a file beside it and renamed over (MB-782): nothing left beside it, its permissions kept, and
+    /// through a symlink the file it points at is written, the link left a link.
+    #[test]
+    fn it_is_written_whole_by_a_rename_keeping_its_mode_and_its_link() {
+        let f = scratch("replace");
+        let dir = f.parent().unwrap().to_path_buf();
+        let t = NodeToml { disk_warn_gb: Some(30.0), ..Default::default() };
+        write(&f, &t).unwrap();
+        assert_eq!(read(&f).unwrap(), t);
+        let names = |d: &Path| {
+            let mut n: Vec<String> =
+                std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&dir), [FILE], "nothing left beside it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let t = NodeToml { disk_warn_gb: Some(40.0), keep_awake: ka(Mode::Always), ..Default::default() };
+            write(&f, &t).unwrap();
+            assert_eq!(read(&f).unwrap(), t);
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "its mode kept");
+
+            let elsewhere = scratch("replace-target");
+            std::fs::rename(&f, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &f).unwrap();
+            let t = NodeToml { disk_warn_gb: Some(50.0), ..Default::default() };
+            write(&f, &t).unwrap();
+            assert!(std::fs::symlink_metadata(&f).unwrap().file_type().is_symlink(), "the link left a link");
+            assert_eq!(read(&elsewhere).unwrap(), t, "the file it points at written");
+            assert_eq!(names(&dir), [FILE]);
+            assert_eq!(names(elsewhere.parent().unwrap()), [FILE]);
+        }
     }
 
     #[test]
