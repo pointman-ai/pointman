@@ -39,23 +39,20 @@ enum Route: Hashable {
     case secret(String)                      // by its name (github-token): the vault
 }
 
-/// A link to a route. On the iPhone and iPad it pushes onto the stack; on the Mac no page fills the window (MB-737), so
-/// it opens the route's panel beside the others.
+#if os(macOS)
+/// A link to a route on the Mac: no page fills the window (MB-737), so it opens the route's panel beside the others.
+/// The iPhone and iPad have a RouteLink of their own (SplitView.swift); a view shared with them pushes with a
+/// NavigationLink there, as it did.
 struct RouteLink<Label: View>: View {
     let route: Route
     @ViewBuilder var label: () -> Label
-    #if os(macOS)
     @Environment(Navigator.self) private var nav: Navigator?
-    #endif
 
     var body: some View {
-        #if os(macOS)
         Button { nav?.open(route) } label: { label() }
-        #else
-        NavigationLink(value: route) { label() }
-        #endif
     }
 }
+#endif
 
 #if os(iOS)
 /// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's

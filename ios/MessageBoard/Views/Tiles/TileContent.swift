@@ -85,7 +85,8 @@ struct TileContent: View {
         case .pane?:
             PaneTile(panel: panel)
         case .profile?:
-            if let handle = panel.content?.handle { NavigationStack { ProfileView(handle: handle) }.id(handle).background { SkyBackground() } }
+            // no stack of its own: the tiles are in one (the iPad's right-hand column, the iPhone's pane), as a thread's are
+            if let handle = panel.content?.handle { ProfileView(handle: handle).id(handle).background { SkyBackground() } }
         case .item?:
             if let id = panel.content?.item { ProjectItemView(id: id).id(id).background { SkyBackground() } }
         case .attachments?:
