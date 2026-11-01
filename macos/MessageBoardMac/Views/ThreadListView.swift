@@ -765,6 +765,7 @@ struct RowClick: NSViewRepresentable {
                 MainActor.assumeIsolated { () -> NSEvent? in
                     guard !event.modifierFlags.contains(.control),                                // ⌃-click: its menu
                           !PanelPickup.holds(event),             // in a panel's top band: PanelPickup's, then the row's (MB-645)
+                          !ZoomedClicks.isMoved(event),          // zoomed, a copy at the moved place: not where it was pressed
                           let probe = all.allObjects.first(where: { $0.owns(event) }) else { return event }
                     switch probe.when {
                     case .picked:

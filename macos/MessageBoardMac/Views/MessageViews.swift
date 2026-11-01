@@ -1102,7 +1102,8 @@ enum PostTextMenus {
         NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
             guard event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
             return MainActor.assumeIsolated {
-                guard let (menu, view) = menu(for: event) else { return event }
+                // zoomed, a copy at the moved place isn't on the post it was pressed on (MB-737)
+                guard !ZoomedClicks.isMoved(event), let (menu, view) = menu(for: event) else { return event }
                 NSMenu.popUpContextMenu(menu, with: event, for: view)
                 return nil
             }
