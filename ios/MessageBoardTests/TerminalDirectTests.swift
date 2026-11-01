@@ -1004,6 +1004,46 @@ final class TerminalDirectTests: XCTestCase {
         let end = Date().addingTimeInterval(seconds)
         while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
     }
+
+    // MB-788: a harness dials 127.0.0.1 and core only; the shipped app is unchanged.
+    func testOnlyTheSignedPointmanAppReachesBeyondThisMac() {
+        let team = "ABCDE12345"
+        XCTAssertTrue(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: team), "Pointman")
+        XCTAssertTrue(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macDev, underTests: false, team: team), "its Debug build")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: true, team: team), "tests, any id")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: nil), "ad hoc")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: ""), "ad hoc")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: "ai.aurelio.keyssmoke.app.56ddbb2c", underTests: false, team: team), "keys-smoke")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: "ai.aurelio.renderbench.app.1234", underTests: false, team: team), "the bench")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: nil, underTests: false, team: team))
+        #if os(macOS)
+        XCTAssertFalse(DirectNetwork.reachesBeyondThisMac, "this test host")
+        #endif
+    }
+
+    func testAHarnessDialsLoopbackAddressesOnly() {
+        XCTAssertTrue(DirectInfo.isLoopback("127.0.0.1"))
+        XCTAssertTrue(DirectInfo.isLoopback("[::1]"))
+        XCTAssertTrue(DirectInfo.isLoopback("localhost"))
+        XCTAssertFalse(DirectInfo.isLoopback("192.168.1.20"))
+        XCTAssertFalse(DirectInfo.isLoopback("fd7a::1"))
+    }
+
+    func testRaceWithoutTheNetworkTriesNeitherALanAddressNorIroh() async {
+        let dialed = NSLock()
+        nonisolated(unsafe) var hosts: [String] = []
+        let info = DirectInfo(port: 7744, addrs: ["192.168.1.20", "fd7a::1"], iroh: "ab", relay: nil)
+        let won = await TermAttach.race(info, id: "term_1", key: TermAttach.key(Self.key), mine: [], dial: { url in
+            dialed.withLock { hosts.append(url.host ?? "") }
+            return FakePath(host: url.host ?? "", node: .refuses, key: Self.key, terminal: "term_1")
+        }, iroh: { _, _ in
+            dialed.withLock { hosts.append("iroh") }
+            throw TerminalProblem("no")
+        }, network: false)
+        XCTAssertNil(won)
+        XCTAssertEqual(dialed.withLock { hosts }, [], "nothing dialed beyond this Mac")
+    }
+
 }
 
 private extension Data {

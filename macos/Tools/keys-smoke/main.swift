@@ -536,7 +536,7 @@ final class SidebarCore: @unchecked Sendable {
     func hits(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
 
     private init(names: [Int: String], values: [String: Any], device: String?) throws {
-        listener = try NWListener(using: .tcp, on: .any)
+        listener = try NWListener(using: .loopbackTCP)
         self.names = names
         self.values = values
         self.device = device
@@ -2540,7 +2540,7 @@ final class SilentCore: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
     init?() {
-        guard let l = try? NWListener(using: .tcp, on: .any) else { return nil }
+        guard let l = try? NWListener(using: .loopbackTCP) else { return nil }
         listener = l
         listener.newConnectionHandler = { [self] c in
             c.start(queue: .global())
