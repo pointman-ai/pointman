@@ -248,10 +248,26 @@ struct KeyPicker: View {
                 case .key(let k)?: ProjectKey(key: k, size: 22)
                 case nil: EmptyView()
                 }
-                Text(r.title).lineLimit(1).layoutPriority(r.titleFirst ? 1 : 0)
-                Spacer(minLength: Space.s)
-                if let why = r.unavailable ?? r.detail {
-                    Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                if r.titleFirst, let why = r.unavailable ?? r.detail {
+                    // the detail whole beside the title, else whole under it: never cut mid-word
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.s) {
+                            Text(r.title).lineLimit(1).fixedSize()
+                            Spacer(minLength: Space.s)
+                            Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.title).lineLimit(1)
+                            Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    Text(r.title).lineLimit(1)
+                    Spacer(minLength: Space.s)
+                    if let why = r.unavailable ?? r.detail {
+                        Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    }
                 }
             }
             .foregroundStyle(r.action ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.primary))
