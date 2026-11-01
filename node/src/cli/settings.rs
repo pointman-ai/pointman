@@ -346,18 +346,18 @@ fn node_key(k: &str) -> Option<&'static crate::nodetoml::Key> {
     k.trim().strip_prefix("node.").and_then(crate::nodetoml::key)
 }
 
-/// node.toml's keys, as `list` shows them.
+/// node.toml's keys (NodeSettings's, nodetoml.rs), as `list` shows them.
 fn node_keys() -> Vec<Key> {
-    crate::nodetoml::KEYS
+    crate::nodetoml::keys()
         .iter()
         .map(|k| Key {
             key: format!("node.{}", k.name),
             kind: k.kind.into(),
             values: vec![],
-            default: serde_json::from_str(k.default).unwrap_or(Value::Null),
+            default: serde_json::from_str(&k.default).unwrap_or(Value::Null),
             doc: k.notes.join(" "),
-            min: (k.kind == "number").then_some(0.0),
-            max: None,
+            min: k.min,
+            max: k.max,
         })
         .collect()
 }
@@ -415,11 +415,12 @@ fn node_toml(cmd: &ConfigCmd, key: Option<&str>) -> Result<()> {
         (ConfigCmd::Unset { .. }, Some(k)) => {
             let name = &k["node.".len()..];
             crate::nodetoml::put(&file, name, None).map_err(anyhow::Error::msg)?;
-            let default = node_key(k).map(|x| x.default).unwrap_or_default();
+            let default = node_key(k).map(|x| x.default.as_str()).unwrap_or_default();
             println!("{k} = {default} (the default)");
         }
         (ConfigCmd::Edit { .. }, Some(k)) => {
-            let example = node_key(k).map(|x| if x.kind == "bool" { "true" } else { x.default }).unwrap_or_default();
+            let example =
+                node_key(k).map(|x| if x.kind == "bool" { "true" } else { x.default.as_str() }).unwrap_or_default();
             bail!(
                 "edit takes node.extensions.<id>; {k} is a line in {}: `pointman config set {k} {example}`",
                 file.display()

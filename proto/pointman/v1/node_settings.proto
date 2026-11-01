@@ -1,0 +1,29 @@
+// A machine's own settings (MB-780, keep-awake's step 0): node.toml's keys, defined here and nowhere else.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/options.proto";
+
+// This machine's node settings: `~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's
+// set), `node.*` on the command line (`pointman config set node.<key>`, `unset`). A field's name is its key in the
+// file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a
+// number named `…_gb` is in GB. Each is optional, as unset is its default. The node reads and writes the file from
+// this message's descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it.
+message NodeSettings {
+  // Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so
+  // its jobs don't wait for it to wake. The display still sleeps; closing the lid still does. Only a Mac.
+  optional bool keep_awake = 1 [(pointman.v1.setting).default = "false"];
+  // Under this much room left on home's disk, a Needs you card for this machine's person, which names
+  // the folders that grew most (node health's `disk`). It clears 2 GB over it.
+  optional double disk_warn_gb = 2 [
+    (buf.validate.field).double = {gte: 0, finite: true},
+    (pointman.v1.setting).default = "50"
+  ];
+  // Under this much room left on home's disk, node health's `disk` part fails.
+  optional double disk_fail_gb = 3 [
+    (buf.validate.field).double = {gte: 0, finite: true},
+    (pointman.v1.setting).default = "20"
+  ];
+}
