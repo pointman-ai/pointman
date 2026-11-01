@@ -187,4 +187,25 @@ final class LiveEventsTests: XCTestCase {
         await loop.value
         XCTAssertEqual(ticks, 1, "on again once back")
     }
+
+    /// An event holds every payload inline, so on the event follower's path a debug build's frames are about this size
+    /// each, on a cooperative thread's small stack. Keep-awake's fields on `Node` (MB-782) grew it until that thread ran
+    /// out (keys-smoke `workflows`, a stack overflow in `BoardEvent.kind(of:)`). A payload that grows past the budget
+    /// fails here first: keep the new field out of the payload, or raise the budget only once the Mac's `workflows` set
+    /// passes in a debug build with it.
+    func testAnEventStaysWithinItsSizeBudget() {
+        let size = MemoryLayout<BoardEvent.TypedEvent>.size
+        print("MemoryLayout<Components.Schemas.Event>.size = \(size) bytes, budget \(Self.eventBudget)")
+        XCTAssertLessThanOrEqual(size, Self.eventBudget, "an event is \(size) bytes, over its budget of \(Self.eventBudget)")
+    }
+
+    /// A page of events is mapped on a thread with a deep stack (DeepStack), not on the follower's 512 KB one.
+    func testAPageIsMappedOnADeepStack() async {
+        let (stack, value) = await DeepStack.run { (Thread.current.stackSize, 42) }
+        XCTAssertGreaterThanOrEqual(stack, DeepStack.size, "the work ran on the deep stack's thread")
+        XCTAssertEqual(value, 42, "and its answer comes back")
+    }
+
+    /// The most bytes an event may take (see testAnEventStaysWithinItsSizeBudget)
+    static let eventBudget = 65_536
 }
