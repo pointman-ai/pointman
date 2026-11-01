@@ -5,7 +5,7 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml                     each machine's: node.keep_awake (MB-577), node.disk_warn_gb and node.disk_fail_gb (MB-746); node.terminal.default, the allowlist (MB-368)
+node.toml                     each machine's: node.keep_awake.* (MB-577, MB-781), node.disk_warn_gb and node.disk_fail_gb (MB-746); node.terminal.default, the allowlist (MB-368)
 extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
@@ -218,21 +218,39 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 
 | Key | Takes | Default | What it does |
 |---|---|---|---|
-| `node.keep_awake` | true, false | false | Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake. The display still sleeps, and closing the lid still does. Only a Mac's node does it; elsewhere it does nothing and says so |
 | `node.disk_warn_gb` | GB, 0 or more | 50 | Under this much room left on the disk home is on, a Needs you card for this machine's person, naming the three folders that grew most; it clears 2 GB over the line. Node health's `disk` part says how much is free and how fast it's going (MB-746) |
 | `node.disk_fail_gb` | GB, 0 or more | 20 | Under this much room left, node health's `disk` part fails (MB-746) |
+| `node.keep_awake.mode` | off, working, always, schedule | off | When the node keeps this machine from sleeping while it's idle (MB-781, [keep-awake.md](keep-awake.md)): never; while an agent run, an extension job, a call or a terminal goes here, and `linger` after; while the node runs; within `windows` |
+| `node.keep_awake.linger` | a time: 90s, 10m, 1h30m | 10m | How long `working` holds after the last work ends |
+| `node.keep_awake.windows` | `[[keep_awake.windows]]` tables: `days`, `from`, `to` | none | `schedule`'s windows, in this machine's time; one that ends before it starts goes on past midnight |
+| `node.keep_awake.on_battery` | true, false | false | Hold on battery too; even then it stops under `stop_below_percent` and in Low Power Mode |
+| `node.keep_awake.stop_below_percent` | 0 to 100 | 20 | On battery, stop under this much charge left (a session started under it carries on) |
+| `node.keep_awake.display` | true, false | false | Keep the display awake too |
+| `node.keep_awake.session.*` | `awake`, `until`, `by`, `why` | none | Over the mode for a while: `awake = true` holds, `false` lets it sleep, until `until` (a TOML date and time), when the node removes it |
 
-- **In the file** the keys have no `node.` (`keep_awake = true`); on the command line they do: `pointman config
-  set node.keep_awake true`, and `unset`. They're written there without core; `--on` is for app settings only.
+- **Defined in proto:** the keys are NodeSettings's fields (`proto/pointman/v1/node_settings.proto`, MB-780): each
+  one's comment is its notes in the file and in `pointman config list --docs`, `(pointman.v1.setting).default` its
+  default, buf.validate its limits; a message field is a table of the file (`[keep_awake]`). nodetoml.rs reads them
+  from the descriptor, and a test fails when its structs and the proto disagree.
+- **In the file** the keys have no `node.` (`[keep_awake]`, `mode = "working"`); on the command line they do:
+  `pointman config set node.keep_awake.mode working`, and `unset` (`unset node.keep_awake.session` takes a table
+  whole). A list of tables is TOML's inline form there: `set node.keep_awake.windows '[{ days = ["mon"], from =
+  "08:00", to = "23:00" }]'`. They're written there without core; `--on` is for app settings only.
+- **The old `keep_awake = true`** (MB-577) moved once, at the node's first start with MB-781, to `[keep_awake]
+  mode = "always"` (`false` was dropped); a bare bool after that is refused with the words of its new form. An
+  older node reading the new file refuses it too, and keeps the machine as off until it's upgraded again.
 - **The node looks every 2 s** (the file's size and time first) for keep_awake, and reads the disk's lines at
   each reading of the disk (every minute), so a change takes effect without a restart.
 - **Setting one keeps the others:** set and unset write the whole file again, each key with its notes, those at
   their default commented out.
-- **A key it doesn't know is an error**, so a typo isn't quietly a Mac that sleeps: the node keeps the Mac
+- **A key it doesn't know is an error**, so a typo isn't quietly a Mac that sleeps: the node keeps the machine
   awake only once the file reads, and node health's `node/awake` part says what's wrong.
-- **On a Mac** the node holds an IOKit power assertion, `PreventUserIdleSystemSleep` (`pmset -g assertions`
-  lists it, with what it's for), from when the setting goes on until it goes off or the node stops; macOS lets go
-  of it when the node exits. Node health shows part `node/awake`, "keeps this Mac awake", while it holds it.
+- **On a Mac** the node holds an IOKit power assertion, `PreventUserIdleSystemSleep` (and
+  `PreventUserIdleDisplaySleep` with `display`; `pmset -g assertions` lists them, with what they're for), while
+  the mode says so; macOS lets go when the node exits, however it does. **On Linux** it holds a logind `sleep:idle`
+  block lock through a `systemd-inhibit` child that ends with the node (`systemd-inhibit --list` shows it). Node
+  health's `node/awake` part says what it does and why ("keeps this Mac awake (working): 2 agent runs"), and the
+  local API's `node.state` has the whole `KeepAwakeStatus` as `awake`.
 - **Defined in proto** (MB-780): the keys are `NodeSettings`'s, in
   [`proto/pointman/v1/node_settings.proto`](../../proto/pointman/v1/node_settings.proto). A field's comment is its
   notes in the file, `(pointman.v1.setting).default` its default, and `buf.validate` its limits, which "takes" says.

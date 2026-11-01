@@ -1273,6 +1273,11 @@ impl Terminals {
     }
 
     /// Where shells' programs' statuses become records.
+    /// Terminals open here now (keep-awake's working mode counts them: awake/).
+    pub fn open_count(&self) -> usize {
+        self.open.lock().unwrap().len()
+    }
+
     pub fn set_needs(&self, sink: Arc<dyn crate::needlink::NeedSink>) {
         let _ = self.needs.set(sink);
     }

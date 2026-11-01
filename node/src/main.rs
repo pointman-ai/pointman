@@ -1384,7 +1384,13 @@ async fn run(a: RunArgs) -> Result<()> {
         }
         .start();
     }
-    // node.keep_awake: a power assertion so this Mac doesn't sleep while it's idle, while it's on (awake.rs, MB-577)
+    // node.toml's [keep_awake]: a power assertion (a Mac) or a logind lock (Linux) while its mode says so (awake/,
+    // MB-577, MB-781); the old `keep_awake = true` moves to `mode = "always"` first, once
+    match nodetoml::move_old(&nodetoml::path()) {
+        Ok(Some(said)) => tracing::info!("keep awake: {said}"),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("keep awake: moving the old keep_awake failed: {e}"),
+    }
     let awake = awake::Keeper::new(awake::path(), awake::power());
     awake.start();
     // fseventsd's memory every 10 minutes, and a Needs you record while it's bloated (health/fseventsd.rs)
@@ -1515,11 +1521,24 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_terminals(terminals.clone(), Duration::from_secs(a.video_no_viewer_secs.max(1)));
     }
     let terminals_stop = terminals.clone();
+    // working mode's work (awake/): agent runs, extension jobs, calls and open terminals, as node health counts them
+    {
+        let (runs, x, t) = (waker.runs.clone(), extensions.clone(), terminals.clone());
+        awake.set_busy(std::sync::Arc::new(move || awake::decide::Busy {
+            runs: runs.running().as_array().map_or(0, Vec::len),
+            jobs: x.as_ref().map_or(0, |x| x.jobs_going(None)),
+            calls: x.as_ref().map_or(0, |x| x.calls_going()),
+            terminals: t.open_count(),
+            ended: None,
+        }));
+    }
     // the local API (MB-730): what an app on this machine asks of this node, with no core in the path
     {
         let (s_sessions, s_extensions, s_stream) = (sessions.clone(), extensions.clone(), stream.clone());
+        let s_awake = awake.clone();
         let state: local::StateFn = std::sync::Arc::new(move || {
             let (sessions, extensions, stream) = (s_sessions.clone(), s_extensions.clone(), s_stream.clone());
+            let awake = s_awake.clone();
             Box::pin(async move {
                 let list = sessions.list_sessions().await.map(|l| l.sessions).unwrap_or_default();
                 let sessions: Vec<serde_json::Value> = list
@@ -1527,7 +1546,9 @@ async fn run(a: RunArgs) -> Result<()> {
                     .map(|s| serde_json::json!({"agent": s.agent.name, "pane": s.pane, "state": s.state, "since": s.since}))
                     .collect();
                 let extensions = extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
-                serde_json::json!({"sessions": sessions, "extensions": extensions, "queue": stream.backlog()})
+                // what keeping this machine awake comes to now (KeepAwakeStatus, as proto JSON)
+                let awake = serde_json::to_value(awake.status()).unwrap_or_default();
+                serde_json::json!({"sessions": sessions, "extensions": extensions, "queue": stream.backlog(), "awake": awake})
             })
         });
         let identity: local::IdentityFn = std::sync::Arc::new(move || {
