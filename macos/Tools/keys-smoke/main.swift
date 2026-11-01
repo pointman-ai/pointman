@@ -1172,7 +1172,16 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         await wheel(window, p, 4)
         let zoomed = capture(window), leaked = (pageScroll.map { scrollsTo[$0, default: 0] } ?? 0) - handed
         let zoomedAt = "zoomed in, a click there goes to \(typeName(ZoomedClicks.target(at: p, in: window)))"
+        // the double-click's presses and releases as the app's event monitors get them: AppKit sends a held-back press
+        // again at the place ZoomedClicks moved it to (`moved`), which can lie over another panel
+        var presses: [String] = []
+        let watcher = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in
+            let at = e.locationInWindow
+            presses.append("\(e.type == .leftMouseDown ? "down" : "up") \(e.clickCount) at \(Int(at.x)),\(Int(at.y))\(ZoomedClicks.isMoved(e) ? " moved" : "") over \(kindName(PanelKeys.panel(at: at, in: window))), keys in \(kindName(nav.panels.focused))")
+            return e
+        }
         await click(window, p, 2)
+        if let watcher { NSEvent.removeMonitor(watcher) }
         let refitted = await steady(window, [p, q])
         keep(fitted, "image-\(Int(z * 100))-1-fit")
         keep(zoomed, "image-\(Int(z * 100))-2-scrolled-in")
@@ -1183,7 +1192,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         if !(held <= 6 && grew >= 15 && back <= 6 && leaked == 0 && pageScroll != nil) {
             let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
                                         colour(zoomed, window, q), colour(refitted, window, q))
-            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls; \(met); \(zoomedAt), and after the double-click the focused panel is \(kindName(nav.panels.focused))")
+            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls; \(met); \(zoomedAt); the double-click: \(presses.joined(separator: ", ")); after it the focused panel is \(kindName(nav.panels.focused))")
         }
     }
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
