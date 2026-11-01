@@ -89,7 +89,7 @@ import SwiftUI
     let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"]
     @MainActor func shoot(_ name: String, _ scroll: NSScrollView) async {
         guard let shots, let root = window.contentView?.superview else { return }
-        let look = UserDefaults.standard.string(forKey: Look.key)
+        let look = UserDefaults.standard.string(forKey: Look.key), keptApp = NSApp.appearance
         UserDefaults.standard.removeObject(forKey: Look.key)
         for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
@@ -104,7 +104,7 @@ import SwiftUI
                 try? png.write(to: URL(fileURLWithPath: shots).appendingPathComponent("sideheader-\(name)-\(scheme).png"))
             }
         }
-        NSApp.appearance = nil
+        NSApp.appearance = keptApp                                             // what it found: the smoke's pin (main.swift)
         window.appearance = nil
         if let look { UserDefaults.standard.set(look, forKey: Look.key) }
         ActiveLook.shared.reload()

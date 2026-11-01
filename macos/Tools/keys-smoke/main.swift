@@ -3560,6 +3560,7 @@ struct TaskSmokeStub: ClientTransport {
     guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
     let look = UserDefaults.standard.string(forKey: Look.key)
     UserDefaults.standard.removeObject(forKey: Look.key)
+    let keptApp = NSApp.appearance
     for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         NSApp.appearance = NSAppearance(named: appearance)
         window.appearance = NSAppearance(named: appearance)
@@ -3569,7 +3570,7 @@ struct TaskSmokeStub: ClientTransport {
             try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(name)-\(scheme).png"))
         }
     }
-    NSApp.appearance = nil
+    NSApp.appearance = keptApp                                                 // what it found: the smoke's pin (above)
     window.appearance = nil
     if let look { UserDefaults.standard.set(look, forKey: Look.key) }
     ActiveLook.shared.reload()
@@ -5133,9 +5134,14 @@ Task { @MainActor in
         // so ↓ goes past it first; the servers follow
         await press("down", window: settingsWindow, gap: 0.6)
         let refAt = settingsNav.keysAt ?? "nowhere"
-        var mcpAt: [String] = []
-        for key in ["down", "down", "down"] {
+        /// one step in a direction, past any link stops (a row's machine, who and auth links come after it)
+        @MainActor func step(_ key: String) async {
             await press(key, window: settingsWindow, gap: 0.6)
+            for _ in 0..<4 where settingsNav.keysAt?.contains(".ref.") == true { await press(key, window: settingsWindow, gap: 0.6) }
+        }
+        var mcpAt: [String] = []
+        for _ in 0..<3 {
+            await step("down")
             mcpAt.append(settingsNav.keysAt ?? "nowhere")
         }
         await press("enter", window: settingsWindow, gap: 0.8)
@@ -5158,7 +5164,7 @@ Task { @MainActor in
         let beforeEscAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
         await press("escape", window: settingsWindow, gap: 0.8)
         let cancelledTo = settingsNav.keysAt ?? "nowhere"
-        await press("up", window: settingsWindow, gap: 0.6)
+        await step("up")
         await press("enter", window: settingsWindow, gap: 0.8)
         let editAt = settingsNav.keysAt ?? "nowhere"
         await press("escape", window: settingsWindow, gap: 0.8)
