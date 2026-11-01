@@ -38,6 +38,8 @@ use crate::types::pool;
 pub const KIND: &str = "node.settings.update";
 /// Why an update made from an older copy of the file is refused.
 pub const CHANGED: &str = "node.toml changed since it was read";
+/// Why an update of a file that doesn't read is refused: written over, what the person typed would be lost unseen.
+pub const UNREAD: &str = "node.toml doesn't read, so nothing was changed";
 /// How often an update of the report goes to core, at most.
 pub const EVERY: std::time::Duration = crate::awake::EVERY;
 /// How far `awake.until` moves before it's news.
@@ -363,8 +365,9 @@ fn answer(read: &Result<NodeToml, String>, bytes: &[u8], awake: KeepAwakeStatus,
 
 /// `node.settings.update`: the fields `update_mask` names from `settings`, if the file is still at `version` (none:
 /// over whatever it holds). Checked as reading the file checks it, and written whole, its notes with it; then the
-/// keeper looks at once, and the answer is the file and what it does after that look. A file that can't be read is
-/// written again from its defaults, as `pointman config set` does (nodetoml::put).
+/// keeper looks at once, and the answer is the file and what it does after that look. A file that doesn't read is
+/// refused, left as it is ([`UNREAD`]): this job is sent from away from the machine, so unlike `pointman config set`
+/// (nodetoml::put) nobody would see what writing it again from its defaults took out. No file is its defaults.
 pub fn update(file: &Path, keeper: &Keeper, p: &NodeSettingsUpdateParams) -> Outcome {
     // between the keeper's looks: one that ends a session rewrites the file, and would write over this change
     if let Err(out) = keeper.between_looks(|| change(file, keeper, p)) {
@@ -377,14 +380,21 @@ pub fn update(file: &Path, keeper: &Keeper, p: &NodeSettingsUpdateParams) -> Out
     Outcome { status: "done", message: changed, result: Some(answer(&read, &bytes, keeper.status(), false)) }
 }
 
-/// The file read, its version checked, the mask taken, checked, and written; or why not, as the job ends.
+/// The file read, its version checked, the file refused if it doesn't read, the mask taken, checked, and written; or
+/// why not, as the job ends.
 fn change(file: &Path, keeper: &Keeper, p: &NodeSettingsUpdateParams) -> Result<(), Outcome> {
     let (bytes, read) = nodetoml::read_bytes(file);
     if p.version.as_deref().is_some_and(|v| v != version(&bytes)) {
         let result = answer(&read, &bytes, keeper.status(), true);
         return Err(Outcome { status: "failed", message: CHANGED.into(), result: Some(result) });
     }
-    let mut keys = read.map(|t| t.table()).unwrap_or_default();
+    let mut keys = match &read {
+        Ok(t) => t.table(),
+        Err(why) => {
+            let result = answer(&read, &bytes, keeper.status(), false);
+            return Err(Outcome { status: "failed", message: format!("{UNREAD}: {why}"), result: Some(result) });
+        }
+    };
     let none = NodeSettings::default();
     masked(&mut keys, p.settings.as_option().unwrap_or(&none), &p.update_mask).map_err(refused)?;
     let t = nodetoml::from_table(keys).map_err(refused)?;
@@ -749,6 +759,45 @@ why = "rendering the shorts"
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("[keep_awake.session] needs `awake = true`"), "{}", out.message);
         assert_eq!(std::fs::read_to_string(&g).unwrap(), "");
+    }
+
+    /// A file that doesn't read (a typo in a value, broken TOML, bytes that aren't UTF-8), at its version or with none:
+    /// refused in the file's words, left byte for byte, and answered with its version and what keeping the machine
+    /// awake comes to, but no settings. No file at all is its defaults, and the change.
+    #[test]
+    fn a_file_that_doesn_t_read_is_refused_and_left_byte_for_byte() {
+        let session = json!({"awake": true, "until": "2099-11-01T09:00:00Z", "by": {"name": "loupe"}});
+        let typo: &[u8] = b"disk_warn_gb = 30\n\n[keep_awake]\nmode = \"alwasy\"\n";
+        let broken: &[u8] = b"disk_warn_gb = 30\n\n[keep_awake\nmode = \"always\"\n";
+        let not_utf8: &[u8] = b"disk_warn_gb = 30\n# caf\xe9\n";
+        for (name, bytes) in [("typo", typo), ("broken", broken), ("bytes", not_utf8)] {
+            let f = scratch(&format!("unread-{name}"));
+            std::fs::write(&f, bytes).unwrap();
+            let k = Keeper::new(f.clone(), None);
+            k.look();
+            let at = version(bytes);
+            let why = nodetoml::read(&f).unwrap_err();
+            for v in [Some(at.as_str()), None] {
+                let out = update(&f, &k, &job(json!({"keepAwake": {"session": session}}), &["keep_awake.session"], v));
+                assert_eq!(out.status, "failed", "{name}");
+                assert_eq!(out.message, format!("{UNREAD}: {why}"), "{name}");
+                let r = out.result.unwrap();
+                assert_eq!(r["settings"], Value::Null, "{name}: no settings");
+                assert_eq!(r["version"], at.as_str(), "{name}");
+                assert_eq!(r["conflict"], Value::Null, "{name}: not a conflict");
+                assert_eq!(r["awake"], jobparams::value(&k.status()), "{name}");
+                assert_eq!(std::fs::read(&f).unwrap(), bytes, "{name}: left byte for byte");
+            }
+        }
+
+        // no file: its defaults, and the change
+        let g = scratch("unread-none");
+        let k = Keeper::new(g.clone(), None);
+        k.look();
+        let out = update(&g, &k, &job(json!({"diskWarnGb": 40}), &["disk_warn_gb"], Some(&version(b""))));
+        assert_eq!(done(&out)["settings"], json!({"disk_warn_gb": 40}));
+        let t = nodetoml::read(&g).unwrap();
+        assert_eq!(t, NodeToml { disk_warn_gb: Some(40.0), ..Default::default() });
     }
 
     /// The fixture's job (proto/fixtures/jobs/node.settings.update.json), as the stream carries it: written as the
