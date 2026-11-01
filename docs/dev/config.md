@@ -233,6 +233,12 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 - **On a Mac** the node holds an IOKit power assertion, `PreventUserIdleSystemSleep` (`pmset -g assertions`
   lists it, with what it's for), from when the setting goes on until it goes off or the node stops; macOS lets go
   of it when the node exits. Node health shows part `node/awake`, "keeps this Mac awake", while it holds it.
+- **Defined in proto** (MB-780): the keys are `NodeSettings`'s, in
+  [`proto/pointman/v1/node_settings.proto`](../../proto/pointman/v1/node_settings.proto). A field's comment is its
+  notes in the file, `(pointman.v1.setting).default` its default, and `buf.validate` its limits, which "takes" says.
+  The node reads and writes the file, and `pointman config` lists its keys, from that descriptor
+  ([`node/src/nodetoml.rs`](../../node/src/nodetoml.rs)). A new key is a field there and in `NodeToml`: a test fails
+  while they differ, and another while node/settings.toml's node.toml group does.
 - How it's built: [`node/src/awake.rs`](../../node/src/awake.rs). The rest of node.toml (the terminal's default,
   the allowlist) comes with MB-368.
 

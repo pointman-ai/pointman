@@ -242,6 +242,65 @@ def test_a_fetch_that_fails_goes_by_the_relay_and_the_upload_clears_held_on(core
     assert c.get("/api/status", headers=james).json()["counts"]["stored_bytes"] == len(data)
 
 
+def relayed(c, conn, studio, mac, tid, data: bytes) -> tuple[int, dict, dict]:
+    """A small file by the relay, to its post: the offer, a fetch that fails, the upload, the fetch from core. Job 1's
+    id, the upload and the last fetch."""
+    sha = hashlib.sha256(data).hexdigest()
+    one = deliver(c, studio, thread_id=tid).json()["id"]
+    finish(c, studio, one, **offered(sha, len(data), "pt14.txt"))
+    finish(c, mac, jobs(conn)[-1]["id"], "failed", "couldn't reach studio: 8 tries over 61 s")
+    up = jobs(conn)[-1]
+    assert upload(c, studio, data, "text/plain") == sha
+    finish(c, studio, up["id"], sha256=sha, size=len(data))
+    fetch = jobs(conn)[-1]
+    assert (fetch["kind"], fetch["machine"]) == ("file.fetch", "mac-m4")
+    finish(c, mac, fetch["id"], path="/Users/j/Pointman/Inbox/pt14.txt", sha256=sha, via="relay")
+    return one, jobs(conn)[-2], jobs(conn)[-1]
+
+
+def posted(c, james, tid) -> list[str]:
+    return [m["body"] for m in c.get(f"/api/threads/{tid}", headers=james).json()["posts"] if m["id"] != tid]
+
+
+def test_a_report_after_an_uploads_end_neither_opens_it_again_nor_posts_twice(core):
+    """PFE-91: nixos's node said its upload's last progress ("100%") just as it reported it done. Read before the done
+    and written after, that progress took the job back to running and its result back to one without `next`, so the
+    node's restart hours later ran it again, and core chained a fetch and posted the delivery a second time. A report
+    after a job's end changes nothing: no second fetch, no second post."""
+    c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
+    with node(c, studio, STUDIO), node(c, mac, MAC):
+        one, up, fetch = relayed(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
+        assert up["status"] == "done" and up["result"]["next"] == f"job_{fetch['id']}"
+        before = jobs(conn)
+        # the last progress, late; then the node, restarted, runs it again: running, and done
+        r = c.patch(f"/api/requests/{up['id']}", headers=studio,
+                    json={"progress": 100, "message": "uploading pt14.txt to the board: 100%"})
+        assert r.status_code == 200 and r.json()["status"] == "done", r.text
+        finish(c, studio, up["id"], "running")
+        finish(c, studio, up["id"], sha256=up["result"]["sha256"], size=up["result"]["size"])
+        assert jobs(conn) == before, "no job changed, and none was added"
+    assert c.get(f"/api/deliveries/{one}", headers=james).json()["jobs"] == 4
+    assert len(posted(c, james, tid)) == 1
+
+
+def test_a_delivery_posts_once_though_a_job_of_it_ends_again(core):
+    """Core's last guard (PFE-91): a delivery's job open again without `next` (as the race left nixos's upload, and
+    rows from before the fix may still be) chains another fetch when it ends again, but that fetch's record is the
+    post it made already: nobody is named, nor woken, a second time."""
+    c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
+    with node(c, studio, STUDIO), node(c, mac, MAC):
+        one, up, fetch = relayed(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
+        [first] = posted(c, james, tid)
+        conn.execute("UPDATE requests SET status = 'running', result = NULL WHERE id = ?", (up["id"],))
+        finish(c, studio, up["id"], sha256=up["result"]["sha256"], size=up["result"]["size"])
+        again = jobs(conn)[-1]
+        assert again["kind"] == "file.fetch" and again["id"] != fetch["id"]
+        finish(c, mac, again["id"], path="/Users/j/Pointman/Inbox/pt14.txt", sha256=up["result"]["sha256"],
+               via="already")
+    assert posted(c, james, tid) == [first]
+    assert jobs(conn)[-1]["result"]["delivered"]["message_id"] == fetch["result"]["delivered"]["message_id"]
+
+
 def test_no_relay_when_the_receiver_says_so_and_a_failure_wakes_nobody(core):
     """file.fetch failed with relay: false (D's disk is full, say): no upload, the delivery fails, and one line says
     so in its thread with no mention. A failed offer posts the same way."""

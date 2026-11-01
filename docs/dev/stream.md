@@ -129,7 +129,8 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 - `id` is the request's id in core's log. Core marks it running and this node's before sending it,
   exactly as `POST /v1/node/requests/claim` does.
 - The node does it and reports with calls to `PATCH /v1/node/requests/{id}` (`progress`, then `done` or
-  `failed`), the endpoint the Python node already uses.
+  `failed`), the endpoint the Python node already uses. A report that lands after the end changes nothing
+  (server.md), so a late progress can't leave the job running to be sent again at the next reconnect.
 - **Nothing is lost on a reconnect:** after `hello`, core sends again every command still running
   under this node's name. A node treats an `id` it has seen as the same job, not a new one. A run step
   (`workflow.run`) is the exception: never sent twice, failed unless the hello's `runSteps` names it.

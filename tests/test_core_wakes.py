@@ -1255,3 +1255,45 @@ def test_a_run_knows_the_person_whose_post_started_it(core):
         cmd = next_command(core, ws)
         assert cmd["kind"] == "agent.prompt" and cmd["params"]["handle"] == "scene", queue(core, cmd)
         assert cmd["params"].get("person") is None, cmd["params"]
+
+
+def test_a_run_whose_agent_is_gone_is_ended_by_core(tmp_path, monkeypatch):
+    """MB-785 (cairn, thread 4555 [30072]): only a node ends a run, so one whose agent left the board went on for
+    good: run 105, @loft-pipeline's (a session's agent with no registry row), stopping since 30 Sep and still at work
+    in Runs. Core's janitor ends a gone or despawned agent's run once it has been quiet an hour, and no other."""
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    make_token(tmp_path, "scene", "member", "agent")
+    conn = db.connect(tmp_path / "board.db")
+    try:
+        conn.execute("""INSERT INTO members (handle, name, kind, session_id, created_at)
+                        VALUES ('loft', 'Loft', 'agent', 'S-old', 0)""")                  # out of the registry
+        conn.execute("INSERT INTO members (handle, name, kind, despawned_at, created_at) VALUES ('gone', 'Gone', 'agent', 5, 0)")
+        ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('loft', 'gone', 'scene')").fetchall())
+        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, mcp, resident,
+                        limits, behaviors, source, updated_at)
+                        VALUES (?, 1, {names.machine_number(conn, 'studio')}, '~/x', 'claude', 'board', 1, '{{}}', '[]', 'core', 1)""",
+                     (ids["scene"],))
+        now = 100_000.0
+        runs = {}
+        for name, handle, status, started, activity in (
+                ("stuck", "loft", "cancelling", 10.0, None),           # run 105's case
+                ("despawned", "gone", "running", 10.0, now - 7200),
+                ("recent", "loft", "running", 10.0, now - 60),          # said something a minute ago: kept
+                ("registered", "scene", "running", 10.0, None),         # its node ends it
+                ("done", "loft", "done", 10.0, None)):
+            runs[name] = conn.execute("""INSERT INTO agent_runs (member_id, status, started_at, activity_at)
+                                         VALUES (?, ?, ?, ?) RETURNING id""",
+                                      (ids[handle], status, started, activity)).fetchone()[0]
+        assert waking.end_unreachable(conn, now=now) == sorted([runs["stuck"], runs["despawned"]])
+        got = {r["id"]: r for r in conn.execute("SELECT id, status, finished_at, error FROM agent_runs")}
+        for name in ("stuck", "despawned"):
+            assert (got[runs[name]]["status"], got[runs[name]]["finished_at"]) == ("cancelled", now)
+            assert got[runs[name]]["error"] == waking.GONE
+        assert [got[runs[n]]["status"] for n in ("recent", "registered", "done")] == ["running", "running", "done"]
+        assert waking.end_unreachable(conn, now=now) == []                              # once
+        assert waking.end_unreachable(conn, now=now + 3600) == [runs["recent"]]           # quiet an hour now
+    finally:
+        conn.close()

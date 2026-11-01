@@ -106,8 +106,18 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(10);
 /// How long one look at the extensions' folders waits on them: a folder macOS holds while it asks whether
 /// the node may open it (a development copy linked into ~/Documents) is passed over until it answers.
 const LOOK_WAIT: Duration = Duration::from_secs(3);
-/// How often each extension's credentials are counted from the vault (MB-154's minute).
-const CREDENTIALS_EVERY: Duration = Duration::from_secs(60);
+/// How often each extension's credentials are counted from the vault anyway (MB-154; an hour since VEL-15): a `vault`
+/// frame, the stream coming up and an extension starting each count them at once, so this only catches what they miss.
+/// It's also core's backstop for sealing: each count's `GET /v1/node/vault` has core seal the extension's items this
+/// machine has no seal of yet, by a machine that holds them and is online then (ext_vault.follow, MB-585). So an item
+/// none of its holders was online to seal when the extension came here is sealed within the hour after one is, even
+/// if nothing else changes (velocity, thread 28818 [30062]). Keep it counting every hour, whatever else asks.
+const CREDENTIALS_EVERY: Duration = Duration::from_secs(3600);
+/// How long a re-count waits after what asked for it, so a burst of vault changes is one count of every extension.
+const RECOUNT_SETTLE: Duration = Duration::from_secs(2);
+/// How long an extension that started is waited for to be running, to count its credentials then (VEL-15): one slower
+/// than this is counted at the hour.
+const RUNNING_WAIT: Duration = Duration::from_secs(600);
 /// How long a new version gets to start beside the old one before it's given up (START_WAIT).
 const START_WAIT: Duration = Duration::from_secs(30);
 /// What each extension with `[sessions]` gets to prepare a run: a run never waits longer on one.
@@ -364,6 +374,10 @@ pub struct Extensions {
     /// the seals of the vault this node keeps, and the journal its uses go in (MB-730, vault_cache.rs)
     vault_cache: Arc<VaultCache>,
     journal: Arc<Journal>,
+    /// a count of every extension's credentials wanted soon ([`Extensions::recount`], VEL-15): one waiting at most,
+    /// and what [`Extensions::start`] counts them on
+    recount_ask: mpsc::Sender<()>,
+    recount_asked: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 /// What an extension's settings were when it was started: its config.toml as it was read (None when there
@@ -566,6 +580,7 @@ impl Extensions {
         let journal = Journal::new(&opts.state_dir);
         let offline = crate::config::vault_offline(Some(&opts.agent_config));
         let vault_cache = VaultCache::new(&opts.state_dir, journal.clone(), offline);
+        let (recount_ask, recount_asked) = mpsc::channel(1);
         Arc::new(Extensions {
             opts,
             stream,
@@ -606,6 +621,8 @@ impl Extensions {
             calls: std::sync::OnceLock::new(),
             vault_cache,
             journal,
+            recount_ask,
+            recount_asked: Mutex::new(Some(recount_asked)),
         })
     }
 
@@ -1107,11 +1124,22 @@ impl Extensions {
         Some(host)
     }
 
-    /// Starts what's wanted, and keeps up with it every 10 s; counts credentials every minute.
+    /// Starts what's wanted, and keeps up with it every 10 s; counts credentials when asked to
+    /// ([`Extensions::recount`]), as each extension with credentials is running, and every hour.
     pub fn start(self: &Arc<Self>) {
         self.panes.start();
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
         *self.events.lock().unwrap() = Some(tx);
+        if let Some(mut asked) = self.recount_asked.lock().unwrap().take() {
+            let me = self.clone();
+            tokio::spawn(async move {
+                while asked.recv().await.is_some() {
+                    tokio::time::sleep(RECOUNT_SETTLE).await;
+                    while asked.try_recv().is_ok() {} // asked again while it settled: this count is theirs too
+                    me.refresh_credentials().await;
+                }
+            });
+        }
         let me = self.clone();
         tokio::spawn(async move {
             let mut counted = Instant::now() - CREDENTIALS_EVERY;
@@ -1235,6 +1263,7 @@ impl Extensions {
                 continue;
             }
             new.start();
+            self.count_once_running(&new);
             match old {
                 None => {
                     self.hosts.lock().unwrap().insert(id.clone(), new.clone());
@@ -1330,6 +1359,7 @@ impl Extensions {
             }
             None => {
                 new.start();
+                self.count_once_running(&new);
                 format!("started {id} {} again", new.manifest.version())
             }
         };
@@ -2416,6 +2446,26 @@ impl Extensions {
             .unwrap_or_default())
     }
 
+    /// Counts every extension's credentials soon (VEL-15): asks made within [`RECOUNT_SETTLE`] of each other are one
+    /// count, and one made while a count is going gets another after it. Never waits.
+    pub fn recount(&self) {
+        let _ = self.recount_ask.try_send(()); // full: a count is asked for already
+    }
+
+    /// Counts every extension's credentials once `host` is running (VEL-15), not at the hour: the count passes over
+    /// one still starting, and a start returns before it's running (a Python extension on a loaded Mac takes seconds).
+    fn count_once_running(self: &Arc<Self>, host: &Arc<Host>) {
+        if host.manifest.credentials.is_empty() {
+            return;
+        }
+        let (me, host) = (self.clone(), host.clone());
+        tokio::spawn(async move {
+            if host.wait_ready(RUNNING_WAIT).await {
+                me.recount();
+            }
+        });
+    }
+
     /// Counts each extension's credentials (MB-154): how many of the vault's items this machine
     /// holds match each form's `item`.
     pub async fn refresh_credentials(&self) {
@@ -2736,10 +2786,11 @@ impl Extensions {
     pub fn follow_vault(self: &Arc<Self>, stop: watch::Receiver<bool>) {
         let nudge = Arc::new(tokio::sync::Notify::new());
         {
-            let (cache, nudge) = (self.vault_cache.clone(), nudge.clone());
+            let (cache, nudge, recount) = (self.vault_cache.clone(), nudge.clone(), self.recount_ask.clone());
             self.stream.on_vault_frames(Arc::new(move || {
                 cache.changed();
                 nudge.notify_one();
+                let _ = recount.try_send(()); // what's held may have changed: the credentials are counted again (VEL-15)
             }));
             let cache = self.vault_cache.clone();
             self.stream.on_refused(Arc::new(move || cache.refused()));
@@ -2757,6 +2808,7 @@ impl Extensions {
                     Ok(()) = up.changed() => {
                         if *up.borrow_and_update() {
                             x.vault_cache.up();
+                            x.recount(); // a frame sent while it was down is lost: count again (VEL-15)
                         } else {
                             x.vault_cache.down();
                             continue;

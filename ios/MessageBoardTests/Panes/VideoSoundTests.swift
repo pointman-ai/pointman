@@ -17,7 +17,13 @@ final class VideoSoundTests: XCTestCase {
     /// AAC-LC, 48 kHz, mono, 9 bytes: a 7-byte header and 2 of payload
     static let adts = Data([0xFF, 0xF1, 0x4C, 0x40, 0x01, 0x3F, 0xFC, 0x21, 0x10])
 
+    override func setUp() {
+        super.setUp()
+        TermAttach.network = { true }                                   // fakes dial; a test build lists no LAN otherwise
+    }
+
     override func tearDown() {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
         VideoFeed.makeSound = { _ in SoundPlayer() }
         VideoFeed.ownAddresses = LocalAddresses.mine
         super.tearDown()

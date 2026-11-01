@@ -2,6 +2,16 @@ import AppKit
 import Network
 import SwiftUI
 
+extension NWParameters {
+    /// TCP on 127.0.0.1 only: a listener on `.any` is on every interface, and macOS asks James whether this ad hoc
+    /// build may "find devices on local networks" (MB-788). Loopback needs no permission.
+    static var loopbackTCP: NWParameters {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        return parameters
+    }
+}
+
 // A reply box's credential form and its sign-in outlive the page it opens (James, thread 17421 [18748]: `/github add`'s
 // form closed as GitHub's page opened beside the thread, and the code to type there went with it; EXT-64). Against a core
 // of its own over HTTP, where the form's calls go (VaultWrite): the GitHub extension on mac-m4, whose form signs in. In a
@@ -45,7 +55,7 @@ final class SignInCore: @unchecked Sendable {
     /// GitHub says yes to a waiting sign-in: its next state is done
     func approve(_ id: String) { _ = lock.withLock { approved.insert(id) } }
 
-    private init() throws { listener = try NWListener(using: .tcp, on: .any) }
+    private init() throws { listener = try NWListener(using: .loopbackTCP) }
 
     static func start() async -> SignInCore? {
         guard let core = try? SignInCore() else { return nil }

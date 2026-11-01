@@ -475,6 +475,24 @@ mod tests {
         files_match("node-toml");
     }
 
+    /// node.toml's group is NodeSettings's (MB-780, proto/pointman/v1/node_settings.proto): its keys in their order,
+    /// each one's type and default as the descriptor has them.
+    #[test]
+    fn node_toml_is_node_settings() {
+        let listed: Vec<(String, Kind, Option<toml::Value>)> =
+            group("node-toml").unwrap().setting.iter().map(|s| (s.key.clone(), s.kind, s.default.clone())).collect();
+        let proto: Vec<(String, Kind, Option<toml::Value>)> = crate::nodetoml::keys()
+            .iter()
+            .map(|k| {
+                let kind = if k.kind == "bool" { Kind::Bool } else { Kind::Number };
+                let default =
+                    toml::from_str::<toml::Table>(&format!("v = {}", k.default)).ok().and_then(|mut t| t.remove("v"));
+                (k.name.clone(), kind, default)
+            })
+            .collect();
+        assert_eq!(listed, proto, "node/settings.toml's node.toml group: as NodeSettings has it (key, type, default)");
+    }
+
     // ------------------------------------------------------------ pointman run
 
     #[test]

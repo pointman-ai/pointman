@@ -202,7 +202,8 @@ def test_the_journal_refuses_a_use_for_anyone_but_an_extension_on_that_node(env)
 
 
 def test_a_nodes_stream_hears_when_its_workspaces_vault_changes(core):  # noqa: F811
-    """pg.VAULT, from the vault tables' trigger: a new version ready, a grant taken away, a revoke."""
+    """pg.VAULT, from the vault tables' trigger: a new version ready, a grant taken away, a seal added to a version
+    (a reseal: the node counts its credentials again, VEL-15), a revoke."""
     from messageboard.server import names, robots, vault
 
     c, data = core["c"], core["data"]
@@ -226,8 +227,18 @@ def test_a_nodes_stream_hears_when_its_workspaces_vault_changes(core):  # noqa: 
             vault.give(conn, "rota.work", robot, jid)
         second = vault_frame(ws, lambda: _take(conn, robot, jid))
         assert second["version"] > first["version"]
+        resealed = vault_frame(ws, lambda: _reseal(conn, "rota.work", "laptop"))
+        assert resealed["version"] > second["version"]
         third = vault_frame(ws, lambda: _revoke(conn, jid))
-        assert third["version"] > second["version"]
+        assert third["version"] > resealed["version"]
+
+
+def _reseal(conn, name, machine):
+    from messageboard.server import names, vault
+
+    with db.transaction(conn):
+        conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, ?)",
+                     (vault.current(conn, name)["id"], names.machine_number(conn, machine), f"sealed for {machine}"))
 
 
 def _take(conn, robot, jid):

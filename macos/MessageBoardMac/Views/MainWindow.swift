@@ -130,6 +130,7 @@ struct BoardSplitView: View {
             }
         }
         .onChange(of: columns) { _, now in if now == .all { fold.folded = false } }   // you opened it yourself
+        .modifier(SplitWatchers())
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search the board")
         .searchFocused($searchFocused)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
@@ -159,31 +160,9 @@ struct BoardSplitView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.engagements.pause(false)
         }
-        // what you're looking at goes to every pane, and with each open
-        .onChange(of: nav.thread, initial: true) { _, thread in
-            model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
-        }
-        .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
-        .overlay(alignment: .bottom) {
-            VStack(spacing: 0) {
-                NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
-                PinsUndoToast()                                      // "Pinned · Undo" (MB-624)
-                ArrangedToast(sync: nav.layoutSync(model))
-            }
-            .animation(.smooth, value: nav.layoutSync(model).arranged?.by)
-            .animation(.smooth, value: model.needsPending)
-            .animation(.smooth, value: model.pins.undo)
-        }
+        .overlay(alignment: .bottom) { SplitToasts() }
         .machineKeyCheck(model)                     // MB-274: a machine key checked before sealing to it
         .task { await Notifier.requestPermission() }
-        .onChange(of: model.inboxUnread) { old, new in
-            Notifier.badge(new)
-            if new > old, let api = model.api {
-                let needs = Set((model.needsYouCache ?? []).map(\.id))
-                Task { await Notifier.check(api, openThread: nav.thread, needs: needs) }
-            }
-        }
-        .onChange(of: model.needsRecords) { _, records in Task { await Notifier.records(records) } }
         // back in front: with live events the counts are current, so this goes with the others (MB-311)
         .onChange(of: active) { _, now in
             if now == .key, !model.liveUpdates { Task { await model.refreshBoard() } }       // events carry the badges
@@ -500,6 +479,49 @@ enum FullScreenToolbar {
 final class FullScreenState {
     static let shared = FullScreenState()
     var on = false
+}
+
+/// What the split view follows that changes as threads open, in a modifier of its own (VEL-2): its reads are its own
+/// body's, not BoardSplitView's. Read in BoardSplitView's body, each open (the thread, the page's state, an unread count,
+/// the layout core sent back) evaluated that body again, and SwiftUI gave each of the split view's columns its root view
+/// again, so the thread's pane measured all it shows anew, its rows too (render-bench: ~25 ms an open of a 60-post thread).
+private struct SplitWatchers: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    func body(content: Content) -> some View {
+        content
+            // what you're looking at goes to every pane, and with each open
+            .onChange(of: nav.thread, initial: true) { _, thread in
+                model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
+            }
+            .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
+            .onChange(of: model.inboxUnread) { old, new in
+                Notifier.badge(new)
+                if new > old, let api = model.api {
+                    let needs = Set((model.needsYouCache ?? []).map(\.id))
+                    Task { await Notifier.check(api, openThread: nav.thread, needs: needs) }
+                }
+            }
+            .onChange(of: model.needsRecords) { _, records in Task { await Notifier.records(records) } }
+    }
+}
+
+/// The undo toasts at the foot of the window, a view of their own for the same reason as SplitWatchers.
+private struct SplitToasts: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        VStack(spacing: 0) {
+            NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
+            PinsUndoToast()                                      // "Pinned · Undo" (MB-624)
+            ArrangedToast(sync: nav.layoutSync(model))
+        }
+        .animation(.smooth, value: nav.layoutSync(model).arranged?.by)
+        .animation(.smooth, value: model.needsPending)
+        .animation(.smooth, value: model.pins.undo)
+    }
 }
 
 /// The window's header over a column, as something to drag the window by: with the title gone from the

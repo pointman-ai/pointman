@@ -97,6 +97,12 @@ struct DirectInfo: Equatable {
 
     func lan(_ kind: DirectKind) -> [URL] { addrs.compactMap { url($0, kind) } }
 
+    /// The machine's addresses that are this Mac's own loopback (127.x, ::1): the only ones a harness dials.
+    static func isLoopback(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return h == "::1" || h.hasPrefix("127.")
+    }
+
     /// `ws://192.168.1.20:7744/term`, `ws://[fd7a::1]:7744/video`: only what an address is made of (no
     /// zone, no host names), since core checks the shape and not what's in it.
     func url(_ host: String, _ kind: DirectKind = .terminal) -> URL? {
@@ -147,6 +153,10 @@ enum DirectLine {
 /// Attaching on a path: the node's hello with its challenge, this app's challenge and proof, then the
 /// node's proof, which is checked before anything is trusted to the path.
 enum TermAttach {
+    /// Whether `race` lists the machine's addresses and iroh: `DirectNetwork.reachesBeyondThisMac`, so a test build
+    /// reaches only 127.0.0.1 unless a test that dials fakes says otherwise (`TermAttach.network = { true }`).
+    nonisolated(unsafe) static var network: @Sendable () -> Bool = { DirectNetwork.reachesBeyondThisMac }
+
     /// HKDF-SHA256 of the terminal's (or video pane's) key, no salt, the kind's info: never the key the
     /// frames are sealed with.
     static func key(_ terminal: SymmetricKey, _ kind: DirectKind = .terminal) -> SymmetricKey {
@@ -212,14 +222,18 @@ enum TermAttach {
     /// that didn't, and why.
     static func race(_ direct: DirectInfo, id: String, key: SymmetricKey, _ kind: DirectKind = .terminal, mine: Set<String>,
                      dial: @escaping (URL) -> TermSocket,
-                     iroh: @escaping @Sendable (String, String?) async throws -> TermSocket, why: Why? = nil) async -> (socket: TermSocket, path: TermPath)? {
+                     iroh: @escaping @Sendable (String, String?) async throws -> TermSocket, why: Why? = nil,
+                     network: Bool = TermAttach.network()) async -> (socket: TermSocket, path: TermPath)? {
         if let here = direct.loopback(mine: mine, kind),
            let won = await first([Place(path: .thisMac, timeout: .seconds(1), label: "this Mac") { dial(here) }], id: id, key: key, kind,
                                  why: why) {
             return won
         }
-        var places = direct.lan(kind).map { url in Place(path: .home, timeout: .seconds(3), label: url.host ?? url.absoluteString) { dial(url) } }
-        if let node = direct.iroh {
+        // A harness (keys-smoke, the bench, tests) dials 127.0.0.1 and core only: any other address, and iroh's
+        // endpoint, make macOS ask James to let that build "find devices on local networks" (MB-788).
+        var places = direct.lan(kind).filter { network || DirectInfo.isLoopback($0.host ?? "") }
+            .map { url in Place(path: .home, timeout: .seconds(3), label: url.host ?? url.absoluteString) { dial(url) } }
+        if network, let node = direct.iroh {
             let relay = direct.relay
             places.append(Place(path: .relayed, timeout: .seconds(8), label: "iroh") { try await iroh(node, relay) })
         }
@@ -337,6 +351,31 @@ protocol RelayAware: AnyObject {
     var relayed: Bool { get }
 }
 
+/// Whether this process may reach past 127.0.0.1 on a direct path: the machine's addresses on the network, and an
+/// iroh endpoint (MB-788). Same shape as `Keychain.usesTheKeychain`: the iPhone app and the team-signed Pointman
+/// app on the Mac, never under XCTest or a harness. Keys-smoke and the bench are ad hoc signed, a new app to macOS
+/// with every build, so each one's first LAN dial or UDP bind raised its own "find devices on local networks?"
+/// alert on James's screen; loopback needs no permission.
+enum DirectNetwork {
+    /// The Keychain's rule, one function: the signed Pointman app only.
+    static func usesTheNetwork(bundle: String?, underTests: Bool, team: @autoclosure () -> String?) -> Bool {
+        Keychain.usesTheKeychain(bundle: bundle, underTests: underTests, team: team())
+    }
+
+    private static var underTests: Bool {
+        NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// Whether a real socket may go past 127.0.0.1: what the iroh endpoint's bind asks.
+    static var reachesBeyondThisMac: Bool {
+        #if os(macOS)
+        usesTheNetwork(bundle: Bundle.main.bundleIdentifier, underTests: underTests, team: Keychain.signingTeam)
+        #else
+        true
+        #endif
+    }
+}
+
 /// iroh (docs/dev/terminals.md, "iroh"): one endpoint for the app, made the first time a terminal's node
 /// names its iroh ID, on our relays only (docs/dev/relays.md; PFE-34: n0's are gone, with no fallback to
 /// them, and no address lookup); a stream per terminal to the node by that ID, ALPN `pointman/term/1` (a
@@ -346,6 +385,7 @@ enum IrohPaths {
 
     /// The endpoint and its registration: iroh's Minimal preset, with the relays core listed (none: no relay).
     @MainActor static let home = IrohHome<Endpoint>(bind: { key, relays in
+        guard DirectNetwork.reachesBeyondThisMac else { throw TerminalProblem("No iroh endpoint outside the Pointman app (MB-788).") }
         let builder = EndpointBuilder()
         builder.applyMinimal()
         builder.relayMode(mode: try IrohPaths.mode(relays))

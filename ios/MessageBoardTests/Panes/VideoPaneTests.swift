@@ -18,7 +18,13 @@ import XCTest
 final class VideoPaneTests: XCTestCase {
     static let key = SymmetricKey(data: Data(0..<32))
 
+    override func setUp() {
+        super.setUp()
+        TermAttach.network = { true }                                   // fakes dial; a test build lists no LAN otherwise
+    }
+
     override func tearDown() {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
         VideoFeed.noPathAfter = .seconds(10)
         VideoFeed.pingEvery = 5
         VideoFeed.silence = 15

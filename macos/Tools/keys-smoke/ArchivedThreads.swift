@@ -80,6 +80,7 @@ enum ArchivedThreadsCore {
 @MainActor func threadArchiveChecks(model main: AppModel, nav mainNav: Navigator, window mainWindow: SmokeWindow) async {
     await archivedListChecks(main: main)
     await archivedThreadChecks(model: main, nav: mainNav, window: mainWindow)
+    await threadMoreChecks(model: main, nav: mainNav, window: mainWindow)   // the toolbar's More menu (ThreadMore.swift, VEL-2)
 }
 
 /// A channel's list in its own window: the fold, Archive and Unarchive on its rows, and the events.

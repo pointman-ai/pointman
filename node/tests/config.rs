@@ -785,3 +785,105 @@ fn keep_awake_from_the_command_line() {
     let (code, _, err) = pointman(&["list", "node.keep_awake"]);
     assert!(code != 0 && err.contains("unknown field `keep_awak`"), "{err}");
 }
+
+/// `pointman config list node.*` prints what it did before node.toml's keys were NodeSettings's (MB-780): the same
+/// lines, notes, takes and defaults, from origin/main's hand-written KEYS.
+#[test]
+fn node_toml_lists_as_before() {
+    let dir = Scratch::new("nodelist");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    let ok = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .arg("config")
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"))
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        assert!(out.status.success(), "pointman config {args:?}: {}{}", text(&out.stdout), text(&out.stderr));
+        text(&out.stdout)
+    };
+    assert_eq!(ok(&["list", "node"]), DEFAULTS);
+    assert_eq!(ok(&["list", "--docs", "node"]), DOCS);
+    assert_eq!(ok(&["list", "--default", "--docs", "node"]), DEFAULT_DOCS);
+    ok(&["set", "node.keep_awake", "true"]);
+    ok(&["set", "node.disk_warn_gb", "5000"]);
+    assert_eq!(
+        ok(&["list", "node"]),
+        "node.keep_awake = true\nnode.disk_warn_gb = 5000\nnode.disk_fail_gb = 20  (default)\n"
+    );
+    assert_eq!(ok(&["list", "--docs", "node"]), DOCS_SET);
+}
+
+const DEFAULTS: &str =
+    "node.keep_awake = false  (default)\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n";
+
+const DOCS: &str = r#"# Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as
+# long as the node runs, so its jobs don't wait for it to wake. The display
+# still sleeps; closing the lid still does. Only a Mac.
+#
+#   takes:   true or false
+node.keep_awake = false  (default)
+
+# Under this much room left on home's disk, a Needs you card for this machine's
+# person, which names the folders that grew most (node health's `disk`). It
+# clears 2 GB over it.
+#
+#   takes:   a number
+node.disk_warn_gb = 50  (default)
+
+# Under this much room left on home's disk, node health's `disk` part fails.
+#
+#   takes:   a number
+node.disk_fail_gb = 20  (default)
+
+"#;
+
+const DOCS_SET: &str = r#"# Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as
+# long as the node runs, so its jobs don't wait for it to wake. The display
+# still sleeps; closing the lid still does. Only a Mac.
+#
+#   takes:   true or false
+#   default: false
+node.keep_awake = true
+
+# Under this much room left on home's disk, a Needs you card for this machine's
+# person, which names the folders that grew most (node health's `disk`). It
+# clears 2 GB over it.
+#
+#   takes:   a number
+#   default: 50
+node.disk_warn_gb = 5000
+
+# Under this much room left on home's disk, node health's `disk` part fails.
+#
+#   takes:   a number
+node.disk_fail_gb = 20  (default)
+
+"#;
+
+const DEFAULT_DOCS: &str = r#"# Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as
+# long as the node runs, so its jobs don't wait for it to wake. The display
+# still sleeps; closing the lid still does. Only a Mac.
+#
+#   takes:   true or false
+node.keep_awake = false
+
+# Under this much room left on home's disk, a Needs you card for this machine's
+# person, which names the folders that grew most (node health's `disk`). It
+# clears 2 GB over it.
+#
+#   takes:   a number
+node.disk_warn_gb = 50
+
+# Under this much room left on home's disk, node health's `disk` part fails.
+#
+#   takes:   a number
+node.disk_fail_gb = 20
+
+"#;

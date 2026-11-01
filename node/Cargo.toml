@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.6"     # notes.changed and syncs.changed: core pushes them, so no extension polls (VEL-9; dailies 0.4.0 and resolve 0.12.0 ask for >=0.4.6)
+version = "0.4.7"     # pm's view: Needs you says today's time once, Activity names who or what, Agents running from the Runs feed (PT-17)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

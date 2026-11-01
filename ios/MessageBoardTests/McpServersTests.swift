@@ -652,7 +652,11 @@ final class McpCore: @unchecked Sendable {
         return ["extensions": list, "linked": ["members": members]]
     }
 
-    private init() throws { listener = try NWListener(using: .tcp, on: .any) }
+    private init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)    // MB-788
+        listener = try NWListener(using: parameters)
+    }
 
     static func start() async throws -> McpCore {
         let core = try McpCore()

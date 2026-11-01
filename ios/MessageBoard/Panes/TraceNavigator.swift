@@ -537,7 +537,10 @@ struct TraceNavigator: View {
             }
             return .handled
         }
-        guard focus == .list else { return .ignored }
+        // the trace gave the keys back, so the list has them unless the search does: not `focus == .list`, which
+        // AppKit makes true a moment after `focus = .list` (on a busy Mac over 0.2 s), and a second Esc that
+        // came sooner was lost, leaving the trace open (MB-779)
+        guard focus != .search else { return .ignored }
         let at = items.firstIndex { $0.id == sel } ?? 0
         func pick(_ i: Int) { if items.indices.contains(i) { selected = items[i].id } }
         switch Keys.shared.pressed(in: "trace") {

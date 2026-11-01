@@ -204,7 +204,8 @@ https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
 - **What it shows today:** what this machine's node may read. That's every machine, whether it's up, its version,
   free disk (red under 20 GB) and extensions; and every agent in the registry on its machine (PT-13), each running
   (a run going on, with what it's doing), in its resident session, or woken on a mention (with when it was last
-  active), and the memory it uses. Despawned agents are left out, and those not active in 7 days fold into one line:
+  active), and the memory it uses. An agent with no session is running when Runs has a run of its at work, so the
+  Agents count and Runs' agree; before the runs are read, core's presence says (PT-17). Despawned agents are left out, and those not active in 7 days fold into one line:
   <kbd>a</kbd> shows them or folds them again. Chat lists this machine's agents: Enter opens one with a session
   (PT-12); the rest have none to open. It asks for the machines every 5 seconds; what the agents are up to every 30
   seconds, and only while Overview, Agents or Chat shows them (the registry itself each minute).
@@ -214,7 +215,9 @@ https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
 - **Needs you and Activity** are yours, read as this machine's owner with no card (below): what waits on you, newest
   first (decisions, questions and requests for you, runs your posts woke that are stuck, and records raised for you),
   the picked one's words whole beside them, and in a box on Overview; and what happened, your DMs too ("in a DM"),
-  newest first, from about a quarter of an hour before the view opened (presence, statuses and runs left out).
+  newest first, from about a quarter of an hour before the view opened (presence, statuses and runs left out, and
+  what only you see change: Needs you's own signal, your layout, panes, settings and devices). Each line names who
+  or what it's about, or where it happened; one that names nothing is left out (PT-17).
 - Each is asked only while a screen shows it: runs every 30 seconds, Needs you every 15, what happened every 10
   (from a cursor), projects each minute.
 - **Coming:** keys that act, with PT-7.

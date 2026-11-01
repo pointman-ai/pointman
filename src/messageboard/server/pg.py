@@ -3711,7 +3711,9 @@ CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON vault_items
     FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
 CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON secrets
     FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
-CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON secret_seals
+-- a seal added to a version that's ready (a reseal for a machine the extension went on): what that machine holds
+-- changed, so its node counts its credentials again (VEL-15)
+CREATE OR REPLACE TRIGGER mb_vault_changed AFTER INSERT OR UPDATE OR DELETE ON secret_seals
     FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();
 CREATE OR REPLACE TRIGGER mb_vault_changed AFTER UPDATE OR DELETE ON vault_access
     FOR EACH ROW EXECUTE FUNCTION mb_vault_changed();

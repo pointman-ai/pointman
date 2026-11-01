@@ -20,10 +20,11 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # post_links, one statement for both, however many posts). The typed calls' Linked takes the members, threads, channels
 # and posts the call read already, and a page of posts comes with its blocks' rows (TYPES-15: the switch had raised
 # each by 1 to 4, thread 20439 [20703]). The thread page down to 30 once its summary took its first and newest posts'
-# authors, files and rows from its posts (VEL-9).
+# authors, files and rows from its posts (VEL-9). A thread too long for its page's newest 50 posts runs 2 more,
+# however long: its first post's files and author, which that page doesn't hold (VEL-9).
 BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 29,
-           "thread page": 30}
+           "thread page": 30, "long thread page": 32}
 
 
 def handles(got: dict) -> dict[str, str]:
@@ -75,6 +76,16 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     assert statements(c, f"{W}/posts", james, thread=long, **newest) == counts["posts"]
     assert statements(c, f"{W}/inbox", james) == counts["inbox"]
     assert statements(c, f"{W}/threads", james, channel=ch) == counts["threads"]
+    # a route whose statements grow with its rows fails here (VEL-9): a thread page of 150 replies costs what one of 75
+    # does (both past the page's newest 50), and the channel list with ten more channels, each with a reply James
+    # hasn't read, what it did with one
+    mid = thread(75)
+    pages = [statements(c, f"{W}/threads/{t}", james, **PAGE) for t in (mid, long)]
+    assert pages[0] == pages[1] <= BUDGETS["long thread page"], (pages, counts["thread page"])
+    for i in range(10):
+        other = board.create_channel(conn, f"more-{i}", None, me)
+        board.post(conn, other, scene, "a reply", thread_id=board.post(conn, other, me, f"in more-{i}"))
+    assert statements(c, f"{W}/channels", james) == counts["channels"]
 
 
 def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(env):
