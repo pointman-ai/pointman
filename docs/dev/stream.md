@@ -184,9 +184,9 @@ jittered delay, so a core restart isn't met by every node at the same instant.
   CLOCK_BOOTTIME on Linux), not only tokio's, which stops with a Mac. So the first ping after it wakes finds a
   stream silent through the sleep dead, and reconnects at once, rather than after another 60 s of awake time,
   which a Mac in short dark wakes may never add up.
-- **A Mac that should not sleep** (a lane for agents' jobs) turns on `node.keep_awake`
+- **A Mac that should not sleep** (a lane for agents' jobs) sets `node.keep_awake.mode always`
   ([config.md](config.md#this-machines-node-settings-nodetoml)): its node holds a power assertion against idle
-  sleep while it runs.
+  sleep while it runs (`working` holds only while there's work, and a while after).
 
 ## Sessions reach core through the node: the local socket
 

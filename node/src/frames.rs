@@ -1478,8 +1478,17 @@ pub fn convert(to_typed: bool) -> anyhow::Result<()> {
 
 // ---------------------------------------------------------------- the node's own frames, typed
 
-fn offer_pb(kinds: &[String], extensions: &[Extension], clients: &[crate::clients::Installed]) -> pb::NodeOffer {
+fn offer_pb(
+    kinds: &[String],
+    extensions: &[Extension],
+    clients: &[crate::clients::Installed],
+    report: Option<&crate::proto::SettingsReport>,
+) -> pb::NodeOffer {
     pb::NodeOffer {
+        // its node.toml and keeping its machine awake (nodesettings.rs, MB-782)
+        settings: report.and_then(|r| r.settings.clone()).into(),
+        settings_version: report.map(|r| r.version.clone()),
+        awake: report.and_then(|r| r.awake.clone()).into(),
         kinds: kinds.to_vec(),
         extensions: extensions
             .iter()
@@ -1527,7 +1536,7 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
             node: h.node.into(),
             machine: named!(MachineRef, h.machine.into()).into(),
             version: h.version.into(),
-            offer: offer_pb(h.kinds, h.extensions, h.clients).into(),
+            offer: offer_pb(h.kinds, h.extensions, h.clients, h.report).into(),
             calls: h.calls.iter().take(64).map(|c| id!(CallRef, c.clone())).collect(),
             run_steps: h.run_steps.iter().take(1024).map(|j| id!(JobRef, format!("job_{j}"))).collect(),
             ..Default::default()
@@ -1537,7 +1546,7 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
 
 impl From<&Update<'_>> for pb::UpdateFrame {
     fn from(u: &Update<'_>) -> Self {
-        pb::UpdateFrame { offer: offer_pb(u.kinds, u.extensions, u.clients).into(), ..Default::default() }
+        pb::UpdateFrame { offer: offer_pb(u.kinds, u.extensions, u.clients, u.report).into(), ..Default::default() }
     }
 }
 
@@ -1662,7 +1671,12 @@ mod tests {
                 how: c["how"].as_str().unwrap().into(),
             })
             .collect();
-        crate::proto::Offer { kinds: serde_json::from_value(today["kinds"].clone()).unwrap(), extensions, clients }
+        crate::proto::Offer {
+            kinds: serde_json::from_value(today["kinds"].clone()).unwrap(),
+            extensions,
+            clients,
+            report: None,
+        }
     }
 
     #[test]

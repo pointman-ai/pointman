@@ -265,8 +265,9 @@ class Events:
         from .nodes import node_pb
 
         body.node.id = o.node.id if o.node is not None else encode("node", subject)
-        if o.node is not None:
-            body.now.CopyFrom(node_pb(self.c, o.node))
+        if o.node is not None:     # with its machine's node.toml as last reported (MB-782)
+            ws = decode("workspace", o.workspace) if o.workspace else None
+            body.now.CopyFrom(node_pb(self.c, o.node, workspace_id=ws))
 
     def extension_updated(self, o, body, subject):
         if o.extension is None:

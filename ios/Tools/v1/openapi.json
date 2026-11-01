@@ -1905,6 +1905,18 @@
     },
     "type": "object"
    },
+   "AwakeSession": {
+    "description": "A machine's keep-awake session (node.toml's `[keep_awake.session]`, MB-782), keyed by its machine as Health is: what an agent starts with KeepAwakeSession.",
+    "properties": {
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef"
+     },
+     "session": {
+      "$ref": "#/components/schemas/KeepAwakeSession"
+     }
+    },
+    "type": "object"
+   },
    "Block": {
     "description": "A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change through the pane's own updates, not through these routes, since panels aren't stored in core.",
     "properties": {
@@ -9997,6 +10009,9 @@
      "nodePing": {
       "$ref": "#/components/schemas/NodePingParams"
      },
+     "nodeSettingsUpdate": {
+      "$ref": "#/components/schemas/NodeSettingsUpdateParams"
+     },
      "oauthCode": {
       "$ref": "#/components/schemas/OauthCodeParams"
      },
@@ -10118,6 +10133,9 @@
      },
      "nodePing": {
       "$ref": "#/components/schemas/NodePingResult"
+     },
+     "nodeSettingsUpdate": {
+      "$ref": "#/components/schemas/NodeSettingsUpdateResult"
      },
      "oauthCode": {
       "$ref": "#/components/schemas/OauthCodeResult"
@@ -10253,6 +10271,185 @@
       "$ref": "#/components/schemas/Device"
      }
     },
+    "type": "object"
+   },
+   "KeepAwake": {
+    "description": "node.toml's `[keep_awake]`: a Mac's node holds a power assertion (as `caffeinate -i` does), a Linux node a logind lock, while its mode says so.",
+    "properties": {
+     "display": {
+      "description": "Keep the display awake too, not only the machine.",
+      "type": "boolean"
+     },
+     "linger": {
+      "description": "How long working mode keeps it awake after the last work here ends.",
+      "pattern": "^-?\\d+(\\.\\d+)?s$",
+      "type": "string"
+     },
+     "mode": {
+      "$ref": "#/components/schemas/KeepAwakeMode",
+      "description": "When to keep this machine awake: off (the system decides), working (while an agent run, an extension job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or output), always (while the node runs), or schedule (within `windows`)."
+     },
+     "onBattery": {
+      "description": "Let the mode keep it awake on battery too (a session does anyway). Even then it stops below `stop_below_percent` and in Low Power Mode.",
+      "type": "boolean"
+     },
+     "session": {
+      "$ref": "#/components/schemas/KeepAwakeSession",
+      "description": "For a while, whatever the mode says: `[keep_awake.session]`. The node removes it when it ends."
+     },
+     "stopBelowPercent": {
+      "description": "On battery, stop under this much charge left (a session started under it carries on).",
+      "format": "int64",
+      "type": "integer"
+     },
+     "windows": {
+      "description": "When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in this machine's own time: `days = [\"mon\", \"tue\"]`, `from = \"08:00\"`, `to = \"23:00\"` (one that ends before it starts goes on past midnight).",
+      "items": {
+       "$ref": "#/components/schemas/KeepAwakeWindow"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeMode": {
+    "description": "Known values: MODE_UNSPECIFIED, MODE_OFF, MODE_WORKING, MODE_ALWAYS, MODE_SCHEDULE",
+    "type": "string"
+   },
+   "KeepAwakeSession": {
+    "description": "Keep awake (or let it sleep) for a while, over the mode: \"for 2 hours\", \"until 09:00\", \"until I turn it off\".",
+    "properties": {
+     "awake": {
+      "description": "true: keep it awake; false: let it sleep, whatever the mode says.",
+      "type": "boolean"
+     },
+     "by": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "Who started it: a handle, `by = \"james\"`."
+     },
+     "until": {
+      "description": "When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this machine's). Unset: until it's removed.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "why": {
+      "description": "What for, in a few words.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeSessionRequest": {
+    "properties": {
+     "hours": {
+      "description": "For how long: more than 0 hours, at most 4.",
+      "type": "number"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "The machine; unset: the one you run on."
+     },
+     "why": {
+      "description": "What for, in a few words: people see it beside the machine (\"rendering the cut\").",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeSessionResponse": {
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/Job",
+      "description": "The node.settings.update job that writes it."
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "node": {
+      "$ref": "#/components/schemas/Node",
+      "description": "The node, with its awake as it reported once it had."
+     },
+     "session": {
+      "$ref": "#/components/schemas/AwakeSession",
+      "description": "The session as the node wrote it; unset while the job waits for an offline node."
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeStatus": {
+    "description": "What the node does about keeping its machine awake, now: in node health's `node/awake`, the local API's `node.state` (its `awake`), and core's Node.awake (MB-782).",
+    "properties": {
+     "assertions": {
+      "description": "The assertions or locks it holds: PreventUserIdleSystemSleep, PreventUserIdleDisplaySleep, sleep:idle.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "blocked": {
+      "description": "What stops it holding when the mode says it should: \"on battery\", \"battery at 18%\", \"Low Power Mode\", or why the system refused.",
+      "type": "string"
+     },
+     "hint": {
+      "description": "What only an administrator can change: on a Mac, that a closed lid on battery sleeps whatever this says.",
+      "type": "string"
+     },
+     "holding": {
+      "description": "Whether the node holds the machine awake now.",
+      "type": "boolean"
+     },
+     "mode": {
+      "$ref": "#/components/schemas/KeepAwakeMode",
+      "description": "The mode in effect: the session's (always while it keeps it awake, off while it lets it sleep), else node.toml's."
+     },
+     "others": {
+      "description": "Who else holds the machine awake now, by name: \"caffeinate (Claude Code)\", \"coreaudiod\".",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "until": {
+      "description": "When what it does now ends, if it knows: a session's end, a window's, working mode's linger.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "why": {
+      "description": "Why it holds or doesn't, in a few words: \"2 agent runs\", \"until 09:00 (@james: rendering)\".",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeWeekday": {
+    "description": "Known values: WEEKDAY_UNSPECIFIED, WEEKDAY_MON, WEEKDAY_TUE, WEEKDAY_WED, WEEKDAY_THU, WEEKDAY_FRI, WEEKDAY_SAT, WEEKDAY_SUN",
+    "type": "string"
+   },
+   "KeepAwakeWindow": {
+    "description": "A time schedule mode keeps the machine awake, in its own time.",
+    "properties": {
+     "days": {
+      "description": "The days it starts on: mon, tue, wed, thu, fri, sat or sun.",
+      "items": {
+       "$ref": "#/components/schemas/KeepAwakeWeekday"
+      },
+      "type": "array"
+     },
+     "from": {
+      "description": "When it starts: \"08:00\".",
+      "type": "string"
+     },
+     "to": {
+      "description": "When it ends: \"23:00\", or \"24:00\" for midnight.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "days"
+    ],
     "type": "object"
    },
    "KindLevel": {
@@ -12958,6 +13155,10 @@
    "Node": {
     "description": "A node: the program on a machine that runs its agents and extensions.",
     "properties": {
+     "awake": {
+      "$ref": "#/components/schemas/KeepAwakeStatus",
+      "description": "What the node does about keeping its machine awake, as it last reported: whether it holds, why, until when."
+     },
      "diskFreeGb": {
       "type": "number"
      },
@@ -13013,6 +13214,14 @@
        "$ref": "#/components/schemas/NodeResidentSession"
       },
       "type": "array"
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "Its node.toml as the node last reported it (MB-782): core keeps a copy, and the file on the machine stays the truth. A hand edit there shows here within seconds. Change it with UpdateNodeSettings."
+     },
+     "settingsVersion": {
+      "description": "node.toml's version as the node last reported it: a hash of the file. UpdateNodeSettings takes it back, so a change made from an older copy is refused.",
+      "type": "string"
      },
      "usage": {
       "description": "What each Claude Code session open on it uses, the most memory first.",
@@ -13133,8 +13342,11 @@
     "type": "object"
    },
    "NodeOffer": {
-    "description": "What a node takes: in its hello, and again whenever it changes.",
+    "description": "What a node takes and says of itself: in its hello, and again whenever it changes.",
     "properties": {
+     "awake": {
+      "$ref": "#/components/schemas/KeepAwakeStatus"
+     },
      "clients": {
       "description": "The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.",
       "items": {
@@ -13155,6 +13367,13 @@
        "type": "string"
       },
       "type": "array"
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included."
+     },
+     "settingsVersion": {
+      "type": "string"
      }
     },
     "type": "object"
@@ -13387,6 +13606,69 @@
       "type": "number"
      },
      "name": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "NodeSettings": {
+    "description": "This machine's node settings: `~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set), `node.*` on the command line (`pointman config set node.<key>`, `unset`). A field's name is its key in the file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a number named `…_gb` is in GB. Each is optional, as unset is its default. A message is a table of the file (`[keep_awake]`), its fields `node.keep_awake.<key>`. The node reads and writes the file from this message's descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it. Core keeps each node's as it last reported (Node.settings), keyed by its machine, and changes it with UpdateNodeSettings (MB-782).",
+    "properties": {
+     "diskFailGb": {
+      "description": "Under this much room left on home's disk, node health's `disk` part fails.",
+      "type": "number"
+     },
+     "diskWarnGb": {
+      "description": "Under this much room left on home's disk, a Needs you card for this machine's person, which names the folders that grew most (node health's `disk`). It clears 2 GB over it.",
+      "type": "number"
+     },
+     "keepAwake": {
+      "$ref": "#/components/schemas/KeepAwake",
+      "description": "Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's `node/awake` says what it does now, and why."
+     }
+    },
+    "type": "object"
+   },
+   "NodeSettingsUpdateParams": {
+    "description": "node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.",
+    "properties": {
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "The new values of the fields `update_mask` names."
+     },
+     "updateMask": {
+      "description": "NodeSettings' paths, as UpdateNodeSettings' update_mask has them (keep_awake.mode, keep_awake.session): a message's path replaces it whole, and one unset in `settings` takes it off the file.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "version": {
+      "description": "The version it was made from (Node.settings_version); unset: over whatever the file holds (an agent's session).",
+      "type": "string"
+     }
+    },
+    "required": [
+     "updateMask"
+    ],
+    "type": "object"
+   },
+   "NodeSettingsUpdateResult": {
+    "description": "What the file holds after it, as written. A conflict (the file wasn't at `version`) fails the job with nothing written, and gives the file as it is.",
+    "properties": {
+     "awake": {
+      "$ref": "#/components/schemas/KeepAwakeStatus",
+      "description": "What the node does about keeping its machine awake, after the change."
+     },
+     "conflict": {
+      "description": "The file was at another version: nothing was written.",
+      "type": "boolean"
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings"
+     },
+     "version": {
+      "description": "The file's version now.",
       "type": "string"
      }
     },
@@ -21856,6 +22138,49 @@
     },
     "type": "object"
    },
+   "UpdateNodeSettingsRequest": {
+    "properties": {
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "The machine whose node.toml it is."
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "The new values of the fields `update_mask` names; the rest is ignored."
+     },
+     "updateMask": {
+      "description": "What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default). Without a mask, the settings `settings` gives are what changes, key by key inside [keep_awake] (`{\"keep_awake\": {\"mode\": ...}}` changes keep_awake.mode alone); taking a setting off the file needs the mask. No mask and no settings is an error.",
+      "type": "string"
+     },
+     "version": {
+      "description": "The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the answer is a conflict (409): read it again.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "machine"
+    ],
+    "type": "object"
+   },
+   "UpdateNodeSettingsResponse": {
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/Job",
+      "description": "The node.settings.update job: done once the node has written the file, queued while it's offline."
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "node": {
+      "$ref": "#/components/schemas/Node",
+      "description": "The node, with its settings, settings_version and awake as written once it has, else as last reported."
+     }
+    },
+    "type": "object"
+   },
    "UpdateNoteRequest": {
     "properties": {
      "note": {
@@ -26911,6 +27236,47 @@
     "summary": "Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.",
     "tags": [
      "AvailableService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/awake-sessions:keep": {
+   "post": {
+    "operationId": "keepAwakeSession",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KeepAwakeSessionRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeepAwakeSessionResponse"
+        }
+       }
+      },
+      "description": "KeepAwakeSessionResponse"
+     }
+    },
+    "summary": "Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.",
+    "tags": [
+     "NodeService"
     ]
    }
   },
@@ -33473,6 +33839,96 @@
     "summary": "Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.",
     "tags": [
      "NeedsYouService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/node-settings/{machine.id}": {
+   "patch": {
+    "operationId": "updateNodeSettings",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "machine.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateNodeSettingsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateNodeSettingsResponse"
+        }
+       }
+      },
+      "description": "UpdateNodeSettingsResponse"
+     }
+    },
+    "summary": "Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.",
+    "tags": [
+     "NodeService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/node-settings:update": {
+   "patch": {
+    "operationId": "updateNodeSettingsByName",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateNodeSettingsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateNodeSettingsResponse"
+        }
+       }
+      },
+      "description": "UpdateNodeSettingsResponse"
+     }
+    },
+    "summary": "Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.",
+    "tags": [
+     "NodeService"
     ]
    }
   },

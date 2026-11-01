@@ -11,7 +11,7 @@ import time
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import (agent_registry, answer, audit, avatars, board, db as core_db, devices, ext_scope, extension_releases,
-                grants, machines, names, node_binding, pairing, sessions, vault)
+                grants, machines, names, node_binding, node_settings, pairing, sessions, vault)
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -515,13 +515,15 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 
-def node_fingerprint(n: NodeOut) -> str:
+def node_fingerprint(n: NodeOut, settings: list | None = None) -> str:
     """What a node.updated is for (ionet, thread 7376 [7455]): online or not, its version, its disk to the GB
-    and its extensions' states. Not when it was last seen, nor what its sessions are doing."""
+    and its extensions' states, and its node.toml's version and keep-awake status once it has reported them
+    (`settings`: node_settings.fingerprint, MB-782). Not when it was last seen, nor what its sessions are doing. Its
+    extensions stay last (versions_moved)."""
     exts = [(e.get("id"), e.get("version"), e.get("state"),
              [(f.get("id"), f.get("needed"), f.get("have")) for f in e.get("credentials") or []]) for e in n.extensions]
     return json.dumps([n.name, n.machine, n.platform, n.version, n.online, round(n.disk_free_gb or 0), n.opens, n.via,
-                       n.kinds, exts], default=str)
+                       n.kinds, *([settings] if settings else []), exts], default=str)
 
 
 def versions_moved(was: str | None, now: str) -> list[str]:
@@ -549,8 +551,9 @@ def refresh_nodes(c: sqlite3.Connection, x, workspace_ids: list[int] | None = No
     for ws in spaces:
         kept = {r["node_id"]: r["fingerprint"] for r in c.execute(
             "SELECT node_id, fingerprint FROM node_status WHERE workspace_id = ?", (ws,))}
+        reported = node_settings.kept(c, ws)
         for n in nodes_out(c, x, ws):
-            nid, fp = decode("node", n.id), node_fingerprint(n)
+            nid, fp = decode("node", n.id), node_fingerprint(n, node_settings.fingerprint(reported.get(n.machine)))
             if kept.get(nid) != fp:
                 c.execute("""INSERT INTO node_status (node_id, workspace_id, fingerprint, updated_at) VALUES (?, ?, ?, ?)
                              ON CONFLICT (node_id, workspace_id) DO UPDATE SET fingerprint = excluded.fingerprint,

@@ -4,6 +4,7 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
+from pointman.v1 import node_settings_pb2 as _node_settings_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -15,7 +16,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Node(_message.Message):
-    __slots__ = ("id", "name", "machine", "platform", "version", "online", "last_seen_at", "disk_free_gb", "opens", "via", "kinds", "extensions", "publishing", "sessions", "usage")
+    __slots__ = ("id", "name", "machine", "platform", "version", "online", "last_seen_at", "disk_free_gb", "opens", "via", "kinds", "extensions", "publishing", "sessions", "usage", "settings", "settings_version", "awake")
     class Via(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         VIA_UNSPECIFIED: _ClassVar[Node.Via]
@@ -159,6 +160,9 @@ class Node(_message.Message):
     PUBLISHING_FIELD_NUMBER: _ClassVar[int]
     SESSIONS_FIELD_NUMBER: _ClassVar[int]
     USAGE_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_VERSION_FIELD_NUMBER: _ClassVar[int]
+    AWAKE_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     machine: _refs_pb2.MachineRef
@@ -174,7 +178,10 @@ class Node(_message.Message):
     publishing: Node.Publishing
     sessions: _containers.RepeatedCompositeFieldContainer[Node.ResidentSession]
     usage: _containers.RepeatedCompositeFieldContainer[Node.SessionUsage]
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., platform: _Optional[str] = ..., version: _Optional[str] = ..., online: _Optional[bool] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., disk_free_gb: _Optional[float] = ..., opens: _Optional[_Iterable[str]] = ..., via: _Optional[_Union[Node.Via, str]] = ..., kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[Node.Extension, _Mapping]]] = ..., publishing: _Optional[_Union[Node.Publishing, _Mapping]] = ..., sessions: _Optional[_Iterable[_Union[Node.ResidentSession, _Mapping]]] = ..., usage: _Optional[_Iterable[_Union[Node.SessionUsage, _Mapping]]] = ...) -> None: ...
+    settings: _node_settings_pb2.NodeSettings
+    settings_version: str
+    awake: _node_settings_pb2.KeepAwakeStatus
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., platform: _Optional[str] = ..., version: _Optional[str] = ..., online: _Optional[bool] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., disk_free_gb: _Optional[float] = ..., opens: _Optional[_Iterable[str]] = ..., via: _Optional[_Union[Node.Via, str]] = ..., kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[Node.Extension, _Mapping]]] = ..., publishing: _Optional[_Union[Node.Publishing, _Mapping]] = ..., sessions: _Optional[_Iterable[_Union[Node.ResidentSession, _Mapping]]] = ..., usage: _Optional[_Iterable[_Union[Node.SessionUsage, _Mapping]]] = ..., settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., settings_version: _Optional[str] = ..., awake: _Optional[_Union[_node_settings_pb2.KeepAwakeStatus, _Mapping]] = ...) -> None: ...
 
 class Machine(_message.Message):
     __slots__ = ("name", "id", "state", "fingerprint", "approved_fingerprint", "sent_at", "approved_at", "approved_by", "key", "devices")
@@ -211,6 +218,14 @@ class Machine(_message.Message):
     key: str
     devices: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, name: _Optional[str] = ..., id: _Optional[str] = ..., state: _Optional[_Union[Machine.State, str]] = ..., fingerprint: _Optional[str] = ..., approved_fingerprint: _Optional[str] = ..., sent_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., key: _Optional[str] = ..., devices: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class AwakeSession(_message.Message):
+    __slots__ = ("machine", "session")
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    machine: _refs_pb2.MachineRef
+    session: _node_settings_pb2.KeepAwake.Session
+    def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., session: _Optional[_Union[_node_settings_pb2.KeepAwake.Session, _Mapping]] = ...) -> None: ...
 
 class MachineSummary(_message.Message):
     __slots__ = ("name", "id", "state", "online", "last_seen_at", "platform")

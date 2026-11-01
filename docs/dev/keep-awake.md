@@ -79,11 +79,11 @@ Alive, download and DNS triggers.
 - **Apps:** any machine: `NodeService.UpdateNodeSettings` (update mask, the version it read) → core sends the node a
   `node.settings.update` job → the node checks, writes `node.toml` and answers with what it holds. A sleeping machine
   gets the job when it wakes. Who may: the person who approved the machine's key, and the workspace's owners.
-- **Agents:** a node tool `keep_awake_session {hours, why}`, 4 hours at most; never the mode.
+- **Agents:** the tool `keep_awake_session {machine?, hours, why}`, 4 hours at most; never the mode.
 
 The node rereads the file within 2 s, holds or lets go of its assertion (IOKit on a Mac, a logind inhibitor on Linux),
 and reports `KeepAwakeStatus` in node health, `node.state`, and to core (`Node.settings`, `Node.awake`, event
-`node.settings.updated`). Core keeps a copy, not the truth.
+`node.updated`). Core keeps a copy, not the truth.
 
 ### Modes
 
@@ -189,6 +189,38 @@ machine's state in the machines list.
 - Windows: `PowerCreateRequest` + `PowerSetRequest(SystemRequired)`, when there's a Windows node.
 - Every OS shows who else holds the machine awake (`pmset -g assertions`, `systemd-inhibit --list`,
   `powercfg /requests`), none needing root.
+
+### Step 2 as built (MB-782)
+
+- **The call:** `NodeService.UpdateNodeSettings {machine, settings, update_mask, version}` → `{job, node, linked}`
+  (`PATCH /v1/workspaces/{workspace}/node-settings/{machine}`); its twins are `/node-settings update` and
+  `pointman node-settings update`. People only: whoever approved the machine's key, and the workspace's owners.
+- **The mask:** paths into node.toml's tables (`keep_awake.mode`, `keep_awake.session.why`), never into a list or a
+  single value (a Duration, a Timestamp, a MemberRef). A path named but not given comes off the file. With no mask
+  (the twins have no mask flag), the settings given are the mask, key by key inside a table whose keys all have
+  presence (AIP-134's implied mask). Nothing named and nothing given is a 400.
+- **The version:** required, the first 16 hex characters of the SHA-256 of the file's bytes (`Node.settings_version`).
+- **The job:** `node.settings.update` (`NodeSettingsUpdateParams {update_mask, settings, version}` →
+  `NodeSettingsUpdateResult {settings, version, awake, conflict}`). The node checks the version, sets the named
+  fields, checks the result as a read of the file would, and writes it whole. Core waits up to 10 s for an online
+  node:
+
+  | The node | The answer |
+  |---|---|
+  | wrote it | 200, its Node as written |
+  | file changed since `version` | 409; core's copy takes the file as the node gave it |
+  | file there but doesn't read | 422 with why; nothing written (the apps and agents can't see what a rewrite would lose) |
+  | refused it for another reason | 422, with why |
+  | online, too old for the job | 422, nothing sent |
+  | offline, or slower than 10 s | 200 with the job queued; the node takes it when it's back |
+
+- **A session written is its writer's:** `keep_awake.session.by` is always the caller.
+- **Agents:** `NodeService.KeepAwakeSession {machine?, hours (0, 4], why}` (`POST …/awake-sessions:keep`, MCP
+  `keep_awake_session`) writes only `[keep_awake.session]`, on the agent's own machine unless it names one.
+- **The node's report:** NodeOffer's `settings`, `settings_version` and `awake`, in its hello and in an update when the
+  file's version changes (a hand edit too: it looks every 2 s) or when `awake` changes (`until` by 60 s or more), at
+  most one every 2 s. Core keeps the last per workspace and machine (table `node_settings`), so an offline machine's
+  Node still has them, and a change fires `node.updated` with them. Both changes are audited (`node.settings.update`).
 
 ## Steps
 

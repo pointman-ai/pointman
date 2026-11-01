@@ -134,7 +134,8 @@ so `get_job(ljob_…)` resolves through core.
 
 **Today:** the app polls core for `/nodes`, `/machines`, `/status`, `/runs`, `/extensions`.
 **Local:** `node.state` (one reply) and `node.watch` (pushes changes) for this node only: stream connected to core,
-version, sessions and runs here, queue, extensions with state, health (the socket's `node.health`). Read-only, so nothing
+version, sessions and runs here, queue, extensions with state, health (the socket's `node.health`), and `awake`: what
+keeping this machine awake comes to now, a `KeepAwakeStatus` in proto JSON (MB-781, keep-awake.md). Read-only, so nothing
 to journal.
 - **Core still owns** every other machine's row, the aggregate, `fix_health` and anything that changes state.
 - **App:** this Mac's row comes from the local API when attached (and shows "core unreachable" truthfully), other rows

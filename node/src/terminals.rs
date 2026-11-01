@@ -1115,6 +1115,8 @@ struct Term {
     inbox: Mutex<Inbox>,
     outbox: Mutex<Outbox>,
     activity: Mutex<Instant>,
+    /// The last input or output (keep-awake's working mode counts a terminal for a while after it: awake/).
+    io: Mutex<Instant>,
     opened: Instant,
     bytes_in: AtomicU64,
     bytes_out: AtomicU64,
@@ -1273,6 +1275,12 @@ impl Terminals {
     }
 
     /// Where shells' programs' statuses become records.
+    /// How long ago each terminal open here had input or output (keep-awake's working mode counts one for
+    /// `linger` after: awake/).
+    pub fn io_ages(&self) -> Vec<Duration> {
+        self.open.lock().unwrap().values().map(|t| t.io.lock().unwrap().elapsed()).collect()
+    }
+
     pub fn set_needs(&self, sink: Arc<dyn crate::needlink::NeedSink>) {
         let _ = self.needs.set(sink);
     }
@@ -1727,6 +1735,9 @@ impl Terminals {
     /// Sends output to the app, sealed, in frames of at most [`CHUNK`]: on its direct path, else through
     /// core.
     fn output(&self, term: &Term, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            *term.io.lock().unwrap() = Instant::now();
+        }
         for chunk in bytes.chunks(CHUNK) {
             let mut out = term.outbox.lock().unwrap();
             let seq = out.next;
@@ -2291,6 +2302,9 @@ impl Terminals {
         // only the app's own frames keep it open: nothing core makes up, and no output
         term.touch();
         term.bytes_in.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        if !bytes.is_empty() {
+            *term.io.lock().unwrap() = Instant::now();
+        }
         if bytes.is_empty() {
             return; // still there
         }
@@ -2932,6 +2946,7 @@ impl Terminals {
             inbox: Mutex::default(),
             outbox: Mutex::default(),
             activity: Mutex::new(Instant::now()),
+            io: Mutex::new(Instant::now()),
             opened: Instant::now().checked_sub(since).unwrap_or_else(Instant::now),
             bytes_in: AtomicU64::new(0),
             bytes_out: AtomicU64::new(0),

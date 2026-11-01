@@ -1,7 +1,9 @@
 // Nodes', machines' and health's calls (TYPES-5). Deciding which machines get secrets is a person's: owners and
 // admins, through an app.
 //
-//   ListNodes       GET  /v1/workspaces/{workspace}/nodes
+//   ListNodes           GET   /v1/workspaces/{workspace}/nodes
+//   UpdateNodeSettings  PATCH /v1/workspaces/{workspace}/node-settings/{machine}
+//   KeepAwakeSession    POST  /v1/workspaces/{workspace}/awake-sessions:keep
 //   ListMachines    GET  /v1/workspaces/{workspace}/machines
 //   ApproveMachine  POST /v1/workspaces/{workspace}/machines/{machine}:approve
 //   RejectMachine   POST /v1/workspaces/{workspace}/machines/{machine}:reject
@@ -13,7 +15,11 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
+import "pointman/v1/jobs.proto";
+import "pointman/v1/node_settings.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
@@ -24,6 +30,17 @@ service NodeService {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their
+  // values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline
+  // node takes it when it's back. For the person who approved the machine's key and the workspace's owners.
+  rpc UpdateNodeSettings(UpdateNodeSettingsRequest) returns (UpdateNodeSettingsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for
+  // at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.
+  rpc KeepAwakeSession(KeepAwakeSessionRequest) returns (KeepAwakeSessionResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
   }
 }
 
@@ -73,6 +90,48 @@ message ListNodesResponse {
   repeated Node nodes = 1;
   Linked linked = 2;
   PageInfo page = 3;
+}
+
+message UpdateNodeSettingsRequest {
+  WorkspaceRef workspace = 1;
+  // The machine whose node.toml it is.
+  MachineRef machine = 2 [(buf.validate.field).required = true];
+  // The new values of the fields `update_mask` names; the rest is ignored.
+  NodeSettings settings = 3;
+  // What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it
+  // whole, and a path left unset in `settings` takes it off the file (back to its default). Without a mask, the
+  // settings `settings` gives are what changes, key by key inside [keep_awake] (`{"keep_awake": {"mode": ...}}`
+  // changes keep_awake.mode alone); taking a setting off the file needs the mask. No mask and no settings is an error.
+  google.protobuf.FieldMask update_mask = 4;
+  // The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the
+  // answer is a conflict (409): read it again.
+  string version = 5 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message UpdateNodeSettingsResponse {
+  // The node.settings.update job: done once the node has written the file, queued while it's offline.
+  Job job = 1;
+  // The node, with its settings, settings_version and awake as written once it has, else as last reported.
+  Node node = 2;
+  Linked linked = 3;
+}
+
+message KeepAwakeSessionRequest {
+  WorkspaceRef workspace = 1;
+  // The machine; unset: the one you run on.
+  optional MachineRef machine = 2;
+  // For how long: more than 0 hours, at most 4.
+  double hours = 3 [(buf.validate.field).double = {gt: 0, lte: 4}, (google.api.field_behavior) = REQUIRED];
+  // What for, in a few words: people see it beside the machine ("rendering the cut").
+  string why = 4 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message KeepAwakeSessionResponse {
+  // The session as the node wrote it; unset while the job waits for an offline node.
+  AwakeSession session = 1;
+  // The node.settings.update job that writes it.
+  Job job = 2;
+  // The node, with its awake as it reported once it had.
+  Node node = 3;
+  Linked linked = 4;
 }
 
 message ListMachinesRequest {
