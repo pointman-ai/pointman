@@ -26,6 +26,8 @@ struct KeyPick: Identifiable, Hashable {
     var action = false
     /// the thing it names (a task, a project): its menu opens it without picking it, or copies its link (MB-660)
     var link: URL? = nil
+    /// the title gives way last: its detail shortens first (a task's reason or state)
+    var titleFirst = false
 }
 
 enum KeyPicks {
@@ -246,7 +248,7 @@ struct KeyPicker: View {
                 case .key(let k)?: ProjectKey(key: k, size: 22)
                 case nil: EmptyView()
                 }
-                Text(r.title).lineLimit(1)
+                Text(r.title).lineLimit(1).layoutPriority(r.titleFirst ? 1 : 0)
                 Spacer(minLength: Space.s)
                 if let why = r.unavailable ?? r.detail {
                     Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)

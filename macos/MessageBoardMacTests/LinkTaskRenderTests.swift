@@ -23,10 +23,10 @@ final class LinkTaskRenderTests: XCTestCase {
             for scheme in [ColorScheme.light, .dark] {
                 let view = KeyPicker(title: "Link to task", prompt: "Find a task", rows: [], focusWhen: false, typed: { _ in rows },
                                      pick: { _, _ in }, startWith: typed)
-                    .padding(Space.xl).frame(width: 460, height: 340)
+                    .padding(Space.xl).frame(width: 560, height: 340)
                     .background(Color(nsColor: scheme == .dark ? .black : .white))
                     .environment(\.colorScheme, scheme)
-                let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 460, height: 340), styleMask: [.borderless],
+                let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 560, height: 340), styleMask: [.borderless],
                                       backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 let host = NSHostingView(rootView: view)

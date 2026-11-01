@@ -232,7 +232,7 @@ struct LinkTaskPicker: View {
         #if os(macOS)
         picker
             .padding(Space.xl)
-            .frame(width: 460)
+            .frame(width: 560)
         #else
         NavigationStack {
             picker
@@ -298,7 +298,7 @@ struct LinkTaskPicker: View {
         let name = task.ref ?? task.id
         return KeyPick(id: task.id, title: task.ref.map { "\($0) · \(task.title)" } ?? task.title, detail: linked ? nil : detail,
                        mark: Self.project(of: task).map { .key($0) } ?? .symbol("checklist"), also: name,
-                       unavailable: linked ? "Already linked" : nil, link: task.link)
+                       unavailable: linked ? "Already linked" : nil, link: task.link, titleFirst: true)
     }
 
     /// "MB" of MB-12

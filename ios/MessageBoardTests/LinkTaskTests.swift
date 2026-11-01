@@ -159,7 +159,7 @@ final class LinkTaskTests: XCTestCase {
             throw XCTSkip("LINKTASK_RENDER_DIR not set")
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let (model, _) = try await board("render")
+        let (model, _) = try await board("render", wide: true)
         let post = try XCTUnwrap(model.threadCache[900]?.posts.first)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         for (name, typed) in [("suggestions", ""), ("searching", "relay")] {
@@ -188,9 +188,9 @@ final class LinkTaskTests: XCTestCase {
 
     // MARK: the stand-in core
 
-    private func board(_ name: String, words: String = "the relay", given: [String] = []) async throws -> (AppModel, LinkCore) {
+    private func board(_ name: String, words: String = "the relay", given: [String] = [], wide: Bool = false) async throws -> (AppModel, LinkCore) {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_linktask_\(name)")
-        let core = LinkCore(words: words, given: given)
+        let core = LinkCore(words: words, given: given, wide: wide)
         BoardV1.answer(api, with: LinkTransport(core: core))
         let model = AppModel(api: api)
         _ = try await model.workspaceID(BoardV1(api))
@@ -210,9 +210,12 @@ final class LinkTaskTests: XCTestCase {
 final class LinkCore: @unchecked Sendable {
     private let state = Locked<(given: [String], sent: [String])>(([], []))
     let words: String
+    /// the search also finds MB-801 and SR-44 (the renders', as the Mac's)
+    let wide: Bool
 
-    init(words: String, given: [String]) {
+    init(words: String, given: [String], wide: Bool = false) {
         self.words = words
+        self.wide = wide
         state.withLock { $0.given = given }
     }
 
@@ -232,7 +235,9 @@ final class LinkCore: @unchecked Sendable {
     }
 
     var linked: [String: Any] {
-        Typed.linked(tasks: Self.titles.map { ref, title in Typed.taskSummary(Int(ref.dropFirst(3)) ?? 0, title, ref: ref) })
+        Typed.linked(tasks: Self.titles.map { ref, title in Typed.taskSummary(Int(ref.dropFirst(3)) ?? 0, title, ref: ref) }
+            + (wide ? [Typed.taskSummary(801, "Relay logs in the node", ref: "MB-801"),
+                       Typed.taskSummary(44, "Relay timeouts", "In progress", "active", ref: "SR-44")] : []))
     }
 
     func answer(_ method: String, _ path: String, body: String) -> (Int, Any) {
@@ -257,7 +262,7 @@ final class LinkCore: @unchecked Sendable {
             return (200, ["suggestions": [["task": ["id": "task_1"], "score": 0.9, "why": "names the relay"],
                                           ["task": ["id": "task_3"], "score": 0.4, "why": "same thread"]], "linked": linked])
         case Typed.path("/posts:search"):
-            return (200, ["posts": [Any](), "items": [["id": "task_3"]], "linked": linked])
+            return (200, ["posts": [Any](), "items": [["id": "task_3"]] + (wide ? [["id": "task_801"], ["id": "task_44"]] : []), "linked": linked])
         default:
             return (404, ["error": ["code": "not_found", "message": "Not Found"]])
         }
