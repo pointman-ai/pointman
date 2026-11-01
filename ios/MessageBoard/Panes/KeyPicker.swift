@@ -260,6 +260,7 @@ struct KeyPicker: View {
                             Text(r.title).lineLimit(1)
                             Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                         }
+                        .padding(.vertical, 6)                      // two lines need room above and below: ~44 pt
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
