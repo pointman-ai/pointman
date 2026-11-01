@@ -296,8 +296,15 @@ def _agent(delivery: dict) -> str | None:
 
 def _post(conn, job, delivery: dict, text: str, attachment: tuple[int, int] | None = None,
           shared: str | None = None) -> int | None:
-    """A post as the sender where the delivery asked; else the receiving agent's DM with the sender; else none."""
+    """A post as the sender where the delivery asked; else the receiving agent's DM with the sender; else none. At most
+    one a delivery: posted already (a job of it that ended a second time, PFE-91), it's that one, and nobody's woken
+    again."""
     post, agent = delivery.get("post") or {}, _agent(delivery)
+    if (earlier := conn.execute("""SELECT id FROM messages WHERE author_id = ? AND meta IS NOT NULL
+                                          AND (meta::jsonb ->> 'delivery') = ? ORDER BY id LIMIT 1""",
+                                (job["member_id"], str(delivery.get("id") or job["id"]))).fetchone()) is not None:
+        log.warning("delivery %s: posted already (post %s), not again", delivery.get("id") or job["id"], earlier[0])
+        return earlier[0]
     try:
         if post.get("thread_id"):
             cid, thread, title = board.message(conn, post["thread_id"])["channel_id"], post["thread_id"], None

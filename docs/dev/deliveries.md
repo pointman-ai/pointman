@@ -41,6 +41,8 @@ about an hour, and 41 GB of composites went that way in a week.
   S sends only from under its `root` or a folder in `[deliveries] send`, as `push` does.
 - **The post** goes where `--thread`/`--channel` say; with neither, to the receiving agent's DM with the sender.
   A delivery to a machine with no thread or channel is recorded and posts nothing.
+- **One post a delivery, at most:** core looks for the sender's post with that `meta.delivery` first, so a job of
+  it that ends a second time names nobody again (PFE-91).
 
 ## The jobs
 

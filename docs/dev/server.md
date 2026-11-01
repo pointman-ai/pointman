@@ -412,8 +412,11 @@ or this machine, are claimable.
 | `spawn`, `despawn` | `spawning.py` | the target machine |
 | `secret_read`, `secret_save`, `secret_reseal` | MCP secret tools | the machine with the file or seal |
 
-`PATCH /api/requests/{id}`: a member can only cancel. Once a request is cancelled, the daemon's
-later status changes are ignored. On `done`/`failed`, a spawn failure updates its card, a
+`PATCH /api/requests/{id}`: a member can only cancel. Once a request has ended (done, failed or
+cancelled), it never opens again: a later progress, message or `running`/`queued` changes nothing,
+and the answer is the request as it ended. A report that isn't an end is one conditional `UPDATE`, so
+one that crosses the end (read before it, written after) can't take it back (PFE-91). A delivery's
+job takes no later end either, so its result keeps `next` and `delivered`. On `done`/`failed`, a spawn failure updates its card, a
 `secret_*` completion writes the vault log, and anything else sends a "Mac: done/failed" push.
 
 ### Syncs and the file index
