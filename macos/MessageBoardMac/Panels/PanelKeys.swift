@@ -62,9 +62,10 @@ enum PanelKeys {
             }
         }
         // In a panel split with a side thread, the half clicked takes the keys (James, thread 649 [18017])
-        // A press handed back by PanelPickup was focused as it came: it goes straight to the views
+        // A press handed back by PanelPickup was focused as it came: it goes straight to the views; so does one zoomed
+        // (ZoomedClicks moved it, or it's AppKit's copy of one), which was focused where it was pressed
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            guard let nav = nav(), !PanelPickup.passes(event) else { return event }
+            guard let nav = nav(), !PanelPickup.passes(event), !ZoomedClicks.isMoved(event) else { return event }
             focus(event, nav: nav, model: model())
             return PanelPickup.down(event, nav: nav)
         }
@@ -231,7 +232,7 @@ enum PanelPickup {
         installed = true
         navigator = nav
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { event in
-            guard !passes(event), let held = press, let nav = nav() else { return event }
+            guard !passes(event), !ZoomedClicks.isMoved(event), let held = press, let nav = nav() else { return event }
             return moved(event, held, nav.panels)
         }
     }

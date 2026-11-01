@@ -161,12 +161,14 @@ extension NSView {
 final class MediaEvents {
     private var monitor: Any?
 
-    /// Watches while `view` is in a window: call it from its viewDidMoveToWindow.
+    /// Watches while `view` is in a window: call it from its viewDidMoveToWindow. Not a zoomed click's moved press or
+    /// release (ZoomedClicks.isMoved): it's not where the pointer is, and may lie over another viewer.
     @MainActor func watch(_ view: NSView, _ mask: NSEvent.EventTypeMask, _ handle: @escaping (NSEvent) -> NSEvent?) {
         stop()
         guard view.window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak view] event in
-            guard let view, event.window === view.window, !view.isHiddenOrHasHiddenAncestor else { return event }
+            guard let view, event.window === view.window, !view.isHiddenOrHasHiddenAncestor, !ZoomedClicks.isMoved(event)
+            else { return event }
             return handle(event)
         }
     }
