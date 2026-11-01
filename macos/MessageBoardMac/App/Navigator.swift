@@ -208,9 +208,14 @@ final class Navigator {
 
     /// A jump from a task card's Posts (MB-526): the card gives way to the thread. Its panel closes first (MB-737), so the
     /// thread opens where the card's panel hands the focus, as the page over the thread once did; a card on a project's
-    /// board stays on its board.
+    /// board stays on its board. The thread goes in that panel here, with the close: left to PanelsView, the focus handed
+    /// to the panel the card came from was seen with that panel's thread still in it, and put it back over the jump's
+    /// (the keys-smoke's Return on a card's Posts stayed in thread 120).
     func go(fromCard jump: PostJump) {
-        if panels.focusedPanel?.content?.kind == .item { withAnimation(.snappy(duration: 0.2)) { panels.close() } }
+        if panels.focusedPanel?.content?.kind == .item {
+            withAnimation(.snappy(duration: 0.2)) { panels.close() }
+            panels.show(thread: jump.thread)
+        }
         go(jump)
     }
 
@@ -227,7 +232,7 @@ final class Navigator {
             Perf.start("thread-\(id)")
             Requests.shared.clicked("thread \(id)")
         }
-                thread = id
+        thread = id
         self.focus = focus
     }
 

@@ -75,7 +75,7 @@ final class ZoomingPlayerView: AVPlayerView, ZoomsWithKeys {
     }
 
     private func take(_ e: NSEvent) -> NSEvent? {
-        let p = topLeft(e), over = bounds.contains(p)
+        let p = topLeft(e), over = shows(e)
         switch e.type {
         case .scrollWheel:
             let d = e.scrollPoints
@@ -138,11 +138,14 @@ final class ZoomingPlayerView: AVPlayerView, ZoomsWithKeys {
         return picture
     }
 
-    /// The press is on the picture, not on the controls over it: what's under it is the picture's view or holds it.
+    /// The press is on the picture, not on the controls over it: what's under it is the picture's view or holds it. Asked
+    /// of the player's own views, by AppKit's sums: the window's hit test goes through SwiftUI's hosts, which find the
+    /// point elsewhere while the app is zoomed (ZoomHost), and at 150% a double-click on the zoomed picture in a panel
+    /// didn't fit it.
     private func onPicture(_ e: NSEvent) -> Bool {
         guard let host = pictureLayer()?.superlayer,
               let view = allViews(self).first(where: { $0.layer === host }),
-              let hit = window?.contentView?.superview?.hitTest(e.locationInWindow) else { return false }
+              let outer = superview, let hit = hitTest(outer.convert(e.locationInWindow, from: nil)) else { return false }
         return hit.isDescendant(of: view) || (view.isDescendant(of: hit) && hit.isDescendant(of: self))
     }
 
@@ -383,7 +386,7 @@ struct MediaCatcher: NSViewRepresentable {
         }
 
         private func take(_ e: NSEvent) -> NSEvent? {
-            let p = topLeft(e), over = bounds.contains(p)
+            let p = topLeft(e), over = shows(e)
             if e.type == .magnify {
                 guard over else { return e }
                 used = ProcessInfo.processInfo.systemUptime
