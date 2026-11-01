@@ -125,17 +125,26 @@ import SwiftUI
     check("P on a selected post opens its author's profile, as their name and face do",
           nav.lastRoute == .profile("loupe") && nav.thread == 160, "path \(nav.routes), thread \(String(describing: nav.thread))")
 
-    // U on a reply: the post it answers (its quote's), so P there opens that post's author, not the reply's
-    await onPost(2)                                             // 1602, James's, quoting 1601
-    await press("u", window: window, gap: 0.8)
-    await press("p", window: window)
-    for _ in 0..<12 where nav.lastRoute == nil { await settle(0.25) }
-    let up = nav.lastRoute
+    // U on a reply: the post it answers (its quote's), so P there opens that post's author, not the reply's. U picks
+    // that post only once its jump has placed itself (go(to:) → land: 0.3 s for a first jump, then two 0.3 s passes),
+    // so P waits past that; a slow Mac gets a longer wait, each from the reply again. The smoke can't read the thread's
+    // selection, so the detail says which wait it took: a slip from 1.2 s towards 3 s is a slower U, seen in the log
+    var up = nav.lastRoute
+    var landedBy: Double?
+    for wait in [1.2, 2.0, 3.0] {
+        await onPost(2)                                         // 1602, James's, quoting 1601
+        await press("u", window: window, gap: wait)
+        await press("p", window: window)
+        for _ in 0..<12 where nav.lastRoute == nil { await settle(0.25) }
+        up = nav.lastRoute
+        if up == .profile("loupe") { landedBy = wait; break }
+    }
     await onPost(4)                                             // 1604: answers none
     await press("u", window: window, gap: 0.6)
     check("U on a reply goes to the post it answers, as its quote does; on one that answers none, it says so",
           up == .profile("loupe") && model.notice == "That post doesn't answer another",
-          "P after U \(String(describing: up)), notice \(model.notice ?? "none")")
+          "U landed by \(landedBy.map { "\($0) s" } ?? "none of 1.2, 2, 3 s"), P after U \(String(describing: up)), "
+            + "notice \(model.notice ?? "none")")
 
     // T on a post about a task: its task's card, as its chip opens it
     await onPost(3)                                             // 1603, about PFE-12
