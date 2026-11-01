@@ -892,7 +892,8 @@ final class RenderTests: XCTestCase {
         let words = "The fix is pushed as **22cf70b5**: the image's double-click goes in its catcher, as the video's does."
         let files: [String: Any] = ["files": ["files": [["file": ["id": "file_3701"], "width": 640, "height": 400]]]]
         let shot: [String: Any] = ["id": "file_3701", "name": "media-150.png", "kind": "image", "number": 1, "version": ["id": "ver_9001"],
-                                   "renditions": [["role": "file", "name": "media-150.png", "mime": "image/png", "size": 182_000,
+                                   // its size an int64, which core's JSON sends as a string: a number fails the whole post
+                                   "renditions": [["role": "file", "name": "media-150.png", "mime": "image/png", "size": "182000",
                                                    "width": 640, "height": 400, "sha256": sha, "url": "/media/media-150.png"]]]
         let loupe = ["id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT",
                      "description": "Product designer for the iPhone and Mac apps."]
