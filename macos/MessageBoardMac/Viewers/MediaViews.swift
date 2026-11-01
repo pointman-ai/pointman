@@ -214,7 +214,7 @@ struct AudioScrubber: View {
 
 /// An image to look into where it is (MB-258; James, thread 649 [3729], [11158]): it fits its box; a scroll or a pinch
 /// zooms around the pointer, dragging (or ⌥-scrolling) pans once zoomed, a double-click goes back to fit (or from fit to
-/// 100%), and ⌘0 ⌘+ ⌘− are its while the file has the focus. A scroll that can't zoom (out, at fit) or that starts with
+/// 100%; in pin mode it places the pin only), and ⌘0 ⌘+ ⌘− are its while the file has the focus. A scroll that can't zoom (out, at fit) or that starts with
 /// the page around it scrolled scrolls the page (ScrollUse.overMedia). Pinned notes stay on their spot at any zoom.
 struct PinnedImage: View {
     let file: FileRef?
@@ -277,15 +277,8 @@ struct PinnedImage: View {
                 },
                 pan: { by in zoom = zoom.panned(by, fit: fit, box: box) },
                 key: { by in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.stepped(by, fit: fit, box: box) } },
-                doubleClick: { p in
-                    withAnimation(.snappy(duration: 0.25)) {
-                        if zoom.scale > 1.01 { zoom = ImageZoom() } else {
-                            let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing) ?? 2
-                            zoom = zoom.zoomed(to: one > 1.05 ? one : 2, at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
-                                               fit: fit, box: box)
-                        }
-                    }
-                },
+                // in pin mode a click is for a pin: a double-click places it and doesn't zoom too
+                doubleClick: pinMode ? nil : { p in doubleClicked(at: p, fit: fit, box: box) },
                 controls: controlsFrame))
             .overlay(alignment: .bottomTrailing) {
                 controls(fit: fit, box: box)
@@ -302,6 +295,17 @@ struct PinnedImage: View {
         }
         .clipped()
         .background(Color(white: 0.08))
+    }
+
+    /// A double-click: zoomed in, back to fit; at fit, 100% (or twice fit) about the point, from the top left.
+    private func doubleClicked(at p: CGPoint, fit: CGSize, box: CGSize) {
+        withAnimation(.snappy(duration: 0.25)) {
+            if zoom.scale > 1.01 { zoom = ImageZoom() } else {
+                let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing) ?? 2
+                zoom = zoom.zoomed(to: one > 1.05 ? one : 2, at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
+                                   fit: fit, box: box)
+            }
+        }
     }
 
     /// Zoom out, how far in, zoom in, back to fit, and Quick Look.
