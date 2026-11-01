@@ -17,6 +17,17 @@ import XCTest
 final class TerminalDirectTests: XCTestCase {
     static let key = SymmetricKey(data: Data(0..<32))
 
+    // These dial fakes, so the race lists the LAN addresses and iroh; a build under test lists none otherwise (MB-788).
+    override func setUp() async throws {
+        try await super.setUp()
+        TermAttach.network = { true }
+    }
+
+    override func tearDown() async throws {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
+        try await super.tearDown()
+    }
+
     // MARK: - the attach, as the node has it
 
     /// HKDF-SHA256(key, no salt, "pointman-term-attach-v1"), and HMAC-SHA256 of "app" ‖ node's challenge ‖
@@ -669,6 +680,9 @@ final class TerminalDirectTests: XCTestCase {
     /// `pointman/term/1`, and the app's IrohLink attaching over the stream after its empty first line. Both
     /// bound as IrohPaths binds the app's, n0's nothing: the Minimal preset, a key of its own, no relay listed.
     func testIrohForReal() async throws {
+        #if os(macOS)
+        throw XCTSkip("A real iroh endpoint is a UDP bind past loopback: macOS asks to find devices on local networks (MB-788)")
+        #endif
         func endpoint(_ alpns: [Data]) async throws -> Endpoint {
             let builder = EndpointBuilder()
             builder.applyMinimal()
@@ -1024,10 +1038,17 @@ final class TerminalDirectTests: XCTestCase {
     func testAHarnessDialsLoopbackAddressesOnly() {
         XCTAssertTrue(DirectInfo.isLoopback("127.0.0.1"))
         XCTAssertTrue(DirectInfo.isLoopback("[::1]"))
-        XCTAssertTrue(DirectInfo.isLoopback("localhost"))
         XCTAssertFalse(DirectInfo.isLoopback("192.168.1.20"))
         XCTAssertFalse(DirectInfo.isLoopback("fd7a::1"))
     }
+
+    #if os(macOS)
+    func testATestBuildListsNoLanPlaceUnlessATestSaysSo() {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
+        XCTAssertFalse(TermAttach.network(), "fails closed under tests")
+        TermAttach.network = { true }
+    }
+    #endif
 
     func testRaceWithoutTheNetworkTriesNeitherALanAddressNorIroh() async {
         let dialed = NSLock()

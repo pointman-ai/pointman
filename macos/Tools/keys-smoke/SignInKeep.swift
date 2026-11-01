@@ -1,5 +1,6 @@
 import AppKit
 import Network
+import SwiftUI
 
 extension NWParameters {
     /// TCP on 127.0.0.1 only: a listener on `.any` is on every interface, and macOS asks James whether this ad hoc
@@ -10,7 +11,6 @@ extension NWParameters {
         return parameters
     }
 }
-import SwiftUI
 
 // A reply box's credential form and its sign-in outlive the page it opens (James, thread 17421 [18748]: `/github add`'s
 // form closed as GitHub's page opened beside the thread, and the code to type there went with it; EXT-64). Against a core
