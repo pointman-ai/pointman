@@ -220,10 +220,10 @@ shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file
 |---|---|---|---|
 | `node.disk_warn_gb` | GB, 0 or more | 50 | Under this much room left on the disk home is on, a Needs you card for this machine's person, naming the three folders that grew most; it clears 2 GB over the line. Node health's `disk` part says how much is free and how fast it's going (MB-746) |
 | `node.disk_fail_gb` | GB, 0 or more | 20 | Under this much room left, node health's `disk` part fails (MB-746) |
-| `node.keep_awake.mode` | off, working, always, schedule | off | When the node keeps this machine from sleeping while it's idle (MB-781, [keep-awake.md](keep-awake.md)): never; while an agent run, an extension job, a call or a terminal goes here, and `linger` after; while the node runs; within `windows` |
+| `node.keep_awake.mode` | off, working, always, schedule | off | When the node keeps this machine from sleeping while it's idle (MB-781, [keep-awake.md](keep-awake.md)): never; while an agent run, an extension job or a call goes here, and `linger` after, and for `linger` after a terminal's last input or output; while the node runs; within `windows` |
 | `node.keep_awake.linger` | a time: 90s, 10m, 1h30m | 10m | How long `working` holds after the last work ends |
 | `node.keep_awake.windows` | `[[keep_awake.windows]]` tables: `days`, `from`, `to` | none | `schedule`'s windows, in this machine's time; one that ends before it starts goes on past midnight |
-| `node.keep_awake.on_battery` | true, false | false | Hold on battery too; even then it stops under `stop_below_percent` and in Low Power Mode |
+| `node.keep_awake.on_battery` | true, false | false | Let the mode hold on battery too (a session holds on battery anyway); even then it stops under `stop_below_percent` and in Low Power Mode |
 | `node.keep_awake.stop_below_percent` | 0 to 100 | 20 | On battery, stop under this much charge left (a session started under it carries on) |
 | `node.keep_awake.display` | true, false | false | Keep the display awake too |
 | `node.keep_awake.session.*` | `awake`, `until`, `by`, `why` | none | Over the mode for a while: `awake = true` holds, `false` lets it sleep, until `until` (a TOML date and time), when the node removes it |

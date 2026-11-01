@@ -1521,15 +1521,19 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_terminals(terminals.clone(), Duration::from_secs(a.video_no_viewer_secs.max(1)));
     }
     let terminals_stop = terminals.clone();
-    // working mode's work (awake/): agent runs, extension jobs, calls and open terminals, as node health counts them
+    // working mode's work (awake/): agent runs, extension jobs and calls, as node health counts them, and when each
+    // open terminal last had input or output
     {
         let (runs, x, t) = (waker.runs.clone(), extensions.clone(), terminals.clone());
-        awake.set_busy(std::sync::Arc::new(move || awake::decide::Busy {
-            runs: runs.running().as_array().map_or(0, Vec::len),
-            jobs: x.as_ref().map_or(0, |x| x.jobs_going(None)),
-            calls: x.as_ref().map_or(0, |x| x.calls_going()),
-            terminals: t.open_count(),
-            ended: None,
+        awake.set_busy(std::sync::Arc::new(move || {
+            let now = awake::decide::Now::here().unix;
+            awake::decide::Busy {
+                runs: runs.running().as_array().map_or(0, Vec::len),
+                jobs: x.as_ref().map_or(0, |x| x.jobs_going(None)),
+                calls: x.as_ref().map_or(0, |x| x.calls_going()),
+                terminals: t.io_ages().iter().map(|age| now - age.as_secs() as i64).collect(),
+                ended: None,
+            }
         }));
     }
     // the local API (MB-730): what an app on this machine asks of this node, with no core in the path

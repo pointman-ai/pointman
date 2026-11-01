@@ -109,8 +109,8 @@ fn battery() -> (bool, Option<u32>) {
         }
         let blob = CFType::wrap_under_create_rule(blob);
         let providing = IOPSGetProvidingPowerSourceType(blob.as_CFTypeRef());
-        let on_battery =
-            !providing.is_null() && CFString::wrap_under_get_rule(providing) == CFString::from_static_string("Battery Power");
+        let on_battery = !providing.is_null()
+            && CFString::wrap_under_get_rule(providing) == CFString::from_static_string("Battery Power");
         let list = IOPSCopyPowerSourcesList(blob.as_CFTypeRef());
         if list.is_null() {
             return (on_battery, None);

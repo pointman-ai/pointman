@@ -391,7 +391,7 @@ key = "keep_awake.mode"
 type = "enum"
 default = "off"
 values = ["off", "working", "always", "schedule"]
-doc = "When the node keeps this machine from sleeping while it's idle (MB-781, docs/dev/keep-awake.md): `off`, the system decides; `working`, while an agent run, an extension job, a call or a terminal goes here, and `linger` after; `always`, while the node runs (the old `keep_awake = true`, which the node moves to this once); `schedule`, within `windows`. A Mac's node holds a `PreventUserIdleSystemSleep` assertion (as `caffeinate -i`), a Linux node a logind `sleep:idle` lock. Node health's `node/awake` says what it does and why, and who else holds the machine awake."
+doc = "When the node keeps this machine from sleeping while it's idle (MB-781, docs/dev/keep-awake.md): `off`, the system decides; `working`, while an agent run, an extension job or a call goes here, and `linger` after, and for `linger` after a terminal's last input or output; `always`, while the node runs (the old `keep_awake = true`, which the node moves to this once); `schedule`, within `windows`. A Mac's node holds a `PreventUserIdleSystemSleep` assertion (as `caffeinate -i`), a Linux node a logind `sleep:idle` lock. Node health's `node/awake` says what it does and why, and who else holds the machine awake."
 source = "node/src/awake/decide.rs"
 
 [[group.setting]]
@@ -424,7 +424,7 @@ source = "node/src/awake/decide.rs"
 key = "keep_awake.on_battery"
 type = "bool"
 default = false
-doc = "Keep it awake on battery too. Even then it stops under `stop_below_percent` and in Low Power Mode."
+doc = "Let the mode keep it awake on battery too; a session holds on battery anyway. Even then it stops under `stop_below_percent` and in Low Power Mode."
 source = "node/src/awake/decide.rs"
 
 [[group.setting]]

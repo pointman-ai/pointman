@@ -48,6 +48,10 @@ const OTHERS_FOR: Duration = Duration::from_secs(30);
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 const REASON: &str =
     "Pointman's node: node.keep_awake says so, so this machine's jobs aren't left waiting while it sleeps";
+/// The hint when `display` is on and the system has no lock for it.
+const NO_DISPLAY_LOCK: &str =
+    "display = true does nothing here: Linux has no display lock, so the desktop's own settings \
+                               blank the screen";
 /// What health and the log say on a machine whose node can't keep it awake.
 const NOT_HERE: &str = "only a Mac's or a Linux machine's node keeps it awake: it does nothing here";
 
@@ -164,12 +168,12 @@ impl Keeper {
         let power = self.power.as_ref().map(|p| p.source()).unwrap_or_default();
         let decision = {
             let mut st = self.state.lock().unwrap();
-            match (busy.any(), st.was_busy) {
+            match (busy.going(), st.was_busy) {
                 (true, _) => st.ended = None,
                 (false, true) => st.ended = Some(now.unix),
                 (false, false) => {}
             }
-            st.was_busy = busy.any();
+            st.was_busy = busy.going();
             busy.ended = st.ended;
             let Some(mut settings) = st.settings.clone() else {
                 drop(st);
@@ -302,7 +306,10 @@ impl Keeper {
             let held = [(Kind::System, st.system), (Kind::Display, st.display)];
             s.assertions =
                 held.iter().filter(|(_, id)| id.is_some()).filter_map(|(k, _)| p.name(*k)).map(String::from).collect();
-            s.hint = p.hint();
+            // `display` with nothing to hold it by (Linux) is said, not left quiet
+            let display = st.settings.as_ref().is_some_and(|x| x.display) && p.name(Kind::Display).is_none();
+            let hint: Vec<String> = p.hint().into_iter().chain(display.then(|| NO_DISPLAY_LOCK.to_string())).collect();
+            s.hint = (!hint.is_empty()).then(|| hint.join("; "));
         }
         s.others = others;
         s
@@ -404,14 +411,17 @@ mod tests {
         pub released: Mutex<Vec<u64>>,
         pub refuse: Mutex<Option<String>>,
         pub source: Mutex<decide::Power>,
+        /// As Linux: no lock for the display.
+        pub no_display: bool,
     }
 
     impl Power for Fake {
         fn name(&self, kind: Kind) -> Option<&'static str> {
-            Some(match kind {
-                Kind::System => "PreventUserIdleSystemSleep",
-                Kind::Display => "PreventUserIdleDisplaySleep",
-            })
+            match kind {
+                Kind::System => Some("PreventUserIdleSystemSleep"),
+                Kind::Display if self.no_display => None,
+                Kind::Display => Some("PreventUserIdleDisplaySleep"),
+            }
         }
         fn hold(&self, kind: Kind) -> Result<u64, String> {
             if let Some(e) = self.refuse.lock().unwrap().clone() {
@@ -500,7 +510,7 @@ mod tests {
         edit(&f, "mode", Some("working"), 3);
         let work = Arc::new(Mutex::new(Busy::default()));
         let w = work.clone();
-        k.set_busy(Arc::new(move || *w.lock().unwrap()));
+        k.set_busy(Arc::new(move || w.lock().unwrap().clone()));
         k.look_at(at(T + 8));
         assert!(!k.holding(), "no work here");
         assert_eq!(
@@ -558,12 +568,21 @@ mod tests {
         // one started above it stops there
         edit(&f, "session", None, 3);
         *fake.source.lock().unwrap() = decide::Power { battery: true, percent: Some(60), low_power: false };
+        k.look_at(at(T + 7));
         edit(&f, "session.awake", Some("true"), 4);
         k.look_at(at(T + 8));
         assert!(k.holding());
         *fake.source.lock().unwrap() = decide::Power { battery: true, percent: Some(19), low_power: false };
         k.look_at(at(T + 10));
         assert_eq!((k.holding(), k.status().blocked.as_deref()), (false, Some("battery at 19%")));
+        // with on_battery off, a mode doesn't hold on battery, but a session does
+        edit(&f, "on_battery", None, 5);
+        *fake.source.lock().unwrap() = decide::Power { battery: true, percent: Some(60), low_power: false };
+        k.look_at(at(T + 12));
+        assert!(k.holding(), "a session holds on battery: {:?}", k.status());
+        edit(&f, "session", None, 6);
+        k.look_at(at(T + 14));
+        assert_eq!((k.holding(), k.status().blocked.as_deref()), (false, Some("on battery")), "the mode doesn't");
     }
 
     #[test]
@@ -628,6 +647,22 @@ mod tests {
         assert!(k.part().is_none());
     }
 
+    /// `display = true` where nothing holds the display (Linux) is said in the hint, and only the machine is held.
+    #[test]
+    fn a_display_with_no_lock_for_it_says_so() {
+        let f = scratch("nodisplay");
+        let fake = Arc::new(Fake { no_display: true, ..Default::default() });
+        let k = Keeper::new(f.clone(), Some(fake.clone()));
+        edit(&f, "mode", Some("always"), 0);
+        k.look_at(at(T));
+        assert_eq!(k.status().hint.as_deref(), Some("a closed lid"), "display off: the system's hint alone");
+        edit(&f, "display", Some("true"), 1);
+        k.look_at(at(T + 2));
+        let s = k.status();
+        assert_eq!(s.assertions, ["PreventUserIdleSystemSleep"], "the machine, not the display");
+        assert_eq!(s.hint, Some(format!("a closed lid; {NO_DISPLAY_LOCK}")));
+    }
+
     /// node.state's `awake`: the status as proto JSON.
     #[test]
     fn the_status_is_keep_awake_status_s_json() {
@@ -646,7 +681,8 @@ mod tests {
 
 /// On this machine's own power, not a fake (Mac: IOKit; Linux: logind): they hold and let go for real, so they're
 /// left out of the usual run. `cargo test --bin pointman -- awake::real --ignored --test-threads=1 --nocapture`.
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(test)]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod real {
     use super::*;
     use std::time::Instant;
@@ -698,7 +734,7 @@ mod real {
         let k = Keeper::new(f.clone(), power());
         let work = Arc::new(Mutex::new(Busy::default()));
         let w = work.clone();
-        k.set_busy(Arc::new(move || *w.lock().unwrap()));
+        k.set_busy(Arc::new(move || w.lock().unwrap().clone()));
         let set = |key: &str, v: Option<&str>| {
             crate::nodetoml::put(&f, &format!("keep_awake.{key}"), v).unwrap();
             k.look();
@@ -726,7 +762,10 @@ mod real {
         work.lock().unwrap().runs = 0;
         k.look();
         wait_for("working, the run over: let go", || !held(me, system));
-        set("windows", Some(r#"[{ days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from = "00:00", to = "24:00" }]"#));
+        set(
+            "windows",
+            Some(r#"[{ days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from = "00:00", to = "24:00" }]"#),
+        );
         set("mode", Some("schedule"));
         wait_for("schedule, inside its window: held", || held(me, system));
         set("windows", None);
@@ -774,4 +813,3 @@ mod real {
         eprintln!("killed {pid}: nothing of its held");
     }
 }
-

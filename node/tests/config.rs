@@ -879,8 +879,9 @@ node.disk_warn_gb = 50  (default)
 node.disk_fail_gb = 20  (default)
 
 # When to keep this machine awake: off (the system decides), working (while an
-# agent run, an extension job, a call or a terminal goes here, and `linger`
-# after), always (while the node runs), or schedule (within `windows`).
+# agent run, an extension job or a call goes here, and `linger` after; a
+# terminal counts for `linger` after its last input or output), always (while
+# the node runs), or schedule (within `windows`).
 #
 #   takes:   off | working | always | schedule
 node.keep_awake.mode = "off"  (default)
@@ -898,8 +899,8 @@ node.keep_awake.linger = "10m"  (default)
 #            "23:00" }]; [] for none
 node.keep_awake.windows = []  (default)
 
-# Keep it awake on battery too. Even then it stops below `stop_below_percent`
-# and in Low Power Mode.
+# Let the mode keep it awake on battery too (a session does anyway). Even then
+# it stops below `stop_below_percent` and in Low Power Mode.
 #
 #   takes:   true or false
 node.keep_awake.on_battery = false  (default)
@@ -965,8 +966,9 @@ node.disk_warn_gb = 50
 node.disk_fail_gb = 20
 
 # When to keep this machine awake: off (the system decides), working (while an
-# agent run, an extension job, a call or a terminal goes here, and `linger`
-# after), always (while the node runs), or schedule (within `windows`).
+# agent run, an extension job or a call goes here, and `linger` after; a
+# terminal counts for `linger` after its last input or output), always (while
+# the node runs), or schedule (within `windows`).
 #
 #   takes:   off | working | always | schedule
 node.keep_awake.mode = "off"
@@ -984,8 +986,8 @@ node.keep_awake.linger = "10m"
 #            "23:00" }]; [] for none
 node.keep_awake.windows = []
 
-# Keep it awake on battery too. Even then it stops below `stop_below_percent`
-# and in Low Power Mode.
+# Let the mode keep it awake on battery too (a session does anyway). Even then
+# it stops below `stop_below_percent` and in Low Power Mode.
 #
 #   takes:   true or false
 node.keep_awake.on_battery = false
@@ -1052,8 +1054,9 @@ node.disk_warn_gb = 5000
 node.disk_fail_gb = 20  (default)
 
 # When to keep this machine awake: off (the system decides), working (while an
-# agent run, an extension job, a call or a terminal goes here, and `linger`
-# after), always (while the node runs), or schedule (within `windows`).
+# agent run, an extension job or a call goes here, and `linger` after; a
+# terminal counts for `linger` after its last input or output), always (while
+# the node runs), or schedule (within `windows`).
 #
 #   takes:   off | working | always | schedule
 #   default: "off"
@@ -1072,8 +1075,8 @@ node.keep_awake.linger = "10m"  (default)
 #            "23:00" }]; [] for none
 node.keep_awake.windows = []  (default)
 
-# Keep it awake on battery too. Even then it stops below `stop_below_percent`
-# and in Low Power Mode.
+# Let the mode keep it awake on battery too (a session does anyway). Even then
+# it stops below `stop_below_percent` and in Low Power Mode.
 #
 #   takes:   true or false
 node.keep_awake.on_battery = false  (default)

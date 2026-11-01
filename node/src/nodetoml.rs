@@ -473,6 +473,8 @@ impl Key {
     fn check(&self, v: &toml::Value) -> Result<(), String> {
         let ok = match (self.kind, v) {
             ("number", toml::Value::Float(g)) => self.allows(*g),
+            // a whole number by hand is a number too: `disk_fail_gb = -5`
+            ("number", toml::Value::Integer(n)) => self.allows(*n as f64),
             ("integer", toml::Value::Integer(n)) => self.allows(*n as f64),
             ("duration", toml::Value::String(s)) => duration(s).is_some(),
             ("datetime", toml::Value::Datetime(d)) => unix(d).is_some(),
@@ -650,10 +652,17 @@ fn from_text(text: &str) -> Result<NodeToml, String> {
     if let Some(toml::Value::Boolean(b)) = table.get("keep_awake") {
         return Err(old_form(*b));
     }
-    let t: NodeToml = table.clone().try_into().map_err(|e: toml::de::Error| e.message().to_string())?;
+    let t: NodeToml = table.clone().try_into().map_err(|e: toml::de::Error| match e.message() {
+        m if m.contains("missing field `awake`") => NO_AWAKE.to_string(),
+        m => m.to_string(),
+    })?;
     check(&table)?;
     Ok(t)
 }
+
+/// A session without `awake`: refused, so a line left out never means "let it sleep".
+const NO_AWAKE: &str = "[keep_awake.session] needs `awake = true` (or `awake = false`, to let it sleep): a session \
+                        without it isn't read as either";
 
 /// What a bare `keep_awake = true` (or false) is now.
 fn old_form(on: bool) -> String {
@@ -704,7 +713,9 @@ fn number(v: f64) -> String {
 impl NodeToml {
     /// The keys set, as the file holds them.
     fn table(&self) -> toml::Table {
-        toml::Table::try_from(self).expect("node.toml's values are TOML")
+        let mut t = toml::Table::try_from(self).expect("node.toml's values are TOML");
+        t.iter_mut().for_each(|(_, v)| datetimes(v));
+        t
     }
 
     /// A key's value as the file holds it, or None at its default.
@@ -781,6 +792,26 @@ fn put_at(table: &mut toml::Table, name: &str, value: Option<toml::Value>) {
                 }
             }
         }
+    }
+}
+
+/// What toml's serializer makes of a date and time outside a TOML document: a table of this one key, its text.
+const DATETIME: &str = "$__toml_private_datetime";
+
+/// Each date and time in a value made by serializing (`{ "$__toml_private_datetime" = "…" }`) as one again.
+fn datetimes(v: &mut toml::Value) {
+    let text = match v {
+        toml::Value::Table(t) if t.len() == 1 => t.get(DATETIME).and_then(toml::Value::as_str),
+        _ => None,
+    };
+    if let Some(d) = text.and_then(|s| s.parse::<toml::value::Datetime>().ok()) {
+        *v = toml::Value::Datetime(d);
+        return;
+    }
+    match v {
+        toml::Value::Table(t) => t.iter_mut().for_each(|(_, v)| datetimes(v)),
+        toml::Value::Array(a) => a.iter_mut().for_each(datetimes),
+        _ => {}
     }
 }
 
@@ -982,6 +1013,8 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("\n[keep_awake.session]\n"), "{text}");
+        assert!(text.contains("\nuntil = 2026-11-01T09:00:00Z\n"), "a TOML date and time: {text}");
+        assert_eq!(t.json("keep_awake.session.until"), Some(serde_json::json!("2026-11-01T09:00:00Z")));
         assert_eq!(read(&f), Ok(t.clone()), "written as read");
         // the session goes whole, and the rest stays
         let t = put(&f, "keep_awake.session", None).unwrap();
@@ -1031,7 +1064,7 @@ mod tests {
         std::fs::write(&f, "[[keep_awake.windows]]\ndays = [\"mon\"]\nfrom = \"25:00\"\nto = \"23:00\"\n").unwrap();
         assert!(read(&f).unwrap_err().contains("keep_awake.windows[].from = \"25:00\""), "{:?}", read(&f));
         std::fs::write(&f, "[keep_awake.session]\nuntil = 2026-11-01T09:00:00Z\n").unwrap();
-        assert!(read(&f).unwrap_err().contains("missing field `awake`"));
+        assert!(read(&f).unwrap_err().ends_with(NO_AWAKE), "{:?}", read(&f));
     }
 
     /// A bare bool is the old form, refused with the words of the new one; the node moves it once, as it starts.
@@ -1163,8 +1196,8 @@ keep_awake = true
 [keep_awake]
 
 # When to keep this machine awake: off (the system decides), working (while an agent run, an extension
-# job, a call or a terminal goes here, and `linger` after), always (while the node runs), or schedule
-# (within `windows`).
+# job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or
+# output), always (while the node runs), or schedule (within `windows`).
 #   takes:   off, working, always or schedule
 #   default: off
 mode = "always"
@@ -1174,7 +1207,8 @@ mode = "always"
 #   default: 10m
 # linger = "10m"
 
-# Keep it awake on battery too. Even then it stops below `stop_below_percent` and in Low Power Mode.
+# Let the mode keep it awake on battery too (a session does anyway). Even then it stops below
+# `stop_below_percent` and in Low Power Mode.
 #   takes:   true or false
 #   default: false
 # on_battery = false

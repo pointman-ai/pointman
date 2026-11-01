@@ -3,12 +3,14 @@
 //! look; the tests ask it as a table.
 //!
 //! - **Modes:** `off` never holds; `always` holds while the node runs; `working` while an agent run, an extension
-//!   job, a call or a terminal goes here, and `linger` after the last ends; `schedule` within its windows, in this
-//!   machine's own time (a window that ends before it starts goes on past midnight).
+//!   job or a call goes here, and `linger` after the last ends, and for `linger` after a terminal's last input or
+//!   output (a build printing away counts, a quiet prompt doesn't); `schedule` within its windows, in this machine's
+//!   own time (a window that ends before it starts goes on past midnight).
 //! - **A session wins over the mode:** `awake = true` holds until its `until` (or until it's removed), `false` lets
 //!   the machine sleep until then. Once its `until` has passed it's over, and the keeper removes it from the file.
-//! - **Battery:** on battery nothing holds unless `on_battery`, and even then not in Low Power Mode, nor under
-//!   `stop_below_percent`, unless it's a session started under that on purpose (the keeper first saw it there).
+//! - **Battery:** on battery no mode holds unless `on_battery`; a session holds anyway (it's an ask, with an end).
+//!   Either stops in Low Power Mode, and under `stop_below_percent`, but for a session started under that on
+//!   purpose (the keeper first saw it there).
 //! - **Display:** held too while the machine is, when `display` says so.
 
 use std::time::Duration;
@@ -61,27 +63,30 @@ pub struct Power {
 }
 
 /// The work going here.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Busy {
     pub runs: usize,
     pub jobs: usize,
     pub calls: usize,
-    pub terminals: usize,
-    /// When the last of it ended (unix seconds): None while some goes on, or when none has since the node started.
+    /// When each terminal open here last had input or output (unix seconds).
+    pub terminals: Vec<i64>,
+    /// When the last run, job or call ended (unix seconds): None while one goes on, or when none has since the node
+    /// started.
     pub ended: Option<i64>,
 }
 
 impl Busy {
-    pub fn any(&self) -> bool {
-        self.runs + self.jobs + self.calls + self.terminals > 0
+    /// A run, a job or a call goes on.
+    pub fn going(&self) -> bool {
+        self.runs + self.jobs + self.calls > 0
     }
 
-    /// "2 agent runs, 1 terminal", or "" for none.
-    pub fn words(&self) -> String {
+    /// "2 agent runs, 1 terminal", or "" for none: `terminals` of them in use.
+    fn words(&self, terminals: usize) -> String {
         let n = |count: usize, what: &str| {
             (count > 0).then(|| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
         };
-        [n(self.runs, "agent run"), n(self.jobs, "extension job"), n(self.calls, "call"), n(self.terminals, "terminal")]
+        [n(self.runs, "agent run"), n(self.jobs, "extension job"), n(self.calls, "call"), n(terminals, "terminal")]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -290,14 +295,22 @@ pub fn decide(s: &Settings, power: &Power, busy: &Busy, now: &Now) -> Decision {
         None => match s.mode {
             Mode::Off => (Mode::Off, false, "off".to_string(), None),
             Mode::Always => (Mode::Always, true, "always".to_string(), None),
-            Mode::Working if busy.any() => (Mode::Working, true, busy.words(), None),
-            Mode::Working => match busy.ended.map(|e| e + s.linger.as_secs() as i64).filter(|end| *end > now.unix) {
-                Some(end) => {
+            Mode::Working => {
+                let linger = s.linger.as_secs() as i64;
+                // a terminal counts for `linger` after its last input or output, and no longer
+                let terminals: Vec<i64> =
+                    busy.terminals.iter().map(|at| at + linger).filter(|end| *end > now.unix).collect();
+                let after = busy.ended.map(|e| e + linger).filter(|end| *end > now.unix);
+                if busy.going() || !terminals.is_empty() {
+                    let until = if busy.going() { None } else { terminals.iter().max().copied().max(after) };
+                    (Mode::Working, true, busy.words(terminals.len()), until)
+                } else if let Some(end) = after {
                     let why = format!("{} after the last work here, until {}", while_words(s.linger), now.clock(end));
                     (Mode::Working, true, why, Some(end))
+                } else {
+                    (Mode::Working, false, "no work here".to_string(), None)
                 }
-                None => (Mode::Working, false, "no work here".to_string(), None),
-            },
+            }
             Mode::Schedule => match s.inside(now.week_minute()) {
                 Some(ahead) => {
                     let end = minute + ahead * 60;
@@ -314,13 +327,15 @@ pub fn decide(s: &Settings, power: &Power, busy: &Busy, now: &Now) -> Decision {
             },
         },
     };
+    // on battery a mode holds only with on_battery; a session is an ask with an end, and holds anyway
+    let not_on_battery = session.is_none() && !s.on_battery;
     let below = power.percent.filter(|p| *p < s.stop_below_percent && !session.is_some_and(|x| x.on_purpose));
-    let blocked = match (want && power.battery, s.on_battery, power.low_power, below) {
+    let blocked = match (want && power.battery, not_on_battery, power.low_power, below) {
         (false, ..) => None,
-        (true, false, ..) => Some("on battery".to_string()),
-        (true, true, true, _) => Some("Low Power Mode".to_string()),
-        (true, true, false, Some(p)) => Some(format!("battery at {p}%")),
-        (true, true, false, None) => None,
+        (true, true, ..) => Some("on battery".to_string()),
+        (true, false, true, _) => Some("Low Power Mode".to_string()),
+        (true, false, false, Some(p)) => Some(format!("battery at {p}%")),
+        (true, false, false, None) => None,
     };
     let hold = want && blocked.is_none();
     Decision { hold, display: hold && s.display, mode, why, blocked, until, session_over }
@@ -346,7 +361,7 @@ mod tests {
     }
 
     const AC: Power = Power { battery: false, percent: None, low_power: false };
-    const IDLE: Busy = Busy { runs: 0, jobs: 0, calls: 0, terminals: 0, ended: None };
+    const IDLE: Busy = Busy { runs: 0, jobs: 0, calls: 0, terminals: Vec::new(), ended: None };
 
     #[test]
     fn the_defaults_are_node_settings_s() {
@@ -405,9 +420,33 @@ mod tests {
                 "working, busy",
                 settings(Mode::Working),
                 AC,
-                Busy { runs: 2, terminals: 1, ..IDLE },
+                Busy { runs: 2, terminals: vec![T - 5], ..IDLE },
                 now,
                 (true, false, Mode::Working, "2 agent runs, 1 terminal", None, None, false),
+            ),
+            (
+                "working, a terminal printing away",
+                settings(Mode::Working),
+                AC,
+                Busy { terminals: vec![T - 30, T - 7200], ..IDLE },
+                now,
+                (true, false, Mode::Working, "1 terminal", None, Some(T + 570), false),
+            ),
+            (
+                "working, an idle open terminal",
+                settings(Mode::Working),
+                AC,
+                Busy { terminals: vec![T - 3600], ..IDLE },
+                now,
+                (false, false, Mode::Working, "no work here", None, None, false),
+            ),
+            (
+                "working, a terminal and a linger after a run",
+                settings(Mode::Working),
+                AC,
+                Busy { terminals: vec![T - 400], ended: Some(T - 60), ..IDLE },
+                now,
+                (true, false, Mode::Working, "1 terminal", None, Some(T + 540), false),
             ),
             (
                 "working, a job and a call",
@@ -640,9 +679,17 @@ mod tests {
                 (true, false, Mode::Always, "always", None, None, true),
             ),
             (
-                "a session on battery",
+                "a session on battery, with on_battery off",
                 with(&|s| s.session = Some(session(true, None))),
                 battery(60),
+                IDLE,
+                now,
+                (true, false, Mode::Always, "until it's turned off (@james: rendering)", None, None, false),
+            ),
+            (
+                "a session on battery in Low Power Mode",
+                with(&|s| s.session = Some(session(true, None))),
+                Power { low_power: true, ..battery(60) },
                 IDLE,
                 now,
                 (
@@ -650,17 +697,14 @@ mod tests {
                     false,
                     Mode::Always,
                     "until it's turned off (@james: rendering)",
-                    Some("on battery"),
+                    Some("Low Power Mode"),
                     None,
                     false,
                 ),
             ),
             (
                 "a session under the line",
-                with(&|s| {
-                    s.on_battery = true;
-                    s.session = Some(session(true, None))
-                }),
+                with(&|s| s.session = Some(session(true, None))),
                 battery(15),
                 IDLE,
                 now,
@@ -676,10 +720,7 @@ mod tests {
             ),
             (
                 "a session started under the line",
-                with(&|s| {
-                    s.on_battery = true;
-                    s.session = Some(Session { on_purpose: true, ..session(true, None) });
-                }),
+                with(&|s| s.session = Some(Session { on_purpose: true, ..session(true, None) })),
                 battery(15),
                 IDLE,
                 now,
