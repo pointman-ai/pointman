@@ -198,13 +198,13 @@ let pulse = Pulse()
 
 var results: [(String, Bool, String)] = []
 /// The main window starts off screen (x -9000). Bringing a panel forward or presenting a sheet makes macOS pull it partly onto the
-/// screen, and it stayed there for the rest of one run (tracefocus and refs then ran with it half on a small Mac's screen): so it
-/// goes home between checks, unless a sheet is on it, and says when it had to.
-@MainActor var mainWindowHome: (window: NSWindow, x: CGFloat)?
+/// screen, and it stayed there for the rest of one run (tracefocus and refs then ran with it half on a small Mac's screen, and refs
+/// found its rows at y 62 instead of 200): so it goes home (x and y) between checks, unless a sheet is on it, and says when it had to.
+@MainActor var mainWindowHome: (window: NSWindow, origin: NSPoint)?
 @MainActor func keepMainWindowHome() {
-    guard let home = mainWindowHome, home.window.attachedSheet == nil, home.window.frame.minX != home.x else { return }
+    guard let home = mainWindowHome, home.window.attachedSheet == nil, home.window.frame.origin != home.origin else { return }
     print("PASS frame reset: the main window was at \(NSStringFromRect(home.window.frame)) after \(results.last?.0 ?? "no check")")
-    home.window.setFrameOrigin(NSPoint(x: home.x, y: home.window.frame.minY))
+    home.window.setFrameOrigin(home.origin)
 }
 
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
@@ -3649,7 +3649,7 @@ Task { @MainActor in
     box.addSubview(NSHostingView(rootView: InFrontProbe()), positioned: .below, relativeTo: terminal)
     window.contentView = box
     window.setFrame(rect, display: true)
-    mainWindowHome = (window, rect.minX)
+    mainWindowHome = (window, rect.origin)
     window.orderFrontRegardless()
     window.makeKey()
     await settle(1.5)
