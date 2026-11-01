@@ -219,7 +219,7 @@ enum TermAttach {
     static func race(_ direct: DirectInfo, id: String, key: SymmetricKey, _ kind: DirectKind = .terminal, mine: Set<String>,
                      dial: @escaping (URL) -> TermSocket,
                      iroh: @escaping @Sendable (String, String?) async throws -> TermSocket, why: Why? = nil,
-                     network: Bool = DirectNetwork.reachesBeyondThisMac) async -> (socket: TermSocket, path: TermPath)? {
+                     network: Bool = DirectNetwork.listsEveryPlace) async -> (socket: TermSocket, path: TermPath)? {
         if let here = direct.loopback(mine: mine, kind),
            let won = await first([Place(path: .thisMac, timeout: .seconds(1), label: "this Mac") { dial(here) }], id: id, key: key, kind,
                                  why: why) {
@@ -362,12 +362,24 @@ enum DirectNetwork {
         return !underTests && !(team() ?? "").isEmpty
     }
 
+    private static var underTests: Bool {
+        NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// Whether a real socket may go past 127.0.0.1: what the iroh endpoint's bind asks.
     static var reachesBeyondThisMac: Bool {
         #if os(macOS)
-        usesTheNetwork(bundle: Bundle.main.bundleIdentifier,
-                       underTests: NSClassFromString("XCTestCase") != nil
-                           || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
-                       team: Keychain.signingTeam)
+        usesTheNetwork(bundle: Bundle.main.bundleIdentifier, underTests: underTests, team: Keychain.signingTeam)
+        #else
+        true
+        #endif
+    }
+
+    /// Whether `TermAttach.race` lists the machine's addresses and iroh. A test lists them all: its dial and iroh
+    /// are fakes, and the real iroh bind still refuses (`reachesBeyondThisMac`).
+    static var listsEveryPlace: Bool {
+        #if os(macOS)
+        underTests || reachesBeyondThisMac
         #else
         true
         #endif
