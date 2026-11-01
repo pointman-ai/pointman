@@ -211,7 +211,7 @@ enum ArchivedThreadsCore {
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.5)

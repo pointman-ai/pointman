@@ -39,6 +39,21 @@ enum Route: Hashable {
     case secret(String)                      // by its name (github-token): the vault
 }
 
+#if os(macOS)
+/// A link to a route on the Mac: no page fills the window (MB-737), so it opens the route's panel beside the others.
+/// The iPhone and iPad have a RouteLink of their own (SplitView.swift); a view shared with them pushes with a
+/// NavigationLink there, as it did.
+struct RouteLink<Label: View>: View {
+    let route: Route
+    @ViewBuilder var label: () -> Label
+    @Environment(Navigator.self) private var nav: Navigator?
+
+    var body: some View {
+        Button { nav?.open(route) } label: { label() }
+    }
+}
+#endif
+
 #if os(iOS)
 /// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
 /// threads. Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, thread 5179

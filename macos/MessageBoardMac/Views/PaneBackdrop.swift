@@ -52,6 +52,31 @@ extension View {
     }
 }
 
+extension View {
+    /// The sidebar's or the thread list's own mark of the keys (MB-736): the same stroke a panel has, while `part` has them.
+    /// An opacity, not a view that comes and goes: no layout on a move.
+    func keysEdge(_ part: WindowPart) -> some View { modifier(KeysEdge(part: part)) }
+}
+
+struct KeysEdge: ViewModifier {
+    @Environment(Navigator.self) private var nav
+    let part: WindowPart
+    /// What each part's edge shows now (the keys-smoke reads it).
+    @MainActor static var drawn: [WindowPart: Bool] = [:]
+
+    func body(content: Content) -> some View {
+        let has = nav.keysIn == part
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Tone.working, lineWidth: 1.5)
+                    .opacity(has ? 1 : 0)
+                    .padding(2)
+                    .allowsHitTesting(false)
+            }
+            .onChange(of: has, initial: true) { _, now in Self.drawn[part] = now }
+    }
+}
+
 extension EnvironmentValues {
     /// the list these rows are in has the keys (its own focus): its picked row says so in the accent
     @Entry var listHasKeys = false

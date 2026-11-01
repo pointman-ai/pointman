@@ -295,11 +295,9 @@ struct JumpSheet: View {
             nav.replyFocus = focus == nil            // a thread you jumped to: you're there to reply
         case .task(let task):                        // its card over the thread, as a tapped ref (pointman://item/AGC-16)
             model.engagements.note(task.route, .search, query: query)
-            DispatchQueue.main.async {                // once this sheet has gone, as the actions are
-                if nav.detailPath.last != task.route { nav.open(task.route) }
-            }
+            DispatchQueue.main.async { nav.open(task.route) }     // once this sheet has gone, as the actions are
         case .profile(let handle):
-            nav.detailPath.append(.profile(handle))
+            nav.open(.profile(handle))
         case .search(let query):
             nav.search = query
         case .link(let url):                         // once this sheet has gone, as a link to it opens (MB-660)

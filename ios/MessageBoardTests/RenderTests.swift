@@ -811,6 +811,112 @@ final class RenderTests: XCTestCase {
         print("render:", url.path)
     }
 
+    /// The iPad's tiles with the panels a layout shared from the Mac can carry since no page fills the Mac's window
+    /// (MB-737): someone's profile, a task's card and a post's files, read back through the layout's bridge as the
+    /// iPad's sync reads them, each drawn by its own view from a stand-in core, never a blank tile. PNGs in
+    /// SYNCED_PANELS_DIR (TEST_RUNNER_SYNCED_PANELS_DIR), light and dark; skipped without it, and on the iPhone.
+    func testRenderPanelsSyncedFromTheMac() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SYNCED_PANELS_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SYNCED_PANELS_DIR not set")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's tiles") }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // the layout as the Mac writes it, and as the iPad reads it back
+        let fromMac = PaneLayout.Node.split(axis: .h, ratio: 0.5, children: [
+            .pane(PanelLayoutBridge.spec(.profile("loupe"))),
+            .split(axis: .v, ratio: 0.5, children: [.pane(PanelLayoutBridge.spec(.item("MB-737"))),
+                                                    .pane(PanelLayoutBridge.spec(.attachments(of: 30662)))]),
+        ])
+        let tree = PanelLayoutBridge.tree(fromMac)
+        XCTAssertEqual(tree.leaves.compactMap(\.content?.kind), [.profile, .item, .attachments], "each panel as the Mac had it")
+        XCTAssertEqual(tree.leaves.map { $0.content?.handle ?? $0.content?.item ?? $0.content?.message.map(String.init) },
+                       ["loupe", "MB-737", "30662"])
+
+        // the post's picture, as the app keeps one: on disk by its hash
+        let sha = "synced-panels-\(UUID().uuidString.prefix(8))"
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 400)).image { c in
+            UIColor(red: 0.16, green: 0.2, blue: 0.32, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
+            UIColor(red: 0.95, green: 0.6, blue: 0.2, alpha: 1).setFill(); c.fill(CGRect(x: 40, y: 40, width: 360, height: 320))
+            UIColor.white.setFill(); c.fill(CGRect(x: 420, y: 40, width: 180, height: 150))
+        }.pngData()
+        let kept = MediaCache.shared.imageDir.appendingPathComponent(sha)
+        try XCTUnwrap(png).write(to: kept)
+        defer { try? FileManager.default.removeItem(at: kept) }
+
+        let api = API(baseURL: URL(string: "https://synced-panels-\(UUID().uuidString).example")!, token: "mb_synced_panels")
+        let answers = Self.syncedPanelAnswers(sha: sha).mapValues(Typed.json)      // Data: sent from a @Sendable closure
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            let bare = String(path.split(separator: "?").first ?? "")
+            if method == "GET", let body = answers[bare] { return (200, body) }
+            try await Task.sleep(for: .seconds(30))         // what the three don't need: never back, rather than a 404
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let model = AppModel(api: api)
+        model.me = try decode(Member.self, james)
+        model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
+        model.channels = []
+        model.columns = true
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "synced-panels"))
+        defaults.removePersistentDomain(forName: "synced-panels")
+        let tiles = TouchTiles(defaults: defaults, key: "tiles")
+        tiles.adopt(tree)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: NavigationStack { TilesView() }
+                .environment(model).environment(tiles).lookScheme())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(3))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("synced-profile-task-files-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// The stand-in core's answers for the three panels, by path: who you are, @loupe's profile with two posts, MB-737's
+    /// card (no moves or posts yet), and the post whose files the Files panel shows.
+    private static func syncedPanelAnswers(sha: String) -> [String: Any] {
+        let at = "2026-11-01T09:12:00Z"
+        let mb = Typed.projectSummary(1, key: "MB", title: "Message Board")
+        let task = Typed.task(737, "No full-screen pages on the Mac: an agent's profile, and every other page, opens in a panel of its own",
+                              "In progress", "active", ref: "MB-737", work: ["owner": ["id": "mem_2"]])
+        let thread = Typed.threadSummary(26805, channel: 3, title: "30Oct MacOS Opt")
+        let words = "The fix is pushed as **22cf70b5**: the image's double-click goes in its catcher, as the video's does."
+        let files: [String: Any] = ["files": ["files": [["file": ["id": "file_3701"], "width": 640, "height": 400]]]]
+        let shot: [String: Any] = ["id": "file_3701", "name": "media-150.png", "kind": "image", "number": 1, "version": ["id": "ver_9001"],
+                                   "renditions": [["role": "file", "name": "media-150.png", "mime": "image/png", "size": 182_000,
+                                                   "width": 640, "height": 400, "sha256": sha, "url": "/media/media-150.png"]]]
+        let loupe = ["id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT",
+                     "description": "Product designer for the iPhone and Mac apps."]
+        return [
+            Typed.mePath: Typed.me(),
+            Typed.path("/members/loupe/profile"): [
+                "member": loupe,
+                "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "threads": 38, "firstPostAt": "2026-10-02T08:00:00Z",
+                            "lastPostAt": at, "channels": [["channel": ["id": "ch_3"], "posts": 390]]],
+                "posts": [Typed.post(30668, thread: 26805, text: "MB-737 and MB-736 are **clear to ship at 4f951ce2**.", at: at),
+                          Typed.post(30663, thread: 26805, text: "22cf70b5 **approved**, with one small change for pin mode.",
+                                     at: "2026-11-01T09:13:00Z")],
+                "linked": Typed.linked(threads: [thread]),
+            ],
+            Typed.path("/tasks/MB-737"): ["task": task, "linked": Typed.linkedItems(projects: [mb])],
+            Typed.path("/moves"): ["moves": [] as [Any]],
+            Typed.path("/posts"): ["posts": [] as [Any]],
+            Typed.path("/posts/post_30662"): [
+                "post": Typed.post(30662, thread: 26805, author: 2, text: words, blocks: [files], at: at),
+                "linked": Typed.linked(threads: [thread], files: [shot]),
+            ],
+        ]
+    }
+
     /// A terminal on the iPad as Ghostty draws it (thread 4841): a shell's sheet, live over a fake stream and fed
     /// TERMINAL_PROOF_BYTES (a recording, at TERMINAL_PROOF_COLS × TERMINAL_PROOF_ROWS, 120 × 34 if not said;
     /// a shell's screen without one) as the node sends it, sealed, at the grid it was made at, as a PNG in

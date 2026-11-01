@@ -178,7 +178,7 @@ private struct MoveTaskTransport: ClientTransport {
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.0)
@@ -266,10 +266,10 @@ private struct MoveTaskTransport: ClientTransport {
     // its old ref still opens its card, as a link to PFE-12 does
     nav.open(.item("PFE-12"))
     await settle(1.2)
-    check("PFE-12 still opens its card, now VOICE-7", projects.item("PFE-12")?.ref == "VOICE-7" && nav.detailPath == [.item("PFE-12")],
-          "path \(nav.detailPath); \(said())")
+    check("PFE-12 still opens its card, now VOICE-7", projects.item("PFE-12")?.ref == "VOICE-7" && nav.routes == [.item("PFE-12")],
+          "path \(nav.routes); \(said())")
     await shoot("old-ref")
-    nav.detailPath = []
+    nav.closeRoutes()
     await settle(0.6)
 
     // a move made elsewhere (item.moved to another project): PFE-14 leaves the board

@@ -115,7 +115,7 @@ import SwiftUI
     model.adoptConfig(AppConfig(version: 960, values: [AppConfig.vimKey: .bool(false)]))
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     if let main = nav.panels.tree.leaves.first(where: { $0.content?.isMainThread == true }) { nav.panels.focus(main.id) }
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.panels.show(thread: 150)
     nav.show(thread: 150)
     window.makeFirstResponder(nil)
@@ -150,7 +150,7 @@ import SwiftUI
     // the file's page: ⇧F there too; once the file's gone from the Mac, it says so and Show in Finder goes
     @MainActor func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
     @MainActor func openPage() async -> String {
-        nav.detailPath = []
+        nav.closeRoutes()
         model.notice = nil
         await settle(0.4)
         // as a click on the post's file leaves it: the window's SwiftUI content has the keys, not the posts' own key view,
@@ -161,7 +161,7 @@ import SwiftUI
         if let m = model.threadCache[150]?.posts.first(where: { $0.id == 1500 }), let a = m.attachments.first {
             nav.open(a.route(in: m))
         }
-        for _ in 0..<20 where nav.detailPath.isEmpty { await settle(0.25) }
+        for _ in 0..<20 where nav.routes.isEmpty { await settle(0.25) }
         await settle(1.5)
         return String(describing: window.firstResponder.map { type(of: $0) })
     }
@@ -169,7 +169,7 @@ import SwiftUI
     await press("shift+f", window: window)
     for _ in 0..<12 where revealed.withLock({ $0.count }) < 2 { await settle(0.25) }
     check("⇧F on the file's page shows it in Finder", revealed.withLock { $0.map(\.path) } == [wanted, wanted],
-          "revealed \(revealed.withLock { $0 }), path \(nav.detailPath), first responder on opening \(focusedOn), now \(String(describing: window.firstResponder.map { type(of: $0) }))")
+          "revealed \(revealed.withLock { $0 }), path \(nav.routes), first responder on opening \(focusedOn), now \(String(describing: window.firstResponder.map { type(of: $0) }))")
     try? fm.removeItem(at: captions)
     model.notice = nil
     await press("shift+f", window: window)
@@ -201,7 +201,7 @@ import SwiftUI
     }
     let folders = sent.withLock { $0 }.filter { $0.split(separator: "?").first?.hasSuffix("/folder") == true }.count
     check("core's watched folder is asked for once, however many files are looked at", folders == 1, "\(folders) asks")
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     await settle(0.4)
 }

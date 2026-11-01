@@ -611,7 +611,7 @@ struct AttachmentLink<Label: View>: View {
     @ViewBuilder var label: Label
 
     var body: some View {
-        NavigationLink(value: attachment.route(in: message)) { label }
+        RouteLink(route: attachment.route(in: message)) { label }
             .buttonStyle(.plain).clickable()
             .modifier(AttachmentMenu(attachment: attachment, message: message))
             .help(attachment.asset.title)
@@ -702,7 +702,7 @@ struct AttachmentsView: View {
         let att = shown[i]
         let extra = message.attachmentCount - shown.count
         if i == shown.count - 1 && extra > 0 {
-            NavigationLink(value: Route.message(message.id)) {
+            RouteLink(route: .message(message.id)) {
                 AttachmentTile(attachment: att)
                     .overlay { Color.black.opacity(0.55) }
                     .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
@@ -758,7 +758,7 @@ struct AttachmentCard: View {
                 media(inline: inline)
             }
             if let playing {
-                NavigationLink(value: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain).clickable()
+                RouteLink(route: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain).clickable()
             } else {
                 titleBar(a, v)
             }
@@ -1102,7 +1102,8 @@ enum PostTextMenus {
         NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
             guard event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
             return MainActor.assumeIsolated {
-                guard let (menu, view) = menu(for: event) else { return event }
+                // zoomed, a copy at the moved place isn't on the post it was pressed on (MB-737)
+                guard !ZoomedClicks.isMoved(event), let (menu, view) = menu(for: event) else { return event }
                 NSMenu.popUpContextMenu(menu, with: event, for: view)
                 return nil
             }

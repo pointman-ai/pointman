@@ -61,6 +61,7 @@ struct ThreadListView: View {
         .environment(\.refScope, .list)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
+        .keysEdge(.list)
         .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
             let row = listed.first { $0.id == nav.thread }.map { ThreadMenuRow($0) }
             return ListKeys.press(press, nav, picked: nav.thread != nil, move: move, row: row, model: model)
@@ -764,6 +765,7 @@ struct RowClick: NSViewRepresentable {
                 MainActor.assumeIsolated { () -> NSEvent? in
                     guard !event.modifierFlags.contains(.control),                                // ⌃-click: its menu
                           !PanelPickup.holds(event),             // in a panel's top band: PanelPickup's, then the row's (MB-645)
+                          !ZoomedClicks.isMoved(event),          // zoomed, a copy at the moved place: not where it was pressed
                           let probe = all.allObjects.first(where: { $0.owns(event) }) else { return event }
                     switch probe.when {
                     case .picked:
@@ -1287,14 +1289,13 @@ struct SearchResultsView: View {
     private func open(_ row: Row) {
         switch row {
         case .task(let task):                             // its card over the thread, as a tapped ref (pointman://item/AGC-16)
-            guard nav.detailPath.last != task.route else { return }   // on top already: Return again doesn't stack it
             model.engagements.note(task.route, .search, query: shownFor)
             nav.open(task.route)
         case .thread(let hit):
             model.engagements.note(.thread(hit.thread), .search, query: shownFor)
             if let jump = hit.jump { nav.go(jump) } else { nav.show(thread: hit.thread) }
         case .file(let id):
-            nav.detailPath.append(.asset(id))
+            nav.open(.asset(id))
         }
     }
 

@@ -62,7 +62,7 @@ import SwiftUI
     model.archives.forget()
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     window.makeFirstResponder(nil)
     NotificationCenter.default.post(name: .refresh, object: nil)            // the open thread from this core
