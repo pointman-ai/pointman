@@ -197,7 +197,18 @@ final class Pulse: @unchecked Sendable {
 let pulse = Pulse()
 
 var results: [(String, Bool, String)] = []
+/// The main window starts off screen (x -9000). Bringing a panel forward or presenting a sheet makes macOS pull it partly onto the
+/// screen, and it stayed there for the rest of one run (tracefocus and refs then ran with it half on a small Mac's screen): so it
+/// goes home between checks, unless a sheet is on it, and says when it had to.
+@MainActor var mainWindowHome: (window: NSWindow, x: CGFloat)?
+@MainActor func keepMainWindowHome() {
+    guard let home = mainWindowHome, home.window.attachedSheet == nil, home.window.frame.minX != home.x else { return }
+    print("PASS frame reset: the main window was at \(NSStringFromRect(home.window.frame)) after \(results.last?.0 ?? "no check")")
+    home.window.setFrameOrigin(NSPoint(x: home.x, y: home.window.frame.minY))
+}
+
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
+    MainActor.assumeIsolated { keepMainWindowHome() }
     results.append((what, ok, detail))
     print(ok ? "PASS" : "FAIL", what, detail)
 }
@@ -3638,6 +3649,7 @@ Task { @MainActor in
     box.addSubview(NSHostingView(rootView: InFrontProbe()), positioned: .below, relativeTo: terminal)
     window.contentView = box
     window.setFrame(rect, display: true)
+    mainWindowHome = (window, rect.minX)
     window.orderFrontRegardless()
     window.makeKey()
     await settle(1.5)
