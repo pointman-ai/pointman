@@ -85,8 +85,9 @@ struct TileContent: View {
         case .pane?:
             PaneTile(panel: panel)
         case .profile?:
-            // no stack of its own: the tiles are in one (the iPad's right-hand column, the iPhone's pane), as a thread's are
-            if let handle = panel.content?.handle { ProfileView(handle: handle).id(handle).background { SkyBackground() } }
+            // no stack of its own: the tiles are in one (the iPad's right-hand column, the iPhone's pane), as a thread's are;
+            // its List's own background hidden, so it's on the sky as the Task and Files panels are, in Dark too
+            if let handle = panel.content?.handle { ProfileView(handle: handle).id(handle).lookSky() }
         case .item?:
             if let id = panel.content?.item { ProjectItemView(id: id).id(id).background { SkyBackground() } }
         case .attachments?:
