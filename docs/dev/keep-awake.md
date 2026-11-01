@@ -209,6 +209,7 @@ machine's state in the machines list.
   |---|---|
   | wrote it | 200, its Node as written |
   | file changed since `version` | 409; core's copy takes the file as the node gave it |
+  | file there but doesn't read | 422 with why; nothing written (the apps and agents can't see what a rewrite would lose) |
   | refused it for another reason | 422, with why |
   | online, too old for the job | 422, nothing sent |
   | offline, or slower than 10 s | 200 with the job queued; the node takes it when it's back |
