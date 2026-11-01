@@ -60,6 +60,9 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     let taken409 = "@loupe has the voice bf_emma already: one agent per voice in a workspace."
     let emmaTaken = Locked(false)
     let log = VoiceDeskLog()
+    /// closed (false) while a check wants to see the spinner: the stand-in holds its sample until the check has seen it, however
+    /// late the main actor gets to look (nov01-d's run read `loading` 0.1 s after Space and found the sample already in)
+    let sampleGate = Locked(true)
     /// `answers`: voice.voices' answers in turn, the last one kept; `refuse`: a save's status for a voice
     func desk(_ answers: [VoiceList], refuse: [String: Int] = [:]) -> VoiceDesk {
         let asks = Locked(0)
@@ -74,6 +77,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             sample: { voice, speed in
                 log.note("sample \(voice) \(AgentVoices.speedLabel(speed))")
                 try await Task.sleep(for: .milliseconds(300))
+                for _ in 0..<250 where !sampleGate.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(20)) }   // 5 s at most
                 return silentWAV()
             },
             agents: { emmaTaken.withLock { $0 } ? all + [loupe] : all },
@@ -171,9 +175,11 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
 
     // Space: a sample at the speed set (a spinner while it's made), Space again stops it, and a third comes from what's kept
     log.clear()
+    sampleGate.withLock { $0 = false }
     await press("space", window: window)
-    await settle(0.1)
+    for _ in 0..<40 where player.loading == nil { await settle(0.05) }       // the spinner, held until it's been seen
     let making = player.loading
+    sampleGate.withLock { $0 = true }
     for _ in 0..<40 where player.playing == nil { await settle(0.05) }
     let playing = player.playing
     await keys("space")
