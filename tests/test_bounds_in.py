@@ -162,7 +162,7 @@ def test_a_notes_moment_and_spot(env):  # noqa: F811
     try:
         for kw in ({"timecode": math.nan}, {"timecode": math.inf}, {"y": math.nan}, {"x": -0.1}):
             with pytest.raises(board.BoardError):
-                board.add_note(conn, int(fid[5:]), 1, "james", "x", **kw)
+                board.add_note(conn, int(fid[5:]), 1, "x", **kw)
     finally:
         conn.close()
 

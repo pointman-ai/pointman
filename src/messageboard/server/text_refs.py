@@ -13,7 +13,7 @@ people write it, and core finds what it names when it's written or edited, store
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote
 
 from . import board, db, projects, refkinds
 

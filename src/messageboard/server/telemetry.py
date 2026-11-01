@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import charts as chart_specs
 from . import agent_log, db, names, usage
 
 SIZES = ("small", "medium", "full")       # a quarter (a stat card), half, or the whole width

@@ -11,7 +11,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import signal
@@ -2148,7 +2147,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if a["role"] == "guest":
             raise HTTPException(403, "guests can't add notes")
         with db.transaction(conn):
-            nid = board.add_note(conn, asset_id, p.member_id, p.handle, body.body, version_id=body.version_id,
+            nid = board.add_note(conn, asset_id, p.member_id, body.body, version_id=body.version_id,
                                  timecode=body.timecode, x=body.x, y=body.y)
         return note_out(conn.execute(NOTE_SELECT + " WHERE n.id = ?", (nid,)).fetchone())
 

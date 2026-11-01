@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 
 from pointman.v1 import refs_pb2, traces_pb2, traces_service_pb2 as ts, waterfall_pb2
 from google.protobuf import timestamp_pb2
