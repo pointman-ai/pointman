@@ -104,6 +104,8 @@ pub struct Ctx {
     pub reveals: Option<Arc<crate::reveal::Reveals>>,
     /// A workflow's `run` step: a script as its robot, with only its granted secrets (`workflow.run`).
     pub run_steps: Option<Arc<crate::workflow_run::RunSteps>>,
+    /// node.toml changed from the apps (`node.settings.update`, MB-782).
+    pub settings: Option<Arc<crate::nodesettings::Settings>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -206,6 +208,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if crate::register::is_register_kind(&cmd.kind) {
         return match &ctx.register {
             Some(r) => r.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::nodesettings::is_settings_kind(&cmd.kind) {
+        return match &ctx.settings {
+            Some(s) => s.perform(cmd).await,
             None => missing(),
         };
     }
@@ -444,6 +452,7 @@ mod tests {
             deliveries: None,
             reveals: None,
             run_steps: None,
+            settings: None,
         }
     }
 

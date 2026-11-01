@@ -14,7 +14,8 @@
 //!   here and the clock, so a change holds or lets go within 2 s. A session whose `until` has passed is taken out of
 //!   the file.
 //! - **Status:** [`KeepAwakeStatus`] (what it holds, why, what blocks it, who else holds the machine awake), in node
-//!   health's part `node/awake` and the local API's `node.state`.
+//!   health's part `node/awake` and the local API's `node.state`; with node.toml as NodeSettings and its version, in
+//!   what the node says to core (its offer: [`Keeper::report`], nodesettings.rs, MB-782).
 
 pub mod decide;
 #[cfg(target_os = "linux")]
@@ -30,7 +31,8 @@ use tracing::{info, warn};
 
 use crate::health::common::Part;
 use crate::nodetoml::Mode;
-use crate::types::pointman::v1::{keep_awake, KeepAwakeStatus};
+use crate::proto::SettingsReport;
+use crate::types::pointman::v1::{keep_awake, KeepAwakeStatus, NodeSettings};
 
 use decide::{Busy, Decision, Now, Settings};
 
@@ -100,6 +102,9 @@ pub fn power() -> Option<Arc<dyn Power>> {
 /// node health's `busy` gives). Its `ended` is the keeper's to fill.
 pub type BusyFn = Arc<dyn Fn() -> Busy + Send + Sync>;
 
+/// What runs after each look, with the keeper: the report to core (nodesettings::Reporter).
+pub type AfterFn = Arc<dyn Fn(&Keeper) + Send + Sync>;
+
 #[derive(Default)]
 struct State {
     /// The file's size and time when last read; None before that, or with no file.
@@ -109,6 +114,9 @@ struct State {
     settings: Option<Settings>,
     /// Why node.toml can't be read.
     error: Option<String>,
+    /// node.toml as last read, as NodeSettings (None when it can't be read), and its version (nodesettings.rs).
+    reported: Option<NodeSettings>,
+    version: String,
     /// Why the system refused to hold it.
     refused: Option<String>,
     /// What's held now: the machine's, and the display's.
@@ -130,17 +138,32 @@ pub struct Keeper {
     file: PathBuf,
     power: Option<Arc<dyn Power>>,
     busy: Mutex<Option<BusyFn>>,
+    after: Mutex<Option<AfterFn>>,
+    /// One look at a time: the 2 s loop's, or a job's ([`Keeper::look_now`]).
+    looking: Mutex<()>,
     state: Mutex<State>,
 }
 
 impl Keeper {
     pub fn new(file: PathBuf, power: Option<Arc<dyn Power>>) -> Arc<Keeper> {
-        Arc::new(Keeper { file, power, busy: Mutex::default(), state: Mutex::default() })
+        Arc::new(Keeper {
+            file,
+            power,
+            busy: Mutex::default(),
+            after: Mutex::default(),
+            looking: Mutex::default(),
+            state: Mutex::default(),
+        })
     }
 
     /// Where the work going here is counted, once the node has what counts it.
     pub fn set_busy(&self, busy: BusyFn) {
         *self.busy.lock().unwrap() = Some(busy);
+    }
+
+    /// What runs after each look: what the node says to core of its settings (nodesettings::Reporter).
+    pub fn after_each_look(&self, after: AfterFn) {
+        *self.after.lock().unwrap() = Some(after);
     }
 
     /// Looks now, then every [`EVERY`], off the runtime's threads.
@@ -162,7 +185,31 @@ impl Keeper {
         self.look_at(Now::here());
     }
 
+    /// Looks now, node.toml read again whatever its size and time say: after the node wrote it
+    /// (nodesettings::update).
+    pub fn look_now(&self) {
+        self.state.lock().unwrap().read_once = false;
+        self.look();
+    }
+
+    /// Runs `f` between two looks: none starts while it runs (the job that writes node.toml, nodesettings.rs).
+    pub fn between_looks<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _one = self.looking.lock().unwrap_or_else(|e| e.into_inner());
+        f()
+    }
+
     fn look_at(&self, now: Now) {
+        {
+            let _one = self.looking.lock().unwrap_or_else(|e| e.into_inner());
+            self.hold_at(now);
+        }
+        let after = self.after.lock().unwrap().clone();
+        if let Some(after) = after {
+            after(self);
+        }
+    }
+
+    fn hold_at(&self, now: Now) {
         self.read();
         let mut busy = self.busy.lock().unwrap().as_ref().map(|f| f()).unwrap_or_default();
         let power = self.power.as_ref().map(|p| p.source()).unwrap_or_default();
@@ -215,8 +262,11 @@ impl Keeper {
             st.read_once = true;
             st.seen = stamp;
         }
-        let read = crate::nodetoml::read(&self.file);
+        let (bytes, read) = crate::nodetoml::read_bytes(&self.file);
+        let reported = read.as_ref().ok().map(crate::nodesettings::settings);
         let mut st = self.state.lock().unwrap();
+        st.version = crate::nodesettings::version(&bytes);
+        st.reported = reported;
         match read {
             Ok(t) => {
                 st.settings = Some(Settings::from_toml(&t.keep_awake));
@@ -313,6 +363,14 @@ impl Keeper {
         }
         s.others = others;
         s
+    }
+
+    /// What the node says to core of its machine's settings, as of the last look: node.toml as NodeSettings, its
+    /// version, and [`Keeper::status`].
+    pub fn report(&self) -> SettingsReport {
+        let awake = self.status();
+        let st = self.state.lock().unwrap();
+        SettingsReport { settings: st.reported.clone(), version: st.version.clone(), awake: Some(awake) }
     }
 
     /// Who else holds the machine awake: asked at most every [`OTHERS_FOR`].
