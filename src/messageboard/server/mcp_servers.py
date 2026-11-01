@@ -26,7 +26,7 @@ import re
 from urllib.parse import urlsplit
 
 from ..typed import jobparams
-from . import agent_registry, board, db, ext_scope, names, sessions, vault
+from . import agent_registry, db, ext_scope, names, sessions, vault
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")      # oauth.<name>.<handle> stays a vault item's name
 BOARD = ("pointman", "message-board")

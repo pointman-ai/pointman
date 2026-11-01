@@ -471,7 +471,7 @@ def new_note(file: str, body: NewNote, request: Request, w: Workspace = Depends(
     if version and not c.execute("SELECT 1 FROM versions WHERE id = ? AND asset_id = ?", (version, a["id"])).fetchone():
         raise not_found("version")
     with core_db.transaction(c):
-        nid = board.add_note(c, a["id"], p.member_id, p.handle, body.text, version_id=version, timecode=body.timecode,
+        nid = board.add_note(c, a["id"], p.member_id, body.text, version_id=version, timecode=body.timecode,
                              x=body.x, y=body.y)
     return note_out(c.execute(NOTES + " WHERE n.id = ?", (nid,)).fetchone())
 

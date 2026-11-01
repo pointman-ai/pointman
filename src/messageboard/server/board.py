@@ -1294,7 +1294,7 @@ def media_problem(field: str, value) -> str | None:
     return None if within(value, 1, PX_MAX) and value == int(value) else f"{field}: whole pixels from 1 to {PX_MAX}"
 
 
-def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str, *, version_id: int | None = None,
+def add_note(conn, asset_id: int, author_id: int, body: str, *, version_id: int | None = None,
              timecode: float | None = None, x: float | None = None, y: float | None = None) -> int:
     """A review note on a file. If it @mentions anyone, it's also posted on the board (with the
     file, version and moment attached) so they get it in their inbox and can reply in a thread."""

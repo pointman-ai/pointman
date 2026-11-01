@@ -27,7 +27,6 @@ import threading
 import re
 
 from . import db, github, github_app, github_evidence, github_mirror, mirrors, project_evidence, projects
-from ..projects import evidence as ev
 
 log = logging.getLogger(__name__)
 _pass = threading.Lock()                           # one pass at a time: two would both write

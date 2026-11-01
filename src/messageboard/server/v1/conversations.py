@@ -422,8 +422,6 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
     run, not posted (v1/commands.py): one posted is refused. A name core shares with an extension (/github) refuses
     only its typed verbs, so the extension's are posted (/github add). Returns the post it makes, or None for an
     ordinary post. Inside the caller's transaction."""
-    first = (text or "").strip().split(maxsplit=2)[:2]
-    name = first[0][1:].lower() if first and first[0].startswith("/") else ""
     unposted(text)
     if spawning.parse_quietly(text) is not None:
         return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id, ctx=ctx)
