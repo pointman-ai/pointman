@@ -869,7 +869,11 @@ final class ConfigCore: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var sent: [[String: Any]] { lock.withLock { bodies } }
 
-    private init() throws { listener = try NWListener(using: .tcp, on: .any) }
+    private init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)    // MB-788
+        listener = try NWListener(using: parameters)
+    }
 
     static func start() async throws -> ConfigCore {
         let core = try ConfigCore()
