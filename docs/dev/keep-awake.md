@@ -203,7 +203,9 @@ machine's state in the machines list.
   While an earlier change to the machine hasn't finished (queued for an offline machine, or running on a node slower
   than core's wait), core sends the next one without it: the earlier one writes the file first, so the version read
   before it would make the next a conflict. The mask keeps it to its own fields, and only the first is checked, so a
-  hand edit to those fields meanwhile is overwritten.
+  hand edit to those fields meanwhile is overwritten. Core gives a machine's node one settings change at a time, in
+  order: the node runs each job as its own task, so two out at once could write the file either way round. One that
+  never answers fails at its timeout, so the next waits that long at most.
 - **The job:** `node.settings.update` (`NodeSettingsUpdateParams {update_mask, settings, version}` →
   `NodeSettingsUpdateResult {settings, version, awake, conflict}`). The node checks the version, sets the named
   fields, checks the result as a read of the file would, and writes it whole. Core waits up to 10 s for an online

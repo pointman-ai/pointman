@@ -309,6 +309,9 @@ def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None =
     if any(k.startswith(terminals.CORE_KINDS) for k in kinds):
         where += f" AND (NOT {TERMINAL_KINDS_SQL} OR ({names.machine_is('machine_id')} AND workspace_id = ?))"
         args += [machine, workspace_id]
+    if node_settings.KIND in kinds:              # one settings change out at a time for a machine (MB-782)
+        where += f" AND {node_settings.ONE_AT_A_TIME}"
+        args += [node_settings.KIND, node_settings.KIND]
     return where, args
 
 

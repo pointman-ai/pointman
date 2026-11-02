@@ -98,6 +98,10 @@ def jobs(core):
     return [json.loads(r["params"]) for r in rows(core, "SELECT params FROM requests WHERE kind = ? ORDER BY id", (KIND,))]
 
 
+def statuses(core):
+    return rows(core, "SELECT status FROM requests WHERE kind = ? ORDER BY id", (KIND,))
+
+
 def node_updated(app, check, limit=300):
     """The next node.updated whose Node (`now`) passes `check`."""
     for _ in range(limit):
@@ -268,12 +272,15 @@ def test_offline_a_change_after_one_waiting_goes_over_it(core):
     assert first["version"] == "v1" and first["update_mask"] == ["keep_awake.mode"]
     assert "version" not in second and second == {"settings": {"keep_awake": {"display": True}},
                                                   "update_mask": ["keep_awake.display"]}
-    # back: it takes both, in order, and the next change, made while it's here, keeps its version
+    # back: it takes both, one at a time and in order (the node runs each job as its own task, so two out at once could
+    # write the file either way round), and the next change, made while it's here, keeps its version
     with stream(c, core["mac"], NODE) as node:
-        for want in (first, second):
+        for i, want in enumerate((first, second)):
             cmd = next_of(node, "command")
             assert cmd["params"]["update_mask"] == want["update_mask"]
             assert cmd["params"].get("version") == want.get("version")
+            if i == 0:                               # the second stays in core while the first is out
+                assert [r["status"] for r in statuses(core)] == ["running", "queued"]
             answer(core, cmd, result={"settings": {"keep_awake": {"mode": "always"}}, "version": "v2"})
         t, out = later(lambda: update(core, core["james"], {"keepAwake": {"display": False}}, ["keepAwake.display"],
                                       version="v2"))
@@ -286,19 +293,22 @@ def test_offline_a_change_after_one_waiting_goes_over_it(core):
 def test_a_change_while_one_still_runs_on_a_slow_node_goes_over_it(core, monkeypatch):
     """An online node slower than core's wait leaves the first change running, and the app, told it's on its way,
     sends the next with the version it read: it goes without, as it would for an offline machine, rather than reach
-    the node right after the first and come back a conflict."""
+    the node right after the first and come back a conflict. It waits in core until the first is answered, so the
+    node writes them in order."""
     monkeypatch.setattr(typed_nodes, "WAIT", 0.5)
     with stream(core["c"], core["mac"], NODE) as node:
         t, out = later(lambda: update(core, core["james"], MODE, ["keepAwake.mode"]))
         first = next_of(node, "command")           # taken, not answered yet
         assert first["params"]["version"] == "v1"
         assert answered(t, out).json()["job"]["state"] == "STATE_RUNNING"
-        t, out = later(lambda: update(core, core["olive"], {"keepAwake": {"display": True}}, ["keepAwake.display"]))
-        second = next_of(node, "command")
-        assert second["params"]["update_mask"] == ["keep_awake.display"] and "version" not in second["params"]
+        r = update(core, core["olive"], {"keepAwake": {"display": True}}, ["keepAwake.display"])
+        assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_QUEUED", r.text     # held back
+        assert [s["status"] for s in statuses(core)] == ["running", "queued"]
         answer(core, first, result={"settings": {"keep_awake": {"mode": "always"}}, "version": "v2"})
+        second = next_of(node, "command")          # sent once the first is answered
+        assert second["params"]["update_mask"] == ["keep_awake.display"] and "version" not in second["params"]
         answer(core, second, result={"settings": {"keep_awake": {"mode": "always", "display": True}}, "version": "v3"})
-        assert answered(t, out).status_code == 200
+        assert [s["status"] for s in statuses(core)] == ["done", "done"]
 
 
 def test_an_old_node_back_fails_what_waited_for_it_and_one_of_today_leaves_it(core):

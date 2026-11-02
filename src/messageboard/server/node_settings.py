@@ -14,6 +14,11 @@ from . import db, names
 MAX_VERSION = 200      # NodeOffer.settings_version's limit
 KIND = "node.settings.update"      # the job that changes node.toml (typed/nodes.py)
 TOO_OLD = "this machine's node is too old to change its settings from here: update it"
+# A claim's WHERE (stream.py, POST /api/requests/claim): a machine's next settings change stays in core while an
+# earlier one is out, as the node runs each job as its own task and two sent together could write node.toml in either
+# order. Its two ?s are KIND. A running one that never answers fails at its timeout, so the next waits that long at most
+ONE_AT_A_TIME = ("NOT (requests.kind = ? AND EXISTS (SELECT 1 FROM requests AS earlier WHERE earlier.kind = ? "
+                 "AND earlier.status = 'running' AND earlier.machine_id = requests.machine_id))")
 
 
 def as_json(msg) -> dict:
