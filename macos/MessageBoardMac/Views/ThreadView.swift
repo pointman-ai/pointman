@@ -132,11 +132,20 @@ struct ThreadView: View {
     /// time a resize fell from 1.2-1.3 s to 0.75 s (thread 1018 [10086]). On the iPhone it's still PostEntry.window.
     private static let window = 40
 
+    /// Up to this many posts are drawn all at once, in a plain stack, rather than lazily (VEL-17). A lazy stack places
+    /// the posts it hasn't drawn by an estimate from those it has, and a few posts of very different heights threw it out
+    /// by thousands of points: two posts with a picture then three lines opened at the top, went to the end with no row
+    /// drawn, and checkDrawn started the stack over 250 ms later (0.45 s an open where 0.07 s draws it, the Air's
+    /// render-bench); opened at the end, two tall posts then three short ones put the end past the posts and drew none.
+    /// A few posts drawn at once cost little, and their stack knows its height, so the thread opens at its real end.
+    private static let eager = 8
+
     /// the thread itself; `body` adds what keeps it current (in two parts, so it type-checks in time)
     private var page: some View {
         ScrollViewReader { proxy in
+            let eager = shownPosts(from: start).count <= Self.eager
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                PostsStack(eager: eager) {
                     if let lead { lead }
                     if let sync = thread?.sync { syncNotice(sync) }
                     let start = start
@@ -186,17 +195,23 @@ struct ThreadView: View {
                                     onDelete: { _ = model.unqueue(post.id, in: threadId) })
                     }
                     Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
-                        .onAppear { endShown = true }
+                        .onAppear { if !eager { endShown = true } }        // drawn at once, it's in view by geometry (below)
                         .onDisappear { endShown = false }
                 }
                 // where a short thread sits: at the bottom, as tall as the room it has, so it's clicked where it's drawn.
                 // Put there by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top
                 // (James, thread 1018 [10811]): clicks on its lower posts did nothing, and higher up they acted on what
-                // was drawn further down. Not where it opens: at the newest post, followsNewest scrolls there (an
-                // anchor at the bottom of the stack's estimate drew no rows, macaudit's harness, 9175 [9280])
+                // was drawn further down.
                 .frame(minHeight: focus == nil && lead == nil ? room : nil, alignment: .bottom)
                 .id(stack)
             }
+            // where a few posts open: at their end, so the first frame draws the newest (VEL-17). Only a stack drawn at once:
+            // a lazy one's end is its estimate's, and there the anchor drew no rows (9175 [9280]; keys-smoke, two tall
+            // posts then three short), so followsNewest takes a long thread to its end
+            .defaultScrollAnchor(eager && focus == nil && lead == nil ? .bottom : nil, for: .initialOffset)
+            .onScrollGeometryChange(for: Bool.self) { g in        // a stack drawn at once: its end in view (readToEnd)
+                g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 9
+            } action: { _, now in if eager { endShown = now } }
             .onScrollGeometryChange(for: CGFloat.self) { g in
                 max(0, g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(.down)
             } action: { _, now in room = now }
@@ -485,6 +500,7 @@ struct ThreadView: View {
             try? await Task.sleep(for: wait)
             guard shown, !posts.isEmpty, drawn.ids.isEmpty, drawn.rebuilds < 3 else { return }
             drawn.rebuilds += 1
+            DrawnRows.restarts += 1
             stack += 1
         }
     }
@@ -1356,8 +1372,24 @@ private struct ThreadPostRow: View, Equatable {
     }
 }
 
+/// A thread's posts one under another: all drawn at once (`eager`, a few), or lazily as the view reaches them.
+private struct PostsStack<Content: View>: View {
+    let eager: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if eager {
+            VStack(alignment: .leading, spacing: 0) { content }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) { content }
+        }
+    }
+}
+
 /// A thread's post rows on screen, and how often its lazy stack was started over for drawing none (ThreadView.checkDrawn).
 final class DrawnRows {
     var ids = Set<Int>()
     var rebuilds = 0
+    /// every thread's restarts since launch (keys-smoke's newest check: an open that comes up blank starts one)
+    @MainActor static var restarts = 0
 }
