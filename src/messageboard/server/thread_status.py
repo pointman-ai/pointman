@@ -271,7 +271,7 @@ def remind(conn) -> list[int]:
                 continue
             if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
                 continue            # despawned: nothing would wake
-            post = conn.execute("""SELECT id, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
+            post = conn.execute("""SELECT id, side_of, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
                                    AND deleted = 0 ORDER BY id DESC LIMIT 1""",
                                 (tid, tid, line["member_id"])).fetchone()
             meta = db.loads(post["meta"], {}) or {}
@@ -291,7 +291,9 @@ def remind(conn) -> list[int]:
                                  f"⏰ @{line['handle']} you said you'd report in “{title}” within {said}, and that was "
                                  f"{late} min ago: pointman://thread/{tid}?post={post['id']}. Post an update there "
                                  f"(with a new `expect` if it needs longer), or say there if it's stuck.",
-                                 meta={"reminder": {"thread": tid, "post": post["id"]}})
+                                 # where the promise is, so the update goes there too: its side thread, or the
+                                 # main stream (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
+                                 meta={"reminder": {"thread": tid, "post": post["id"], "side_of": post["side_of"]}})
                 meta["reminded_at"] = db.now()
                 conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post["id"]))
             made.append(mid)

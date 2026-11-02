@@ -100,6 +100,7 @@ def test_an_overdue_promise_gets_one_reminder(env):
     dm = board.channel(conn, reminder["channel_id"])
     assert dm["kind"] == "dm" and {m["handle"] for m in board.dm_members(conn, dm["id"])} == {"board", "scene"}
     assert f"pointman://thread/{root}?post={mid}" in reminder["body"] and "“Loft”" in reminder["body"]
+    assert db.loads(reminder["meta"])["reminder"] == {"thread": root, "post": mid, "side_of": None}   # main stream
     assert not conn.execute("SELECT 1 FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?",
                             (root, root, reminder["author_id"])).fetchone()
     assert thread_status.remind(conn) == []              # once per promise
@@ -119,6 +120,7 @@ def test_a_promise_in_a_side_reply_to_a_person_isnt_in_their_inbox(env):
     reminder = board.message(conn, thread_status.remind(conn)[0])
     assert reminder["side_of"] is None and reminder["reply_to"] is None
     assert board.channel(conn, reminder["channel_id"])["kind"] == "dm"
+    assert db.loads(reminder["meta"])["reminder"] == {"thread": root, "post": mid, "side_of": top}  # answered there
     assert not conn.execute("SELECT 1 FROM messages WHERE side_of = ? AND author_id = ?",
                             (top, reminder["author_id"])).fetchone()
 
