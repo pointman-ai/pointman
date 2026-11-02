@@ -411,8 +411,14 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         (303, "two tall posts then three short", [paragraphs(24), paragraphs(24), sentence(8), sentence(6), sentence(10)], [0, 1]),
         (304, "one tall post among short ones", [sentence(8), paragraphs(40), sentence(6), sentence(10), sentence(7)], [1]),
         (305, "two pictures then three lines", [sentence(12), sentence(12), sentence(28), sentence(8), sentence(30)], []),
+        // more posts than ThreadView draws at once, so drawn lazily, as main draws every thread: named, not checked, to
+        // show whether a longer thread of that shape still starts over
+        (306, "lazy: two pictures then ten lines", [sentence(12), sentence(12)] + (0..<10).map { sentence(6 + $0 * 2) }, []),
     ]
+    var probed: [(name: String, end: CGFloat, fits: Bool)] = []
+    var checkedRestarts = 0
     for shape in shapes {
+        if shape.id == 306 { checkedRestarts = DrawnRows.restarts - restarts }
         let thread = decode(ForumThread.self, ["id": shape.id, "channel_id": 3, "title": shape.name, "author": james, "created_at": now - 3600,
                                                "kind": "thread", "last_post_at": now - 120, "reply_count": shape.bodies.count - 1, "unread": 0,
                                                "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
@@ -420,7 +426,7 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
             let author: [String: Any] = i % 2 == 0 ? james : member(5, "configurate", "Configurate")
             let at: Double = now - 3600 + Double(i * 600)
             var attached: [Any] = []
-            if shape.id == 305, let p = pictures[i] { attached = [p] }
+            if shape.id >= 305, let p = pictures[i] { attached = [p] }
             return decode(Message.self, ["id": shape.id * 100 + 7000 + i, "channel_id": 3, "thread_id": shape.id, "author": author,
                                          "body": "**Post \(i)** " + body, "kind": "message", "meta": [:], "created_at": at, "deleted": false,
                                          "reply_count": 0, "attachments": attached, "attachment_count": attached.count, "reactions": [],
@@ -433,12 +439,13 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
             await settle(0.5)
             nav.show(thread: shape.id)
             await settle(2)
-            reopens.append(await step(open))
+            if shape.id == 306 { probed.append(await step(open)) } else { reopens.append(await step(open)) }
         }
     }
     check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few posts that overflow, the stack never started over",
-          reopens.allSatisfy { abs($0.end) <= 4 && !$0.fits } && DrawnRows.restarts == restarts,
-          "restarts \(DrawnRows.restarts - restarts); points above the end: " + reopens.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
+          reopens.allSatisfy { abs($0.end) <= 4 && !$0.fits } && checkedRestarts == 0,
+          "restarts \(checkedRestarts); points above the end: " + reopens.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", ")
+            + "; not checked: " + probed.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 }
 
 @MainActor func settle(_ seconds: Double) async {
