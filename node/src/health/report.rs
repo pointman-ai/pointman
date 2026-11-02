@@ -1051,6 +1051,7 @@ mod tests {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let exe = d.join(exe);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();

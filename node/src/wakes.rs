@@ -1988,6 +1988,10 @@ impl Waker {
             state = answer.state.clone();
         }
         if state == "exited" || state == "missing" {
+            // its shell never started its program (MB-801): say what its terminal showed
+            if let Some(why) = self.sessions.never_started(&wake.handle) {
+                return Err(format!("@{}'s shell {why}", wake.handle));
+            }
             return Err(format!("@{}'s session closed as it started", wake.handle));
         }
         if state == "blocked" && answer.hooked != Some(true) {
@@ -2902,6 +2906,12 @@ impl Waker {
         for r in runs {
             let view = views.iter().find(|v| v.handle == r.handle);
             let state = view.map_or(State::Missing, |v| v.state);
+            // its shell never started its program (MB-801): the run fails saying what its terminal showed, though a
+            // session that hadn't reported counted as working (starting), which would have ended it done
+            if let Some(why) = view.and_then(|v| v.never_started.clone()) {
+                self.finish(r.run_id, "failed", Some(format!("@{}'s shell {why}", r.handle)), None);
+                continue;
+            }
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
                 if let Some(run) = self.live.lock().unwrap().get_mut(&r.run_id) {
                     run.seen_working = true;
@@ -3646,6 +3656,7 @@ mod tests {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let opts = Options {
             allow_file: d.join("allow.toml"),
