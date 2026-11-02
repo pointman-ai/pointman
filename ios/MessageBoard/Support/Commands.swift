@@ -110,7 +110,7 @@ struct CommandSuggestions: View {
     private func commandRow(_ cmd: BoardCommand) -> some View {
         Button { text = "/\(cmd.name) " } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(cmd.usage).font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                Text(cmd.usage).font(.mono(.subheadline).weight(.semibold))
                 Text(cmd.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,7 +136,7 @@ struct CommandSuggestions: View {
         let flagTyped = arg == nil || (!partial.isEmpty && !flags.isEmpty && choices.isEmpty && profiles.isEmpty)
         let current = flagTyped ? cmd.args.indices.filter { i in flags.contains { $0.name == cmd.args[i].name } } : [index]
         return VStack(alignment: .leading, spacing: 6) {
-            Text(usage(cmd, current: current)).font(.system(.subheadline, design: .monospaced))
+            Text(usage(cmd, current: current)).font(.mono(.subheadline))
             if !choices.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -199,7 +199,7 @@ struct CommandSuggestions: View {
                 Button { pick(p.id, cmd: cmd, index: index) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(p.id).font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                            Text(p.id).font(.mono(.subheadline).weight(.semibold))
                             if let runs = ExtensionList.runsIn(p, catalogue: model.extensions ?? []) {
                                 Text(runs).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
@@ -226,7 +226,7 @@ struct CommandSuggestions: View {
             ForEach(flags, id: \.name) { f in
                 Button { text = CommandInput.naming(f, in: text) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                        Text(f.flag ?? "").font(.system(.subheadline, design: .monospaced))
+                        Text(f.flag ?? "").font(.mono(.subheadline))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
                         if let hint = f.hint {
@@ -254,7 +254,7 @@ struct CommandSuggestions: View {
             var part = AttributedString((i == 0 ? "" : " ") + word)
             if lit.contains(i) {
                 part.foregroundColor = .accentColor
-                part.font = .system(.subheadline, design: .monospaced).weight(.bold)
+                part.font = .mono(.subheadline).weight(.bold)
             } else if i > 0 {
                 part.foregroundColor = .secondary
             }
@@ -334,7 +334,7 @@ struct PrivateCommandSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.m) {
-                    Text(run.text).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(run.text).font(.mono(.callout)).foregroundStyle(.secondary).textSelection(.enabled)
                     if let reply {
                         ForEach(Array(PostSegments.split(reply).enumerated()), id: \.offset) { _, part in
                             switch part {

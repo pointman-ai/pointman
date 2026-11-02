@@ -1087,7 +1087,7 @@ private struct TraceCard: View {
             Text(label.uppercased()).font(.caption2.weight(.semibold)).tracking(0.5).foregroundStyle(.secondary)
             if let text, !text.isEmpty {
                 ScrollView {
-                    Text(text).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(text).font(.mono(.caption)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 120)

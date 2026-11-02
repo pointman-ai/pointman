@@ -1132,7 +1132,7 @@ private struct PendingKeys: View {
     var body: some View {
         if let pending = Keys.shared.pending {
             Text(pending.steps.map(\.symbol).joined(separator: " ") + " …")
-                .font(.callout.monospaced().weight(.semibold))
+                .font(.mono(.callout).weight(.semibold))
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(LookEdge()))
@@ -1191,7 +1191,7 @@ private struct PanelKeysCard: View {
                             HStack(spacing: Space.m) {
                                 Text(what)
                                 Spacer(minLength: Space.m)
-                                Text(keys).font(.callout.monospaced()).foregroundStyle(.secondary)
+                                Text(keys).font(.mono(.callout)).foregroundStyle(.secondary)
                             }
                             .frame(width: 200)
                         }

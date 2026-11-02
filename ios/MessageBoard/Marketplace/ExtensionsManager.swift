@@ -242,7 +242,7 @@ struct ExtensionsManager: View {
 
     private func header(_ title: String) -> some View {
         Text(title.uppercased())
-            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .typeStyle(.label).foregroundStyle(.secondary)
             .padding(.horizontal, Space.m).padding(.top, Space.m).padding(.bottom, Space.xs)
             .accessibilityAddTraits(.isHeader)
     }
@@ -804,7 +804,7 @@ struct ExtensionIcon: View {
 
     private var letters: some View {
         Text(monogram)
-            .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+            .font(.sans(size: size * 0.4, weight: .semibold))
             .foregroundStyle(Tone.working)
             .frame(width: size, height: size)
             .background(Tone.working.opacity(Fill.chip))

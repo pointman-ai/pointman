@@ -62,6 +62,17 @@
 	<string>Pointman connects to a board on your Mac, and straight to your machines on the same Wi-Fi so their terminals answer faster.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Pointman uses the microphone in voice calls with your agents. What you say goes straight to your own machine.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Fonts/Geist-Regular.ttf</string>
+		<string>Fonts/Geist-Medium.ttf</string>
+		<string>Fonts/Geist-SemiBold.ttf</string>
+		<string>Fonts/Geist-Bold.ttf</string>
+		<string>Fonts/GeistMono-Regular.ttf</string>
+		<string>Fonts/GeistMono-Medium.ttf</string>
+		<string>Fonts/GeistMono-SemiBold.ttf</string>
+		<string>Fonts/GeistMono-Bold.ttf</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

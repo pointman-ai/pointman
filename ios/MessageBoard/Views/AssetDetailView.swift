@@ -193,7 +193,7 @@ struct AssetDetailView: View {
                             Button { versionId = ver.id } label: {
                                 VStack(spacing: 1) {
                                     Text("v\(ver.number)").font(.caption.weight(.bold))
-                                    Text(Fmt.ago(ver.createdAt)).font(.system(size: 9))
+                                    Text(Fmt.ago(ver.createdAt)).font(.caption2)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())

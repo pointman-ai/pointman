@@ -356,7 +356,7 @@ struct ThreadRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(thread.title)
-                        .fontWeight(thread.unread > 0 ? .semibold : .regular)
+                        .font(.headline.weight(thread.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
                         .lineLimit(2)
                         .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
                         .accessibilityLabel(label)             // the whole row, shown or not

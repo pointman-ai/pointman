@@ -666,7 +666,7 @@ enum InlineCode {
     static func mark(_ text: inout AttributedString) {
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
             text[run.range].backgroundColor = Color.primary.opacity(0.12)
-            text[run.range].font = .callout.monospaced()     // a step down: monospaced letters read bigger than the words
+            text[run.range].font = .mono(.callout).weight(.regular)   // a step down: monospaced letters read bigger than the words
         }
     }
 }

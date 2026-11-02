@@ -465,7 +465,7 @@ struct KeyMapSheet: View {
 
     private func caps(_ keys: [String]) -> some View {
         ForEach(keys, id: \.self) { key in
-            Text(key).font(.callout.monospaced().weight(.semibold))
+            Text(key).font(.mono(.callout).weight(.semibold))
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
                 .fixedSize()

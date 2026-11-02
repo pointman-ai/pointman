@@ -148,7 +148,7 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings-search")
             if query.isEmpty {
-                Text("/").font(.caption.monospaced().weight(.semibold)).foregroundStyle(.secondary)
+                Text("/").font(.mono(.caption).weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: Radius.chip).fill(.secondary.opacity(0.14)))
             }
@@ -296,7 +296,7 @@ struct SettingsView: View {
         return HStack(spacing: Space.l) {
             ForEach(keys, id: \.0) { key, what in
                 (Text(key).fontWeight(.semibold).foregroundStyle(.primary) + Text(" " + what).foregroundStyle(.secondary))
-                    .font(.caption.monospaced())
+                    .font(.mono(.caption))
             }
             Spacer()
         }

@@ -266,7 +266,7 @@ struct MachineKeyCheckSheet: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("1. On \(MachineNames.shared.name(check.machine)), run").font(.subheadline.weight(.medium))
                 HStack(spacing: Space.s) {
-                    Text(Self.command).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1)
+                    Text(Self.command).font(.mono(.callout)).textSelection(.enabled).lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Spacer(minLength: Space.s)
                     Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered).clickable()
@@ -278,7 +278,7 @@ struct MachineKeyCheckSheet: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("2. It should show").font(.subheadline.weight(.medium))
                 Text(check.fingerprint)
-                    .font(.system(size: 30, weight: .medium, design: .monospaced))
+                    .font(.mono(.title).weight(.medium))
                     .minimumScaleFactor(0.6).lineLimit(1)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .center)

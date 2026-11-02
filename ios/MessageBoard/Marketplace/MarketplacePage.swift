@@ -299,7 +299,7 @@ struct MarketplacePage: View {
                 Text(d.keywords.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             }
             if let line = d.card.install, !line.isEmpty {
-                Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                Text(line).font(.mono(.caption)).textSelection(.enabled)
                     .padding(Space.s)
                     .background(RoundedRectangle(cornerRadius: Radius.chip).fill(Color.primary.opacity(0.05)))
             }

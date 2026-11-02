@@ -497,7 +497,7 @@ struct RunHistory: View {
                 Text(title).font(.headline)
                 Spacer(minLength: Space.s)
                 RefLink(RefTarget.run(run).url) {         // the run itself (MB-660)
-                    Text(RefTarget.run(run).title).font(.caption.monospaced()).foregroundStyle(Tone.new)
+                    Text(RefTarget.run(run).title).font(.mono(.caption)).foregroundStyle(Tone.new)
                 }
                 #if os(macOS)
                 .help("Open the run")

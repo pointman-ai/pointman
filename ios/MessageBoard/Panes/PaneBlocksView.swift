@@ -1032,7 +1032,7 @@ struct PaneProblems: View {
             .buttonStyle(.plain).clickable()
             if open {
                 ForEach(Array(problems.enumerated()), id: \.offset) { _, p in
-                    Text(p).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(p).font(.mono(.caption)).textSelection(.enabled)
                 }
             }
         }

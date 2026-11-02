@@ -31,7 +31,7 @@ struct Avatar: View {
                         Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
                             .foregroundStyle(.white)
                     } else {
-                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
+                        Text(member?.initials ?? "?").font(.sans(size: size * 0.38, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                 }
@@ -253,7 +253,7 @@ struct MessageRow: View {
     /// Name and time; the ✦ on the face says agent, BOT beside the name robot, and the machine is in the tooltip.
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
+            profileLink { Text(message.author?.name ?? "Someone").font(.headline).tracking(TypeStyle.headline.kern) }
             if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
             Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                 .help(hovering ? message.date.formatted(date: .complete, time: .shortened) : "")
@@ -284,7 +284,7 @@ struct MessageRow: View {
                 // a ZStack, not a Group: an empty Group drops its frame, and the words then sat under the face at rest
                 // and jumped 44 pt on hover, moving every row below (MB-754)
                 ZStack {
-                    if hovering { Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary) }
+                    if hovering { Text(Fmt.time(message.date)).font(.caption2).foregroundStyle(.tertiary) }
                 }
                 .frame(width: 34).padding(.top, 3)
             }
@@ -328,8 +328,7 @@ struct MessageRow: View {
                         }
                 } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
                     PostBody(message: message, expanded: highlighted)
-                        .font(message.isDailies ? .callout : .system(size: 15))
-                        .lineSpacing(message.isDailies ? 0 : 5)       // 15 pt on 1.55
+                        .typeStyle(message.isDailies ? .callout : .body)     // body: 14 pt on 1.55, tracked -0.01 em
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)

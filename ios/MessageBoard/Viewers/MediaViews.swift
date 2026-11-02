@@ -485,7 +485,7 @@ struct DocumentViewer: View {
                             if file.fileExtension == "md" {          // as a post's words: its refs, @names and links open (MB-660)
                                 Text(MessageText.attributed(piece)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                             } else {
-                                Text(piece).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                                Text(piece).font(.mono(.footnote)).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
