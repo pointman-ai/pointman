@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.8"     # keep-awake: [keep_awake] modes and sessions (MB-781), and node.settings.update with its settings in the offer (MB-782)
+version = "0.4.9"     # calls: the engine sends references in the node's shapes, so agents join calls again (VOICE-47); a reminder DM's reply line points at the promise (MB-796)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
