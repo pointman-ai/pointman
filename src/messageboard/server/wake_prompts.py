@@ -31,8 +31,14 @@ def answer_line(i: dict) -> str:
     """How to answer a post (docs/dev/replies.md): in its side thread when it's in one, replying to it when it
     replies to the agent's post. Another post in a thread's main stream: in its own side thread, since the answer
     is to that post (James, thread 649 [16405]), or in the thread for what all of it needs. A thread's first post,
-    a DM and a job's result: in the thread. create_post replies in the main stream unless side=true, so each says
-    it (the node's channel says the same lines: typesmcp, thread 20439 [20561])."""
+    a DM and a job's result: in the thread. @board's wake-timer reminder, a DM: in the thread it's about, beside the
+    promise, as the reminder asks (MB-796; an answer in the DM leaves that thread overdue). create_post replies in
+    the main stream unless side=true, so each says it (the node's channel says the same lines: typesmcp, thread
+    20439 [20561])."""
+    if (r := i.get("reminder")) and r.get("thread") and r.get("post"):
+        return (f"    → post your update in thread {r['thread']}, not this DM: create_post(thread={r['thread']}, "
+                f"reply_to={r['post']}, side=true, blocks=[\"…\"]), beside your promise [{r['post']}] (a new `expect` "
+                "if it needs longer)")
     root = i.get("root") or i["thread_id"] or i["id"]
     side = f"    → reply with create_post(thread={root}, reply_to={i['id']}, side=true, blocks=[\"…\"]): "
     if i.get("side_of"):

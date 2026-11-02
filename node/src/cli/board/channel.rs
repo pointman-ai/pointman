@@ -456,8 +456,17 @@ pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
 /// How to answer a post, as wake_prompts.py's `answer_line` says it (docs/dev/replies.md): in its side thread
 /// when it's in one, replying to it when it replies to the agent's post. Another post in a thread's main stream:
 /// in its own side thread, since the answer is to that post (James, thread 649 [16405]), or in the thread for
-/// what all of it needs. A thread's first post, a DM and a job's result: in the thread.
+/// what all of it needs. A thread's first post, a DM and a job's result: in the thread. @board's wake-timer
+/// reminder, a DM: in the thread it's about, beside the promise (MB-796; an answer in the DM leaves it overdue).
 fn answer_line(i: &Value, id: &str, root: &str) -> String {
+    let reminder = &i["reminder"];
+    if truthy(&reminder["thread"]) && truthy(&reminder["post"]) {
+        let (thread, post) = (text(&reminder["thread"]), text(&reminder["post"]));
+        return format!(
+            "    → post your update in thread {thread}, not this DM: create_post(thread={thread}, reply_to={post}, \
+             side=true, blocks=[\"…\"]), beside your promise [{post}] (a new `expect` if it needs longer)"
+        );
+    }
     let reply = format!("    → reply with create_post(thread={root}, reply_to={id}, side=true, blocks=[\"…\"])");
     let why = text(&i["why"]);
     if truthy(&i["side_of"]) {
@@ -1038,6 +1047,18 @@ mod tests {
             lines.last().unwrap(),
             "    → reply with create_post(thread=2, reply_to=3, side=true, blocks=[\"…\"]): it answers your \
              post's reply, in its side thread (without side: in the thread)"
+        );
+    }
+
+    #[test]
+    fn a_reminder_is_answered_in_its_thread_not_the_dm() {
+        // @board's wake-timer reminder (MB-795) comes as a DM: the update goes beside the promise (MB-796)
+        let dm = json!({"id": 40, "thread_id": null, "author": "board", "channel": "a DM", "why": "dm", "body": "⏰",
+                        "reminder": {"thread": 7, "post": 12}});
+        assert_eq!(
+            item_lines(&dm, &[]).last().unwrap(),
+            "    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, side=true, \
+             blocks=[\"…\"]), beside your promise [12] (a new `expect` if it needs longer)"
         );
     }
 

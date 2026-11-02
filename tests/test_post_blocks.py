@@ -271,3 +271,8 @@ def test_the_wake_prompt_steers_to_blocks_and_side_threads():
     for item in ({**base, "id": 7, "thread_id": None}, {**base, "id": 12, "thread_id": 7, "channel": "a DM"},
                  {**base, "id": 12, "thread_id": 7, "why": "job", "job": {"id": 3, "kind": "blender.render"}}):
         assert '    → reply with create_post(thread=7, blocks=["…"])' in wake_prompts.prompt_v4("scene", [item])
+    # @board's wake-timer reminder, a DM: the update goes in the thread it's about, beside the promise (MB-796)
+    reminder = {**base, "author": "board", "id": 40, "thread_id": None, "channel": "a DM", "why": "dm",
+                "reminder": {"thread": 7, "post": 12}}
+    assert ('    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, side=true, '
+            'blocks=["…"]), beside your promise [12]') in wake_prompts.prompt_v4("scene", [reminder])

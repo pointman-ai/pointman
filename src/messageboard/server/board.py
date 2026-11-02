@@ -1437,6 +1437,8 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     return {"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
             "why": why, "author": author["handle"], "author_kind": author["kind"], "files": files,
             "job": (db.loads(row["meta"], {}) or {}).get("job"),
+            # @board's wake-timer reminder (thread_status.remind, MB-795): the thread and post it's about
+            "reminder": (db.loads(row["meta"], {}) or {}).get("reminder"),
             "ready": bool((db.loads(row["meta"], {}) or {}).get("ready")),    # auto mode's alert (project_auto.py)
             # a workflow's wake, but for a board event's (workflow_runs.py: those count for the loop guard)
             "workflow": _workflow_wake((db.loads(row["meta"], {}) or {}).get("workflow")),
