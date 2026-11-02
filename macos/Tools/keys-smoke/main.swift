@@ -313,33 +313,39 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         return last
     }
     var ends: [(String, CGFloat)] = []
+    var started = DrawnRows.restarts
+    func withRestarts(_ name: String) -> String {      // with the stack's restarts since the last step, where there were any
+        defer { started = DrawnRows.restarts }
+        return DrawnRows.restarts == started ? name : "\(name) (\(DrawnRows.restarts - started) restarts)"
+    }
     for open in ["opened", "again"] {
         nav.show(thread: 100)
         await settle(0.5)
         nav.show(thread: 300)
         await settle(2)
-        ends.append((open, await endBelow()))
+        ends.append((withRestarts(open), await endBelow()))
     }
     window.setContentSize(NSSize(width: size.width - 300, height: size.height))
     await settle(1.5)
-    ends.append(("narrower", await endBelow()))
+    ends.append((withRestarts("narrower"), await endBelow()))
     window.setContentSize(size)
     await settle(1.5)
-    ends.append(("wider", await endBelow()))
+    ends.append((withRestarts("wider"), await endBelow()))
     model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
                                                 "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
                                                 "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
                                                 "mentions": []])]
     await settle(1.5)
-    ends.append(("a new post", await endBelow()))
+    ends.append((withRestarts("a new post"), await endBelow()))
     check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
           ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
 
     // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread
     // reopened from the cache after a change of width with no rows (9175 [9280]), and a thread of a few long posts opened at its
     // top lost its rows as it went to the end: either way checkDrawn starts the stack over, 250 ms later.
-    let restarts = DrawnRows.restarts
     var reopens: [(String, CGFloat)] = []
+    let restarts = DrawnRows.restarts
+    started = restarts
     for (name, width) in [("reopened narrower", size.width - 300), ("reopened wider", size.width)] {
         nav.show(thread: 100)
         await settle(0.5)
@@ -347,32 +353,39 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         await settle(1)
         nav.show(thread: 300)
         await settle(2)
-        reopens.append((name, await endBelow()))
+        reopens.append((withRestarts(name), await endBelow()))
     }
-    let few = decode(ForumThread.self, ["id": 302, "channel_id": 3, "title": "A few long posts", "author": james, "created_at": now - 3600,
-                                        "kind": "thread", "last_post_at": now - 120, "reply_count": 4, "unread": 0, "mentions": 0,
-                                        "preview": "", "attachments": [], "attachment_count": 0])
-    func longBody(_ i: Int) -> String {     // five paragraphs: each post taller than half the window, so the five overflow it
-        let paragraphs: [String] = (0..<5).map { _ in (0..<5).map { _ in sentence(14) }.joined(separator: " ") }
-        return "**Long \(i)** " + paragraphs.joined(separator: "\n\n")
+    // a few posts that overflow the view, opened from the cache: in the Air's render-bench the five newest of a real thread
+    // opened at their top every time, went to the end with no row drawn, and waited 250 ms for checkDrawn to start over.
+    // How they're drawn depends on how tall the first posts are against the rest (the stack estimates those it hasn't drawn
+    // from those it has), so three shapes: five alike, two tall ones before three short, one tall one among short ones.
+    func paragraphs(_ n: Int) -> String { (0..<n).map { _ in (0..<5).map { _ in sentence(14) }.joined(separator: " ") }.joined(separator: "\n\n") }
+    let shapes: [(id: Int, name: String, bodies: [String])] = [
+        (302, "five long posts", (0..<5).map { _ in paragraphs(5) }),
+        (303, "two tall posts then three short", [paragraphs(24), paragraphs(24), sentence(8), sentence(6), sentence(10)]),
+        (304, "one tall post among short ones", [sentence(8), paragraphs(40), sentence(6), sentence(10), sentence(7)]),
+    ]
+    for shape in shapes {
+        let thread = decode(ForumThread.self, ["id": shape.id, "channel_id": 3, "title": shape.name, "author": james, "created_at": now - 3600,
+                                               "kind": "thread", "last_post_at": now - 120, "reply_count": shape.bodies.count - 1, "unread": 0,
+                                               "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+        let posts: [Message] = shape.bodies.enumerated().map { (i: Int, body: String) -> Message in
+            let author: [String: Any] = i % 2 == 0 ? james : member(5, "configurate", "Configurate")
+            let at: Double = now - 3600 + Double(i * 600)
+            return decode(Message.self, ["id": shape.id * 100 + 7000 + i, "channel_id": 3, "thread_id": shape.id, "author": author,
+                                         "body": "**Post \(i)** " + body, "kind": "message", "meta": [:], "created_at": at, "deleted": false,
+                                         "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
+        }
+        model.threadCache[shape.id] = ThreadDetail(thread: thread, posts: posts)
+        for open in [shape.name, "again"] {
+            nav.show(thread: 100)
+            await settle(0.5)
+            nav.show(thread: shape.id)
+            await settle(2)
+            reopens.append((withRestarts(open), await endBelow()))
+        }
     }
-    let fewPosts: [Message] = (0..<5).map { (i: Int) -> Message in
-        let author: [String: Any] = i % 2 == 0 ? james : member(5, "configurate", "Configurate")
-        let body: String = longBody(i)
-        let at: Double = now - 3600 + Double(i * 600)
-        return decode(Message.self, ["id": 7300 + i, "channel_id": 3, "thread_id": 302, "author": author, "body": body,
-                                     "kind": "message", "meta": [:], "created_at": at, "deleted": false,
-                                     "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
-    }
-    model.threadCache[302] = ThreadDetail(thread: few, posts: fewPosts)
-    for open in ["a few long posts", "a few long posts again"] {
-        nav.show(thread: 100)
-        await settle(0.5)
-        nav.show(thread: 302)
-        await settle(2)
-        reopens.append((open, await endBelow()))
-    }
-    check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few long posts, the stack never started over",
+    check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few posts that overflow, the stack never started over",
           reopens.allSatisfy { abs($0.1) <= 4 } && DrawnRows.restarts == restarts,
           "restarts \(DrawnRows.restarts - restarts); points above the end: " + reopens.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
 }
@@ -4150,6 +4163,8 @@ Task { @MainActor in
         withAnimation { OpenPosts.shared.toggle(plan.id) }
         await settle(0.8)
         let opened = threadHeight(), openShows = open()
+        await settle(1.2)                                        // where it settles: VEL-17's anchor left it 196 pt taller at 0.8 s
+        let openedLater = threadHeight()
         var answered = plan
         answered.decision = Decision(options: plan.decision!.options, pick: 1, for: [9], asker: "configurate", status: "answered",
                                      answer: DecisionAnswer(memberId: 9, handle: "james", choice: 1, text: nil, at: now, messageId: nil))
@@ -4174,7 +4189,7 @@ Task { @MainActor in
               [foldedShows, openShows, editShows, postShows, reopenShows] == [false, true, true, true, true]
               && steps > 150 && afterEdit >= opened - 1 && afterPost >= afterEdit - 1 && abs(afterReopen - closed - steps) < 40,
               "past the fold shows \([foldedShows, openShows, editShows, postShows, reopenShows, closedShows]); thread \(Int(folded)) pt → open "
-              + "\(Int(opened)) → edited \(Int(afterEdit)) → posted \(Int(afterPost)) → opened again \(Int(afterReopen)) → Show less \(Int(closed))")
+              + "\(Int(opened)) (2 s on \(Int(openedLater))) → edited \(Int(afterEdit)) → posted \(Int(afterPost)) → opened again \(Int(afterReopen)) → Show less \(Int(closed))")
         model.threadStatus[200] = nil
         nav.show(thread: 100)
         await settle(0.6)
