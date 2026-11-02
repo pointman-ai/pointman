@@ -526,7 +526,7 @@ struct ThreadView: View {
             // a call here (VOICE-16, CallStart.swift): Call and its picker, Join, or the call's time; not in an archived one
             if archive == nil || CallButtonState(thread: threadId, calls: model.callPlace) != .start {
                 CallButton(thread: threadId, posts: posts, picking: $callPicking)
-                    .buttonStyle(.bordered).controlSize(.small).fixedSize()
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -647,9 +647,9 @@ struct ThreadView: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (sync.path as NSString).expandingTildeInPath)])
                 }
-                .controlSize(.small)
+                .controlSize(.small).font(.smallControl)
             }
-            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
+            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small).font(.smallControl)
         }
         .padding(10)
         .statusCard(Tone.working)

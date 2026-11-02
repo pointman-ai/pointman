@@ -187,7 +187,7 @@ struct AssetDetailView: View {
                         Text(asset.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         if here {                                   // on this Mac too (LocalFiles): files.show_in_finder, ⇧F
                             Button { Task { await showInFinder() } } label: { Label("Show in Finder", systemImage: "folder") }
-                                .buttonStyle(.borderless).controlSize(.small).clickable()
+                                .buttonStyle(.borderless).controlSize(.small).font(.smallControl).clickable()
                                 .help(Self.help("Show in Finder", "files.show_in_finder"))
                         }
                     }
@@ -297,7 +297,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader().controlSize(.small) } else { Text("Add Note") }
                 }
-                .inkButton().controlSize(.small)
+                .inkButton().controlSize(.small).font(.smallControl)
                 .disabled(!canSendNote)
             }
         }

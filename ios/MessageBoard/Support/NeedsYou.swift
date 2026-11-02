@@ -266,7 +266,7 @@ struct NeedsRecordRow: View {
                 Label(button.label, systemImage: record.call != nil ? "phone.fill" : record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
                     .labelStyle(.titleAndIcon).lineLimit(1)
             }
-            .buttonStyle(.bordered).controlSize(.small).fixedSize().clickable()
+            .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize().clickable()
             .accessibilityIdentifier("needs-record-open")
         }
     }

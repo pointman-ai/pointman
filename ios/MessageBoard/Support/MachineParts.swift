@@ -431,7 +431,7 @@ struct UpkeepRow: View {
                 MarkLoader().controlSize(.small).accessibilityLabel(progress?.words ?? "Working")
             } else if mayFix {
                 Button(need.verb) { fix() }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
                     .hoverTarget()
                     .accessibilityIdentifier("upkeep-\(need.action)-\(need.part.id)")
             } else if let person = need.part.person, need.action == "auth" {

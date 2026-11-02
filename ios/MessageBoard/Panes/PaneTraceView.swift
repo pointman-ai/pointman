@@ -169,7 +169,7 @@ struct PaneTraceView: View {
                 Button { foldAll(tree) } label: {
                     Text("Fold to agents") + Text(Self.keyHint("trace.fold_all")).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.bordered).controlSize(.small).clickable()
+                .buttonStyle(.bordered).controlSize(.small).font(.smallControl).clickable()
                 .disabled(open.isEmpty && filter.isEmpty)
                 Spacer(minLength: 0)
                 if !narrow {

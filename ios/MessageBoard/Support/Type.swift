@@ -1,6 +1,9 @@
+import CoreText
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 // Brand v2's type (MB-800): Geist for words, Geist Mono for labels, numbers, times, code and machine names
@@ -12,7 +15,9 @@ import UIKit
 // module's declaration to an imported one of the same name and type), so every `.font(.caption)`,
 // `.font(.headline.weight(.semibold))` and `Font.callout` in both apps takes the brand's face, weight and size with no
 // call site changed, and new ones do too. Sizes are iOS's at the default text size, which Dynamic Type scales
-// (`relativeTo:`), and the Mac's own, which AppZoom scales.
+// (`relativeTo:`), and the Mac's own, which AppZoom scales. A theme that sets its own type (`font`, Hackerman's
+// monospaced) still gets it: the styles follow TypeLook. Test targets import both modules' styles, so they shadow them
+// once more (MessageBoardTests/TypeShadows.swift).
 //
 // - Tracking and line height aren't a font's: `.typeStyle(_:)` sets them with the font where they show most (titles,
 //   names, post bodies, section labels).
@@ -88,14 +93,12 @@ enum TypeStyle: CaseIterable, Sendable {
         }
     }
 
-    /// the tracking in points at the default text size, for `.tracking(_:)` on a Text that keeps its own font
-    var kern: CGFloat { tracking * size }
+    /// The tracking in points at the default text size, for `.tracking(_:)` on a Text that keeps its own font (none in
+    /// a theme's own type but `label`'s: TypeLook).
+    var kern: CGFloat { TypeLook.shared.tracking(self) * size }
 
-    /// line height over the size; nil: Geist's own (`natural`)
+    /// line height over the size; nil: the face's own
     var lineHeight: CGFloat? { self == .body ? 1.55 : nil }
-
-    /// Geist's line height over its size (hhea: 1005 up, 295 down, no gap, on 1000)
-    static let natural: CGFloat = 1.3
 
     /// the system style whose Dynamic Type size it follows
     var relative: Font.TextStyle {
@@ -114,7 +117,9 @@ enum TypeStyle: CaseIterable, Sendable {
         }
     }
 
-    var font: Font { Self.font(mono ? Typeface.mono : Typeface.sans, self) }
+    /// Its font in the theme in use's type (TypeLook): Geist, or what the theme's `font` asks for. Read in a view's
+    /// body, the view redraws when that changes.
+    var font: Font { TypeLook.shared.font(self) }
 
     /// A bundled face's PostScript name, for AppKit and UIKit: `Geist` or `GeistMono` at a weight (the nearest of 400,
     /// 500, 600 and 700).
@@ -127,7 +132,11 @@ enum TypeStyle: CaseIterable, Sendable {
         }
     }
 
+    /// The face family AppKit and UIKit measure it in: `GeistMono` for a mono style or a monospaced theme, else `Geist`.
+    var faceFamily: String { mono || TypeLook.shared.design == .monospaced ? "GeistMono" : "Geist" }
+
     fileprivate static func font(_ family: String, _ style: TypeStyle) -> Font {
+        _ = Typeface.loaded
         let font = Font.custom(family, size: style.size, relativeTo: style.relative)
         return style.weight == .regular ? font : font.weight(style.weight)
     }
@@ -137,34 +146,121 @@ enum TypeStyle: CaseIterable, Sendable {
 enum Typeface {
     static let sans = "Geist"
     static let mono = "Geist Mono"
+
+    /// The bundled faces, loaded here where the app's Info.plist didn't load them (UIAppFonts, ATSApplicationFontsPath):
+    /// a harness built from the app's sources with an Info.plist of its own (keys-smoke, render-bench), whose bundle has
+    /// them in a Fonts folder or at its top. True once Geist is there.
+    static let loaded: Bool = {
+        let probe = CTFontCreateWithName("Geist-Regular" as CFString, 12, nil)
+        if CTFontCopyPostScriptName(probe) as String == "Geist-Regular" { return true }
+        let inFolder = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? []
+        let found = inFolder.isEmpty ? Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? [] : inFolder
+        let urls = found.filter { $0.lastPathComponent.hasPrefix("Geist") }
+        guard !urls.isEmpty else { return false }
+        CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
+        return true
+    }()
+}
+
+/// The type the theme in use asks for (its `font`): Geist when it names none, Geist Mono in every style for
+/// `monospaced` (Hackerman), and for `rounded` or `serif` the system font in that design at the system's sizes, as before
+/// brand v2. `lookPalette` sets it from the theme it shows, so it follows Automatic's day and night themes as the scheme
+/// changes; it's observed, as ActiveLook is for Tone, so a view that reads a style's font redraws when it changes.
+@Observable final class TypeLook {
+    static let shared = TypeLook()
+
+    /// nil: Geist
+    private(set) var design: Font.Design?
+
+    private init() {
+        // until a theme shows: the theme in use, in the system's light or dark
+        design = Self.normal(ActiveLook.shared.shown(Self.systemScheme).font)
+    }
+
+    /// Takes the type of the theme `lookPalette` shows.
+    func use(_ font: Font.Design?) {
+        let next = Self.normal(font)
+        if next != design { design = next }
+    }
+
+    func font(_ style: TypeStyle) -> Font {
+        switch design {
+        case nil: Self.geist[style]!
+        case .monospaced?: Self.geistMono[style]!
+        case let other?: .system(style.relative, design: other)
+        }
+    }
+
+    /// A style's tracking in em: brand v2's in Geist; in a theme's own type only `label`'s.
+    func tracking(_ style: TypeStyle) -> CGFloat { design == nil || style == .label ? style.tracking : 0 }
+
+    /// Its type's own line height over its size: Geist's and Geist Mono's (hhea: 1005 up, 295 down, no gap, on
+    /// 1000), or about the system font's.
+    var natural: CGFloat { design == nil || design == .monospaced ? 1.3 : 1.2 }
+
+    /// every style in Geist (its mono ones in Geist Mono), and every style in Geist Mono
+    private static let geist = Dictionary(uniqueKeysWithValues: TypeStyle.allCases.map {
+        ($0, TypeStyle.font($0.mono ? Typeface.mono : Typeface.sans, $0))
+    })
+    static let geistMono = Dictionary(uniqueKeysWithValues: TypeStyle.allCases.map {
+        ($0, TypeStyle.font(Typeface.mono, $0))
+    })
+
+    private static func normal(_ design: Font.Design?) -> Font.Design? { design == .default ? nil : design }
+
+    private static var systemScheme: ColorScheme {
+        #if os(macOS)
+        NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        #else
+        UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
+        #endif
+    }
 }
 
 extension Font {
-    static let largeTitle: Font = TypeStyle.largeTitle.font
-    static let title: Font = TypeStyle.title.font
-    static let title2: Font = TypeStyle.title2.font
-    static let title3: Font = TypeStyle.title3.font
-    static let headline: Font = TypeStyle.headline.font
-    static let body: Font = TypeStyle.body.font
-    static let callout: Font = TypeStyle.callout.font
-    static let subheadline: Font = TypeStyle.subheadline.font
-    static let footnote: Font = TypeStyle.footnote.font
-    static let caption: Font = TypeStyle.caption.font
-    static let caption2: Font = TypeStyle.caption2.font
+    static var largeTitle: Font { TypeStyle.largeTitle.font }
+    static var title: Font { TypeStyle.title.font }
+    static var title2: Font { TypeStyle.title2.font }
+    static var title3: Font { TypeStyle.title3.font }
+    static var headline: Font { TypeStyle.headline.font }
+    static var body: Font { TypeStyle.body.font }
+    static var callout: Font { TypeStyle.callout.font }
+    static var subheadline: Font { TypeStyle.subheadline.font }
+    static var footnote: Font { TypeStyle.footnote.font }
+    static var caption: Font { TypeStyle.caption.font }
+    static var caption2: Font { TypeStyle.caption2.font }
     /// section labels (NEEDS YOU, AGENTS): `.typeStyle(.label)` adds the capitals and the +0.14 em
-    static let label: Font = TypeStyle.label.font
+    static var label: Font { TypeStyle.label.font }
 
-    /// A style's size and weight in Geist Mono: code, paths, commands, keys, ids.
-    static func mono(_ style: TypeStyle) -> Font { TypeStyle.font(Typeface.mono, style) }
+    /// A style's size and weight in Geist Mono, in every theme: code, paths, commands, keys, ids.
+    static func mono(_ style: TypeStyle) -> Font { TypeLook.geistMono[style]! }
 
     /// Geist Mono at a size of its own, which the text size doesn't change: a key cap, a viewer's own zoom.
     static func mono(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .custom(Typeface.mono, fixedSize: size).weight(weight)
+        _ = Typeface.loaded
+        return .custom(Typeface.mono, fixedSize: size).weight(weight)
+    }
+
+    /// A small control's label (`.controlSize(.small)`), at the system's size for one: the root's default font (`.body`,
+    /// so text that names no style is Geist) would otherwise draw it body-size. The Mac's 11 pt (AppZoom scales it), or
+    /// iOS's subheadline (Dynamic Type does), in the theme's type.
+    static var smallControl: Font {
+        #if os(macOS)
+        let size = NSFont.systemFontSize(for: .small)
+        return switch TypeLook.shared.design {
+        case nil: .sans(size: size)
+        case .monospaced?: .mono(size: size)
+        case let other?: .system(size: size, design: other)
+        }
+        #else
+        return .subheadline
+        #endif
     }
 
     /// Geist at a size of its own, which the text size doesn't change: initials that scale with their avatar.
     static func sans(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .custom(Typeface.sans, fixedSize: size).weight(weight)
+        _ = Typeface.loaded
+        return .custom(Typeface.sans, fixedSize: size).weight(weight)
     }
 }
 
@@ -185,10 +281,10 @@ private struct TypeStyled: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let size = style.size * scale
+        let type = TypeLook.shared, size = style.size * scale
         content.font(style.font)
-            .tracking(style.tracking * size)
-            .lineSpacing(style.lineHeight.map { ($0 - TypeStyle.natural) * size } ?? 0)
+            .tracking(type.tracking(style) * size)
+            .lineSpacing(style.lineHeight.map { ($0 - type.natural) * size } ?? 0)
             .textCase(style == .label ? .uppercase : nil)
     }
 }
@@ -198,7 +294,7 @@ extension TypeStyle {
     /// The style's face as UIKit's: for what UIKit draws or measures (navigation bars, a table's column widths),
     /// scaled for a text size.
     func uiFont(compatibleWith traits: UITraitCollection? = nil, weight: Font.Weight? = nil) -> UIFont {
-        let face = Self.face(mono ? "GeistMono" : "Geist", weight ?? self.weight)
+        let face = Self.face(faceFamily, weight ?? self.weight)
         let base = UIFont(name: face, size: size) ?? .systemFont(ofSize: size)
         return UIFontMetrics(forTextStyle: relative.uiStyle).scaledFont(for: base, compatibleWith: traits)
     }

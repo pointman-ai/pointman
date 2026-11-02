@@ -793,7 +793,7 @@ struct Composer: View {
                 PasteButton(supportedContentTypes: [.image]) { providers in paste(providers) }
                     .labelStyle(.titleAndIcon)
                     .buttonBorderShape(.capsule)
-                    .controlSize(.small)
+                    .controlSize(.small).font(.smallControl)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
@@ -1178,7 +1178,7 @@ struct WorkingRow: View {
                 OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
                     Button("Stop", action: onStop)          // plain: nothing has failed (brand v2: red is for needs you)
-                        .buttonStyle(.bordered).tint(.secondary).controlSize(.small)
+                        .buttonStyle(.bordered).tint(.secondary).controlSize(.small).font(.smallControl)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
