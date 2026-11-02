@@ -358,12 +358,27 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     // a few posts that overflow the view, opened from the cache: in the Air's render-bench the five newest of a real thread
     // opened at their top every time, went to the end with no row drawn, and waited 250 ms for checkDrawn to start over.
     // How they're drawn depends on how tall the first posts are against the rest (the stack estimates those it hasn't drawn
-    // from those it has), so three shapes: five alike, two tall ones before three short, one tall one among short ones.
+    // from those it has), so four shapes: five alike, two tall ones before three short, one tall one among short ones, and the
+    // bench's own (two posts with a picture, then three lines).
     func paragraphs(_ n: Int) -> String { (0..<n).map { _ in (0..<5).map { _ in sentence(14) }.joined(separator: " ") }.joined(separator: "\n\n") }
+    func picture(_ i: Int, _ w: Int, _ h: Int) -> [String: Any] {     // nothing to load (no core): drawn as a placeholder its size
+        let sha = String(format: "%064x", 0x17e1700 + i)
+        let file: [String: Any] = ["role": "image", "name": "shot-\(i).png", "mime": "image/png", "size": 1000, "width": w, "height": h,
+                                   "sha256": sha, "url": "/media/\(sha)/shot-\(i).png"]
+        let asset: [String: Any] = ["id": 1700 + i, "path": "smoke/vel17-\(i).png", "title": "shot \(i)", "kind": "image",
+                                    "project": ["slug": "smoke", "name": "Smoke"], "created_at": now, "updated_at": now,
+                                    "version_count": 1, "open_notes": 0]
+        let version: [String: Any] = ["id": 1800 + i, "asset_id": 1700 + i, "number": 1, "created_at": now, "meta": [String: Any](),
+                                      "note_count": 0, "files": [file]]
+        return ["asset": asset, "version": version]
+    }
+    // the bench's: a line and a wide picture, a line and a tall one (718 x 1038), then three lines
+    let pictures: [Int: [String: Any]] = [0: picture(0, 511, 221), 1: picture(1, 718, 1038)]
     let shapes: [(id: Int, name: String, bodies: [String])] = [
         (302, "five long posts", (0..<5).map { _ in paragraphs(5) }),
         (303, "two tall posts then three short", [paragraphs(24), paragraphs(24), sentence(8), sentence(6), sentence(10)]),
         (304, "one tall post among short ones", [sentence(8), paragraphs(40), sentence(6), sentence(10), sentence(7)]),
+        (305, "two pictures then three lines", [sentence(12), sentence(12), sentence(28), sentence(8), sentence(30)]),
     ]
     for shape in shapes {
         let thread = decode(ForumThread.self, ["id": shape.id, "channel_id": 3, "title": shape.name, "author": james, "created_at": now - 3600,
@@ -372,9 +387,12 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         let posts: [Message] = shape.bodies.enumerated().map { (i: Int, body: String) -> Message in
             let author: [String: Any] = i % 2 == 0 ? james : member(5, "configurate", "Configurate")
             let at: Double = now - 3600 + Double(i * 600)
+            var attached: [Any] = []
+            if shape.id == 305, let p = pictures[i] { attached = [p] }
             return decode(Message.self, ["id": shape.id * 100 + 7000 + i, "channel_id": 3, "thread_id": shape.id, "author": author,
                                          "body": "**Post \(i)** " + body, "kind": "message", "meta": [:], "created_at": at, "deleted": false,
-                                         "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
+                                         "reply_count": 0, "attachments": attached, "attachment_count": attached.count, "reactions": [],
+                                         "mentions": []])
         }
         model.threadCache[shape.id] = ThreadDetail(thread: thread, posts: posts)
         for open in [shape.name, "again"] {
