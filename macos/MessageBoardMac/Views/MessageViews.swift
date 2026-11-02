@@ -1840,7 +1840,7 @@ struct WorkingRow: View {
                 Spacer()
                 OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
-                    Button("Stop", role: .destructive, action: onStop).controlSize(.small)
+                    Button("Stop", role: .destructive, action: onStop).controlSize(.small).font(.smallControl)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

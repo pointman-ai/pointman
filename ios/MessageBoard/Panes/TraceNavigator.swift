@@ -253,7 +253,7 @@ struct TraceNavigator: View {
                         }
                         if summaries.more, link == nil {
                             Button("Older traces") { older() }
-                                .buttonStyle(.bordered).controlSize(.small).clickable()
+                                .buttonStyle(.bordered).controlSize(.small).font(.smallControl).clickable()
                                 .frame(maxWidth: .infinity).padding(Space.m)
                                 .onAppear { older() }                     // reached the end: the next page
                         }

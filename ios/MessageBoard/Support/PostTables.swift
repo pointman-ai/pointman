@@ -410,7 +410,7 @@ private struct TableCell: View {
     typealias PlatformFont = NSFont
     /// The cells' font in the header's weight, for measuring words.
     static func measuring(_ size: DynamicTypeSize) -> NSFont {
-        NSFont(name: TypeStyle.face("Geist", .semibold), size: TypeStyle.body.size) ?? .systemFont(ofSize: TypeStyle.body.size, weight: .semibold)
+        NSFont(name: TypeStyle.face(TypeStyle.body.faceFamily, .semibold), size: TypeStyle.body.size) ?? .systemFont(ofSize: TypeStyle.body.size, weight: .semibold)
     }
     #else
     typealias PlatformFont = UIFont
@@ -439,10 +439,10 @@ private struct TableCell: View {
     #endif
 
     #if os(macOS)
-    static let font = Font.body
+    static var font: Font { .body }
     private let vertical = Space.xs                         // a Finder list row
     #else
-    static let font = Font.subheadline
+    static var font: Font { .subheadline }
     private let vertical = Space.s
     #endif
 

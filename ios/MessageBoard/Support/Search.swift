@@ -483,12 +483,12 @@ struct SearchHitRow: View {
 
     #if os(macOS)
     private static let face: CGFloat = 24
-    private static let titleFont = Font.callout.weight(.semibold)
-    private static let lineFont = Font.callout
+    private static var titleFont: Font { .callout.weight(.semibold) }
+    private static var lineFont: Font { .callout }
     #else
     private static let face: CGFloat = 34
-    private static let titleFont = Font.body.weight(.semibold)
-    private static let lineFont = Font.subheadline
+    private static var titleFont: Font { .body.weight(.semibold) }
+    private static var lineFont: Font { .subheadline }
     #endif
 }
 
@@ -520,8 +520,8 @@ struct SearchTaskRow: View {
     }
 
     #if os(macOS)
-    private static let titleFont = Font.callout.weight(.semibold)
+    private static var titleFont: Font { .callout.weight(.semibold) }
     #else
-    private static let titleFont = Font.body.weight(.semibold)
+    private static var titleFont: Font { .body.weight(.semibold) }
     #endif
 }

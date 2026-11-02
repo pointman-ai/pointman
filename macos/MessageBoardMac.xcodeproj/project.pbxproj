@@ -33,6 +33,7 @@
 		1852C2B513BC1B6AF605ED81 /* TypedFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF5305AC11F16B141FB859D7 /* TypedFixtures.swift */; };
 		18A73EAB8411A49C91AF5BC6 /* SideThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F395CB2F547D5D66FFB8D3 /* SideThread.swift */; };
 		18D4A84906FECA33E05839A5 /* Gantt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40AA7A12F7CC8B32321B9F2D /* Gantt.swift */; };
+		191BC37D00BAE3340EDD0587 /* TypeShadows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 479D5C799465F8BB801A57D9 /* TypeShadows.swift */; };
 		1C94A97524FC72CB8448C071 /* BoardV1+Calls.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1F75287DA68900A5922F99 /* BoardV1+Calls.swift */; };
 		1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3434A0D3F7DD23C24FF9A15F /* Uploader.swift */; };
 		1E1E9C30349E26B4CEC7B708 /* CallStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = B392C0808D34A55EA23D2648 /* CallStart.swift */; };
@@ -458,6 +459,7 @@
 		45F4C0CF67E5CF64567AFBD9 /* CallCameraShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCameraShareTests.swift; sourceTree = "<group>"; };
 		460EF87E8309B8E84B96FA6A /* Types+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components.swift"; sourceTree = "<group>"; };
 		472E6B2E53A5687EF4C287BF /* PaneBlocksViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBlocksViewTests.swift; sourceTree = "<group>"; };
+		479D5C799465F8BB801A57D9 /* TypeShadows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypeShadows.swift; sourceTree = "<group>"; };
 		48DCA8CE5905BD9EBBEFCEF7 /* BoardV1+Projects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Projects.swift"; sourceTree = "<group>"; };
 		48EE23DC44B1F671A207EECB /* Fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Fonts; path = ../ios/Fonts; sourceTree = SOURCE_ROOT; };
 		4925F032B280E7D85056EDA8 /* PaneTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTrace.swift; sourceTree = "<group>"; };
@@ -807,6 +809,7 @@
 				948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */,
 				7C63D783D661431F5C7B65AB /* TrustedDevicesTests.swift */,
 				BF5305AC11F16B141FB859D7 /* TypedFixtures.swift */,
+				479D5C799465F8BB801A57D9 /* TypeShadows.swift */,
 			);
 			name = MessageBoardTests;
 			path = ../ios/MessageBoardTests;
@@ -1476,6 +1479,7 @@
 				A55A7BF0F6AB109D9ECA12C0 /* TodayStoreTests.swift in Sources */,
 				ABD1341384450A406F23B5C7 /* TouchTilesTests.swift in Sources */,
 				05A5487436A22A4C5952BAF1 /* TrustedDevicesTests.swift in Sources */,
+				191BC37D00BAE3340EDD0587 /* TypeShadows.swift in Sources */,
 				1852C2B513BC1B6AF605ED81 /* TypedFixtures.swift in Sources */,
 				F4ED93EA0442C32C167C3B82 /* VideoPaneTests.swift in Sources */,
 				CA64768467F23B41FDD149C1 /* VideoSoundTests.swift in Sources */,

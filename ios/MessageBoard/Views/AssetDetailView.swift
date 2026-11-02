@@ -209,7 +209,7 @@ struct AssetDetailView: View {
                     } label: {
                         Label("Compare with v\(other.number)", systemImage: "square.split.2x1")
                     }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
                 }
             }
             HStack(spacing: 12) {
@@ -298,7 +298,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
-                .inkButton().controlSize(.small)
+                .inkButton().controlSize(.small).font(.smallControl)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }

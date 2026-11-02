@@ -406,6 +406,8 @@ targets:
       - path: ../ios/MessageBoardTests/Today
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/ThemeTests.swift
+      # the app's text styles as the tests' own, so `.font(.headline)` isn't ambiguous there (MB-800; shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/TypeShadows.swift
       # keys.toml, triggers and yours over the defaults (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/KeysTests.swift
       # the Call button, its picker, ⇧⌘H, the card and the bar, and their renders (VOICE-16; shared with the iOS tests)

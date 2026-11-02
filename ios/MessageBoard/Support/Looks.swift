@@ -281,6 +281,7 @@ extension View {
     func lookPalette(_ theme: Theme) -> some View {
         tint(theme.hues.accent).accentColor(theme.hues.accent)
             .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
+            .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
             .environment(\.look, Look(theme.id))
     }
 }
