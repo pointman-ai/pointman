@@ -136,6 +136,10 @@ private struct LandedMark: ViewModifier {
 }
 
 /// A jump's post as it lands: a flash of 0.6 s (up, then down), and how its mark goes once you've moved on.
+/// followsNewest's settles that ended short of the end since launch, and how often five in a row stopped it following
+/// (keys-smoke's newest check names them at each step).
+@MainActor enum FollowStops { static var short = 0, stops = 0 }
+
 enum Landed {
     static let rise = Animation.easeIn(duration: 0.15)
     static let held = Duration.milliseconds(150)
@@ -200,7 +204,8 @@ private struct FollowsNewest: ViewModifier {
             if abs(below) <= 1 { misses = 0; return }
         }
         misses += 1
-        if misses >= 5 { following = false; misses = 0 }
+        FollowStops.short += 1
+        if misses >= 5 { following = false; misses = 0; FollowStops.stops += 1 }
     }
 
     func body(content: Content) -> some View {

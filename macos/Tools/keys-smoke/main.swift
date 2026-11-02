@@ -296,10 +296,12 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
                               "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
     }
     model.threadCache[300] = ThreadDetail(thread: long, posts: longPosts)
+    @MainActor func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+    @MainActor func threadScroll() -> NSScrollView? {               // the thread's scroll view: the one with the tallest content
+        scrolls(window.contentView!).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
+    }
     @MainActor func endNow() -> CGFloat {                       // how far the newest post's end is below the view
-        func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
-        guard let sv = scrolls(window.contentView!).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
-              let doc = sv.documentView else { return .infinity }
+        guard let sv = threadScroll(), let doc = sv.documentView else { return .infinity }
         return doc.frame.height - sv.contentView.bounds.maxY + sv.contentInsets.bottom
     }
     @MainActor func endBelow() async -> CGFloat {              // once it's still for a second (a busy Mac lays a long thread out slowly), 10 s at most
@@ -313,30 +315,41 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         return last
     }
     var ends: [(String, CGFloat)] = []
-    var started = DrawnRows.restarts
-    func withRestarts(_ name: String) -> String {      // with the stack's restarts since the last step, where there were any
-        defer { started = DrawnRows.restarts }
-        return DrawnRows.restarts == started ? name : "\(name) (\(DrawnRows.restarts - started) restarts)"
+    var started = DrawnRows.restarts, short = FollowStops.short, stopped = FollowStops.stops
+    // where a step ends once it's still, named with what it measured (the scroll view's width and content height, and how
+    // many in the window overflow), and with the stack's restarts and followsNewest's short settles and stops since the
+    // last step where there were any: full runs have ended thousands of points above the end after a resize, both with
+    // the anchor and without it, and with no restart
+    func step(_ name: String) async -> (String, CGFloat) {
+        let end = await endBelow()
+        defer { started = DrawnRows.restarts; short = FollowStops.short; stopped = FollowStops.stops }
+        let sv = threadScroll()
+        let overflowing = scrolls(window.contentView!).filter { ($0.documentView?.frame.height ?? 0) > $0.frame.height + 1 }.count
+        var notes = ["w \(Int(sv?.frame.width ?? 0)), doc \(Int(sv?.documentView?.frame.height ?? 0)), \(overflowing) scrolls"]
+        if DrawnRows.restarts != started { notes.append("\(DrawnRows.restarts - started) restarts") }
+        if FollowStops.short != short { notes.append("\(FollowStops.short - short) short settles") }
+        if FollowStops.stops != stopped { notes.append("stopped following") }
+        return ("\(name) (\(notes.joined(separator: ", ")))", end)
     }
     for open in ["opened", "again"] {
         nav.show(thread: 100)
         await settle(0.5)
         nav.show(thread: 300)
         await settle(2)
-        ends.append((withRestarts(open), await endBelow()))
+        ends.append(await step(open))
     }
     window.setContentSize(NSSize(width: size.width - 300, height: size.height))
     await settle(1.5)
-    ends.append((withRestarts("narrower"), await endBelow()))
+    ends.append(await step("narrower"))
     window.setContentSize(size)
     await settle(1.5)
-    ends.append((withRestarts("wider"), await endBelow()))
+    ends.append(await step("wider"))
     model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
                                                 "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
                                                 "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
                                                 "mentions": []])]
     await settle(1.5)
-    ends.append((withRestarts("a new post"), await endBelow()))
+    ends.append(await step("a new post"))
     check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
           ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
 
@@ -346,6 +359,7 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     var reopens: [(String, CGFloat)] = []
     let restarts = DrawnRows.restarts
     started = restarts
+    (short, stopped) = (FollowStops.short, FollowStops.stops)
     for (name, width) in [("reopened narrower", size.width - 300), ("reopened wider", size.width)] {
         nav.show(thread: 100)
         await settle(0.5)
@@ -353,7 +367,7 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         await settle(1)
         nav.show(thread: 300)
         await settle(2)
-        reopens.append((withRestarts(name), await endBelow()))
+        reopens.append(await step(name))
     }
     // a few posts that overflow the view, opened from the cache: in the Air's render-bench the five newest of a real thread
     // opened at their top every time, went to the end with no row drawn, and waited 250 ms for checkDrawn to start over.
@@ -400,7 +414,7 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
             await settle(0.5)
             nav.show(thread: shape.id)
             await settle(2)
-            reopens.append((withRestarts(open), await endBelow()))
+            reopens.append(await step(open))
         }
     }
     check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few posts that overflow, the stack never started over",
