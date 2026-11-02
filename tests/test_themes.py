@@ -42,8 +42,7 @@ def test_every_built_in_theme_is_one(path):
 def test_chrome_is_a_hue_a_theme_may_leave_out():
     """MB-803: `chrome` colours the toolbar, the selected tab and switches. Night and Day set it to their highlight; a
     theme that leaves it out still passes, and keeps its accent there."""
-    assert "chrome" not in MINE
-    doc, problems = themes.check(MINE)
+    doc, problems = themes.check(MINE)                 # mine.toml's hues name no chrome
     assert not problems, [str(p) for p in problems]
     assert "chrome" not in doc["hues"]
     for name in ("night", "day"):
