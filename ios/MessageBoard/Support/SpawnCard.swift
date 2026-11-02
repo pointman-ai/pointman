@@ -126,7 +126,7 @@ struct SpawnCard: View {
             }
             Spacer(minLength: 0)
             if let date {
-                Text(Fmt.time(date)).font(.caption2).foregroundStyle(.tertiary).fixedSize().layoutPriority(2)
+                Text(Fmt.time(date)).font(.mono(.caption2)).foregroundStyle(.tertiary).fixedSize().layoutPriority(2)
             }
             if folds {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
@@ -148,7 +148,7 @@ struct SpawnCard: View {
                 Text(RefText.attributed(task)).font(.caption).textSelection(.enabled)
             }
             if let dir = info.dir {
-                Text(dir).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(dir).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }
         .padding(.leading, 24)                               // under the handle, past the face

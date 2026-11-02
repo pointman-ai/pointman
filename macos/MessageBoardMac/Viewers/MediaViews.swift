@@ -191,7 +191,7 @@ struct AudioScrubber: View {
             }
             .frame(height: 120)
             HStack {
-                Text(Fmt.timecode(player.time)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.time)).font(.mono(.caption))
                 Spacer()
                 Button { player.seek(max(0, player.time - 5)) } label: { Image(systemName: "gobackward.5") }
                 Button { player.toggle() } label: {
@@ -199,7 +199,7 @@ struct AudioScrubber: View {
                 }
                 Button { player.seek(min(player.duration, player.time + 5)) } label: { Image(systemName: "goforward.5") }
                 Spacer()
-                Text(Fmt.timecode(player.duration)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.duration)).font(.mono(.caption))
             }
             .buttonStyle(.plain).clickable()
             .font(.title3)
@@ -643,7 +643,7 @@ struct DocumentViewer: View {
     @State private var text: String?
     @State private var pdf: PDFDocument?
     @State private var error: String?
-    /// how much bigger a text's letters are than the system's
+    /// how much bigger a text's letters are than the app's
     @State private var textZoom: CGFloat = 1
 
     var body: some View {
@@ -654,10 +654,10 @@ struct DocumentViewer: View {
                 ScrollView {
                     if file.fileExtension == "md", let md = try? AttributedString(
                         markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                        Text(md).font(.system(size: Self.size(.body) * textZoom))
+                        Text(md).font(.sans(size: TypeStyle.body.size * textZoom))
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     } else {
-                        Text(text).font(.system(size: Self.size(.callout) * textZoom, design: .monospaced)).textSelection(.enabled)
+                        Text(text).font(.mono(size: TypeStyle.callout.size * textZoom)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -684,7 +684,6 @@ struct DocumentViewer: View {
         }
     }
 
-    private static func size(_ style: NSFont.TextStyle) -> CGFloat { NSFont.preferredFont(forTextStyle: style).pointSize }
     private static func clamped(_ zoom: CGFloat) -> CGFloat { min(max(zoom, 1), ImageZoom.most) }
 }
 

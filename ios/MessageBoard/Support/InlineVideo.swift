@@ -171,7 +171,7 @@ struct FileCard: View {
                 VStack(spacing: Space.xs) {
                     Image(systemName: Self.symbol(file)).font(.title2).foregroundStyle(.secondary)
                     Text(name ?? file.name).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
-                    Text(Fmt.bytes(file.size)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(Fmt.bytes(file.size)).font(.mono(.caption2)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .padding(Space.s)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

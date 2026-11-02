@@ -59,7 +59,9 @@ struct SettingsView: View {
                 ForEach(group.filter(\.shown)) { page in
                     NavigationLink(value: page) {
                         HStack {
-                            Label(page.title, systemImage: page.symbol)
+                            Label { Text(page.title) } icon: {
+                                Image(systemName: page.symbol).foregroundStyle(.secondary)   // grey: no colour for decoration (brand v2)
+                            }
                             Spacer()
                             if page == .security, machinesWaiting { badge(1) }
                             if let value = value(page) { Text(value).foregroundStyle(.secondary) }
@@ -73,7 +75,7 @@ struct SettingsView: View {
         } footer: {
             VStack(spacing: Space.xs) {
                 BrandLogo(.lockup, height: 16)
-                Text(footer).font(.footnote).foregroundStyle(.secondary)
+                footer.foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, Space.s)
@@ -98,7 +100,7 @@ struct SettingsView: View {
                                 Text(item.title).foregroundStyle(.primary)
                                 Text(item.page.title).font(.caption).foregroundStyle(.secondary)
                             }
-                        } icon: { Image(systemName: item.page.symbol) }
+                        } icon: { Image(systemName: item.page.symbol).foregroundStyle(.secondary) }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
@@ -128,9 +130,13 @@ struct SettingsView: View {
 
     private var machinesWaiting: Bool { model.machineProblems.contains { $0.kind == .keys } }
 
-    private var footer: String {
+    /// "Pointman 0.1.0 · board.example": the version is data, so it's Mono (brand v2)
+    private var footer: Text {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return [version.map { "Pointman \($0)" }, model.api?.baseURL.host()].compactMap { $0 }.joined(separator: " · ")
+        var out = Text("")
+        if let version { out = Text("Pointman ").font(.footnote) + Text(version).font(.mono(.footnote)) }
+        if let host = model.api?.baseURL.host() { out = out + Text(version == nil ? host : " · \(host)").font(.footnote) }
+        return out
     }
 }
 

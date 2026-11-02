@@ -318,7 +318,7 @@ struct WorkflowNodeCard: View {
             Image(systemName: Workflows.nodeSymbol(node.kind)).foregroundStyle(tint).frame(width: 18)
             Text(Workflows.nodeName(node.kind)).font(.callout.weight(.semibold)).lineLimit(1)
                 .strikethrough(mark == .removed)
-            Text(node.id).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            Text(node.id).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 .strikethrough(mark == .removed)
             Spacer(minLength: 0)
             if let mark { WorkflowDiffMark(mark: mark) }
@@ -433,7 +433,7 @@ struct WorkflowDiffMark: View {
     }
 
     var body: some View {
-        Text(Self.sign(mark)).font(.caption.weight(.heavy).monospaced())
+        Text(Self.sign(mark)).font(.mono(.caption).weight(.heavy))
             .foregroundStyle(Tone.ink)
             .frame(width: 16, height: 16)
             .background(Self.hue(mark), in: Circle())
@@ -633,7 +633,7 @@ struct WorkflowNodeDetails: View {
             HStack(spacing: Space.s) {
                 Image(systemName: Workflows.nodeSymbol(node.kind)).foregroundStyle(Tone.working)
                 Text(Workflows.nodeName(node.kind)).font(.headline)
-                Text(node.id).font(.callout.monospaced()).foregroundStyle(.secondary)
+                Text(node.id).font(.mono(.callout)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if let o = run?.outcome(node.id, pass: pass) { Text(Workflows.outcome(o)).font(.callout).foregroundStyle(.secondary) }
             }
@@ -682,7 +682,7 @@ struct WorkflowNodeDetails: View {
                 } else {
                     Circle().fill(PortHue.of(p.type)).frame(width: 8, height: 8)
                 }
-                Text(p.name).font(.callout.monospaced().weight(.medium))
+                Text(p.name).font(.mono(.callout).weight(.medium))
                 Text(kind(p)).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array(fills(p).enumerated()), id: \.offset) { _, line in

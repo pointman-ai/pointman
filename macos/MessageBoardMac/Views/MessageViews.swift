@@ -19,45 +19,15 @@ struct Avatar: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill((member?.color ?? .gray).gradient)
-                .frame(width: size, height: size)
-                .overlay {
-                    if let picture = member?.avatar {
-                        RemoteImage(file: picture, maxPixel: size * 3)
-                            .frame(width: size, height: size)
-                            .clipShape(Circle())
-                    } else if member?.handle == "mac" {
-                        Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
-                            .foregroundStyle(.white)
-                    } else {
-                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            // An agent's client logo in the star's place (MB-742): its circle while it loads, the star if it can't be had;
-            // the star for an agent with no client. Only a face with a client loads the catalogue (MB-716: a task on
-            // every row's face cost each post).
+            AvatarFace(member: member, size: size)          // brand v2: the shape says person or agent, no star
+            // An agent's client logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
+            // client loads the catalogue (MB-716: a task on every row's face cost each post).
             if let client = ClientAvatarBadge.client(member) {
-                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { star }
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { EmptyView() }
                     .offset(x: size * 0.08, y: size * 0.08)
-            } else if member?.isAgent == true && member?.handle != "mac" {
-                star.offset(x: size * 0.08, y: size * 0.08)
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
-    }
-
-    /// An agent's star, on a face big enough for it.
-    @ViewBuilder private var star: some View {
-        if size >= 24 {
-            Image(systemName: "sparkles")
-                .font(.system(size: size * 0.28, weight: .bold))
-                .foregroundStyle(Tone.ink)
-                .padding(size * 0.07)
-                .background(Tone.new, in: Circle())      // the theme's: in a sheet Color.accentColor is the system's (graphite)
-                .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-        }
     }
 }
 
@@ -253,9 +223,9 @@ struct MessageRow: View {
     /// Name and time; the ✦ on the face says agent, BOT beside the name robot, and the machine is in the tooltip.
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
+            profileLink { Text(message.author?.name ?? "Someone").font(.headline).tracking(TypeStyle.headline.kern) }
             if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
-            Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+            Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                 .help(hovering ? message.date.formatted(date: .complete, time: .shortened) : "")
             if message.editedAt != nil && !message.isDailies {
                 Text("edited").font(.caption2).foregroundStyle(.tertiary)
@@ -284,7 +254,7 @@ struct MessageRow: View {
                 // a ZStack, not a Group: an empty Group drops its frame, and the words then sat under the face at rest
                 // and jumped 44 pt on hover, moving every row below (MB-754)
                 ZStack {
-                    if hovering { Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary) }
+                    if hovering { Text(Fmt.time(message.date)).font(.mono(.caption2)).foregroundStyle(.tertiary) }
                 }
                 .frame(width: 34).padding(.top, 3)
             }
@@ -328,8 +298,7 @@ struct MessageRow: View {
                         }
                 } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
                     PostBody(message: message, expanded: highlighted)
-                        .font(message.isDailies ? .callout : .system(size: 15))
-                        .lineSpacing(message.isDailies ? 0 : 5)       // 15 pt on 1.55
+                        .typeStyle(message.isDailies ? .callout : .body)     // body: 14 pt on 1.55, tracked -0.01 em
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)
@@ -803,7 +772,7 @@ struct AttachmentCard: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let d = v?.duration, shows != "image", !started {
-                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                Text(Fmt.timecode(d)).font(.mono(.caption2).weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
             }
@@ -1035,7 +1004,7 @@ struct Composer: View {
                 Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
                     if sending || (uploading && !sendsWhileUploading) { MarkLoader().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
-                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                            .foregroundStyle(canSend ? Tone.highlight : Color.secondary.opacity(0.5))   // the primary action (brand v2)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1045,9 +1014,9 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(LookSurface(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))   // on the theme, not grey (MB-193)
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
+            .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))   // on the theme, not grey (MB-193)
+            .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
+                .stroke(focused ? Tone.highlight.opacity(0.5) : Color.secondary.opacity(0.25)))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .skyEdgeBackground(top: false)                    // the foot of the thread's sky (MB-178)
@@ -1833,7 +1802,7 @@ struct WorkingRow: View {
                     if let status, warm {
                         Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
                     } else {
-                        Text(detail(pace)).font(.caption.monospacedDigit())
+                        Text(detail(pace)).font(.mono(.caption))
                             .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                     }
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }
@@ -1841,7 +1810,7 @@ struct WorkingRow: View {
                 Spacer()
                 OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
-                    Button("Stop", role: .destructive, action: onStop).controlSize(.small)
+                    Button("Stop", action: onStop).controlSize(.small).font(.smallControl)     // plain: nothing has failed (brand v2: red is for needs you)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

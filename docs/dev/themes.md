@@ -155,9 +155,10 @@ on screen. A still frame (time 0) is what shows otherwise, and what screenshots 
 - A theme of yours that doesn't load is listed with its error, and can't be picked.
 - The device keeps which theme, by id (`look`, `lookDay`, `lookNight`), and each theme's Background
   switch (`backgroundOn.<id>`), which is on until you turn it off. The old `catppuccin` + flavour keys move to `catppuccin-<flavour>` once.
-- Automatic is Pointman's own Day by day and Night by night (`day.toml`, `night.toml`: brand v1, from the
-  brand's tokens). A device set up before them that never picked its day and night themes keeps Dawn and
-  Pulse: the first launch with them writes those down (`LookDefaults.pin`).
+- Automatic is Pointman's own Day by day and Night by night (`day.toml`, `night.toml`: brand v2, black and
+  white, from the brand's tokens.json). Brand v1 wrote Dawn and Pulse down on devices set up before it; a device
+  still holding exactly that pair under Automatic moves to Day and Night once (`LookDefaults.moveBrandV1Pin`,
+  marked `lookBrandV2`).
 - Unlocks (`unlock`) work as today's Dusk, Aurora and Loft.
 
 ## Sync (core and node)

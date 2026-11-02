@@ -9,42 +9,15 @@ struct Avatar: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill((member?.color ?? .gray).gradient)
-                .frame(width: size, height: size)
-                .overlay {
-                    if let picture = member?.avatar {
-                        RemoteImage(file: picture, maxPixel: size * 3)
-                            .frame(width: size, height: size)
-                            .clipShape(Circle())
-                    } else if member?.handle == "mac" {
-                        Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
-                            .foregroundStyle(.white)
-                    } else {
-                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            // An agent's client logo in the star's place (MB-742): its circle while it loads, the star if it can't be had;
-            // the star (a session's terminal) for an agent with no client. Only a face with a client loads the catalogue.
+            AvatarFace(member: member, size: size)          // brand v2: the shape says person or agent, no star
+            // An agent's client logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
+            // client loads the catalogue.
             if let client = ClientAvatarBadge.client(member) {
-                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { star }
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { EmptyView() }
                     .offset(x: size * 0.08, y: size * 0.08)
-            } else if member?.isAgent == true && member?.handle != "mac" {
-                star.offset(x: size * 0.08, y: size * 0.08)
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
-    }
-
-    /// An agent's star (a session's terminal).
-    private var star: some View {
-        Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
-            .font(.system(size: size * 0.28, weight: .bold))
-            .foregroundStyle(Tone.ink)
-            .padding(size * 0.07)
-            .background(Color.accentColor, in: Circle())
-            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
     }
 }
 
@@ -193,8 +166,9 @@ enum TextMemo {
     }
 
     /// Made as MessageText.attributed makes it by default: a list's preview of a post.
-    static func attributed(_ text: String) -> AttributedString {
-        attributed(text, .init(titles: [:], me: nil, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
+    /// `me`: your handle, so a mention of you is red, as in the thread (MentionsOfYou)
+    static func attributed(_ text: String, me: String? = nil) -> AttributedString {
+        attributed(text, .init(titles: [:], me: me, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
                    thread: { _ in nil }).text
     }
 }
@@ -265,12 +239,12 @@ struct MessageRow: View {
         layout {
             profileLink {                                    // the name and a robot's mark (EXT-83): its profile (MB-660)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).tracking(TypeStyle.headline.kern)
                     if let robot = message.author, robot.isRobot { RobotMark(member: robot) }
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                 if message.editedAt != nil && !message.isDailies {
                     Text("edited").font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -325,7 +299,7 @@ struct MessageRow: View {
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
                 } else if !message.body.isEmpty && message.question == nil && message.permission == nil {   // a question or permission card says it all
                     PostBody(message: message, expanded: expanded)
-                        .font(message.isDailies ? .subheadline : .body)
+                        .typeStyle(message.isDailies ? .subheadline : .body)     // body: 17 pt on 1.55, tracked -0.01 em
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)
@@ -362,7 +336,7 @@ struct MessageRow: View {
                             Text("\(message.replyCount) repl\(message.replyCount == 1 ? "y" : "ies")")
                                 .font(.caption.weight(.semibold))
                             if let t = message.lastReplyAt {
-                                Text(Fmt.ago(t)).font(.caption).foregroundStyle(.secondary)
+                                Text(Fmt.ago(t)).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                         }
                         .foregroundStyle(.tint)
@@ -703,7 +677,7 @@ struct AttachmentCard: View {
         .overlay(alignment: .topTrailing) { if inline, let playing { ExpandFileButton(route: attachment.route(in: playing)) } }
         .overlay(alignment: .bottomTrailing) {
             if let d = v?.duration, shows != "image", !started {
-                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                Text(Fmt.timecode(d)).font(.mono(.caption2).weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
             }
@@ -820,7 +794,7 @@ struct Composer: View {
                 PasteButton(supportedContentTypes: [.image]) { providers in paste(providers) }
                     .labelStyle(.titleAndIcon)
                     .buttonBorderShape(.capsule)
-                    .controlSize(.small)
+                    .controlSize(.small).font(.smallControl)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
@@ -834,7 +808,7 @@ struct Composer: View {
                     .lineLimit(1...6)
                     .focused($focused)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
@@ -861,6 +835,7 @@ struct Composer: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .disabled(!canSend)
+                .tint(Tone.highlight)                    // the primary action: white by night, black by day (brand v2)
                 .accessibilityIdentifier("send")
                 .accessibilityLabel("Send")
             }
@@ -1193,7 +1168,7 @@ struct WorkingRow: View {
                             Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         } else {
-                            Text(detail(pace)).font(.caption.monospacedDigit())
+                            Text(detail(pace)).font(.mono(.caption))
                                 .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         }
@@ -1203,8 +1178,8 @@ struct WorkingRow: View {
                 if !typeSize.isAccessibilitySize { Spacer() }
                 OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
-                    Button("Stop", role: .destructive, action: onStop)
-                        .buttonStyle(.bordered).controlSize(.small)
+                    Button("Stop", action: onStop)          // plain: nothing has failed (brand v2: red is for needs you)
+                        .buttonStyle(.bordered).tint(.secondary).controlSize(.small).font(.smallControl)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

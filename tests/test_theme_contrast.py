@@ -17,7 +17,7 @@ COMMENT = 3.0
 # a pinned post's pin and edge (MB-624): marks, not text, so WCAG's 3:1 for parts of the interface; over its tint,
 # the theme's pinned at Tokens.swift's Fill.pinned
 MARK = 3.0
-PINNED_TINT = 0.12
+PINNED_TINT = 0.10
 
 # Apple's system colours, (light, dark), for files that use "system.<name>" (docs/dev/themes.md)
 SYSTEM = {
@@ -74,6 +74,9 @@ KNOWN = {
     ("catppuccin-frappe", "syntax.number on surface"): 4.45,
     ("catppuccin-frappe", "syntax.function on surface"): 4.10,
     ("catppuccin-frappe", "syntax.removed on surface"): 3.57,
+    # brand v2's Night (MB-800): white on its blue is 4.5 for the badges and the pill, and no blue can also reach 4.5 on a
+    # card over black (#0F0F0F: the two ratios multiply to at most 19.2). Blue text on a night card is only ever a link.
+    ("night", "accent on surface"): 4.26,
 }
 
 

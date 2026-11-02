@@ -301,10 +301,14 @@ final class RenderTests: XCTestCase {
         defer {
             for key in [Look.key, LookDefaults.dayKey, LookDefaults.nightKey] { defaults.removeObject(forKey: key) }
             ActiveLook.shared.reload()
+            TypeLook.shared.use(nil)
         }
         defaults.set(automatic ? Look.automatic.rawValue : theme.id, forKey: Look.key)
         if automatic { defaults.set(theme.id, forKey: theme.scheme == .dark ? LookDefaults.nightKey : LookDefaults.dayKey) }
         ActiveLook.shared.reload()
+        // its type before the view is made: lookPalette's onChange sets it only once the view is up, after the first
+        // render reads the styles, so a theme drawn after Hackerman would come out in Mono (and Hackerman in Geist)
+        TypeLook.shared.use(theme.font)
         try body()
     }
 

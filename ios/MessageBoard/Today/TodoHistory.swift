@@ -323,7 +323,7 @@ struct TodoHistoryRow: View {
                 TodoLinkMark(url: own)            // its own link opens from history too (MB-660)
             }
             if let at = TodayText.date(todo.doneAt) {
-                Text(at.formatted(date: .omitted, time: .shortened)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(at.formatted(date: .omitted, time: .shortened)).font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, Space.xs)

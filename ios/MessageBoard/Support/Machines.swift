@@ -54,7 +54,7 @@ struct MachinesSection: View {
                 }
             }
             .font(.callout)
-            Text(m.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(m.fingerprint).font(.mono(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             if m.status == "changed", let old = m.approvedFingerprint {
                 Text("Still using the approved key \(old) until you approve the new one.")
                     .font(.caption).foregroundStyle(.secondary)

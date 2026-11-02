@@ -168,7 +168,7 @@ struct PaneCredential: View {
                     } label: {
                         Label(title ?? "Add a \(f.form.title)", systemImage: "person.badge.key")
                     }
-                    .buttonStyle(.borderedProminent).tint(Tone.warm)
+                    .inkButton()
                     .accessibilityIdentifier("pane-credential-\(id)")
                 }
             } else {
@@ -623,7 +623,7 @@ private struct PaneList: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(color.opacity(Fill.chip), in: Capsule())
             } else if let at = TodayText.date(item.at) {
-                Text(Fmt.ago(at.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary)
+                Text(Fmt.ago(at.timeIntervalSince1970)).font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -909,7 +909,7 @@ private struct PaneForm: View {
                     submitted = true
                     send(.submit(block: id, values: values))
                 }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .disabled(!fits)
                     .clickable()
                     .accessibilityIdentifier("pane-submit-\(id)")
@@ -1032,7 +1032,7 @@ struct PaneProblems: View {
             .buttonStyle(.plain).clickable()
             if open {
                 ForEach(Array(problems.enumerated()), id: \.offset) { _, p in
-                    Text(p).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(p).font(.mono(.caption)).textSelection(.enabled)
                 }
             }
         }

@@ -78,7 +78,7 @@ struct PairingView: View {
 
     private var commandBox: some View {
         HStack {
-            Text(command).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1)
+            Text(command).font(.mono(.callout)).textSelection(.enabled).lineLimit(1)
             Spacer()
             Button { Pasteboard.copy(command) } label: { Image(systemName: "doc.on.doc") }
                 .buttonStyle(.borderless).clickable().help("Copy")
@@ -153,7 +153,7 @@ struct ConfirmPairingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect to this board?").font(.title3.bold())
-            Text(request.url.absoluteString).font(.callout.monospaced()).textSelection(.enabled)
+            Text(request.url.absoluteString).font(.mono(.callout)).textSelection(.enabled)
             if model.isPaired {
                 Text("This replaces the board you're connected to now.").foregroundStyle(.secondary)
             }

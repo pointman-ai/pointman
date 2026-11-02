@@ -336,8 +336,7 @@ struct CategoryView: View {
                 } description: {
                     Text("Start one: give it a title, say what it's about, attach photos or videos.")
                 } actions: {
-                    Button("Start a thread") { newThread = true }.buttonStyle(.borderedProminent)
-                        .foregroundStyle(Tone.ink)              // the label on the theme's accent (Ink's white on Pulse)
+                    Button("Start a thread") { newThread = true }.inkButton()
                 }
             } else if threads.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
@@ -433,16 +432,16 @@ struct ThreadRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
-                        .font(.body.weight(thread.unread > 0 ? .semibold : .regular))
+                        .font(.headline.weight(thread.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize {
-                        Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 if typeSize.isAccessibilitySize {             // the largest sizes: under the title
-                    Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
                 if let sync = thread.sync {
                     Label("Auto-synced from \(sync.path)", systemImage: "arrow.triangle.2.circlepath")
@@ -453,7 +452,7 @@ struct ThreadRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text("#\(String(thread.id))").monospacedDigit().accessibilityIdentifier("thread-number").fixedSize()
+                    Text("#\(String(thread.id))").font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
                     if thread.replyCount > 0 {
                         Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon).fixedSize()
                             .accessibilityLabel("\(thread.replyCount) repl\(thread.replyCount == 1 ? "y" : "ies")")
@@ -1016,7 +1015,7 @@ struct ThreadView: View {
 
     private func header(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(t.title).font(.title3.bold()).textSelection(.enabled)
+            Text(t.title).font(.title3.bold()).tracking(TypeStyle.title3.kern).textSelection(.enabled)
                 .neonGlow(.titles)
                 .accessibilityIdentifier("thread-title")
             let meta = Group {
@@ -1044,7 +1043,7 @@ struct ThreadView: View {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Auto-synced from the Mac").font(.caption.weight(.semibold))
-                        Text(sync.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        Text(sync.path).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                     Button("Stop") { Task { await stopSync(sync) } }.font(.caption).buttonStyle(.bordered)
@@ -1673,7 +1672,7 @@ struct InboxView: View {
                     case .post(let item):
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
-                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                            .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.thread(item.thread.id))))
                             .needsSwipe(.post(item.id))
                             .contextMenu {
                                 NeedsMenuItems(target: .post(item.id))
@@ -1794,7 +1793,7 @@ struct NeedsYouView: View {
                 case .post(let item):
                     Button { open(item) } label: { NeedsYouRow(item: item) }
                         .buttonStyle(.plain)
-                        .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                        .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.thread(item.thread.id))))
                         .needsSwipe(.post(item.id))
                         .contextMenu {
                             NeedsMenuItems(target: .post(item.id))
@@ -1869,6 +1868,8 @@ struct NeedsYouView: View {
 
 struct InboxRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// who you are: a mention of you in the post is red, as in the thread
+    @Environment(AppModel.self) private var model: AppModel?
     let item: InboxItem
     let channel: String
 
@@ -1886,7 +1887,7 @@ struct InboxRow: View {
                     (Text(Image(systemName: icon)).foregroundStyle(InboxWhy.tone(item.why)) + Text(" " + label))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(spacing: 5) {
-                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                         if item.unread { UnreadDot() }
                     }
                 } else {
@@ -1894,17 +1895,17 @@ struct InboxRow: View {
                         Image(systemName: icon).font(.caption2).foregroundStyle(InboxWhy.tone(item.why))
                         Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                         Spacer()
-                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                         if item.unread { UnreadDot() }
                     }
                 }
                 if let title = item.threadTitle {
-                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
+                    (Text(title) + Text(" ") + Text("#\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(TextMemo.attributed(m.body)).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(TextMemo.attributed(m.body, me: model?.me?.handle)).foregroundStyle(.secondary))
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
@@ -2100,7 +2101,7 @@ struct ThreadPicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).lineLimit(1)
-                            Text("#\(String(t.id)) · \(Fmt.ago(t.lastPostAt))").font(.caption2).foregroundStyle(.secondary)
+                            Text("#\(String(t.id)) · \(Fmt.ago(t.lastPostAt))").font(.mono(.caption2)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if threadId == t.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
@@ -2214,7 +2215,7 @@ struct SyncSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Label(path, systemImage: isFolder ? "folder" : "doc").font(.subheadline.monospaced())
+                    Label(path, systemImage: isFolder ? "folder" : "doc").font(.mono(.subheadline))
                     Toggle("Also post what's there now", isOn: $includeExisting)
                 } footer: {
                     Text("New and changed \(isFolder ? "files in this folder are" : "versions of this file are") posted into the thread as they're saved, marked ↻ auto-synced. Stop it from the thread's ⋯ menu.")

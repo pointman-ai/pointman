@@ -193,7 +193,7 @@ struct AssetDetailView: View {
                             Button { versionId = ver.id } label: {
                                 VStack(spacing: 1) {
                                     Text("v\(ver.number)").font(.caption.weight(.bold))
-                                    Text(Fmt.ago(ver.createdAt)).font(.system(size: 9))
+                                    Text(Fmt.ago(ver.createdAt)).font(.mono(.caption2))
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
@@ -209,7 +209,7 @@ struct AssetDetailView: View {
                     } label: {
                         Label("Compare with v\(other.number)", systemImage: "square.split.2x1")
                     }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
                 }
             }
             HStack(spacing: 12) {
@@ -279,7 +279,7 @@ struct AssetDetailView: View {
             HStack(spacing: 8) {
                 if isTimed {
                     Toggle(isOn: $stampTime) {
-                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.caption.monospacedDigit())
+                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.mono(.caption))
                     }
                     .toggleStyle(.button).controlSize(.small)
                 }
@@ -298,7 +298,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
-                .inkButton().controlSize(.small)
+                .inkButton().controlSize(.small).font(.smallControl)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }
@@ -322,7 +322,7 @@ struct AssetDetailView: View {
                                     Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(Fmt.ago(m.createdAt)).font(.caption2).foregroundStyle(.secondary)
+                                Text(Fmt.ago(m.createdAt)).font(.mono(.caption2)).foregroundStyle(.secondary)
                             }
                             Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
                                 .font(.callout).lineLimit(3).multilineTextAlignment(.leading)
@@ -589,7 +589,7 @@ struct NoteRow: View {
                 HStack(spacing: 6) {
                     if let t = note.timecode {
                         Button { onSeek(t) } label: {
-                            Text(Fmt.timecode(t)).font(.caption.monospacedDigit().weight(.semibold))
+                            Text(Fmt.timecode(t)).font(.mono(.caption).weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }

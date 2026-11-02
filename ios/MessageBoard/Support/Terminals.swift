@@ -1649,7 +1649,7 @@ struct TerminalClosedReason: View {
                 .textSelection(.enabled)
             ForEach(Self.commands(in: why), id: \.self) { command in
                 HStack(spacing: Space.s) {
-                    Text(command).font(.callout.monospaced()).foregroundStyle(.white)
+                    Text(command).font(.mono(.callout)).foregroundStyle(.white)
                         .textSelection(.enabled).lineLimit(2).minimumScaleFactor(0.7)
                     Spacer(minLength: Space.s)
                     Button(copied == command ? "Copied" : "Copy") { copy(command) }
@@ -1760,7 +1760,7 @@ struct OpenTerminalRow: View {
                 HStack(spacing: Space.s) {
                     // short enough to show whole beside the button in the Mac's middle column ("Folder (home if…")
                     TextField("~ or a folder", text: $folder)
-                        .font(.callout.monospaced())
+                        .font(.mono(.callout))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)

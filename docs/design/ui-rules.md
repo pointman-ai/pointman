@@ -39,8 +39,8 @@ Each comes in the theme's own shade (below), so use `Tone`, never `.red`, `.gree
 ## Themes: each sets the whole palette
 
 The apps' themes ("looks" in the code) come from `ios/MessageBoard/Support/Looks.swift` (James, thread 649 [1987];
-designed in Open Design, [1971]-[1983]). Pointman's own come first (brand v1, thread 7991): **Night**,
-the brand's night sky with First Light, and **Day**, its cool white. **Dawn** is light: sand and cream
+designed in Open Design, [1971]-[1983]). Pointman's own come first (brand v2, thread 31330, MB-800): **Night**,
+true black, and **Day**, true white, with hairlines and colour only where you're needed. **Dawn** is light: sand and cream
 under a soft sunrise. **Pulse** is dark: a calm night sky, ink blue to near black. Dusk, Aurora, Loft,
 Hackerman and Catppuccin's four flavours join them. Automatic follows the system's light and dark with
 a day theme (any light one; Day until you pick) and a night theme (any dark one; Night), picked in
@@ -49,9 +49,10 @@ Settings › Theme; or Settings › Theme picks one for good.
 Each theme sets its sky, its surfaces and its palette (`Hues`: accent, highlight, alert, warm,
 done, the ink on a filled badge, and a chart's series; [2231], [2233]). Dawn and Pulse's accent is
 **Ink**, no colour: near black by day, near white by night ([2305]), so only red, orange and green
-stand out. Night and Day's is the brand's at-work cyan ([8920]). Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
+stand out. Night and Day's is blue, for new and at work: #0A72EF by night, a step deeper by day (#0068DA) so it reads on a card too. Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
 Catppuccin's its mauve. On a fill of the accent, text is `Tone.ink` (`.foregroundStyle(Tone.ink)` on
-a `.borderedProminent` button, or Ink's white label vanishes on Pulse's white). `Tone` reads the palette of
+a filled badge or the status pill). A primary button is `.inkButton()`: the highlight (white by night, black by day) with the
+sky's colour as its text, never the accent. `Tone` reads the palette of
 the theme in use, and `.lookScheme()` makes its accent the tint and `Color.accentColor`. Colours keep
 their meanings above in every theme: alert is always a red, warm an orange, done a green (Hackerman's
 is a terminal's cyan, as its accent is green).
@@ -60,17 +61,48 @@ is a terminal's cyan, as its accent is green).
   `.listRowBackground(Color.clear)` (or their selected tint), never the system's.
 - **A card on the sky:** `LookSurface()` as its fill (`.background(LookSurface(), in: shape)`),
   `Sky.of(scheme).edge` for its border, `.track` for an empty ring or bar.
-- **Big numbers** (Today's rings): SF Pro Rounded, light, tabular figures.
+- **Big numbers** (Today's rings): Geist at `largeTitle`, regular, tabular figures.
+
+## Lit: colour only on what asks for you
+
+Brand v2 (route-a/system/tokens.md) is black and white. Colour goes only where it helps you find what's yours, always
+with a shape or a word beside it (◆ needs you, ✕ failed, ◌ working, ● unread, ✓ done, ◷ late):
+
+- **Needs you** cards and rows are tinted red with a red edge: `NeedsYouLit()` behind them, or
+  `.statusCard(tone, lit: true)` (Fill.needsCard and .needsEdge, one opacity by day and another by night).
+- **A decision waiting on you** is Needs you; warm only when it waits on someone else.
+- **Count badges** are filled (`CountBadge`); **@mentions of you** are red, in the text at `Fill.mention`.
+- **The status pill** is filled in the accent with its ink; warm is never filled under white text (1.8:1 by night),
+  so a late pill is warm's tint.
+- No colour on chrome, headers, avatars, others' @names, pins (grey) or what's only selected (the highlight).
+
+## Type: Geist and Geist Mono
+
+Both apps draw in Geist, and in Geist Mono for data (brand v2, MB-800; `ios/MessageBoard/Support/Type.swift`, the faces
+in `ios/Fonts`). SwiftUI's text styles are Geist's: `.font(.body)`, `.font(.caption)` and the rest take the brand's face,
+size and weight, Dynamic Type scales them on iOS and AppZoom on the Mac. Captions are prose too, so footnote, caption and
+caption2 are Geist Sans with tabular digits; only `label` (the caps section labels) is Mono.
+
+- **Mono is for data only:** times, durations, counts, versions, sizes, machine names, `#channel`s and post numbers, and
+  code. Set it in the shared piece that draws the data (the row time, the run line, badges, the machine row), not site by
+  site: `.font(.mono(.caption))`, never `.monospaced()`, which swaps in SF Mono.
+- **A size of its own:** `.sans(size:)` or `.mono(size:)` for text; `.system(size:)` only sizes an SF Symbol.
+- **Small buttons:** a `.controlSize(.small)` button names its font, `.font(.smallControl)`: the root font would draw it
+  at body size.
+- **Titles, names, post bodies and section labels:** `.typeStyle(_:)` adds the style's tracking and line height, and
+  `label`'s capitals.
+- A theme's own `font` still wins (Hackerman is Geist Mono throughout). A test target gets the app's styles from
+  `TypeShadows.swift`, a copy of Type.swift's list: change both together.
 
 ## The mark and its dots
 
-Pointman's brand v1 (James, thread 7991 [8899]) makes the mark's five dots the system's
-(`ios/MessageBoard/Support/Dots.swift`, colours and timings in Tokens.swift's `Brand` and `Light`).
-The dots never move or grow; only light does.
+The mark's five dots (brand v1, James, thread 7991 [8899]; brand v2's shape, route A "Point") are the system's
+(`ios/MessageBoard/Support/Dots.swift`, colour and timings in Tokens.swift's `Brand` and `Light`): one colour, the
+highlight on the sky, white by night and black by day. The dots never move or grow; only light does.
 
 - **Loading:** `MarkLoader()` in place of an indeterminate `ProgressView()`, sized by the control size
   like a spinner (`.controlSize(.small)`), or `MarkLoader(height:)`. On a photo or a terminal, give it
-  `scheme: .dark`. It keeps the brand's light in every theme: First Light leads by night, Ember by day.
+  `scheme: .dark`. It's the brand's in every theme: white by night, black by day.
   With Reduce Motion it's the mark lit and still.
 - **Progress:** `DotProgress(value:)` in place of a bar (`nil` while it isn't known); pass `tone:` when
   the bar means something (running long is `Tone.warm`).

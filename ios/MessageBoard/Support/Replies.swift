@@ -130,8 +130,9 @@ enum InboxWhy {
     /// Where it says which channel it's in: everything but a DM, which is its own place.
     static func showsChannel(_ why: String) -> Bool { why != "dm" }
 
-    /// Needs you is red, as everywhere else (Tokens.swift); the rest are the accent.
-    static func tone(_ why: String) -> Color { why == "needs" ? Tone.needsYou : Tone.new }
+    /// Needs you and a mention of you are red, as everywhere else (Tokens.swift: a mention of you asks for you); the rest
+    /// are the accent.
+    static func tone(_ why: String) -> Color { why == "needs" || why == "mention" ? Tone.needsYou : Tone.new }
 }
 
 extension PanelContent {
@@ -206,7 +207,7 @@ struct SideRootLine: View {
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                if !keys.isEmpty { Text(keys).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
+                if !keys.isEmpty { Text(keys).font(.mono(.caption2)).foregroundStyle(.tertiary) }
             }
             .font(.footnote)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -415,7 +416,7 @@ struct FollowRow: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Fmt.ago(latest.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(Fmt.ago(latest.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary).fixedSize()
                     if follow.unread > 0 {
                         Text("\(follow.unread)").font(.caption2.weight(.bold)).monospacedDigit()
                             .foregroundStyle(Tone.ink)

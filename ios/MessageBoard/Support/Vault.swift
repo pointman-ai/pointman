@@ -28,7 +28,7 @@ struct VaultSection: View {
                     if item.expired {
                         Text("Expired").font(.caption).foregroundStyle(Tone.warm)
                     } else if let v = item.version {
-                        Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("v\(v)").font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 .contentShape(Rectangle())
@@ -125,10 +125,10 @@ struct VaultItemSheet: View {
                                     Label { RefWords(VaultText.actionParts(entry)) } icon: { Image(systemName: VaultText.icon(entry.action)) }
                                         .font(.callout)
                                     Spacer()
-                                    Text(Fmt.ago(entry.at)).font(.caption).foregroundStyle(.secondary)
+                                    Text(Fmt.ago(entry.at)).font(.mono(.caption)).foregroundStyle(.secondary)
                                 }
                                 if let detail = entry.detail, !detail.isEmpty {
-                                    Text(detail).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    Text(detail).font(.mono(.caption)).foregroundStyle(.secondary)
                                         .lineLimit(2).textSelection(.enabled)
                                 }
                             }

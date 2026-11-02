@@ -3,7 +3,7 @@ import SwiftUI
 // The apps' themes, "looks" in the code (James, thread 649 [1987], [1988]; designed in Open Design,
 // [1971]-[1983], then through the board's Open Design integration). Each is one file since MB-380
 // (thread 5827 [6198]; docs/dev/themes.md, Themes.swift): the built-ins in the repo's themes/ folder,
-// which the apps bundle (Pointman's own Day and Night, brand v1; Dawn and Pulse; Dusk, Aurora and Loft that
+// which the apps bundle (Pointman's own Day and Night, brand v2; Dawn and Pulse; Dusk, Aurora and Loft that
 // you unlock; Hackerman; Catppuccin's four flavours), and yours from core.
 //
 // Automatic follows the system's light and dark (which can switch at sunset), with a day theme (any
@@ -62,7 +62,7 @@ struct Look: Hashable, Identifiable, RawRepresentable {
         }
         defaults.removeObject(forKey: "catppuccin")
         defaults.removeObject(forKey: "backgroundMigrated")
-        LookDefaults.pin(defaults)
+        LookDefaults.moveBrandV1Pin(defaults)
     }
 }
 
@@ -70,18 +70,24 @@ struct Look: Hashable, Identifiable, RawRepresentable {
 enum LookDefaults {
     static let dayKey = "lookDay"
     static let nightKey = "lookNight"
-    /// until you pick others: Pointman's own since brand v1 (thread 7991 [8914])
+    /// until you pick others: Pointman's own, black and white since brand v2 (thread 31330 [31542], MB-800)
     static let day = "day"
     static let night = "night"
+    /// set once the pin below has been moved, so a pair picked by hand later stays
+    static let brandV2Key = "lookBrandV2"
 
-    /// People keep the theme they have: a device set up before brand v1 that never picked Automatic's themes
-    /// keeps Dawn and Pulse, the defaults then, written down once. A new one writes Day and Night, so pairing
-    /// it later changes nothing. Set up: it was paired (`serverURL`, or the `deviceName` that outlives
-    /// signing out).
-    static func pin(_ defaults: UserDefaults) {
-        let before = defaults.object(forKey: "serverURL") != nil || defaults.object(forKey: "deviceName") != nil
-        if defaults.string(forKey: dayKey) == nil { defaults.set(before ? "dawn" : day, forKey: dayKey) }
-        if defaults.string(forKey: nightKey) == nil { defaults.set(before ? "pulse" : night, forKey: nightKey) }
+    /// Brand v1 kept Dawn and Pulse on a device set up before it, written into Automatic's themes. Brand v2's
+    /// Night and Day are everyone's who hasn't picked (thread 31330 [31542]): a device holding exactly that pair
+    /// under Automatic moves to them, once. The pin and a hand pick of that pair look the same; Settings › Theme
+    /// picks it again. Any other pair, and a theme picked for good, stay.
+    static func moveBrandV1Pin(_ defaults: UserDefaults) {
+        guard !defaults.bool(forKey: brandV2Key) else { return }
+        let automatic = (defaults.string(forKey: Look.key) ?? Look.automatic.rawValue) == Look.automatic.rawValue
+        if automatic, defaults.string(forKey: dayKey) == "dawn", defaults.string(forKey: nightKey) == "pulse" {
+            defaults.set(day, forKey: dayKey)
+            defaults.set(night, forKey: nightKey)
+        }
+        defaults.set(true, forKey: brandV2Key)
     }
 }
 
@@ -280,7 +286,8 @@ extension View {
     /// it with the theme picked in Settings (Automatic's showing one); renders use it with each theme.
     func lookPalette(_ theme: Theme) -> some View {
         tint(theme.hues.accent).accentColor(theme.hues.accent)
-            .fontDesign(theme.font)
+            .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
+            .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
             .environment(\.look, Look(theme.id))
     }
 }
@@ -1321,8 +1328,8 @@ struct ThemeSwatch: View {
                     half.closeSubpath()
                     dark.clip(to: half)
                     if let n { Self.sky(n, in: dark, size) }
-                    Self.dot(Brand.lead(.light), at: CGPoint(x: size.width * 0.26, y: size.height * 0.3), in: ctx, glow: false)
-                    Self.dot(Brand.lead(.dark), at: CGPoint(x: size.width * 0.7, y: size.height * 0.66), in: ctx, glow: true)
+                    Self.dot(Brand.mark(.light), at: CGPoint(x: size.width * 0.26, y: size.height * 0.3), in: ctx, glow: false)
+                    Self.dot(Brand.mark(.dark), at: CGPoint(x: size.width * 0.7, y: size.height * 0.66), in: ctx, glow: false)
                 }
             case .theme(let theme):
                 Canvas { ctx, size in Self.draw(theme, lead: lead, in: ctx, size) }
@@ -1358,7 +1365,7 @@ struct ThemeSwatch: View {
             }
             y += step
         }
-        ctx.fill(dots, with: .color(Brand.follower(theme.scheme).opacity(theme.scheme == .dark ? 0.12 : 0.09)))
+        ctx.fill(dots, with: .color(Brand.mark(theme.scheme).opacity(theme.scheme == .dark ? 0.12 : 0.09)))
     }
 
     /// the lead dot: 5 points, with a soft glow by night

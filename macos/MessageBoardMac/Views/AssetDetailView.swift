@@ -187,7 +187,7 @@ struct AssetDetailView: View {
                         Text(asset.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         if here {                                   // on this Mac too (LocalFiles): files.show_in_finder, ⇧F
                             Button { Task { await showInFinder() } } label: { Label("Show in Finder", systemImage: "folder") }
-                                .buttonStyle(.borderless).controlSize(.small).clickable()
+                                .buttonStyle(.borderless).controlSize(.small).font(.smallControl).clickable()
                                 .help(Self.help("Show in Finder", "files.show_in_finder"))
                         }
                     }
@@ -277,7 +277,7 @@ struct AssetDetailView: View {
             HStack(spacing: 8) {
                 if isTimed {
                     Toggle(isOn: $stampTime) {
-                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.caption.monospacedDigit())
+                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.mono(.caption))
                     }
                     .toggleStyle(.button).controlSize(.small)
                     .help("Stamp the note with the playhead's time")
@@ -297,7 +297,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader().controlSize(.small) } else { Text("Add Note") }
                 }
-                .inkButton().controlSize(.small)
+                .inkButton().controlSize(.small).font(.smallControl)
                 .disabled(!canSendNote)
             }
         }
@@ -320,7 +320,7 @@ struct AssetDetailView: View {
                                 Text(m.author?.name ?? "Someone").fontWeight(.semibold)
                                 Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
                                 Spacer()
-                                Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                                Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                             Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
                                 .lineLimit(3).multilineTextAlignment(.leading)
@@ -580,7 +580,7 @@ struct NoteRow: View {
                 HStack(spacing: 6) {
                     if let t = note.timecode {
                         Button { onSeek(t) } label: {
-                            Text(Fmt.timecode(t)).font(.caption.monospacedDigit().weight(.semibold))
+                            Text(Fmt.timecode(t)).font(.mono(.caption).weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }

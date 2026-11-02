@@ -38,7 +38,7 @@ SECTION = re.compile(r"ext:([a-z0-9][a-z0-9_-]{0,63})/([a-z0-9][a-z0-9_-]{0,63})
 LEAD = re.compile(r"^(\s|\*|_|@[A-Za-z0-9_-]+[,:]?)*")
 DONE_SWIPE = [{"id": "done", "title": "Done", "tone": "good"}]
 UNPIN_SWIPE = [{"id": "unpin", "title": "Unpin", "tone": "bad"}]
-KINDS = {"decision": ("hand.point.up.left.fill", "warn", "Decision"), "request": ("hand.raised.fill", "bad", "Request")}
+KINDS = {"decision": ("hand.point.up.left.fill", "bad", "Decision"), "request": ("hand.raised.fill", "bad", "Request")}
 QUESTION = ("questionmark.bubble.fill", "bad", "Question")
 
 

@@ -1,24 +1,23 @@
 import SwiftUI
 
-/// The name as the brand draws it (route B, thread 7991): the outlined SVGs in the asset catalog, day
-/// (Ember lead, Ink) and night (First Light, Snow) as appearance variants, from ios/Tools/brand-assets.py.
-/// Inter Display lives only inside the art; the UI's own text stays SF.
+/// The name as the brand draws it (brand v2, route A "Point": thread 31330, MB-800): the outlined SVGs in the asset
+/// catalog, day in black and night in white as appearance variants, from ios/Tools/brand-assets.py. The wordmark's Geist
+/// lives inside the art, outlined.
 struct BrandLogo: View {
     enum Kind: String {
-        case wordmark = "BrandWordmark", lockup = "BrandLockup", stacked = "BrandLockupStacked"
+        case lockup = "BrandLockup", stacked = "BrandLockupStacked"
 
-        /// Each file carries its clear space (README §2): the file's height over the logo's own
+        /// Each file carries its clear space: the file's height over the logo's own
         var withClearSpace: CGFloat {
             switch self {
-            case .wordmark: 3055.28 / 1565.28
-            case .lockup: 2868.53 / 1788
-            case .stacked: 6921.48 / 5207.4
+            case .lockup: 149.21 / 93
+            case .stacked: 328.13 / 246.86
             }
         }
     }
 
     let kind: Kind
-    /// The logo's own height, clear space not counted, as README's minimums are (16 pt, the stacked 32)
+    /// The logo's own height, clear space not counted (the brand's minimums: the lockup 24 px, the mark 16)
     let height: CGFloat
 
     init(_ kind: Kind, height: CGFloat) {
@@ -44,7 +43,7 @@ struct AboutHeader: View {
             BrandLogo(.lockup, height: height)
                 .accessibilityAddTraits(.isHeader)
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                Text("Version \(version)").font(.footnote).foregroundStyle(.secondary)
+                (Text("Version ").font(.footnote) + Text(version).font(.mono(.footnote))).foregroundStyle(.secondary)   // a version is data: Mono
             }
         }
         .frame(maxWidth: .infinity)

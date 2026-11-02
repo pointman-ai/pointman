@@ -113,7 +113,7 @@ struct KeySettings: View {
     }
 
     private func cap(_ text: String, recording: Bool = false) -> some View {
-        Text(text).font(.callout.monospaced().weight(.semibold))
+        Text(text).font(.mono(.callout).weight(.semibold))
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(recording ? Tone.ink : .primary)
             .background(RoundedRectangle(cornerRadius: Radius.chip).fill(recording ? Tone.working : Color.secondary.opacity(0.14)))

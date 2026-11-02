@@ -179,7 +179,7 @@ struct PaneCardView: View {
                 Text(name).font(.callout).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
                 value().font(.callout)
                 Spacer(minLength: Space.s)
-                Text(key).font(.caption2.monospaced().weight(.semibold)).foregroundStyle(.tertiary)
+                Text(key).font(.mono(.caption2).weight(.semibold)).foregroundStyle(.tertiary)
                     .frame(width: 18, height: 18)
                     .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.06)))
             }

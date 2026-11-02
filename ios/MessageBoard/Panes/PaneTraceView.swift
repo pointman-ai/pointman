@@ -169,7 +169,7 @@ struct PaneTraceView: View {
                 Button { foldAll(tree) } label: {
                     Text("Fold to agents") + Text(Self.keyHint("trace.fold_all")).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.bordered).controlSize(.small).clickable()
+                .buttonStyle(.bordered).controlSize(.small).font(.smallControl).clickable()
                 .disabled(open.isEmpty && filter.isEmpty)
                 Spacer(minLength: 0)
                 if !narrow {
@@ -849,7 +849,7 @@ struct TraceRowView: View, Equatable {
         } else {
             Image(systemName: l.symbol)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(l.kind == .llm ? Brand.ember : l.tint == .error ? Tone.needsYou : l.kind == .run ? .secondary : Tone.working)
+                .foregroundStyle(l.kind == .llm ? Tone.highlight : l.tint == .error ? Tone.needsYou : l.kind == .run ? .secondary : Tone.working)
                 .frame(width: 20, height: 20)
                 .background(LookSurface(), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(LookEdge()))
@@ -860,7 +860,7 @@ struct TraceRowView: View, Equatable {
 extension TraceRowView.Tint {
     var color: Color {
         switch self {
-        case .model: Brand.ember
+        case .model: Tone.highlight
         case .tool: Tone.working
         case .error: Tone.needsYou
         case .parent: Color.primary
@@ -918,7 +918,7 @@ private struct TraceLane: View {
                         default: tool.addRect(r)
                         }
                     }
-                    context.fill(model, with: .color(Brand.ember.opacity(0.85)))
+                    context.fill(model, with: .color(Tone.highlight.opacity(0.85)))
                     context.fill(tool, with: .color(Tone.working.opacity(0.85)))
                     context.fill(error, with: .color(Tone.needsYou))
                 }
@@ -981,7 +981,7 @@ private struct TraceCard: View {
             HStack(alignment: .top, spacing: Space.s) {
                 Image(systemName: TraceText.symbol(span))
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(span.kind == .llm || span.kind == .agent ? Brand.ember : Tone.working)
+                    .foregroundStyle(span.kind == .llm || span.kind == .agent ? Tone.highlight : Tone.working)
                     .frame(width: 32, height: 32)
                     .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(LookEdge()))
@@ -1087,7 +1087,7 @@ private struct TraceCard: View {
             Text(label.uppercased()).font(.caption2.weight(.semibold)).tracking(0.5).foregroundStyle(.secondary)
             if let text, !text.isEmpty {
                 ScrollView {
-                    Text(text).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(text).font(.mono(.caption)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 120)

@@ -54,24 +54,27 @@ struct StatusLine: Codable, Hashable, Identifiable {
     var label: String { "\(name), \(words())" }
 
     /// Its line as drawn: the agent's name and those it's waiting for each a link to their profile (MB-610), in its
-    /// own weight; the rest as `words`. Those core sent no handle for are found by name (`handle`), and an offline
+    /// own weight and the primary colour (brand v2: a name isn't a colour); the rest as `words`. Those core sent no handle for are found by name (`handle`), and an offline
     /// machine is named and opens (MB-660).
     func linked(now: Double, more: String = "", machine: String? = nil,
                 handle find: (String) -> String? = { _ in nil }) -> AttributedString {
         var name = AttributedString(self.name)
         name.inlinePresentationIntent = .stronglyEmphasized
         name.link = Ref.member(handle)
+        name.foregroundColor = Color.primary
         let machine = state == "offline" ? machine : nil
         var rest = AttributedString(" " + words(now: now, machine: machine) + more)
         rest.foregroundColor = Color.secondary
         for (i, who) in waitingOn.enumerated() {
             guard let h = handle(waiting: i) ?? find(who), let r = rest.range(of: who) else { continue }
             rest[r].link = Ref.member(h)
-            rest[r].foregroundColor = Tone.new          // as a post's links
+            rest[r].inlinePresentationIntent = .stronglyEmphasized
+            rest[r].foregroundColor = Color.primary          // a name, as the agent's
         }
         if let machine, let r = rest.range(of: machine) {      // offline's words name nothing else
             rest[r].link = RefTarget.machine(machine).url
-            rest[r].foregroundColor = Tone.new
+            rest[r].inlinePresentationIntent = .stronglyEmphasized
+            rest[r].foregroundColor = Color.primary
         }
         return name + rest
     }
@@ -299,24 +302,29 @@ struct ThreadStatusFold: View {
         WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: set.line(run)) { onStop(run) }
     }
 
+    /// Lit (brand v2): filled in the accent with its ink while they're at work or waiting; in the warm tint, not filled,
+    /// when one may need a look (white on warm is 1.8:1 by night)
     private func pill(open: Bool) -> some View {
+        let warm = set.urgent?.warm == true
         let tone = set.urgent?.tone ?? Tone.working
-        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        let shape = Capsule()
         return Button(action: toggle) {
             HStack(spacing: 8) {
                 ViewThatFits(in: .horizontal) {                 // the faces go first when it's narrow
-                    HStack(spacing: 8) { faces; counts }
-                    counts
+                    HStack(spacing: 8) { faces(filled: !warm); counts(filled: !warm) }
+                    counts(filled: !warm)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold))
+                    .foregroundStyle(warm ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.ink.opacity(0.8)))
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, 14).padding(.vertical, 8)
             .frame(minHeight: 40)
             .contentShape(Rectangle())
-            .statusCard(tone)
-            .background(tone.opacity(lit ? Fill.pulse : 0), in: shape)             // a new line lights it
+            .background(warm ? tone.opacity(Fill.card) : tone, in: shape)
+            .overlay(shape.strokeBorder(warm ? tone.opacity(Fill.edge) : .clear))
+            .overlay(shape.fill((warm ? tone : Tone.ink).opacity(lit ? Fill.pulse : 0)).allowsHitTesting(false))   // a new line lights it
             .scaleEffect(lit && !reduceMotion ? 1.02 : 1)
             .padding(.horizontal, inset)
         }
@@ -330,18 +338,18 @@ struct ThreadStatusFold: View {
         .accessibilityIdentifier("status-pill")
     }
 
-    /// up to three faces, overlapping like a group in Messages, the most urgent first
-    private var faces: some View {
+    /// up to three faces, overlapping like a group in Messages, the most urgent first, each ringed in what's behind it
+    private func faces(filled: Bool) -> some View {
         HStack(spacing: -6) {
             ForEach(set.handles.prefix(3), id: \.self) { handle in
                 Avatar(member: model.members.first { $0.handle == handle }, size: 20)
-                    .background(Circle().fill(.background).padding(-1.5))
+                    .background(Circle().fill(filled ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.background)).padding(-1.5))
             }
         }
     }
 
-    /// "⚠ 2 late · 2 waiting · 6 working": what may need a look in the warm tint
-    private var counts: some View {
+    /// "⚠ 2 late · 2 waiting · 6 working": what may need a look in the warm tint; on the filled pill, its ink
+    private func counts(filled: Bool) -> some View {
         var text = AttributedString()
         for (i, c) in set.counts.enumerated() {
             var part = AttributedString((i > 0 ? " · " : "") + c.kind.count(c.n))
@@ -353,9 +361,9 @@ struct ThreadStatusFold: View {
                 Image(systemName: "exclamationmark.circle").font(.caption.weight(.semibold)).foregroundStyle(Tone.warm)
             }
             #if os(macOS)
-            Text(text).font(.callout.weight(.medium)).lineLimit(1)
+            Text(text).font(.callout.weight(.medium)).lineLimit(1).foregroundStyle(filled ? Tone.ink : .primary)
             #else
-            Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
+            Text(text).font(.subheadline.weight(.medium)).lineLimit(1).foregroundStyle(filled ? Tone.ink : .primary)
             #endif
         }
     }
@@ -497,7 +505,7 @@ struct RunHistory: View {
                 Text(title).font(.headline)
                 Spacer(minLength: Space.s)
                 RefLink(RefTarget.run(run).url) {         // the run itself (MB-660)
-                    Text(RefTarget.run(run).title).font(.caption.monospaced()).foregroundStyle(Tone.new)
+                    Text(RefTarget.run(run).title).font(.mono(.caption)).foregroundStyle(Tone.new)
                 }
                 #if os(macOS)
                 .help("Open the run")
@@ -543,7 +551,7 @@ struct RunHistory: View {
 
     private func stepRow(_ step: RunStep, latest: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.caption.monospacedDigit())
+            Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.mono(.caption))
                 .foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 // what it names (a task, a thread, a file, a page) opens (MB-660)
