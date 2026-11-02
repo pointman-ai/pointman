@@ -160,9 +160,9 @@ extension View {
     /// Keeps a thread's newest post in view while `following` (James, thread 1018 [8977], [9028]): a lazy stack
     /// places the posts it hasn't drawn by estimate, and as it draws them the content grows and shrinks by
     /// thousands of points. SwiftUI's bottom anchor moved the view at each of those changes and lost its place:
-    /// above the posts (blank), at the thread's top or far back in it, and a send put it right; and placing just the
-    /// first frame at the bottom of the estimate left the stack drawing no rows at all (9175 [9280]). So no anchor
-    /// places it: from the first frame and after each change of size this goes to the end itself, until you scroll.
+    /// above the posts (blank), at the thread's top or far back in it, and a send put it right. So the anchor places at
+    /// most the first frame (the Mac's ThreadView, .initialOffset), and after each change of size this goes to the end
+    /// itself, until you scroll.
     /// Stopping within `slack` of the end (scrolling there, Jump to Latest, a send), or a new post (`newest`) coming
     /// while it's there, follows again. Start it false for a thread that opens elsewhere (a post you were sent to,
     /// the first unread).

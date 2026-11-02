@@ -334,6 +334,47 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     ends.append(("a new post", await endBelow()))
     check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
           ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
+
+    // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread
+    // reopened from the cache after a change of width with no rows (9175 [9280]), and a thread of a few long posts opened at its
+    // top lost its rows as it went to the end: either way checkDrawn starts the stack over, 250 ms later.
+    let restarts = DrawnRows.restarts
+    var reopens: [(String, CGFloat)] = []
+    for (name, width) in [("reopened narrower", size.width - 300), ("reopened wider", size.width)] {
+        nav.show(thread: 100)
+        await settle(0.5)
+        window.setContentSize(NSSize(width: width, height: size.height))
+        await settle(1)
+        nav.show(thread: 300)
+        await settle(2)
+        reopens.append((name, await endBelow()))
+    }
+    let few = decode(ForumThread.self, ["id": 302, "channel_id": 3, "title": "A few long posts", "author": james, "created_at": now - 3600,
+                                        "kind": "thread", "last_post_at": now - 120, "reply_count": 4, "unread": 0, "mentions": 0,
+                                        "preview": "", "attachments": [], "attachment_count": 0])
+    func longBody(_ i: Int) -> String {     // five paragraphs: each post taller than half the window, so the five overflow it
+        let paragraphs: [String] = (0..<5).map { _ in (0..<5).map { _ in sentence(14) }.joined(separator: " ") }
+        return "**Long \(i)** " + paragraphs.joined(separator: "\n\n")
+    }
+    let fewPosts: [Message] = (0..<5).map { (i: Int) -> Message in
+        let author: [String: Any] = i % 2 == 0 ? james : member(5, "configurate", "Configurate")
+        let body: String = longBody(i)
+        let at: Double = now - 3600 + Double(i * 600)
+        return decode(Message.self, ["id": 7300 + i, "channel_id": 3, "thread_id": 302, "author": author, "body": body,
+                                     "kind": "message", "meta": [:], "created_at": at, "deleted": false,
+                                     "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
+    }
+    model.threadCache[302] = ThreadDetail(thread: few, posts: fewPosts)
+    for open in ["a few long posts", "a few long posts again"] {
+        nav.show(thread: 100)
+        await settle(0.5)
+        nav.show(thread: 302)
+        await settle(2)
+        reopens.append((open, await endBelow()))
+    }
+    check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few long posts, the stack never started over",
+          reopens.allSatisfy { abs($0.1) <= 4 } && DrawnRows.restarts == restarts,
+          "restarts \(DrawnRows.restarts - restarts); points above the end: " + reopens.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
 }
 
 @MainActor func settle(_ seconds: Double) async {

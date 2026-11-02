@@ -192,11 +192,17 @@ struct ThreadView: View {
                 // where a short thread sits: at the bottom, as tall as the room it has, so it's clicked where it's drawn.
                 // Put there by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top
                 // (James, thread 1018 [10811]): clicks on its lower posts did nothing, and higher up they acted on what
-                // was drawn further down. Not where it opens: at the newest post, followsNewest scrolls there (an
-                // anchor at the bottom of the stack's estimate drew no rows, macaudit's harness, 9175 [9280])
+                // was drawn further down.
                 .frame(minHeight: focus == nil && lead == nil ? room : nil, alignment: .bottom)
                 .id(stack)
             }
+            // where it opens: at the end, so its first frame draws the newest posts (VEL-17). Opened at the top, a thread
+            // of a few long posts that overflow was drawn there, then followsNewest scrolled to the end, its rows went and
+            // none came, and checkDrawn started the stack over 250 ms later: 0.45 s an open where 0.07 s draws it (the
+            // Air's render-bench). It's also 35 ms less a big thread's open from the cache and 60 ms from core. In
+            // October this anchor left reopens after a change of width blank (9175 [9280]); keys-smoke's newest check
+            // reopens at another width and counts the stack's restarts.
+            .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : nil, for: .initialOffset)
             .onScrollGeometryChange(for: CGFloat.self) { g in
                 max(0, g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(.down)
             } action: { _, now in room = now }
@@ -485,6 +491,7 @@ struct ThreadView: View {
             try? await Task.sleep(for: wait)
             guard shown, !posts.isEmpty, drawn.ids.isEmpty, drawn.rebuilds < 3 else { return }
             drawn.rebuilds += 1
+            DrawnRows.restarts += 1
             stack += 1
         }
     }
@@ -1360,4 +1367,6 @@ private struct ThreadPostRow: View, Equatable {
 final class DrawnRows {
     var ids = Set<Int>()
     var rebuilds = 0
+    /// every thread's restarts since launch (keys-smoke's newest check: an open that comes up blank starts one)
+    @MainActor static var restarts = 0
 }
