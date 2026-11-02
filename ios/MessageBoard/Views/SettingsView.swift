@@ -59,7 +59,9 @@ struct SettingsView: View {
                 ForEach(group.filter(\.shown)) { page in
                     NavigationLink(value: page) {
                         HStack {
-                            Label(page.title, systemImage: page.symbol)
+                            Label { Text(page.title) } icon: {
+                                Image(systemName: page.symbol).foregroundStyle(.secondary)   // grey: no colour for decoration (brand v2)
+                            }
                             Spacer()
                             if page == .security, machinesWaiting { badge(1) }
                             if let value = value(page) { Text(value).foregroundStyle(.secondary) }
@@ -98,7 +100,7 @@ struct SettingsView: View {
                                 Text(item.title).foregroundStyle(.primary)
                                 Text(item.page.title).font(.caption).foregroundStyle(.secondary)
                             }
-                        } icon: { Image(systemName: item.page.symbol) }
+                        } icon: { Image(systemName: item.page.symbol).foregroundStyle(.secondary) }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }

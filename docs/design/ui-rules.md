@@ -49,7 +49,7 @@ Settings › Theme; or Settings › Theme picks one for good.
 Each theme sets its sky, its surfaces and its palette (`Hues`: accent, highlight, alert, warm,
 done, the ink on a filled badge, and a chart's series; [2231], [2233]). Dawn and Pulse's accent is
 **Ink**, no colour: near black by day, near white by night ([2305]), so only red, orange and green
-stand out. Night and Day's is one blue, #0A72EF, by night and by day: new and at work. Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
+stand out. Night and Day's is blue, for new and at work: #0A72EF by night, a step deeper by day (#0068DA) so it reads on a card too. Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
 Catppuccin's its mauve. On a fill of the accent, text is `Tone.ink` (`.foregroundStyle(Tone.ink)` on
 a filled badge or the status pill). A primary button is `.inkButton()`: the highlight (white by night, black by day) with the
 sky's colour as its text, never the accent. `Tone` reads the palette of

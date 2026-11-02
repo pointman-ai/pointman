@@ -252,7 +252,8 @@ struct StaleBanner: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            Image(systemName: failure.icon).foregroundStyle(Tone.needsYou)
+            // offline is grey, as an offline machine's dot: nothing failed; a refresh that failed is red
+            Image(systemName: failure.icon).foregroundStyle(failure.offline ? Color.secondary : Tone.needsYou)
             Text(failure.offline ? "Offline: this may be out of date" : "Couldn't refresh: \(failure.message)")
                 .lineLimit(typeSize.isAccessibilitySize ? 5 : 2)
             Spacer(minLength: Space.s)

@@ -60,7 +60,7 @@ enum TodayFake {
                 "id": .string("post_\(m.id)"), "title": .string(item.thread.title ?? "Thread \(item.thread.id)"),
                 "subtitle": .string(m.body), "at": .string(iso(m.createdAt)),
                 "icon": .string(item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill"),
-                "tone": .string(item.isDecision ? "warn" : "bad"), "badge": .string(item.label),
+                "tone": .string("bad"), "badge": .string(item.label),
                 "link": .string("messageboard://thread/\(item.thread.id)?post=\(m.id)"),
                 "swipe": .array([.object(["id": .string("done"), "title": .string("Done"), "tone": .string("good")])]),
             ]

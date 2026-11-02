@@ -130,8 +130,9 @@ enum InboxWhy {
     /// Where it says which channel it's in: everything but a DM, which is its own place.
     static func showsChannel(_ why: String) -> Bool { why != "dm" }
 
-    /// Needs you is red, as everywhere else (Tokens.swift); the rest are the accent.
-    static func tone(_ why: String) -> Color { why == "needs" ? Tone.needsYou : Tone.new }
+    /// Needs you and a mention of you are red, as everywhere else (Tokens.swift: a mention of you asks for you); the rest
+    /// are the accent.
+    static func tone(_ why: String) -> Color { why == "needs" || why == "mention" ? Tone.needsYou : Tone.new }
 }
 
 extension PanelContent {

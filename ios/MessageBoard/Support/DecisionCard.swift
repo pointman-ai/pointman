@@ -175,23 +175,22 @@ struct DecisionCard: View {
     }
 
     private func optionRow(_ n: Int, _ label: String, _ d: Decision, chosen: Bool, live: Bool) -> some View {
-        let picked = n == d.pick && d.isOpen             // the pick is in the card's colour only while it's open
-        let tint = lead(d), mine = yours(d)
+        // the pick is picked out while it's open: the highlight, not a colour (red is only for what needs you or failed)
+        let picked = n == d.pick && d.isOpen
         return HStack(spacing: 10) {
-            // filled red with its ink when it's yours; warm is never filled under white (1.8:1 by night), so its tint
             Text("\(n)").font(.callout.monospacedDigit().weight(.bold))
-                .foregroundStyle(chosen ? .white : picked ? (mine ? Tone.alertInk : tint) : .primary)
+                .foregroundStyle(chosen ? AnyShapeStyle(Color.white) : picked ? AnyShapeStyle(SkyEdge.topEdge) : AnyShapeStyle(.primary))
                 .frame(width: badge, height: badge)
-                .background(Circle().fill(chosen ? Tone.done : picked ? (mine ? tint : tint.opacity(Fill.chip)) : Color.primary.opacity(0.1)))
+                .background(Circle().fill(chosen ? Tone.done : picked ? Tone.highlight : Color.primary.opacity(0.1)))
             if typeSize.isAccessibilitySize {    // the largest sizes: the tag under the label, not beside it
                 VStack(alignment: .leading, spacing: 4) {
                     Text(RefText.attributed(label)).multilineTextAlignment(.leading)     // its refs and links (MB-660)
-                    if picked { recommendedTag(tint) }
+                    if picked { recommendedTag }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(RefText.attributed(label)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                if picked && sending != n { recommendedTag(tint) }
+                if picked && sending != n { recommendedTag }
             }
             if sending == n { MarkLoader().controlSize(.small) }
         }
@@ -204,10 +203,11 @@ struct DecisionCard: View {
         .contentShape(Rectangle())
     }
 
-    private func recommendedTag(_ lead: Color) -> some View {
-        Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(lead)
+    /// a neutral chip: secondary words on the sky's wash
+    private var recommendedTag: some View {
+        Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(lead.opacity(Fill.chip), in: Capsule())
+            .background(LookSurface(), in: Capsule())
             .fixedSize()
     }
 
