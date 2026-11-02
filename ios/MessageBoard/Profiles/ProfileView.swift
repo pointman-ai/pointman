@@ -22,7 +22,7 @@ struct RobotMark: View {
 
     private var mark: some View {
         Text("BOT")
-            .font(.system(size: 9, weight: .heavy)).tracking(0.4)
+            .typeStyle(.label)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4).padding(.vertical, 1)
             .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: 3, style: .continuous))

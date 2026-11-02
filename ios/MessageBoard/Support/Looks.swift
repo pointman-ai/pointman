@@ -286,7 +286,7 @@ extension View {
     /// it with the theme picked in Settings (Automatic's showing one); renders use it with each theme.
     func lookPalette(_ theme: Theme) -> some View {
         tint(theme.hues.accent).accentColor(theme.hues.accent)
-            .fontDesign(theme.font)
+            .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
             .environment(\.look, Look(theme.id))
     }
 }

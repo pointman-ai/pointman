@@ -148,7 +148,7 @@ struct SpawnCard: View {
                 Text(RefText.attributed(task)).font(.caption).textSelection(.enabled)
             }
             if let dir = info.dir {
-                Text(dir).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(dir).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }
         .padding(.leading, 24)                               // under the handle, past the face

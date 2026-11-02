@@ -28,7 +28,7 @@ struct ProfilePictureSection: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(me.name).font(.title3.weight(.semibold))
                             RefLink(Ref.member(me.handle)) {             // your profile, as others see it (MB-660)
-                                Text("@\(me.handle)").font(.callout.monospaced()).foregroundStyle(Tone.new)
+                                Text("@\(me.handle)").font(.mono(.callout)).foregroundStyle(Tone.new)
                             }
                             .settingRef(SettingsItem.photo.id, Ref.member(me.handle))
                         }

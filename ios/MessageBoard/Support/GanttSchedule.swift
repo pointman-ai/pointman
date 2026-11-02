@@ -55,7 +55,7 @@ struct GanttSchedule: View {
 
     private func header(_ group: ScheduleGroup) -> some View {
         HStack(spacing: 6) {
-            Text(group.title.uppercased()).font(.caption.weight(.semibold)).tracking(0.6)
+            Text(group.title.uppercased()).typeStyle(.label)
             Text("\(group.rows.count)").font(.caption).monospacedDigit()
         }
         .foregroundStyle(.secondary)

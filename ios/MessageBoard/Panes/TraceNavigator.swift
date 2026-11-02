@@ -234,7 +234,7 @@ struct TraceNavigator: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if let link { linkRow(link) }
                         ForEach(PaneTraceSummaries.sections(items), id: \.title) { section in
-                            Text(section.title.uppercased()).font(.caption2.weight(.semibold)).tracking(0.6).foregroundStyle(.secondary)
+                            Text(section.title.uppercased()).typeStyle(.label).foregroundStyle(.secondary)
                                 .padding(.horizontal, Space.m).padding(.top, Space.m).padding(.bottom, Space.xs)
                             ForEach(section.items) { item in
                                 row(item, picked: item.id == sel)

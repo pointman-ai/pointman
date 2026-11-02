@@ -599,7 +599,7 @@ struct ApprovalCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if a.isRead, let asker = a.asker {            // what asked, as its node saw it (PT-10)
-                (Text("Asked by ") + Text(asker.command).font(.callout.monospaced()) + Text(Self.askerWhere(asker)))
+                (Text("Asked by ") + Text(asker.command).font(.mono(.callout)) + Text(Self.askerWhere(asker)))
                     .font(.callout).foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -693,7 +693,7 @@ struct ApprovalCard: View {
     /// The command as typed, whole and selectable.
     private var command: some View {
         Text(a.command)
-            .font(.callout.monospaced())
+            .font(.mono(.callout))
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -713,7 +713,7 @@ struct ApprovalCard: View {
                             route(call.method, call.path)
                             if let body = call.body {
                                 Text(body.canonical?.text ?? "a body with a number this app can't sign exactly")
-                                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                                    .font(.mono(.caption2)).foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .padding(.leading, 48 + Space.s)
@@ -738,9 +738,9 @@ struct ApprovalCard: View {
 
     private func route(_ method: String, _ path: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Text(method.uppercased()).font(.caption.monospaced().weight(.semibold))
+            Text(method.uppercased()).font(.mono(.caption).weight(.semibold))
                 .frame(minWidth: 48, alignment: .leading)
-            Text(path).font(.caption.monospaced())
+            Text(path).font(.mono(.caption))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -795,7 +795,7 @@ struct ApprovalCard: View {
                     Text(c.status.map(String.init) ?? "…").font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(c.status.map { (200..<300).contains($0) } ?? true ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.needsYou))
                         .frame(minWidth: 28, alignment: .leading)
-                    Text("\(c.method.uppercased()) \(c.path)").font(.caption.monospaced())
+                    Text("\(c.method.uppercased()) \(c.path)").font(.mono(.caption))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -973,12 +973,12 @@ struct UpgradeAdds: View {
             }
             if !upgrade.added.rules.isEmpty {
                 CardPart(title: "New permission rules its runs get") {
-                    ForEach(upgrade.added.rules, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                    ForEach(upgrade.added.rules, id: \.self) { Text($0).font(.mono(.caption)).textSelection(.enabled) }
                 }
             }
             if !upgrade.added.capabilities.isEmpty {
                 CardPart(title: "New capabilities") {
-                    ForEach(upgrade.added.capabilities, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                    ForEach(upgrade.added.capabilities, id: \.self) { Text($0).font(.mono(.caption)).textSelection(.enabled) }
                 }
             }
             if let diff = upgrade.personaDiff {
@@ -1009,7 +1009,7 @@ struct PersonaDiff: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
                     Text(line.isEmpty ? " " : String(line))
-                        .font(.caption2.monospaced())
+                        .font(.mono(.caption2))
                         .foregroundStyle(PersonaDiff.tone(line))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(PersonaDiff.fill(line))
@@ -1136,12 +1136,12 @@ struct SetupNeeds: View {
             }
             if !setup.rules.isEmpty {
                 CardPart(title: "Permission rules its runs get") {
-                    ForEach(setup.rules, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                    ForEach(setup.rules, id: \.self) { Text($0).font(.mono(.caption)).textSelection(.enabled) }
                 }
             }
             if !setup.capabilities.isEmpty {
                 CardPart(title: "Capabilities") {
-                    ForEach(setup.capabilities, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                    ForEach(setup.capabilities, id: \.self) { Text($0).font(.mono(.caption)).textSelection(.enabled) }
                 }
             }
         }
@@ -1162,7 +1162,7 @@ struct SetupNeeds: View {
                         Text(need.name ?? need.id).font(.subheadline.weight(.semibold))
                     }
                     if let version = need.version {
-                        Text(version).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                        Text(version).font(.mono(.caption)).foregroundStyle(.tertiary)
                     }
                     RequiredBadge(required: need.required)
                     if SetupWords.unverified(need) {     // the warning below names it: this says why

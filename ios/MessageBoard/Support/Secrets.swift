@@ -455,7 +455,7 @@ struct SecretSheet: View {
     @ViewBuilder private var secretFields: some View {
         Section {
             TextField("Name", text: $draft.name)
-                .font(.body.monospaced())
+                .font(.mono(.body))
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.characters)
@@ -727,7 +727,7 @@ struct SignInCode: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(code)
-                .font(.system(.title, design: .monospaced).weight(.semibold))
+                .font(.mono(.title).weight(.semibold))
                 .textSelection(.enabled)
                 .accessibilityIdentifier("sign-in-code-shown")
             Spacer(minLength: 8)
@@ -780,10 +780,10 @@ struct SecretRequestCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Label {
                 if open {
-                    Text(request.name).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+                    Text(request.name).font(.mono(.callout).weight(.semibold)).textSelection(.enabled)
                 } else {                                    // stored: the vault, at it (MB-660)
                     RefLink(Ref.secret(request.name)) {
-                        Text(request.name).font(.callout.monospaced().weight(.semibold))
+                        Text(request.name).font(.mono(.callout).weight(.semibold))
                     }
                     .help("Open \(request.name) in the vault")
                 }

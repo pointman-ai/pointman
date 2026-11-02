@@ -144,7 +144,7 @@ struct ProjectItemView: View {
                 #endif
             }
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("Activity").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                Text("Activity").typeStyle(.label).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 Rectangle().fill(.quaternary).frame(height: 1)
             }
@@ -361,7 +361,7 @@ struct ProjectItemView: View {
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+            Text(title).typeStyle(.label).foregroundStyle(.secondary)
                 .padding(.horizontal, Space.xs)
                 .accessibilityAddTraits(.isHeader)
             content()
@@ -808,8 +808,7 @@ struct TaskPostsSection: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(TaskPosts.title(item.postCount ?? 0)).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                .textCase(.uppercase)
+            Text(TaskPosts.title(item.postCount ?? 0)).typeStyle(.label).foregroundStyle(.secondary)
                 .padding(.horizontal, Space.xs)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {

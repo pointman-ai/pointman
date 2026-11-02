@@ -168,7 +168,7 @@ struct McpServerRow: View {
                     Text(server.name)
                     Text("MCP server").font(.caption).foregroundStyle(.tertiary)
                 }
-                Text(McpText.target(server)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(McpText.target(server)).font(.mono(.caption)).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 Label { RefWords(McpText.authParts(server, machines: machines), stop: stop.map { $0 + ".auth" }) } icon: { Image(systemName: authSymbol) }
                     .font(.caption)
@@ -362,7 +362,7 @@ struct McpServerForm: View {
                     .accessibilityIdentifier("mcp-url") }
             case .stdio:
                 labeled("Command") { TextField("Command", text: $draft.command, prompt: Text("npx"))
-                    .font(.body.monospaced())
+                    .font(.mono(.body))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -370,7 +370,7 @@ struct McpServerForm: View {
                     .modifier(McpField(stop: "mcp.edit.command", field: .command, focus: $field, keys: formKeys))
                     .accessibilityIdentifier("mcp-command") }
                 labeled("Arguments") { TextField("Arguments", text: $draft.args, prompt: Text("-y @scope/server"))
-                    .font(.body.monospaced())
+                    .font(.mono(.body))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -462,7 +462,7 @@ struct McpServerForm: View {
             let id = s.id
             secretRow {
                 TextField(http ? "Header" : "Variable", text: $s.key, prompt: Text(http ? "Authorization" : "API_KEY"))
-                    .font(.body.monospaced())
+                    .font(.mono(.body))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)

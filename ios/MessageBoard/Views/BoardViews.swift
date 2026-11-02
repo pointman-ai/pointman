@@ -432,7 +432,7 @@ struct ThreadRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
-                        .font(.body.weight(thread.unread > 0 ? .semibold : .regular))
+                        .font(.headline.weight(thread.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
                     Spacer(minLength: 6)
@@ -1015,7 +1015,7 @@ struct ThreadView: View {
 
     private func header(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(t.title).font(.title3.bold()).textSelection(.enabled)
+            Text(t.title).font(.title3.bold()).tracking(TypeStyle.title3.kern).textSelection(.enabled)
                 .neonGlow(.titles)
                 .accessibilityIdentifier("thread-title")
             let meta = Group {
@@ -1043,7 +1043,7 @@ struct ThreadView: View {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Auto-synced from the Mac").font(.caption.weight(.semibold))
-                        Text(sync.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        Text(sync.path).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                     Button("Stop") { Task { await stopSync(sync) } }.font(.caption).buttonStyle(.bordered)
@@ -2213,7 +2213,7 @@ struct SyncSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Label(path, systemImage: isFolder ? "folder" : "doc").font(.subheadline.monospaced())
+                    Label(path, systemImage: isFolder ? "folder" : "doc").font(.mono(.subheadline))
                     Toggle("Also post what's there now", isOn: $includeExisting)
                 } footer: {
                     Text("New and changed \(isFolder ? "files in this folder are" : "versions of this file are") posted into the thread as they're saved, marked ↻ auto-synced. Stop it from the thread's ⋯ menu.")

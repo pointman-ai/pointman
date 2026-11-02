@@ -410,14 +410,13 @@ private struct TableCell: View {
     typealias PlatformFont = NSFont
     /// The cells' font in the header's weight, for measuring words.
     static func measuring(_ size: DynamicTypeSize) -> NSFont {
-        .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .semibold)
+        NSFont(name: TypeStyle.face("Geist", .semibold), size: TypeStyle.body.size) ?? .systemFont(ofSize: TypeStyle.body.size, weight: .semibold)
     }
     #else
     typealias PlatformFont = UIFont
     static func measuring(_ size: DynamicTypeSize) -> UIFont {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
-        return .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize,
-                           weight: .semibold)
+        return TypeStyle.subheadline.uiFont(compatibleWith: traits, weight: .semibold)
     }
     #endif
 

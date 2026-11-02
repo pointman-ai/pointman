@@ -604,7 +604,7 @@ struct ExtensionRow: View {
                     if let runs = ExtensionList.runsIn(profile, catalogue: model.extensions ?? []) {
                         Text(runs).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("/spawn <name> --profile \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text("/spawn <name> --profile \(profile.id)").font(.mono(.caption)).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
                 if let trouble = ExtensionList.problemParts(ext) {

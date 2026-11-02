@@ -38,9 +38,9 @@ enum CodeBoxes {
     }
 
     #if os(macOS)
-    static let font = Font.system(.callout, design: .monospaced)
+    static let font = Font.mono(.callout).weight(.regular)
     #else
-    static let font = Font.system(.footnote, design: .monospaced)
+    static let font = Font.mono(.footnote).weight(.regular)
     #endif
 }
 

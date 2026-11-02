@@ -128,7 +128,7 @@ struct VaultItemSheet: View {
                                     Text(Fmt.ago(entry.at)).font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let detail = entry.detail, !detail.isEmpty {
-                                    Text(detail).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    Text(detail).font(.mono(.caption)).foregroundStyle(.secondary)
                                         .lineLimit(2).textSelection(.enabled)
                                 }
                             }

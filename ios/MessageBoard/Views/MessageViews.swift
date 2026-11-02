@@ -21,7 +21,7 @@ struct Avatar: View {
                         Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
                             .foregroundStyle(.white)
                     } else {
-                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
+                        Text(member?.initials ?? "?").font(.sans(size: size * 0.38, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                 }
@@ -265,7 +265,7 @@ struct MessageRow: View {
         layout {
             profileLink {                                    // the name and a robot's mark (EXT-83): its profile (MB-660)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).tracking(TypeStyle.headline.kern)
                     if let robot = message.author, robot.isRobot { RobotMark(member: robot) }
                 }
             }
@@ -325,7 +325,7 @@ struct MessageRow: View {
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
                 } else if !message.body.isEmpty && message.question == nil && message.permission == nil {   // a question or permission card says it all
                     PostBody(message: message, expanded: expanded)
-                        .font(message.isDailies ? .subheadline : .body)
+                        .typeStyle(message.isDailies ? .subheadline : .body)     // body: 17 pt on 1.55, tracked -0.01 em
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)

@@ -206,7 +206,7 @@ struct SideRootLine: View {
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                if !keys.isEmpty { Text(keys).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
+                if !keys.isEmpty { Text(keys).font(.mono(.caption2)).foregroundStyle(.tertiary) }
             }
             .font(.footnote)
             .frame(maxWidth: .infinity, alignment: .leading)
