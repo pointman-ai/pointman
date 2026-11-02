@@ -265,6 +265,11 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
 
 /// a long thread opens at its newest post (`KEYS_SMOKE_ONLY=newest` runs just this)
 @MainActor func newestChecks(model: AppModel, nav: Navigator, window: SmokeWindow, size: CGSize) async {
+    // a full run gets here with the panels its earlier checks left: the thread was a column 102 pt wide (68 narrower), and
+    // its far-from-end steps measured that. Start from one panel at the window's size, as KEYS_SMOKE_ONLY=newest does
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+    window.setContentSize(size)
+    await settle(0.5)
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")
     // a long thread of mixed posts opens at its newest post, and stays there when the window is resized or a post comes (James,
@@ -326,6 +331,7 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         let sv = threadScroll()
         let overflowing = scrolls(window.contentView!).filter { ($0.documentView?.frame.height ?? 0) > $0.frame.height + 1 }.count
         var notes = ["w \(Int(sv?.frame.width ?? 0)), doc \(Int(sv?.documentView?.frame.height ?? 0)), \(overflowing) scrolls"]
+        if nav.panels.count > 1 { notes.append("\(nav.panels.count) panels") }
         if DrawnRows.restarts != started { notes.append("\(DrawnRows.restarts - started) restarts") }
         if FollowStops.short != short { notes.append("\(FollowStops.short - short) short settles") }
         if FollowStops.stops != stopped { notes.append("stopped following") }
