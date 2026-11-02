@@ -197,6 +197,9 @@ final class Pulse: @unchecked Sendable {
 let pulse = Pulse()
 
 var results: [(String, Bool, String)] = []
+// a line at a time: written to a file, stdout went out in blocks, and AppKit's warnings (stderr, unbuffered) landed in the
+// middle of a check's line and cut it short
+setvbuf(stdout, nil, _IOLBF, 0)
 /// The main window starts off screen (x -9000). Bringing a panel forward or presenting a sheet makes macOS pull it partly onto the
 /// screen, and it stayed there for the rest of one run (tracefocus and refs then ran with it half on a small Mac's screen, and refs
 /// found its rows at y 62 instead of 200): so it goes home (x and y) between checks, unless a sheet is on it, and says when it had to.
@@ -302,8 +305,12 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     }
     model.threadCache[300] = ThreadDetail(thread: long, posts: longPosts)
     @MainActor func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
-    @MainActor func threadScroll() -> NSScrollView? {               // the thread's scroll view: the one with the tallest content
-        scrolls(window.contentView!).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
+    // the thread's scroll view: the widest of those at least half the window's height, the tallest content of equals. The
+    // tallest content alone measured the sidebar's list (184 pt wide, 712 tall) whenever the thread fit its view
+    @MainActor func threadScroll() -> NSScrollView? {
+        let height = window.contentView!.frame.height
+        return scrolls(window.contentView!).filter { $0.frame.height >= height / 2 }
+            .max(by: { ($0.frame.width, $0.documentView?.frame.height ?? 0) < ($1.frame.width, $1.documentView?.frame.height ?? 0) })
     }
     @MainActor func endNow() -> CGFloat {                       // how far the newest post's end is below the view
         guard let sv = threadScroll(), let doc = sv.documentView else { return .infinity }
@@ -319,23 +326,27 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         }
         return last
     }
-    var ends: [(String, CGFloat)] = []
+    var ends: [(name: String, end: CGFloat, fits: Bool)] = []
     var started = DrawnRows.restarts, short = FollowStops.short, stopped = FollowStops.stops
     // where a step ends once it's still, named with what it measured (the scroll view's width and content height, and how
     // many in the window overflow), and with the stack's restarts and followsNewest's short settles and stops since the
     // last step where there were any: full runs have ended thousands of points above the end after a resize, both with
-    // the anchor and without it, and with no restart
-    func step(_ name: String) async -> (String, CGFloat) {
+    // the anchor and without it, and with no restart. A thread that fits its view is at its end whatever happens, so
+    // such a step tests nothing and fails
+    func step(_ name: String) async -> (name: String, end: CGFloat, fits: Bool) {
         let end = await endBelow()
         defer { started = DrawnRows.restarts; short = FollowStops.short; stopped = FollowStops.stops }
         let sv = threadScroll()
+        let doc = sv?.documentView?.frame.height ?? 0
+        let fits = doc <= (sv?.frame.height ?? 0) + 1
         let overflowing = scrolls(window.contentView!).filter { ($0.documentView?.frame.height ?? 0) > $0.frame.height + 1 }.count
-        var notes = ["w \(Int(sv?.frame.width ?? 0)), doc \(Int(sv?.documentView?.frame.height ?? 0)), \(overflowing) scrolls"]
+        var notes = ["w \(Int(sv?.frame.width ?? 0)), doc \(Int(doc)), \(overflowing) scrolls"]
+        if fits { notes.append("fits its \(Int(sv?.frame.height ?? 0)) pt") }
         if nav.panels.count > 1 { notes.append("\(nav.panels.count) panels") }
         if DrawnRows.restarts != started { notes.append("\(DrawnRows.restarts - started) restarts") }
         if FollowStops.short != short { notes.append("\(FollowStops.short - short) short settles") }
         if FollowStops.stops != stopped { notes.append("stopped following") }
-        return ("\(name) (\(notes.joined(separator: ", ")))", end)
+        return ("\(name) (\(notes.joined(separator: ", ")))", end, fits)
     }
     for open in ["opened", "again"] {
         nav.show(thread: 100)
@@ -357,12 +368,12 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     await settle(1.5)
     ends.append(await step("a new post"))
     check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
-          ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
+          ends.allSatisfy { abs($0.end) <= 4 && !$0.fits }, "points above the end: " + ends.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 
     // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread
     // reopened from the cache after a change of width with no rows (9175 [9280]), and a thread of a few long posts opened at its
     // top lost its rows as it went to the end: either way checkDrawn starts the stack over, 250 ms later.
-    var reopens: [(String, CGFloat)] = []
+    var reopens: [(name: String, end: CGFloat, fits: Bool)] = []
     let restarts = DrawnRows.restarts
     started = restarts
     (short, stopped) = (FollowStops.short, FollowStops.stops)
@@ -379,7 +390,8 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     // opened at their top every time, went to the end with no row drawn, and waited 250 ms for checkDrawn to start over.
     // How they're drawn depends on how tall the first posts are against the rest (the stack estimates those it hasn't drawn
     // from those it has), so four shapes: five alike, two tall ones before three short, one tall one among short ones, and the
-    // bench's own (two posts with a picture, then three lines).
+    // bench's own (two posts with a picture, then three lines). A long post folds to 8 lines, and folded the tall ones fit the
+    // view with the posts after them and tested nothing: they're opened, as Show more opens them (OpenPosts).
     func paragraphs(_ n: Int) -> String { (0..<n).map { _ in (0..<5).map { _ in sentence(14) }.joined(separator: " ") }.joined(separator: "\n\n") }
     func picture(_ i: Int, _ w: Int, _ h: Int) -> [String: Any] {     // nothing to load (no core): drawn as a placeholder its size
         let sha = String(format: "%064x", 0x17e1700 + i)
@@ -394,11 +406,11 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     }
     // the bench's: a line and a wide picture, a line and a tall one (718 x 1038), then three lines
     let pictures: [Int: [String: Any]] = [0: picture(0, 511, 221), 1: picture(1, 718, 1038)]
-    let shapes: [(id: Int, name: String, bodies: [String])] = [
-        (302, "five long posts", (0..<5).map { _ in paragraphs(5) }),
-        (303, "two tall posts then three short", [paragraphs(24), paragraphs(24), sentence(8), sentence(6), sentence(10)]),
-        (304, "one tall post among short ones", [sentence(8), paragraphs(40), sentence(6), sentence(10), sentence(7)]),
-        (305, "two pictures then three lines", [sentence(12), sentence(12), sentence(28), sentence(8), sentence(30)]),
+    let shapes: [(id: Int, name: String, bodies: [String], open: [Int])] = [
+        (302, "five long posts", (0..<5).map { _ in paragraphs(5) }, []),
+        (303, "two tall posts then three short", [paragraphs(24), paragraphs(24), sentence(8), sentence(6), sentence(10)], [0, 1]),
+        (304, "one tall post among short ones", [sentence(8), paragraphs(40), sentence(6), sentence(10), sentence(7)], [1]),
+        (305, "two pictures then three lines", [sentence(12), sentence(12), sentence(28), sentence(8), sentence(30)], []),
     ]
     for shape in shapes {
         let thread = decode(ForumThread.self, ["id": shape.id, "channel_id": 3, "title": shape.name, "author": james, "created_at": now - 3600,
@@ -415,6 +427,7 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
                                          "mentions": []])
         }
         model.threadCache[shape.id] = ThreadDetail(thread: thread, posts: posts)
+        for i in shape.open where !OpenPosts.shared.isOpen(posts[i].id) { OpenPosts.shared.toggle(posts[i].id) }
         for open in [shape.name, "again"] {
             nav.show(thread: 100)
             await settle(0.5)
@@ -424,8 +437,8 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         }
     }
     check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few posts that overflow, the stack never started over",
-          reopens.allSatisfy { abs($0.1) <= 4 } && DrawnRows.restarts == restarts,
-          "restarts \(DrawnRows.restarts - restarts); points above the end: " + reopens.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
+          reopens.allSatisfy { abs($0.end) <= 4 && !$0.fits } && DrawnRows.restarts == restarts,
+          "restarts \(DrawnRows.restarts - restarts); points above the end: " + reopens.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 }
 
 @MainActor func settle(_ seconds: Double) async {
