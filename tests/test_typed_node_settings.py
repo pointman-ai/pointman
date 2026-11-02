@@ -170,9 +170,10 @@ def test_the_mask_names_node_tomls_settings(core):
     assert r.status_code == 200, r.text
     assert jobs(core)[-1]["update_mask"] == ["keep_awake.session.why", "keep_awake.session.by"]
     assert jobs(core)[-1]["settings"]["keep_awake"]["session"] == {"by": "james", "why": "still rendering"}
-    # a path given with nothing at it takes it off the file: sent as named, with no value
+    # a path given with nothing at it takes it off the file: sent as named, with no value (and no version: studio is
+    # offline with earlier changes waiting, test_offline_a_change_after_one_waiting_goes_over_it)
     r = update(core, james, {}, ["keepAwake.session"])
-    assert r.status_code == 200 and jobs(core)[-1] == {"update_mask": ["keep_awake.session"], "version": "v1"}
+    assert r.status_code == 200 and jobs(core)[-1] == {"update_mask": ["keep_awake.session"]}
 
 
 def test_the_slash_twin_sends_no_mask_so_the_settings_given_are_it(core):
@@ -249,6 +250,55 @@ def test_offline_it_waits_for_the_node_which_takes_it_when_its_back(core):
     with stream(c, core["mac"], NODE) as node:
         cmd = next_of(node, "command")
         assert f"job_{cmd['id']}" == got["job"]["id"] and cmd["params"]["update_mask"] == ["keep_awake.mode"]
+
+
+def test_offline_a_change_after_one_waiting_goes_over_it(core):
+    """Two changes for an offline machine, both made from the version the page read: the first keeps it (a hand edit
+    while the machine was away still stops that one), and the next goes without, kept to its own fields by its mask,
+    since the first writes the file before the node reads it. With the version, it would come back a conflict after
+    the page had said it waits. An online machine's changes keep theirs."""
+    c = core["c"]
+    with stream(c, core["mac"], NODE):             # it reported once, and went
+        pass
+    eventually(lambda: listed(core)["via"] == "VIA_HTTP")
+    assert update(core, core["james"], MODE, ["keepAwake.mode"]).status_code == 200
+    r = update(core, core["olive"], {"keepAwake": {"display": True}}, ["keepAwake.display"])
+    assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_QUEUED", r.text
+    first, second = jobs(core)
+    assert first["version"] == "v1" and first["update_mask"] == ["keep_awake.mode"]
+    assert "version" not in second and second == {"settings": {"keep_awake": {"display": True}},
+                                                  "update_mask": ["keep_awake.display"]}
+    # back: it takes both, in order, and the next change, made while it's here, keeps its version
+    with stream(c, core["mac"], NODE) as node:
+        for want in (first, second):
+            cmd = next_of(node, "command")
+            assert cmd["params"]["update_mask"] == want["update_mask"]
+            assert cmd["params"].get("version") == want.get("version")
+            answer(core, cmd, result={"settings": {"keep_awake": {"mode": "always"}}, "version": "v2"})
+        t, out = later(lambda: update(core, core["james"], {"keepAwake": {"display": False}}, ["keepAwake.display"],
+                                      version="v2"))
+        cmd = next_of(node, "command")
+        assert cmd["params"]["version"] == "v2"
+        answer(core, cmd, result={"settings": {"keep_awake": {"mode": "always"}}, "version": "v3"})
+        assert answered(t, out).status_code == 200
+
+
+def test_a_change_while_one_still_runs_on_a_slow_node_goes_over_it(core, monkeypatch):
+    """An online node slower than core's wait leaves the first change running, and the app, told it's on its way,
+    sends the next with the version it read: it goes without, as it would for an offline machine, rather than reach
+    the node right after the first and come back a conflict."""
+    monkeypatch.setattr(typed_nodes, "WAIT", 0.5)
+    with stream(core["c"], core["mac"], NODE) as node:
+        t, out = later(lambda: update(core, core["james"], MODE, ["keepAwake.mode"]))
+        first = next_of(node, "command")           # taken, not answered yet
+        assert first["params"]["version"] == "v1"
+        assert answered(t, out).json()["job"]["state"] == "STATE_RUNNING"
+        t, out = later(lambda: update(core, core["olive"], {"keepAwake": {"display": True}}, ["keepAwake.display"]))
+        second = next_of(node, "command")
+        assert second["params"]["update_mask"] == ["keep_awake.display"] and "version" not in second["params"]
+        answer(core, first, result={"settings": {"keep_awake": {"mode": "always"}}, "version": "v2"})
+        answer(core, second, result={"settings": {"keep_awake": {"mode": "always", "display": True}}, "version": "v3"})
+        assert answered(t, out).status_code == 200
 
 
 def test_an_old_node_back_fails_what_waited_for_it_and_one_of_today_leaves_it(core):

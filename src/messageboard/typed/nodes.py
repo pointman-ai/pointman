@@ -260,6 +260,12 @@ async def change(x: Call, machine: str, settings: node_settings_pb2.NodeSettings
     there = [n for n in list(streams.nodes.values()) if n.machine == machine] if streams is not None else []
     if there and not any(KIND in n.kinds for n in there):
         raise ApiError(422, "failed", TOO_OLD)
+    if version is not None and node_settings.unfinished(x.c, x.w.id, machine):
+        # an earlier change hasn't finished (queued for an offline machine, or running past WAIT on a slow one) and
+        # writes the file first, so one made from the version read before it would come back a conflict after the
+        # app was told it's on its way: it goes over whatever that one writes, kept to its own fields by its mask.
+        # Only the first is checked, so a hand edit to these fields meanwhile is overwritten: a choice, not a slip
+        version = None
     params = jobs_pb2.NodeSettingsUpdateParams(update_mask=paths)
     if settings.ListFields():                  # none: every path named comes off the file
         params.settings.CopyFrom(settings)

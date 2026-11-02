@@ -58,6 +58,16 @@ def fingerprint(k: dict | None) -> list | None:
     return [k["version"], json.dumps(k["awake"], sort_keys=True) if k["awake"] is not None else None]
 
 
+def unfinished(conn, workspace_id: int, machine: str) -> bool:
+    """Whether a node.settings.update job for the machine's node hasn't finished: queued for an offline one, or still
+    running on one slower than core's wait (typed/nodes.py: a change made after it goes without a version, as that one
+    changes the file before the node reads this one)."""
+    return conn.execute("""SELECT 1 FROM requests
+                           WHERE kind = ? AND status IN ('queued', 'running') AND workspace_id = ?
+                                 AND machine_id = (SELECT id FROM machines WHERE name = ?) LIMIT 1""",
+                        (KIND, workspace_id, machine)).fetchone() is not None
+
+
 def too_old(conn, workspace_id: int, machine: str) -> int:
     """The machine's queued node.settings.update jobs failed with TOO_OLD: its node came back too old to take them
     (stream.py, at its hello), so nothing waits on a job no node will claim. How many."""

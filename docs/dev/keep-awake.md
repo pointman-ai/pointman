@@ -200,6 +200,10 @@ machine's state in the machines list.
   (the twins have no mask flag), the settings given are the mask, key by key inside a table whose keys all have
   presence (AIP-134's implied mask). Nothing named and nothing given is a 400.
 - **The version:** required, the first 16 hex characters of the SHA-256 of the file's bytes (`Node.settings_version`).
+  While an earlier change to the machine hasn't finished (queued for an offline machine, or running on a node slower
+  than core's wait), core sends the next one without it: the earlier one writes the file first, so the version read
+  before it would make the next a conflict. The mask keeps it to its own fields, and only the first is checked, so a
+  hand edit to those fields meanwhile is overwritten.
 - **The job:** `node.settings.update` (`NodeSettingsUpdateParams {update_mask, settings, version}` →
   `NodeSettingsUpdateResult {settings, version, awake, conflict}`). The node checks the version, sets the named
   fields, checks the result as a read of the file would, and writes it whole. Core waits up to 10 s for an online
@@ -251,6 +255,6 @@ machine's state in the machines list.
 | A sleeping Mac misses new wakes | `working` lets an idle Mac sleep and core queues its wakes; a lane Mac uses `always` |
 | The node crashes holding it | macOS drops a dead process's assertion (step 1 tests it) |
 | A typo in `node.toml` | The file stops reading, the node lets go, health and the menu bar say why |
-| Two writers at once | Each change carries the version it read; the second gets a conflict |
+| Two writers at once | Each change carries the version it read; the second gets a conflict, unless the first hasn't finished (then it goes over it, its fields alone) |
 | Logout | The node stops with the session; the status says so |
 | A closed-lid override outlives the node | Step 4 only, on a lease a watchdog undoes within 10 s |
