@@ -54,24 +54,27 @@ struct StatusLine: Codable, Hashable, Identifiable {
     var label: String { "\(name), \(words())" }
 
     /// Its line as drawn: the agent's name and those it's waiting for each a link to their profile (MB-610), in its
-    /// own weight; the rest as `words`. Those core sent no handle for are found by name (`handle`), and an offline
+    /// own weight and the primary colour (brand v2: a name isn't a colour); the rest as `words`. Those core sent no handle for are found by name (`handle`), and an offline
     /// machine is named and opens (MB-660).
     func linked(now: Double, more: String = "", machine: String? = nil,
                 handle find: (String) -> String? = { _ in nil }) -> AttributedString {
         var name = AttributedString(self.name)
         name.inlinePresentationIntent = .stronglyEmphasized
         name.link = Ref.member(handle)
+        name.foregroundColor = Color.primary
         let machine = state == "offline" ? machine : nil
         var rest = AttributedString(" " + words(now: now, machine: machine) + more)
         rest.foregroundColor = Color.secondary
         for (i, who) in waitingOn.enumerated() {
             guard let h = handle(waiting: i) ?? find(who), let r = rest.range(of: who) else { continue }
             rest[r].link = Ref.member(h)
-            rest[r].foregroundColor = Tone.new          // as a post's links
+            rest[r].inlinePresentationIntent = .stronglyEmphasized
+            rest[r].foregroundColor = Color.primary          // a name, as the agent's
         }
         if let machine, let r = rest.range(of: machine) {      // offline's words name nothing else
             rest[r].link = RefTarget.machine(machine).url
-            rest[r].foregroundColor = Tone.new
+            rest[r].inlinePresentationIntent = .stronglyEmphasized
+            rest[r].foregroundColor = Color.primary
         }
         return name + rest
     }

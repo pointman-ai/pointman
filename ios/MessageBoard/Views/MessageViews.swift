@@ -166,8 +166,9 @@ enum TextMemo {
     }
 
     /// Made as MessageText.attributed makes it by default: a list's preview of a post.
-    static func attributed(_ text: String) -> AttributedString {
-        attributed(text, .init(titles: [:], me: nil, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
+    /// `me`: your handle, so a mention of you is red, as in the thread (MentionsOfYou)
+    static func attributed(_ text: String, me: String? = nil) -> AttributedString {
+        attributed(text, .init(titles: [:], me: me, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
                    thread: { _ in nil }).text
     }
 }

@@ -1868,6 +1868,8 @@ struct NeedsYouView: View {
 
 struct InboxRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// who you are: a mention of you in the post is red, as in the thread
+    @Environment(AppModel.self) private var model: AppModel?
     let item: InboxItem
     let channel: String
 
@@ -1903,7 +1905,7 @@ struct InboxRow: View {
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(TextMemo.attributed(m.body)).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(TextMemo.attributed(m.body, me: model?.me?.handle)).foregroundStyle(.secondary))
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")

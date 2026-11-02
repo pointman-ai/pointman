@@ -233,7 +233,10 @@ struct DecisionCard: View {
             .onAppear { wordsFocused = true }
             .keepsDraft($words, place: "decision-\(message.id)")   // a card scrolled away keeps your words (649 [2420])
         } else {
-            HStack(spacing: Space.l) {
+            // the largest text sizes stack them: side by side, "Other…" was squeezed to a letter a line
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(spacing: Space.l))
+            layout {
                 Button { writing = .answer } label: { wordsLabel("Other…") }
                     .onAppear { if writing == nil, !Drafts.text("decision-\(message.id)").isEmpty { writing = .answer } }   // your words, still there
                     .buttonStyle(.plain).clickable()

@@ -1027,6 +1027,8 @@ struct NeedsYouListView: View {
 }
 
 struct InboxRow: View {
+    /// who you are: a mention of you in the post is red, as in the thread
+    @Environment(AppModel.self) private var model: AppModel?
     let item: InboxItem
     let channel: String
 
@@ -1058,7 +1060,7 @@ struct InboxRow: View {
                         .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(BoardSearch.flatten(m.body))).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(BoardSearch.flatten(m.body), me: model?.me?.handle)).foregroundStyle(.secondary))
                     .font(.callout).lineLimit(2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
