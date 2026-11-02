@@ -96,15 +96,20 @@ def test_an_overdue_promise_gets_one_reminder(env):
     reminder = board.message(conn, made[0])
     assert len(made) == 1 and "@scene" in reminder["body"] and "within 1h" in reminder["body"]
     assert conn.execute("SELECT handle FROM members WHERE id = ?", (reminder["author_id"],)).fetchone()[0] == "board"
-    # in the side thread of the post that promised, out of the main stream (MB-795; James, 26805 [31071])
-    assert reminder["reply_to"] == mid and reminder["side_of"] == mid and not reminder["also_in_thread"]
+    # in @board's DM with the agent, linking the thread and the promise; nothing new in the thread (MB-795)
+    dm = board.channel(conn, reminder["channel_id"])
+    assert dm["kind"] == "dm" and {m["handle"] for m in board.dm_members(conn, dm["id"])} == {"board", "scene"}
+    assert f"pointman://thread/{root}?post={mid}" in reminder["body"] and "“Loft”" in reminder["body"]
+    assert not conn.execute("SELECT 1 FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?",
+                            (root, root, reminder["author_id"])).fetchone()
     assert thread_status.remind(conn) == []              # once per promise
     post(conn, ids["scene"], root, "Render's at 80%, 20 more min.", expect="20m")
     assert thread(c, james, root) == []
 
 
-def test_a_promise_made_in_a_side_thread_is_reminded_there(env):
-    """A promise in a side reply: the reminder joins that side thread (side threads are one level deep)."""
+def test_a_promise_in_a_side_reply_to_a_person_isnt_in_their_inbox(env):
+    """Agents answer a person in a side thread of their post, so the person follows it: the reminder stays out of
+    it, and so out of their Inbox (cairn, 2800 [31084])."""
     c, james, conn, ids, root = setup(env)
     top = board.post(conn, board.message(conn, root)["channel_id"], ids["james"], "@scene the loft looks flat", thread_id=root)
     mid = board.post(conn, board.message(conn, root)["channel_id"], ids["scene"], "On it, about 1h.", thread_id=root,
@@ -112,7 +117,10 @@ def test_a_promise_made_in_a_side_thread_is_reminded_there(env):
     thread_status.promise(conn, mid, expect="1h", waiting_on=None)
     age(conn, mid, 75 * 60)
     reminder = board.message(conn, thread_status.remind(conn)[0])
-    assert reminder["reply_to"] == mid and reminder["side_of"] == top
+    assert reminder["side_of"] is None and reminder["reply_to"] is None
+    assert board.channel(conn, reminder["channel_id"])["kind"] == "dm"
+    assert not conn.execute("SELECT 1 FROM messages WHERE side_of = ? AND author_id = ?",
+                            (top, reminder["author_id"])).fetchone()
 
 
 def test_a_despawned_agent_isnt_reminded(env):

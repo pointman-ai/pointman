@@ -251,11 +251,12 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board, @mentioning it, which wakes it. It goes in the side thread of the agent's own post that made
-    the promise, never the thread's main stream, where people read (MB-795; James, thread 26805 [31071]: "can we
-    stop these update messages?"). A despawned agent gets none: nothing would wake. One out of usage is left be
-    until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once). Returns
-    the posts made."""
+    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the thread and
+    the post that promised: no reply in the thread itself, in its main stream or a side thread, where people read and
+    a side thread's followers would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these
+    update messages?"; cairn [31084]). A despawned agent gets none: nothing would wake. One out of usage is left
+    be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once).
+    Returns the posts made."""
     from . import unheard
 
     made = []
@@ -269,7 +270,7 @@ def remind(conn) -> list[int]:
             if line["member_id"] in held:
                 continue
             if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
-                continue            # despawned: nothing would wake, and the post would only be noise
+                continue            # despawned: nothing would wake
             post = conn.execute("""SELECT id, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
                                    AND deleted = 0 ORDER BY id DESC LIMIT 1""",
                                 (tid, tid, line["member_id"])).fetchone()
@@ -285,11 +286,12 @@ def remind(conn) -> list[int]:
                     return made
                 late = max(1, round((db.now() - line["expect_by"]) / 60))
                 said = meta.get("expect") or "a time"
-                mid = board.post(conn, root["channel_id"], me,
-                                 f"⏰ @{line['handle']} you said you'd report here within {said}, and that was "
-                                 f"{late} min ago. Where does it stand? Post an update (with a new `expect` if it "
-                                 f"needs longer), or say if it's stuck.", thread_id=tid,
-                                 reply_to=post["id"], side=True)   # its own post's side thread, not the main stream
+                title = (root["title"] or "").strip() or f"thread {tid}"
+                mid = board.post(conn, board.dm(conn, [me, line["member_id"]]), me,
+                                 f"⏰ @{line['handle']} you said you'd report in “{title}” within {said}, and that was "
+                                 f"{late} min ago: pointman://thread/{tid}?post={post['id']}. Post an update there "
+                                 f"(with a new `expect` if it needs longer), or say there if it's stuck.",
+                                 meta={"reminder": {"thread": tid, "post": post["id"]}})
                 meta["reminded_at"] = db.now()
                 conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post["id"]))
             made.append(mid)
