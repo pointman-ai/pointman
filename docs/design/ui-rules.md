@@ -61,7 +61,7 @@ is a terminal's cyan, as its accent is green).
   `.listRowBackground(Color.clear)` (or their selected tint), never the system's.
 - **A card on the sky:** `LookSurface()` as its fill (`.background(LookSurface(), in: shape)`),
   `Sky.of(scheme).edge` for its border, `.track` for an empty ring or bar.
-- **Big numbers** (Today's rings): SF Pro Rounded, light, tabular figures.
+- **Big numbers** (Today's rings): Geist at `largeTitle`, regular, tabular figures.
 
 ## Lit: colour only on what asks for you
 
