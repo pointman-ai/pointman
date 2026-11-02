@@ -17,7 +17,7 @@ COMMENT = 3.0
 # a pinned post's pin and edge (MB-624): marks, not text, so WCAG's 3:1 for parts of the interface; over its tint,
 # the theme's pinned at Tokens.swift's Fill.pinned
 MARK = 3.0
-PINNED_TINT = 0.12
+PINNED_TINT = 0.10
 
 # Apple's system colours, (light, dark), for files that use "system.<name>" (docs/dev/themes.md)
 SYSTEM = {

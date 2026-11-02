@@ -168,7 +168,7 @@ struct PaneCredential: View {
                     } label: {
                         Label(title ?? "Add a \(f.form.title)", systemImage: "person.badge.key")
                     }
-                    .buttonStyle(.borderedProminent).tint(Tone.warm)
+                    .inkButton()
                     .accessibilityIdentifier("pane-credential-\(id)")
                 }
             } else {
@@ -909,7 +909,7 @@ private struct PaneForm: View {
                     submitted = true
                     send(.submit(block: id, values: values))
                 }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .disabled(!fits)
                     .clickable()
                     .accessibilityIdentifier("pane-submit-\(id)")

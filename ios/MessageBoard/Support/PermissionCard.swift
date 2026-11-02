@@ -193,7 +193,7 @@ struct PermissionCard: View {
                     .frame(minHeight: 32)
                     #endif
                 }
-                .buttonStyle(.borderedProminent).tint(Tone.warm)
+                .inkButton()
                 .disabled(sending)
                 .accessibilityHint("Signs it with this device's key")
                 .accessibilityIdentifier("permission-approve")

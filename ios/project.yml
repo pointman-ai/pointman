@@ -81,7 +81,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
-          UIColorName: LaunchBackground      # the sky's: Dawn's cream by day, Pulse's ink by night
+          UIColorName: LaunchBackground      # the sky's: Day's white by day, Night's black by night (brand v2)
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

@@ -309,7 +309,7 @@ struct StartCallPicker: View {
             footnote
             HStack(spacing: Space.s) {
                 Button { start(alone: false) } label: { Text("Start Call") + Text("  ↩").foregroundStyle(.secondary) }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .accessibilityIdentifier("call-start-go")
                 Button { start(alone: true) } label: { Text("Just Me") + Text("  ⌥↩").foregroundStyle(.secondary) }
                     .accessibilityIdentifier("call-start-alone")

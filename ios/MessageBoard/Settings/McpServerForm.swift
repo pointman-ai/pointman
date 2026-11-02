@@ -588,8 +588,7 @@ struct McpServerForm: View {
                     .accessibilityIdentifier("mcp-cancel")
                 if saving { MarkLoader().controlSize(.small) } else {
                     Button(adding ? "Add" : "Save") { Task { await save() } }
-                        .buttonStyle(.borderedProminent)
-                        .foregroundStyle(canSave ? Tone.ink : Color.secondary)     // ink on the accent's fill, not on a disabled one
+                        .inkButton()
                         .disabled(!canSave)
                         .settingStop("mcp.edit.save", activate: { Task { await save() } }, key: formKeys)
                         .help("\(adding ? "Add" : "Save") (⌘Return)")

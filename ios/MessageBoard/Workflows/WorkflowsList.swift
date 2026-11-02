@@ -79,13 +79,13 @@ struct WorkflowsList: View {
                 Button(action: make) {
                     Label("Make a workflow", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
+                .inkButton()
                 .accessibilityIdentifier("workflows-make")
                 .help(Keys.shared.hint("Make a workflow", "workflows.new"))
                 #else
                 if makesHere {
                     Button(action: make) { Image(systemName: "plus") }
-                        .buttonStyle(.borderedProminent)
+                        .inkButton()
                         .accessibilityLabel("Make a workflow")
                         .accessibilityIdentifier("workflows-make")
                 }
@@ -336,7 +336,7 @@ struct WorkflowSwitchSheet: View {
                     if editor.switching == .off {
                         Button("Switch off") { Task { if await editor.save(model.api) { done() } } }
                             .keyboardShortcut(.defaultAction)
-                            .buttonStyle(.borderedProminent)
+                            .inkButton()
                             .disabled(editor.busy || editor.loading)
                             .accessibilityIdentifier("workflow-switch-off")
                     }

@@ -205,13 +205,13 @@ struct SettingsView: View {
                 .font(.system(size: 12, weight: .medium))
                 .frame(width: 22, height: 22)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
-                .foregroundStyle(nav.page == page ? Brand.lead(scheme) : .primary)
+                .foregroundStyle(nav.page == page ? Brand.mark(scheme) : .primary)
             Text(page.title).lineLimit(1)
         }
     }
 
     /// A page in the sidebar: picked when you click it or the keys land on it; the page showing is marked by the
-    /// lead dot, First Light, and while the keys are in the list, by their highlight.
+    /// mark's dot (the highlight: white by night, black by day), and while the keys are in the list, by their highlight.
     private func sideRow<Label: View>(_ page: SettingsPage, @ViewBuilder label: () -> Label) -> some View {
         let picked = nav.page == page
         let keyed = picked && side == .pages
@@ -232,8 +232,7 @@ struct SettingsView: View {
         }
         .overlay(alignment: .leading) {
             if picked {
-                Circle().fill(Brand.lead(scheme)).frame(width: 6, height: 6)
-                    .shadow(color: Brand.lead(scheme).opacity(0.8), radius: 3)
+                Circle().fill(Brand.mark(scheme)).frame(width: 6, height: 6)
                     .offset(x: -6)
             }
         }

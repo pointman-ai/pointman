@@ -239,7 +239,7 @@ struct WorkflowSheet: View {
             Button(action: save) {
                 Text(accepting ? editor.acceptWords : editor.saveWords)
             }
-            .buttonStyle(.borderedProminent)
+            .inkButton()
             .disabled(editor.busy || !accepting && !editor.changed && !editor.savesOn)
             .help(keyHelp(accepting ? editor.acceptWords : editor.saveWords, "workflows.save"))
             .accessibilityIdentifier("workflow-save")
@@ -1103,7 +1103,7 @@ struct WorkflowSwitchOnSummary: View {
                 Button("Switch on · runs as you") {
                     Task { if await editor.save(model.api) { saved() } }
                 }
-                .buttonStyle(.borderedProminent)
+                .inkButton()
                 .keyboardShortcut(.defaultAction)
                 .disabled(editor.busy)
                 .accessibilityIdentifier("workflow-switch-on")
@@ -1197,7 +1197,7 @@ struct WorkflowDraftDiff: View {
                     Button(editor.acceptWords) {
                         Task { if await editor.accept(model.api) { saved() } }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .disabled(editor.busy)
                     .accessibilityIdentifier("workflow-accept")
                 }

@@ -198,7 +198,7 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
     thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
     assert cards["list"]["items"] == [{
         "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": members["scene"], "name": "scene"},
-        "at": s["asked"]["created_at"], "icon": "hand.point.up.left.fill", "tone": "TONE_WARN", "badge": "Decision",
+        "at": s["asked"]["created_at"], "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision",
         "context": "#general", "note": "1. SDXL   2. FLUX", "link": f"messageboard://thread/{thread}?post={post}",
         "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}]
 

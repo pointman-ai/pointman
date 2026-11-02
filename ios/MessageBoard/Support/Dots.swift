@@ -1,35 +1,28 @@
 import SwiftUI
 
-// Pointman's dots (brand v1: James, thread 7991 [8899]; route B, "Formation", README §1 and §5 of the
-// brand system). The mark's five dots in a V are the whole system: the loader is the mark, and Today's
-// rings and progress are dots too. The dots never move or grow; only light does. Colours and timings
-// are in Tokens.swift (Brand, Light). Shared with the Mac.
+// Pointman's dots (brand v1: James, thread 7991 [8899]; brand v2's mark, route A "Point", thread 31330, MB-800).
+// The mark's five dots on a 60° lattice are the whole system: the loader is the mark, and Today's rings and
+// progress are dots too. The dots never move or grow; only light does. One colour, the highlight on the sky
+// (white by night, black by day). Colours and timings are in Tokens.swift (Brand, Light). Shared with the Mac.
 
-/// One of the mark's five dots on its 32-unit grid (logo-geometry.json): where, how big, how lit, and
-/// its rank in the V (0 the lead, 1 the pair, 2 the outer pair).
+/// One of the mark's five dots on its 32-unit grid (brand v2's mark-white.svg, 250 × 233.21, at 0.11): where, how big,
+/// its light while the loader waits for its wave, and its rank in the V (0 the lead, 1 the pair, 2 the outer pair). The
+/// lead is ⌀0.7 of the lattice's pitch, the followers ⌀0.5; still, every dot is fully lit.
 struct MarkDot {
     let x: CGFloat, y: CGFloat, r: CGFloat
     let light: Double
     let rank: Int
 
-    static let full = [MarkDot(x: 16, y: 6.6, r: 3.8, light: 1, rank: 0),
-                       MarkDot(x: 10.5, y: 16.126, r: 2.85, light: 0.8, rank: 1),
-                       MarkDot(x: 21.5, y: 16.126, r: 2.85, light: 0.8, rank: 1),
-                       MarkDot(x: 5, y: 25.652, r: 2.3, light: 0.5, rank: 2),
-                       MarkDot(x: 27, y: 25.652, r: 2.3, light: 0.5, rank: 2)]
-    /// mark-small, below 24 pt: the followers grow and brighten a step, so they still read
-    static let small = [MarkDot(x: 16, y: 6.6, r: 3.9, light: 1, rank: 0),
-                        MarkDot(x: 10.5, y: 16.126, r: 3.1, light: 0.88, rank: 1),
-                        MarkDot(x: 21.5, y: 16.126, r: 3.1, light: 0.88, rank: 1),
-                        MarkDot(x: 5, y: 25.652, r: 2.75, light: 0.68, rank: 2),
-                        MarkDot(x: 27, y: 25.652, r: 2.75, light: 0.68, rank: 2)]
+    static let dots = [MarkDot(x: 16, y: 6.55, r: 3.85, light: 1, rank: 0),
+                       MarkDot(x: 10.5, y: 16.076, r: 2.75, light: 0.8, rank: 1),
+                       MarkDot(x: 21.5, y: 16.076, r: 2.75, light: 0.8, rank: 1),
+                       MarkDot(x: 5, y: 25.603, r: 2.75, light: 0.5, rank: 2),
+                       MarkDot(x: 27, y: 25.603, r: 2.75, light: 0.5, rank: 2)]
 
-    /// both sets' bounds on the grid, so a mark keeps its size whichever it draws
-    static let bounds = CGRect(x: 2.25, y: 2.7, width: 27.5, height: 25.702)
+    /// their bounds on the grid
+    static let bounds = CGRect(x: 2.25, y: 2.7, width: 27.5, height: 25.653)
     /// room outside the bounds for the lead's glow
     static let glowRoom: CGFloat = 7.2
-
-    static func dots(height: CGFloat) -> [MarkDot] { height < 24 ? small : full }
 }
 
 /// The mark as the loader, in place of a spinner: the lead lights, then a wave of light runs back along
@@ -95,25 +88,20 @@ struct MarkLight {
 
     func canvas(at time: Double?) -> some View {
         let unit = height / MarkDot.bounds.height, room = MarkDot.glowRoom * unit
-        let lead = Brand.lead(scheme), follower = Brand.follower(scheme)
+        let mark = Brand.mark(scheme)
         return Canvas { context, _ in
-            for dot in MarkDot.dots(height: height) {
+            for dot in MarkDot.dots {
                 let at = CGPoint(x: room + (dot.x - MarkDot.bounds.minX) * unit, y: room + (dot.y - MarkDot.bounds.minY) * unit)
                 let r = dot.r * unit
                 let wave = time.map { WaveLight(since: $0 - Double(dot.rank) * Light.waveStep) }
-                if let glow = wave?.glow, glow > 0.01 {
-                    DotPaint.glow(context, at: at, radius: r * (dot.rank == 0 ? 2.9 : 2.4), lead,
+                if scheme == .dark, let glow = wave?.glow, glow > 0.01 {      // a glow of black by day is a smudge
+                    DotPaint.glow(context, at: at, radius: r * (dot.rank == 0 ? 2.9 : 2.4), mark,
                                   stops: [0.75 * glow, 0.22 * glow])
                 }
-                DotPaint.dot(context, at: at, radius: r, dot.rank == 0 ? lead : follower.opacity(dot.light))
-                if let flash = wave?.flash(lead: dot.rank == 0), flash > 0.01 {
-                    // the followers flash in the lead's light; the lead itself flashes brighter by night
-                    // (by day Ember is as bright as it gets)
-                    if dot.rank > 0 {
-                        DotPaint.dot(context, at: at, radius: r, lead.opacity(0.95 * flash))
-                    } else if scheme == .dark {
-                        DotPaint.dot(context, at: at, radius: r, Brand.flash.opacity(0.55 * flash))
-                    }
+                // still, the mark fully lit; looping, the followers wait dimmer for their wave
+                DotPaint.dot(context, at: at, radius: r, mark.opacity(time == nil ? 1 : dot.light))
+                if dot.rank > 0, let flash = wave?.flash(lead: false), flash > 0.01 {
+                    DotPaint.dot(context, at: at, radius: r, mark.opacity(0.95 * flash))    // the followers flash in the lead's light
                 }
             }
         }
@@ -188,7 +176,7 @@ struct DotRing: View {
     }
 
     var body: some View {
-        let lit = Self.lit(fill), track = Brand.follower(scheme).opacity(Brand.unlit)
+        let lit = Self.lit(fill), track = Brand.mark(scheme).opacity(Brand.unlit)
         Canvas { context, size in
             let side = min(size.width, size.height), centre = CGPoint(x: size.width / 2, y: size.height / 2)
             let r = side * 3.1 / 96, around = side / 2 - 3 * r       // the head's glow inside the square
@@ -207,7 +195,7 @@ struct DotRing: View {
     }
 }
 
-/// Progress as a row of dots, in place of a bar (progress-*.svg): what's done in the follower's light,
+/// Progress as a row of dots, in place of a bar (progress-*.svg): what's done in the mark's light,
 /// brightening to the frontier, which is the lead dot with its glow; the rest are the track. Complete,
 /// the last dot settles green. With no value, light passes along still dots (with Reduce Motion, they
 /// stay still). As many dots as fit its width.
@@ -215,7 +203,7 @@ struct DotProgress: View {
     /// how much is done, 0 to 1; nil while that isn't known
     let value: Double?
     /// what's done and the frontier in this tone, where the bar means something (a run going long, a
-    /// meter's level); else the brand's follower and lead
+    /// meter's level); else the mark's
     var tone: Color? = nil
     /// a dot's diameter, and so the row's height
     var dot: CGFloat = 6
@@ -249,17 +237,17 @@ struct DotProgress: View {
 
     private func canvas(at time: Double?) -> some View {
         let room = dot * 0.8                                  // the frontier's glow, 2.6 radii
-        let track = Brand.follower(scheme).opacity(Brand.unlit), settled = Tone.done
+        let track = Brand.mark(scheme).opacity(Brand.unlit), settled = Tone.done
         return Canvas { context, size in
             let r = dot / 2, step = dot * 5 / 3
             let width = size.width - 2 * room, n = Self.count(width: width, dot: dot)
             let start = room + r + (width - (CGFloat(n - 1) * step + dot)) / 2, y = size.height / 2
-            let lead = tone ?? Brand.lead(scheme), follower = tone ?? Brand.follower(scheme)
+            let lead = tone ?? Brand.mark(scheme), follower = lead
             func at(_ i: Int) -> CGPoint { CGPoint(x: start + CGFloat(i) * step, y: y) }
 
             guard let value else {
                 for i in 0..<n {
-                    DotPaint.dot(context, at: at(i), radius: r, Brand.follower(scheme).opacity(0.3))
+                    DotPaint.dot(context, at: at(i), radius: r, Brand.mark(scheme).opacity(0.3))
                     if let time {
                         let light = WaveLight(since: time - Double(i) * Light.passStep, loop: Light.passing)
                         let flash = WaveLight.pulse(light.phase, top: 0.08, gone: 0.4)

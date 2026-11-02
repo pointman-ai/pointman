@@ -834,7 +834,7 @@ struct Composer: View {
                     .lineLimit(1...6)
                     .focused($focused)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
@@ -861,6 +861,7 @@ struct Composer: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .disabled(!canSend)
+                .tint(Tone.highlight)                    // the primary action: white by night, black by day (brand v2)
                 .accessibilityIdentifier("send")
                 .accessibilityLabel("Send")
             }

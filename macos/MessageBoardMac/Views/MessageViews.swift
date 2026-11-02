@@ -1035,7 +1035,7 @@ struct Composer: View {
                 Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
                     if sending || (uploading && !sendsWhileUploading) { MarkLoader().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
-                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                            .foregroundStyle(canSend ? Tone.highlight : Color.secondary.opacity(0.5))   // the primary action (brand v2)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1045,9 +1045,9 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(LookSurface(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))   // on the theme, not grey (MB-193)
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
+            .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))   // on the theme, not grey (MB-193)
+            .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
+                .stroke(focused ? Tone.highlight.opacity(0.5) : Color.secondary.opacity(0.25)))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .skyEdgeBackground(top: false)                    // the foot of the thread's sky (MB-178)

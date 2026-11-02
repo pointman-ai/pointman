@@ -4,9 +4,22 @@ import SwiftUI
 // you, and agents' questions that @mention you and you haven't answered. They stay until you answer
 // or mark them Done. Shared with the Mac (SwiftUI only).
 
-/// One thing waiting on you: a decision (the warm hand) or a question, where, who asked and what. Drawn from
+/// One thing waiting on you: a decision (the hand) or a question, where, who asked and what. Drawn from
 /// Needs you's own items (the Inbox) and from a `cards` list's items (Today's Waiting on you, any pane's),
 /// the same either way.
+/// A Needs you row's background in a list: lit (NeedsYouLit), or the highlight's chip while its thread is open.
+struct NeedsYouRowBackground: View {
+    let open: Bool
+
+    var body: some View {
+        if open {
+            Tone.highlight.opacity(Fill.chip)
+        } else {
+            NeedsYouLit(radius: Radius.control).padding(.horizontal, Space.s).padding(.vertical, 2)
+        }
+    }
+}
+
 struct NeedsYouRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// who asked: their face, and their name before what they said
@@ -43,7 +56,7 @@ struct NeedsYouRow: View {
     init(item: NeedsYouItem) {
         let m = item.message
         self.init(face: m.author, icon: item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill",
-                  tint: item.isDecision ? Tone.warm : Tone.needsYou, label: item.label,
+                  tint: Tone.needsYou, label: item.label,          // a decision here waits on you: Needs you's red (brand v2)
                   context: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" }, channel: item.channel.id,
                   at: m.createdAt,
                   title: item.thread.title ?? "Thread \(item.thread.id)", text: m.body,
@@ -316,15 +329,11 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// done is green; blocked and failed are what needs you (red), a decision the warm hand, as a post's is; an
-    /// agent's call is calm green, as its card's Join (loupe, 21420 [22238]): it waits for you, nothing's wrong
+    /// done is green; blocked and failed are what needs you (red), a decision waiting on you too, as a post's is (brand
+    /// v2); an agent's call is calm green, as its card's Join (loupe, 21420 [22238]): it waits for you, nothing's wrong
     static func tint(_ r: NeedRecord) -> Color {
         if r.call != nil { return Tone.done }
-        switch r.state {
-        case "done": return Tone.done
-        case "blocked" where r.kind == "decision": return Tone.warm
-        default: return Tone.needsYou
-        }
+        return r.state == "done" ? Tone.done : Tone.needsYou
     }
 
     #if os(macOS)

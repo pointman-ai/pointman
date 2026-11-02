@@ -891,7 +891,7 @@ struct NeedsYouListView: View {
                 Group {
                     switch entry {
                     case .post(let item):
-                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
+                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection, lit: true, again: { open(item) })
                             .refTargets("\(item.message.author?.name ?? "Someone")'s post", Self.refs(item), live: selection == entry.id)
                             .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):

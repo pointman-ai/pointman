@@ -607,7 +607,7 @@ struct SecretDots: View {
     }
 
     private func canvas(at time: Double?) -> some View {
-        let follower = Brand.follower(scheme), lead = Brand.lead(scheme)
+        let follower = Brand.mark(scheme), lead = follower
         return Canvas { context, size in
             let r = dot / 2, step = dot * 5 / 3
             for i in 0..<Self.count {

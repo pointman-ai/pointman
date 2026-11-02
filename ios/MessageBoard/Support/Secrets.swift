@@ -337,7 +337,7 @@ struct SecretSheet: View {
                     .accessibilityIdentifier("secret-cancel")
                 if storing { MarkLoader().controlSize(.small) } else {
                     Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }
-                        .buttonStyle(.borderedProminent)
+                        .inkButton()
                         .disabled(!canStore)
                         .help("Return in the value")
                         .accessibilityIdentifier("secret-store")
@@ -803,7 +803,7 @@ struct SecretRequestCard: View {
                 Button { draft = Self.draft(for: request, post: message.id, thread: message.threadId ?? message.id) } label: {
                     Label("Add it", systemImage: "lock.fill").font(.callout.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent).tint(Tone.warm)
+                .inkButton()
                 .accessibilityIdentifier("secret-request-add")
                 Text(PeopleLinks.linked("Sealed on this device. @\(request.by) never sees the value.", [("@\(request.by)", request.by)]))
                     .font(.caption).foregroundStyle(.secondary)

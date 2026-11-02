@@ -336,8 +336,7 @@ struct CategoryView: View {
                 } description: {
                     Text("Start one: give it a title, say what it's about, attach photos or videos.")
                 } actions: {
-                    Button("Start a thread") { newThread = true }.buttonStyle(.borderedProminent)
-                        .foregroundStyle(Tone.ink)              // the label on the theme's accent (Ink's white on Pulse)
+                    Button("Start a thread") { newThread = true }.inkButton()
                 }
             } else if threads.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
@@ -1673,7 +1672,7 @@ struct InboxView: View {
                     case .post(let item):
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
-                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                            .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.thread(item.thread.id))))
                             .needsSwipe(.post(item.id))
                             .contextMenu {
                                 NeedsMenuItems(target: .post(item.id))
@@ -1794,7 +1793,7 @@ struct NeedsYouView: View {
                 case .post(let item):
                     Button { open(item) } label: { NeedsYouRow(item: item) }
                         .buttonStyle(.plain)
-                        .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                        .listRowBackground(NeedsYouRowBackground(open: model.isOpen(.thread(item.thread.id))))
                         .needsSwipe(.post(item.id))
                         .contextMenu {
                             NeedsMenuItems(target: .post(item.id))
