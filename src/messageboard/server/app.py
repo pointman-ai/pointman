@@ -38,7 +38,7 @@ from .. import __version__
 from ..env import env
 from ..typed import jobparams
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
