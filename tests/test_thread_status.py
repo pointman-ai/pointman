@@ -96,9 +96,32 @@ def test_an_overdue_promise_gets_one_reminder(env):
     reminder = board.message(conn, made[0])
     assert len(made) == 1 and "@scene" in reminder["body"] and "within 1h" in reminder["body"]
     assert conn.execute("SELECT handle FROM members WHERE id = ?", (reminder["author_id"],)).fetchone()[0] == "board"
+    # in the side thread of the post that promised, out of the main stream (MB-795; James, 26805 [31071])
+    assert reminder["reply_to"] == mid and reminder["side_of"] == mid and not reminder["also_in_thread"]
     assert thread_status.remind(conn) == []              # once per promise
     post(conn, ids["scene"], root, "Render's at 80%, 20 more min.", expect="20m")
     assert thread(c, james, root) == []
+
+
+def test_a_promise_made_in_a_side_thread_is_reminded_there(env):
+    """A promise in a side reply: the reminder joins that side thread (side threads are one level deep)."""
+    c, james, conn, ids, root = setup(env)
+    top = board.post(conn, board.message(conn, root)["channel_id"], ids["james"], "@scene the loft looks flat", thread_id=root)
+    mid = board.post(conn, board.message(conn, root)["channel_id"], ids["scene"], "On it, about 1h.", thread_id=root,
+                     reply_to=top, side=True)
+    thread_status.promise(conn, mid, expect="1h", waiting_on=None)
+    age(conn, mid, 75 * 60)
+    reminder = board.message(conn, thread_status.remind(conn)[0])
+    assert reminder["reply_to"] == mid and reminder["side_of"] == top
+
+
+def test_a_despawned_agent_isnt_reminded(env):
+    """Its work is handed back or done: a ⏰ for it would wake nothing and only fill the thread (MB-795)."""
+    c, james, conn, ids, root = setup(env)
+    mid = post(conn, ids["scene"], root, "On it: relighting, about 1h.", expect="1h")
+    age(conn, mid, 75 * 60)
+    conn.execute("UPDATE members SET despawned_at = ? WHERE id = ?", (db.now(), ids["scene"]))
+    assert thread_status.remind(conn) == []
 
 
 def test_an_agent_out_of_usage_isnt_reminded_until_its_limit_resets(env):

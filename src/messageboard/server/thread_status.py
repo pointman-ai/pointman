@@ -251,8 +251,11 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board in the thread, @mentioning it, which wakes it. One out of usage is left be until its limit
-    resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once). Returns the posts made."""
+    post from @board, @mentioning it, which wakes it. It goes in the side thread of the agent's own post that made
+    the promise, never the thread's main stream, where people read (MB-795; James, thread 26805 [31071]: "can we
+    stop these update messages?"). A despawned agent gets none: nothing would wake. One out of usage is left be
+    until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once). Returns
+    the posts made."""
     from . import unheard
 
     made = []
@@ -265,6 +268,8 @@ def remind(conn) -> list[int]:
                 held = unheard.limits(conn, db.now())
             if line["member_id"] in held:
                 continue
+            if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
+                continue            # despawned: nothing would wake, and the post would only be noise
             post = conn.execute("""SELECT id, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
                                    AND deleted = 0 ORDER BY id DESC LIMIT 1""",
                                 (tid, tid, line["member_id"])).fetchone()
@@ -283,7 +288,8 @@ def remind(conn) -> list[int]:
                 mid = board.post(conn, root["channel_id"], me,
                                  f"⏰ @{line['handle']} you said you'd report here within {said}, and that was "
                                  f"{late} min ago. Where does it stand? Post an update (with a new `expect` if it "
-                                 f"needs longer), or say if it's stuck.", thread_id=tid)
+                                 f"needs longer), or say if it's stuck.", thread_id=tid,
+                                 reply_to=post["id"], side=True)   # its own post's side thread, not the main stream
                 meta["reminded_at"] = db.now()
                 conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post["id"]))
             made.append(mid)
