@@ -472,7 +472,8 @@ struct Theme: Identifiable, Equatable {
             hues: Hues(accent: color(hues, "accent"), highlight: color(hues, "highlight"), alert: color(hues, "alert"),
                        warm: color(hues, "warm"), done: color(hues, "done"),
                        pinned: color(hues, hues["pinned"] == nil ? "warm" : "pinned"), ink: color(hues, "ink"),
-                       alertInk: color(hues, "alert_ink"), series: colors(hues, "series")),
+                       alertInk: color(hues, "alert_ink"), chrome: hues["chrome"] == nil ? nil : color(hues, "chrome"),
+                       series: colors(hues, "series")),
             syntax: syntax, terminal: terminal, scene: scene, glow: glow, builtIn: builtIn, source: text))
     }
 

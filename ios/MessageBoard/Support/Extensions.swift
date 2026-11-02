@@ -548,7 +548,7 @@ struct WorkLink: View {
         Link(destination: url) {
             Label(label, systemImage: "arrow.up.right.square").font(.subheadline.weight(.medium))
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderless).tint(Tone.new)
         .accessibilityIdentifier("work-link")
         #if os(macOS)
         .clickable()

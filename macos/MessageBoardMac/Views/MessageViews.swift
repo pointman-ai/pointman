@@ -95,6 +95,7 @@ struct MessageText: View {
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
+        LinkColour.mark(&out)                                          // links blue, names not (MB-803)
         return out
     }
 

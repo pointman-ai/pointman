@@ -102,7 +102,7 @@ struct SignInProblemView: View {
                 .accessibilityIdentifier("sign-in-problem")
             HStack(spacing: Space.l) {
                 if problem.offersConsole {
-                    Link("Open \(AccountsConfig.console.host() ?? "the console")", destination: AccountsConfig.console)
+                    Link("Open \(AccountsConfig.console.host() ?? "the console")", destination: AccountsConfig.console).tint(Tone.new)
                 }
                 switch problem {
                 case .full, .unverified, .noWorkspaces:

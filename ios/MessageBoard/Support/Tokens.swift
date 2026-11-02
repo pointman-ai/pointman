@@ -257,6 +257,48 @@ private struct InkButton: ViewModifier {
     }
 }
 
+/// A switch in the chrome's colour (MB-803; loupe, thread 31543 [31752]): on, its track is the chrome (Night and Day's
+/// highlight, white by night and black by day) and its knob the sky's colour, as Geist's own switch, since the system's
+/// white knob vanishes on a white track; off, as the system draws it. Never blue or green for on: both mean something.
+/// A theme without its own chrome keeps the system's switch, in its accent.
+struct ChromeSwitch: ToggleStyle {
+    /// the theme sets its own chrome
+    let own: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if own {
+            ChromeSwitchRow(configuration: configuration)
+        } else {
+            Toggle(configuration).toggleStyle(.switch)
+        }
+    }
+}
+
+private struct ChromeSwitchRow: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let on = configuration.isOn
+        HStack {
+            configuration.label
+            Spacer(minLength: Space.s)
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule().fill(on ? AnyShapeStyle(Tone.highlight) : AnyShapeStyle(Color.primary.opacity(0.16)))
+                Circle().fill(on ? AnyShapeStyle(SkyEdge.topEdge) : AnyShapeStyle(Color.white))
+                    .shadow(color: .black.opacity(on ? 0 : 0.2), radius: 2, y: 1)
+                    .padding(2)
+            }
+            .frame(width: 51, height: 31)
+            .opacity(enabled ? 1 : 0.4)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { configuration.isOn.toggle() } }
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }   // a switch to VoiceOver and UI tests
+    }
+}
+
 extension View {
     /// An icon button's target on the Mac: at least 24 × 24 pt, a soft highlight while the pointer
     /// is over it, and the hand cursor (ui-rules.md, rule 2). Nothing changes on the phone.

@@ -26,7 +26,7 @@ struct NewPostsDivider: View {
     var body: some View {
         HStack(spacing: 8) {
             Rectangle().fill(Tone.new.opacity(0.7)).frame(height: 1)
-            Text("\(count) new").font(.caption.weight(.bold)).foregroundStyle(.tint).fixedSize()
+            Text("\(count) new").font(.caption.weight(.bold)).foregroundStyle(Tone.new).fixedSize()
         }
         #if os(macOS)
         .padding(.horizontal, 16)

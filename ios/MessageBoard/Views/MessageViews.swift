@@ -85,6 +85,7 @@ struct MessageText: View {
         var out = (try? AttributedString(markdown: timed, options: opts)) ?? AttributedString(text)
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
+        LinkColour.mark(&out)                                          // links blue, names not (MB-803)
         return out
     }
 
@@ -339,7 +340,7 @@ struct MessageRow: View {
                                 Text(Fmt.ago(t)).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                         }
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Tone.new)
                     }
                     .buttonStyle(.plain)
                 }

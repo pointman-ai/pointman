@@ -134,7 +134,7 @@ struct FailedLine: View {
                 } label: {
                     if trying { MarkLoader().controlSize(.small) } else { Text("Try again").fontWeight(.semibold) }
                 }
-                .buttonStyle(.borderless).foregroundStyle(.tint).clickable()
+                .buttonStyle(.borderless).foregroundStyle(Tone.new).clickable()
                 #if os(iOS)
                 .frame(minHeight: 44)
                 #endif
@@ -232,7 +232,7 @@ struct LoadFailedRow: View {
             } label: {
                 if trying { MarkLoader().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
             }
-            .buttonStyle(.borderless).foregroundStyle(.tint).clickable()
+            .buttonStyle(.borderless).foregroundStyle(Tone.new).clickable()
             #if os(iOS)
             .frame(minWidth: 44, minHeight: 44)
             #endif
@@ -262,7 +262,7 @@ struct StaleBanner: View {
             } label: {
                 if trying { MarkLoader().controlSize(.small) } else { Text("Retry").fontWeight(.semibold) }
             }
-            .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
             #if os(iOS)
             .frame(minWidth: 44, minHeight: 44)
             #endif

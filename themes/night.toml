@@ -20,6 +20,7 @@ track = "#FFFFFF29"
 [hues]
 accent = "#0A72EF"
 highlight = "#FFFFFF"
+chrome = "#FFFFFF"
 alert = "#E5484D"
 warm = "#FFB224"
 done = "#30A46C"

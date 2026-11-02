@@ -49,6 +49,8 @@
     {"name": "a layer kind that's a list", "from": "kind = \"stars\"", "to": "kind = [\"stars\"]", "problems": [{"path": "scene.layer[1].kind", "line": 59}]},
     {"name": "a layer kind that's a table", "from": "kind = \"stars\"", "to": "kind = { a = 1 }", "problems": [{"path": "scene.layer[1].kind", "line": 59}]},
     {"name": "a number that's infinite", "from": "\nx = 0.5", "to": "\nx = inf", "problems": [{"path": "scene.layer[0].x", "line": 51}]},
-    {"name": "a number that isn't one", "from": "\nx = 0.5", "to": "\nx = nan", "problems": [{"path": "scene.layer[0].x", "line": 51}]}
+    {"name": "a number that isn't one", "from": "\nx = 0.5", "to": "\nx = nan", "problems": [{"path": "scene.layer[0].x", "line": 51}]},
+    {"name": "a chrome colour for the toolbar, tabs and switches", "from": "highlight = \"#00E5FF\"", "to": "highlight = \"#00E5FF\"\nchrome = \"#00E5FF\"", "problems": []},
+    {"name": "a chrome that isn't a colour", "from": "highlight = \"#00E5FF\"", "to": "highlight = \"#00E5FF\"\nchrome = \"blue\"", "problems": [{"path": "hues.chrome", "line": 21}]}
   ]
 }

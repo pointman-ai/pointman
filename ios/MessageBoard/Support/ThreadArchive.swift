@@ -221,7 +221,7 @@ struct ArchivedBar: View {
                 Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
                 Button("Unarchive") { model.archive(thread, channel: channel, false) }
                     .buttonStyle(.plain).clickable()
-                    .foregroundStyle(.tint).fontWeight(.semibold)
+                    .foregroundStyle(Tone.new).fontWeight(.semibold)
                     .disabled(model.archives.isGoing(thread))
                     .help(Keys.shared.hint("Unarchive: open it for posts again", "thread.archive"))
                     .accessibilityIdentifier("unarchive")

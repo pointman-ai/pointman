@@ -149,7 +149,7 @@ struct DecisionCard: View {
                     #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
             .padding(.leading, 8)
         }
     }
@@ -257,7 +257,7 @@ struct DecisionCard: View {
     }
 
     private func wordsLabel(_ title: String) -> some View {
-        Text(title).font(.callout.weight(.medium)).foregroundStyle(.tint)
+        Text(title).font(.callout.weight(.medium)).foregroundStyle(Tone.new)
             #if os(iOS)
             .frame(minHeight: 44)
             #endif

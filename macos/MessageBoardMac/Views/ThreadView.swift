@@ -627,7 +627,7 @@ struct ThreadView: View {
         } label: {
             Label("Show \(min(start, Self.window)) earlier posts", systemImage: "arrow.up")
         }
-        .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+        .font(.footnote.weight(.semibold)).foregroundStyle(Tone.new)
         .buttonStyle(.plain).clickable()
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
