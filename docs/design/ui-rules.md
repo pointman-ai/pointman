@@ -76,6 +76,22 @@ with a shape or a word beside it (◆ needs you, ✕ failed, ◌ working, ● un
   so a late pill is warm's tint.
 - No colour on chrome, headers, avatars, others' @names, pins (grey) or what's only selected (the highlight).
 
+## Type: Geist and Geist Mono
+
+Both apps draw in Geist, and in Geist Mono for labels, numbers, times, code and machine names (brand v2, MB-800;
+`ios/MessageBoard/Support/Type.swift`, the faces in `ios/Fonts`). SwiftUI's text styles are Geist's: `.font(.body)`,
+`.font(.caption)` and the rest take the brand's face, size and weight, Dynamic Type scales them on iOS and AppZoom on the
+Mac. Footnote, caption and caption2 are Geist Mono.
+
+- **Monospaced:** `.font(.mono(.callout))`, never `.monospaced()`, which swaps in SF Mono.
+- **A size of its own:** `.sans(size:)` or `.mono(size:)` for text; `.system(size:)` only sizes an SF Symbol.
+- **Small buttons:** a `.controlSize(.small)` button names its font, `.font(.smallControl)`: the root font would draw it
+  at body size.
+- **Titles, names, post bodies and section labels:** `.typeStyle(_:)` adds the style's tracking and line height, and
+  `label`'s capitals.
+- A theme's own `font` still wins (Hackerman is Geist Mono throughout). A test target gets the app's styles from
+  `TypeShadows.swift`, a copy of Type.swift's list: change both together.
+
 ## The mark and its dots
 
 The mark's five dots (brand v1, James, thread 7991 [8899]; brand v2's shape, route A "Point") are the system's
