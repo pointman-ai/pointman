@@ -15,9 +15,10 @@ uv sync                                  # the environment, from uv.lock
 ## The seam
 
 The node owns who's in a call: members, joined, left, floor, the blocks shown and `ended`, and each device's
-replay. The engine owns the sound: listening, captions, `speaking`, the voices and barge-in. Ids may come bare
-(`"pane_4"`) or as protobuf JSON (`{"value": "pane_4"}`); the engine sends them as protobuf JSON, as a node and an
-extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
+replay. The engine owns the sound: listening, captions, `speaking`, the voices and barge-in. The node's `engine.*`
+params name things bare (`"pane_4"`, `"research"`); `pane.*` and `agents.*` carry references as protobuf JSON, as a
+node and an extension do (call.md meanings and shapes): a pane or a live session as `{"id": "pane_4"}`, an agent as
+`{"name": "research"}` (TYPES-20's PaneRef, RunRef and MemberRef). The engine reads and sends those shapes only.
 
 **The node asks** (each answered `{}` unless said; an error carries why):
 
@@ -53,7 +54,7 @@ extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
 
 | Method | Params | Answer |
 |---|---|---|
-| `agents.join` | `{agent: {handle}, pane, instructions, effort: "EFFORT_LOW"}` | `{live, voice, voiceSpeed}` |
+| `agents.join` | `{agent: {name}, pane: {id}, instructions, effort: "EFFORT_LOW"}` | `{live, voice, voiceSpeed}` |
 | `agents.say` | `{live, text, fromMs?, toMs?}` | `{}` |
 | `agents.interrupt` | `{live}` | `{}` |
 | `agents.leave` | `{live}` | `{}` |
