@@ -1462,7 +1462,7 @@ struct WorkflowLogPage: View {
                     Text(WorkflowLogLinks.linked(Workflows.stepLine(e.error ?? e.did ?? Workflows.stepName(e.kind))))
                         .font(.callout).foregroundStyle(e.error == nil ? .primary : Tone.needsYou)
                     Spacer(minLength: 0)
-                    if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.caption).foregroundStyle(.tertiary) }
+                    if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.mono(.caption)).foregroundStyle(.tertiary) }
                 }
             }
             // why it failed shows once: on the step that failed, else (a run that failed between steps) under the run

@@ -437,11 +437,11 @@ struct ThreadRow: View {
                         .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize {
-                        Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 if typeSize.isAccessibilitySize {             // the largest sizes: under the title
-                    Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
                 if let sync = thread.sync {
                     Label("Auto-synced from \(sync.path)", systemImage: "arrow.triangle.2.circlepath")
@@ -452,7 +452,7 @@ struct ThreadRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text("#\(String(thread.id))").monospacedDigit().accessibilityIdentifier("thread-number").fixedSize()
+                    Text("#\(String(thread.id))").font(.mono(.caption)).accessibilityIdentifier("thread-number").fixedSize()
                     if thread.replyCount > 0 {
                         Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon).fixedSize()
                             .accessibilityLabel("\(thread.replyCount) repl\(thread.replyCount == 1 ? "y" : "ies")")
@@ -1885,7 +1885,7 @@ struct InboxRow: View {
                     (Text(Image(systemName: icon)).foregroundStyle(InboxWhy.tone(item.why)) + Text(" " + label))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(spacing: 5) {
-                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                         if item.unread { UnreadDot() }
                     }
                 } else {
@@ -1893,12 +1893,12 @@ struct InboxRow: View {
                         Image(systemName: icon).font(.caption2).foregroundStyle(InboxWhy.tone(item.why))
                         Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                         Spacer()
-                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                         if item.unread { UnreadDot() }
                     }
                 }
                 if let title = item.threadTitle {
-                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
+                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body)).foregroundStyle(.secondary))
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
@@ -2099,7 +2099,7 @@ struct ThreadPicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).lineLimit(1)
-                            Text("#\(String(t.id)) · \(Fmt.ago(t.lastPostAt))").font(.caption2).foregroundStyle(.secondary)
+                            Text("#\(String(t.id)) · \(Fmt.ago(t.lastPostAt))").font(.mono(.caption2)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if threadId == t.id { Image(systemName: "checkmark").foregroundStyle(.tint) }

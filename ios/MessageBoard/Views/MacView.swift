@@ -173,13 +173,13 @@ struct MacView: View {
                 HStack(spacing: 10) {
                     StatusDot(online: agent.online)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(agent.info.hostname ?? agent.name).font(.headline)
+                        Text(agent.info.hostname ?? agent.name).font(.mono(.headline))
                         Text(agent.online ? "Online · checked in \(Fmt.ago(agent.lastSeen))" : "Offline · last seen \(Fmt.ago(agent.lastSeen))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if let gb = agent.info.diskFreeGb {
-                        Text("\(Int(gb)) GB free").font(.caption).foregroundStyle(gb < 20 ? Tone.warm : .secondary)
+                        Text("\(Int(gb)) GB free").font(.mono(.caption)).foregroundStyle(gb < 20 ? Tone.warm : .secondary)
                     }
                 }
                 if let q = agent.info.queue {
@@ -329,7 +329,7 @@ struct RequestRow: View {
                     let machine = model.machine(ofNode: node)
                     RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
                 }
-                Text(Fmt.ago(request.createdAt)).font(.caption2).foregroundStyle(.secondary)
+                Text(Fmt.ago(request.createdAt)).font(.mono(.caption2)).foregroundStyle(.secondary)
             }
             if request.status == "running", let p = request.progress {
                 DotProgress(value: p / 100)
@@ -531,7 +531,7 @@ struct RunRow: View {
                 Text(detail).font(.caption).foregroundStyle(run.status == "failed" ? Tone.needsYou : .secondary).lineLimit(2)
             }
             Spacer()
-            Text(Fmt.ago(run.startedAt)).font(.caption2).foregroundStyle(.secondary)
+            Text(Fmt.ago(run.startedAt)).font(.mono(.caption2)).foregroundStyle(.secondary)
         }
         Group {
             if let thread = run.threadId {         // at the post that started it, where a run's link opens (MB-610, MB-660)

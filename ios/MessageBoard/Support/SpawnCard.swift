@@ -126,7 +126,7 @@ struct SpawnCard: View {
             }
             Spacer(minLength: 0)
             if let date {
-                Text(Fmt.time(date)).font(.caption2).foregroundStyle(.tertiary).fixedSize().layoutPriority(2)
+                Text(Fmt.time(date)).font(.mono(.caption2)).foregroundStyle(.tertiary).fixedSize().layoutPriority(2)
             }
             if folds {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)

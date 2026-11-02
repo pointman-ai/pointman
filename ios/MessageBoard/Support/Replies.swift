@@ -416,7 +416,7 @@ struct FollowRow: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Fmt.ago(latest.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(Fmt.ago(latest.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary).fixedSize()
                     if follow.unread > 0 {
                         Text("\(follow.unread)").font(.caption2.weight(.bold)).monospacedDigit()
                             .foregroundStyle(Tone.ink)

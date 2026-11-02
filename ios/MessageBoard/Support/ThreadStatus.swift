@@ -548,7 +548,7 @@ struct RunHistory: View {
 
     private func stepRow(_ step: RunStep, latest: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.caption.monospacedDigit())
+            Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.mono(.caption))
                 .foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 // what it names (a task, a thread, a file, a page) opens (MB-660)

@@ -72,7 +72,7 @@ struct NeedsYouRow: View {
                      + Text(" " + label).fontWeight(.semibold)
                      + Text(" " + where_))
                         .font(.caption).foregroundStyle(.secondary)
-                    if let at { Text(Fmt.ago(at)).font(.caption).foregroundStyle(.secondary) }
+                    if let at { Text(Fmt.ago(at)).font(.mono(.caption)).foregroundStyle(.secondary) }
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: icon).font(.caption2).foregroundStyle(tint)
@@ -82,7 +82,7 @@ struct NeedsYouRow: View {
                         Spacer(minLength: 4)
                         // whole, on one line: in a narrow card (Today beside a hidden sidebar) it broke into "55 min" over
                         // "ago" while the channel kept its room
-                        if let at { Text(Fmt.ago(at)).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
+                        if let at { Text(Fmt.ago(at)).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
                     }
                 }
                 Text(title).fontWeight(.semibold)
@@ -298,7 +298,7 @@ struct NeedsRecordRow: View {
             (Text(record.stateLabel).fontWeight(.semibold) + Text(record.kindWords.map { " · \($0)" } ?? ""))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 4)
-            Text(Fmt.ago(record.updatedAt)).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Text(Fmt.ago(record.updatedAt)).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
         }
     }
 

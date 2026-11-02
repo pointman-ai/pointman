@@ -158,7 +158,7 @@ struct ProfileView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(post.threadTitle ?? "Thread \(post.threadId)").font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Text(Fmt.ago(post.message.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(post.message.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
                 let place = post.channel.map { "#\($0)" } ?? "Direct message"
                 RefLink(RefTarget.channel(post.message.channelId, name: place).url) {    // its channel, a tap of its own (MB-660)

@@ -623,7 +623,7 @@ private struct PaneList: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(color.opacity(Fill.chip), in: Capsule())
             } else if let at = TodayText.date(item.at) {
-                Text(Fmt.ago(at.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary)
+                Text(Fmt.ago(at.timeIntervalSince1970)).font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)

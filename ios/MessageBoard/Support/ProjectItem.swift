@@ -857,7 +857,7 @@ struct TaskPostsSection: View {
                         Text(e.message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text("in \(e.threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: Space.xs)
-                        Text(Fmt.ago(e.message.createdAt)).font(.caption).foregroundStyle(.tertiary).fixedSize()
+                        Text(Fmt.ago(e.message.createdAt)).font(.mono(.caption)).foregroundStyle(.tertiary).fixedSize()
                     }
                     Text(Replies.quoteText(Replies.quote(of: e.message))).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(2).multilineTextAlignment(.leading)
