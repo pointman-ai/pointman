@@ -355,7 +355,7 @@ struct TraceNavigator: View {
                     HStack(spacing: 4) { Circle().fill(Tone.working).frame(width: 6, height: 6); Text("Live") }
                         .font(.caption.weight(.semibold)).foregroundStyle(Tone.working)
                 } else if let end = item.end {
-                    Text(Fmt.ago(end.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(Fmt.ago(end.timeIntervalSince1970)).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()

@@ -149,7 +149,7 @@ struct MachineRow: View {
             Circle().fill(agent.online ? Tone.done : Tone.needsYou).frame(width: 9, height: 9)
                 .accessibilityLabel(agent.online ? "online" : "offline")
             VStack(alignment: .leading, spacing: 2) {
-                Text(agent.info.hostname ?? agent.name).fontWeight(.semibold)
+                Text(agent.info.hostname ?? agent.name).font(.mono(.body)).fontWeight(.semibold)
                 Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if typeSize.isAccessibilitySize { disk }    // the largest sizes: under, not beside
             }
@@ -164,7 +164,7 @@ struct MachineRow: View {
 
     @ViewBuilder private var disk: some View {
         if let gb = agent.info.diskFreeGb {
-            Text("\(Int(gb)) GB free").font(.caption.monospacedDigit())
+            Text("\(Int(gb)) GB free").font(.mono(.caption))
                 .foregroundStyle(gb < MachineHealth.lowDiskGb ? Tone.needsYou : .secondary)
         }
     }

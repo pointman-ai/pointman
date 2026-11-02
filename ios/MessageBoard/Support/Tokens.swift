@@ -164,7 +164,7 @@ struct CountBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(tone == Tone.needsYou ? Tone.alertInk : Tone.ink)
+            .font(.mono(.caption2).weight(.bold)).foregroundStyle(tone == Tone.needsYou ? Tone.alertInk : Tone.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(tone, in: Capsule())
             .fixedSize()

@@ -674,7 +674,7 @@ struct InstalledExtensionRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                     Text(ext.name).font(.body.weight(.semibold)).lineLimit(1)
                     if let version = ExtensionList.version(ext) {
-                        Text(version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                        Text(version).font(.mono(.caption)).foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: Space.xs)
                     if working {

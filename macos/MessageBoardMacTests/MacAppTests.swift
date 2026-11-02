@@ -1204,6 +1204,8 @@ final class SidebarFoldTests: XCTestCase {
         for (name, id) in themes {
             let theme = try XCTUnwrap(ThemeRegistry.shared.theme(id), id)
             let accent = theme.hues.accent
+            TypeLook.shared.use(theme.font)                       // its type in every style (Type.swift), as lookPalette sets it
+            defer { TypeLook.shared.use(nil) }
             for style in PaneStyle.allCases {
                 let rows = VStack(alignment: .leading, spacing: 0) {
                     Text(name == "hackerman" ? "board-eng" : "UI/UX").font(.title3.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 10)

@@ -6,7 +6,8 @@ import UIKit
 import AppKit
 #endif
 
-// Brand v2's type (MB-800): Geist for words, Geist Mono for labels, numbers, times, code and machine names
+// Brand v2's type (MB-800): Geist for words, captions included (with tabular digits), Geist Mono for section labels and
+// for data: times, durations, badges' counts, versions, sizes, machine names, #channel and post refs, code
 // (board-docs/brand-v2/route-a/system/tokens.json, type.styles). Both apps bundle the faces: ios/Fonts, made by
 // ios/Tools/make-fonts.py, one family name per typeface so `.weight()`, `.bold()` and markdown's bold find each face.
 // Shared with the Mac (SwiftUI only).
@@ -21,7 +22,9 @@ import AppKit
 //
 // - Tracking and line height aren't a font's: `.typeStyle(_:)` sets them with the font where they show most (titles,
 //   names, post bodies, section labels).
-// - Monospaced text is `.mono(.callout)`, never `.monospaced()`: SwiftUI's swaps Geist for SF Mono.
+// - Data is `.mono(.caption)`, never `.monospaced()` (SwiftUI's swaps Geist for SF Mono), on a Text that is only data
+//   (a row's time, the run line, CountBadge, a machine's name, RefChip's #channel or post): a line that mixes words and
+//   data stays Geist. Prose is never Mono; a missed data site falls back to Geist with aligned digits.
 // - `.system(size:)` stays for SF Symbols only; text at a size of its own (an avatar's initials) is `.sans(size:)`.
 
 enum TypeStyle: CaseIterable, Sendable {
@@ -63,9 +66,12 @@ enum TypeStyle: CaseIterable, Sendable {
     }
 
     /// Geist Mono (else Geist)
-    var mono: Bool {
+    var mono: Bool { self == .label }
+
+    /// tabular digits, so times and counts in a caption line up though it's Geist
+    var tabular: Bool {
         switch self {
-        case .footnote, .caption, .caption2, .label: true
+        case .footnote, .caption, .caption2: true
         default: false
         }
     }
@@ -137,7 +143,8 @@ enum TypeStyle: CaseIterable, Sendable {
 
     fileprivate static func font(_ family: String, _ style: TypeStyle) -> Font {
         _ = Typeface.loaded
-        let font = Font.custom(family, size: style.size, relativeTo: style.relative)
+        let custom = Font.custom(family, size: style.size, relativeTo: style.relative)
+        let font = style.tabular ? custom.monospacedDigit() : custom
         return style.weight == .regular ? font : font.weight(style.weight)
     }
 }
@@ -198,7 +205,7 @@ enum Typeface {
     /// 1000), or about the system font's.
     var natural: CGFloat { design == nil || design == .monospaced ? 1.3 : 1.2 }
 
-    /// every style in Geist (its mono ones in Geist Mono), and every style in Geist Mono
+    /// every style in Geist (`label` in Geist Mono), and every style in Geist Mono
     private static let geist = Dictionary(uniqueKeysWithValues: TypeStyle.allCases.map {
         ($0, TypeStyle.font($0.mono ? Typeface.mono : Typeface.sans, $0))
     })

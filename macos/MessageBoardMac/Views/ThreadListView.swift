@@ -362,7 +362,7 @@ struct ThreadRow: View {
                         .accessibilityLabel(label)             // the whole row, shown or not
                     Spacer(minLength: 6)
                     ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
-                    Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                         .accessibilityHidden(true)             // in the label
                 }
                 if let sync = thread.sync {
@@ -375,7 +375,7 @@ struct ThreadRow: View {
                     Spacer(minLength: 0)
                     if showsDetails {
                         Group {
-                            Text("#\(String(thread.id))").monospacedDigit()
+                            Text("#\(String(thread.id))").font(.mono(.caption))
                             if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                             if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                         }
@@ -1050,11 +1050,11 @@ struct InboxRow: View {
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary).fixedSize()
                     if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
-                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
+                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body)).foregroundStyle(.secondary))
                         .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)

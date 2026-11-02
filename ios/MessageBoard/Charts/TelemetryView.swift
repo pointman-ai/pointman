@@ -417,7 +417,7 @@ struct AgentEventRow: View {
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: Space.s)
-            Text(Self.time(e.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Text(Self.time(e.at)).font(.mono(.caption)).foregroundStyle(.secondary)
         }
         .padding(.vertical, Space.xs)
         .contentShape(Rectangle())

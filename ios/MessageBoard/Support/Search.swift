@@ -437,11 +437,11 @@ struct SearchHitRow: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize, let post = hit.post {
-                        Text(Fmt.ago(post.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(post.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 if typeSize.isAccessibilitySize, let post = hit.post {
-                    Text(Fmt.ago(post.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(post.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
                 if let post = hit.post {
                     (Text(who(post) + ": ") + Text(BoardSearch.snippet(post.body, words: words)))
@@ -455,7 +455,7 @@ struct SearchHitRow: View {
                         #if os(macOS)
                         .help("Open \(channel)")
                         #endif
-                    Text("#\(hit.thread)").monospacedDigit().fixedSize()
+                    Text("#\(hit.thread)").font(.mono(.caption)).fixedSize()
                     if hit.matches > 1 { Text("\(hit.matches) posts match").fixedSize() }
                 }
                 .font(.caption).foregroundStyle(.secondary)

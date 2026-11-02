@@ -63,7 +63,7 @@ struct AudioScrubber: View {
             }
             .frame(height: 110)
             HStack {
-                Text(Fmt.timecode(player.time)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.time)).font(.mono(.caption))
                 Spacer()
                 Button { player.seek(max(0, player.time - 5)) } label: { Image(systemName: "gobackward.5") }
                 Button { player.toggle() } label: {
@@ -71,7 +71,7 @@ struct AudioScrubber: View {
                 }
                 Button { player.seek(min(player.duration, player.time + 5)) } label: { Image(systemName: "goforward.5") }
                 Spacer()
-                Text(Fmt.timecode(player.duration)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.duration)).font(.mono(.caption))
             }
             .foregroundStyle(.primary)
         }

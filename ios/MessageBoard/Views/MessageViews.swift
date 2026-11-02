@@ -243,7 +243,7 @@ struct MessageRow: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                 if message.editedAt != nil && !message.isDailies {
                     Text("edited").font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -335,7 +335,7 @@ struct MessageRow: View {
                             Text("\(message.replyCount) repl\(message.replyCount == 1 ? "y" : "ies")")
                                 .font(.caption.weight(.semibold))
                             if let t = message.lastReplyAt {
-                                Text(Fmt.ago(t)).font(.caption).foregroundStyle(.secondary)
+                                Text(Fmt.ago(t)).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                         }
                         .foregroundStyle(.tint)
@@ -676,7 +676,7 @@ struct AttachmentCard: View {
         .overlay(alignment: .topTrailing) { if inline, let playing { ExpandFileButton(route: attachment.route(in: playing)) } }
         .overlay(alignment: .bottomTrailing) {
             if let d = v?.duration, shows != "image", !started {
-                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                Text(Fmt.timecode(d)).font(.mono(.caption2).weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
             }
@@ -1167,7 +1167,7 @@ struct WorkingRow: View {
                             Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         } else {
-                            Text(detail(pace)).font(.caption.monospacedDigit())
+                            Text(detail(pace)).font(.mono(.caption))
                                 .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         }

@@ -225,7 +225,7 @@ struct MessageRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             profileLink { Text(message.author?.name ?? "Someone").font(.headline).tracking(TypeStyle.headline.kern) }
             if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
-            Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+            Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                 .help(hovering ? message.date.formatted(date: .complete, time: .shortened) : "")
             if message.editedAt != nil && !message.isDailies {
                 Text("edited").font(.caption2).foregroundStyle(.tertiary)
@@ -254,7 +254,7 @@ struct MessageRow: View {
                 // a ZStack, not a Group: an empty Group drops its frame, and the words then sat under the face at rest
                 // and jumped 44 pt on hover, moving every row below (MB-754)
                 ZStack {
-                    if hovering { Text(Fmt.time(message.date)).font(.caption2).foregroundStyle(.tertiary) }
+                    if hovering { Text(Fmt.time(message.date)).font(.mono(.caption2)).foregroundStyle(.tertiary) }
                 }
                 .frame(width: 34).padding(.top, 3)
             }
@@ -772,7 +772,7 @@ struct AttachmentCard: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let d = v?.duration, shows != "image", !started {
-                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                Text(Fmt.timecode(d)).font(.mono(.caption2).weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
             }
@@ -1802,7 +1802,7 @@ struct WorkingRow: View {
                     if let status, warm {
                         Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
                     } else {
-                        Text(detail(pace)).font(.caption.monospacedDigit())
+                        Text(detail(pace)).font(.mono(.caption))
                             .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                     }
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }

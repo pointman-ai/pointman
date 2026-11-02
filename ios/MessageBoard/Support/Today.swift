@@ -694,7 +694,7 @@ struct TodayDoneRow: View {
             Spacer(minLength: Space.s)
             if let at {
                 Text(at.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, Space.xs)
@@ -728,7 +728,7 @@ struct TodayClosedRow: View {
             }
             if let at {
                 Text(at.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, Space.xs)
@@ -784,7 +784,7 @@ struct WorkingNowSheet: View {
                             }
                             Spacer(minLength: Space.s)
                             RefLink(RefTarget.run(run.id).url) {      // how long and how far: the run itself
-                                Text(run.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Text(run.detail).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                             #if os(macOS)
                             .help("Open the run")
