@@ -78,12 +78,14 @@ with a shape or a word beside it (◆ needs you, ✕ failed, ◌ working, ● un
 
 ## Type: Geist and Geist Mono
 
-Both apps draw in Geist, and in Geist Mono for labels, numbers, times, code and machine names (brand v2, MB-800;
-`ios/MessageBoard/Support/Type.swift`, the faces in `ios/Fonts`). SwiftUI's text styles are Geist's: `.font(.body)`,
-`.font(.caption)` and the rest take the brand's face, size and weight, Dynamic Type scales them on iOS and AppZoom on the
-Mac. Footnote, caption and caption2 are Geist Mono.
+Both apps draw in Geist, and in Geist Mono for data (brand v2, MB-800; `ios/MessageBoard/Support/Type.swift`, the faces
+in `ios/Fonts`). SwiftUI's text styles are Geist's: `.font(.body)`, `.font(.caption)` and the rest take the brand's face,
+size and weight, Dynamic Type scales them on iOS and AppZoom on the Mac. Captions are prose too, so footnote, caption and
+caption2 are Geist Sans with tabular digits; only `label` (the caps section labels) is Mono.
 
-- **Monospaced:** `.font(.mono(.callout))`, never `.monospaced()`, which swaps in SF Mono.
+- **Mono is for data only:** times, durations, counts, versions, sizes, machine names, `#channel`s and post numbers, and
+  code. Set it in the shared piece that draws the data (the row time, the run line, badges, the machine row), not site by
+  site: `.font(.mono(.caption))`, never `.monospaced()`, which swaps in SF Mono.
 - **A size of its own:** `.sans(size:)` or `.mono(size:)` for text; `.system(size:)` only sizes an SF Symbol.
 - **Small buttons:** a `.controlSize(.small)` button names its font, `.font(.smallControl)`: the root font would draw it
   at body size.
