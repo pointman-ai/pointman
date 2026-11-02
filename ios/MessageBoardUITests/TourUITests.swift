@@ -4,7 +4,8 @@ import XCTest
 /// and a channel, a thread with images and its long one, the composer's @ and / suggestions, Inbox,
 /// Projects, Machines and Settings, upright and on its side. Screenshots are the test's attachments.
 /// `TEST_RUNNER_TOUR_TEXT` sets the text size (a UIContentSizeCategory name, e.g.
-/// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's. The board
+/// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's, and `TEST_RUNNER_TOUR_LOOK`
+/// a theme to show instead of Automatic's (an id: `dusk`, for MB-803's proof that another theme keeps its chrome). The board
 /// needs #general's "general topic 1" (with images), #pm-ios's "Long thread: 150 posts" and a member @bob.
 final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -24,6 +25,7 @@ final class TourUITests: XCTestCase {
         setSidebarItems(testedTabs, server: server, token: token)
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token]
         if let size = env["TOUR_TEXT"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        if let look = env["TOUR_LOOK"] { app.launchArguments += ["-look", look, "-themesEarned", look] }
         app.launch()
         return app
     }
