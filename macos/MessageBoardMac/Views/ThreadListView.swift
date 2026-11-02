@@ -1054,7 +1054,7 @@ struct InboxRow: View {
                     if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
-                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body)).foregroundStyle(.secondary))
+                    (Text(title) + Text(" ") + Text("#\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body)).foregroundStyle(.secondary))
                         .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)

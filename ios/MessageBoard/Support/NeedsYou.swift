@@ -22,6 +22,8 @@ struct NeedsYouRowBackground: View {
 
 struct NeedsYouRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// who you are: a mention of you in what they said is red, as in the thread (MentionsOfYou)
+    @Environment(AppModel.self) private var model: AppModel?
     /// who asked: their face, and their name before what they said
     let face: Member?
     let icon: String
@@ -88,7 +90,7 @@ struct NeedsYouRow: View {
                 Text(title).fontWeight(.semibold)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(face?.name ?? "Someone").fontWeight(.medium)
-                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(text))).foregroundStyle(.secondary))
+                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(text), me: model?.me?.handle)).foregroundStyle(.secondary))
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if let note {
                     Text(note)

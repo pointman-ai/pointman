@@ -43,7 +43,7 @@ struct AboutHeader: View {
             BrandLogo(.lockup, height: height)
                 .accessibilityAddTraits(.isHeader)
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                Text("Version \(version)").font(.footnote).foregroundStyle(.secondary)
+                (Text("Version ").font(.footnote) + Text(version).font(.mono(.footnote))).foregroundStyle(.secondary)   // a version is data: Mono
             }
         }
         .frame(maxWidth: .infinity)

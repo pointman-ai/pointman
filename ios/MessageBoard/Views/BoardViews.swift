@@ -1898,7 +1898,7 @@ struct InboxRow: View {
                     }
                 }
                 if let title = item.threadTitle {
-                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
+                    (Text(title) + Text(" ") + Text("#\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body).weight(.semibold)).foregroundStyle(.secondary))
                         .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
