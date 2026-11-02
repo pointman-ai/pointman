@@ -12,7 +12,7 @@ import XCTest
 // the app's any more. TodayFake makes the sections core would send for a TodayStateBefore.
 // Brand v2 (MB-800) changed Today's look on purpose, so it's mirrored here: Geist (the rings' numbers in its large
 // title, the date and section titles as section labels, times in Geist Mono), Waiting on you's cards lit
-// (NeedsYouLit), and a decision in Needs you's red.
+// (LitCardBefore, as NeedsYouLit), and a decision in Needs you's red.
 
 struct TodayStateBefore: Equatable, Codable {
     var needs: [NeedsYouItem] = []
@@ -233,7 +233,7 @@ struct TodayContentBefore: View {
                 Button { open(.thread(item.thread.id, focus: item.message.id)) } label: {
                     NeedsYouRowBefore(item: item)
                         .padding(Space.m)
-                        .background { NeedsYouLit() }
+                        .background { LitCardBefore() }
                 }
                 .buttonStyle(.plain)
                 // Done as on the Needs you page (James, 649 [6608]): right-click or a long press, and a swipe on iOS
@@ -275,6 +275,15 @@ struct TodayContentBefore: View {
                     .hoverTarget()
             }
         }
+    }
+}
+
+/// A Waiting on you card's ground, lit (brand v2): Needs you's tint and edge, as NeedsYouLit draws it.
+struct LitCardBefore: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        shape.fill(Tone.needsYou.opacity(Fill.needsCard))
+            .overlay(shape.strokeBorder(Tone.needsYou.opacity(Fill.needsEdge)))
     }
 }
 
