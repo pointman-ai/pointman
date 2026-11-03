@@ -6,7 +6,8 @@ agent asks for a secret, gives up access and revokes what it stored (ask_secret,
 import json
 
 from messageboard.server import db, names
-from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
+from tests.fake_waker import channel
+from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_secret_reveal import NAME, hello, in_background, signed, vault  # noqa: F401  (vault: a fixture)
 from tests.test_sign_ins import claim, finish, setup
 from tests.test_terminals import core, next_of, stream  # noqa: F401  (core: a fixture)
@@ -120,7 +121,7 @@ def test_what_the_typed_vault_routes_refuse(env):  # noqa: F811
         r = c.post(path, headers=app, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (body, r.text)
     assert c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"name": "K"}).status_code == 400   # the path names it
-    r = c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"expiresIn": "3600s", "thread": {"id": "thr_99999"}})
+    r = c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"expiresIn": "3600s", "channel": {"id": "ch_99999"}})
     assert r.status_code == 404                                                     # /v1's own check
 
 
@@ -225,21 +226,20 @@ def test_an_agent_gives_up_access_and_revokes_what_it_stored(env):  # noqa: F811
 def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     machines(env)
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                  json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
-    ask = {"why": "to read the dashboards", "thread": {"id": f"thr_{root}"}}
+    ch = f"ch_{channel(env['data'], 'Dashboards', 'james', '@scene build the Grafana board')}"
+    ask = {"why": "to read the dashboards", "channel": {"id": ch}}
     r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 200, r.text
     post = r.json()["post"]["id"]
     assert r.json() == {"post": {"id": post}}                            # (not in the vault yet)
-    card = newest(c, james, f"thr_{root}")
+    card = newest(c, james, ch)
     assert card["id"] == post and card["author"]["id"] == c.get("/v1/me", headers=scene).json()["me"]["id"]
     assert ask_of(card)["secret"]["name"] == "GRAFANA_API_KEY" and ask_of(card)["state"] == "STATE_OPEN"
     # one in the vault already asks whoever stored it to let it use it; one it has is refused
     app = stored(env, "DEER_API_KEY")
     r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 200 and r.json()["stored"] is True, r.text
-    assert text_of(newest(c, james, f"thr_{root}")).startswith("@james may I use **DEER_API_KEY**?")
+    assert text_of(newest(c, james, ch)).startswith("@james may I use **DEER_API_KEY**?")
     c.patch(f"{NEXT}/secrets/DEER_API_KEY", headers=app, json={"accessAdd": [{"name": "scene"}]})
     r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 400 and "you have DEER_API_KEY already" in r.json()["error"]["message"]
@@ -247,7 +247,7 @@ def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
     for who in (app, james):
         r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=who, json=ask)
         assert r.status_code == 403 and "for agents" in r.json()["error"]["message"], r.text
-    for body, field in (({**ask, "why": ""}, "why"), ({**ask, "why": "x" * 301}, "why"), ({"why": "x"}, "thread")):
+    for body, field in (({**ask, "why": ""}, "why"), ({**ask, "why": "x" * 301}, "why"), ({"why": "x"}, "channel")):
         r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (body, r.text)
     assert c.post(f"{NEXT}/secrets/-bad:ask", headers=scene, json=ask).status_code == 422

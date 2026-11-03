@@ -1,5 +1,5 @@
 """Permission rules in a machine's ~/.claude/settings.json (permissions.py, docs/dev/permissions.md; MB-335,
-core's part): a request is a card in its thread; an owner approves it signed by their device, core checks
+core's part): a request is a card in its channel; an owner approves it signed by their device, core checks
 the signature and sends that machine's node permission.add with it unchanged, and the node's answer
 marks the card and tells whoever asked."""
 
@@ -41,11 +41,11 @@ def studio(core):
 
 
 def ask(core, who=None, **over):
-    """scene (an agent on studio) asks for a rule in the thread: CreatePermission's answer. `over` gives fields in
+    """scene (an agent on studio) asks for a rule in the channel: CreatePermission's answer. `over` gives fields in
     standard JSON (list=None leaves the list out: the one the rule's form says, MB-722)."""
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking (cc @editor)",
-            "thread": {"id": core["thread"]}, **over}
+            "channel": {"id": core["channel"]}, **over}
     body = {k: v for k, v in body.items() if v is not None}
     return core["c"].post(f"{NEXT}/permissions", headers=who or core["scene"], json=body)
 
@@ -96,9 +96,9 @@ def permission(core, perm, who=None) -> dict:
 
 
 def posts(core) -> list[dict]:
-    """The thread's posts (ListPosts), oldest first, as the checks read them: the author's handle, the words and
+    """The channel's posts (ListPosts), oldest first, as the checks read them: the author's handle, the words and
     whom they mention, and its card's permission or choice (its ask block)."""
-    got = ok(core["c"].get(f"{NEXT}/posts", headers=core["james"], params={"thread": core["thread"], "limit": 100}))
+    got = ok(core["c"].get(f"{NEXT}/posts", headers=core["james"], params={"channel": core["channel"], "limit": 100}))
     out = []
     for p in got["posts"]:
         text = "\n\n".join(b["text"]["markdown"] for b in p.get("blocks", []) if "text" in b)
@@ -145,11 +145,11 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
         cmd = next_of(node, "command")
         assert cmd["kind"] == "permission.add" and cmd["machine"] == "studio"
         assert cmd["params"] == {"request": perm["id"], "rule": RULE, "list": "permissions.allow",
-                                 "file": FILE, "thread": core["n"], "handle": "scene", "signed": signed}      # unchanged
+                                 "file": FILE, "channel": core["n"], "handle": "scene", "signed": signed}     # unchanged
         e = event(app, "permission.updated")["event"]
         updated = e["permissionUpdated"]
         assert updated["permission"]["state"] == "STATE_APPROVED" and updated["post"]["id"] == card["id"]
-        assert e["thread"] == {"id": core["thread"]}
+        assert e["channel"] == {"id": core["channel"]}
         assert [b["ask"]["state"] for b in updated["post"]["blocks"]] == ["STATE_ANSWERED"]   # the card, as it is now
         assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(signs(perm)))}).status_code == 409   # once
 
@@ -168,7 +168,7 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
                for j in ok(c.get(f"{NEXT}/jobs", headers=james)).get("jobs", []))
     assert not [r for r in c.get("/api/requests", headers=james).json() if r["kind"].startswith("permission.")]
     shaped = {"request": {"id": perm["id"]}, "rule": RULE, "list": "permissions.allow", "file": FILE,
-              "thread": {"id": core["thread"]}, "askedBy": {"name": "scene"}, "signed": signed}   # well formed, and still no
+              "channel": {"id": core["channel"]}, "askedBy": {"name": "scene"}, "signed": signed}  # well formed, and still no
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": {"kind": "permission.add", "params": {"permissionAdd": shaped}}})
     assert r.status_code == 400 and "unknown kind" in r.text, r.text
     assert c.post("/api/requests", headers=james, json={"kind": "permission.add", "params": {}}).status_code == 400
@@ -296,7 +296,7 @@ def test_what_a_request_may_ask_for(core):
     assert ask(core, list="PERMISSION_LIST_AUTO_MODE_ENVIRONMENT",
                rule="This is a dev Mac: builds and tests are fine").status_code == 201
     assert ask(core, list="PERMISSION_LIST_DENY", rule="WebFetch").status_code == 201
-    assert ask(core, thread={"id": "thr_999999"}).status_code == 404
+    assert ask(core, channel={"id": "ch_999999"}).status_code == 404
     assert ask(core, why=" ").status_code == 400
     # a person names the machine; an agent's is where it runs unless it names one
     assert ask(core, who=james).status_code == 400
@@ -320,7 +320,7 @@ def test_an_agent_asks_through_mcp_with_a_list(core, studio):
     c, james, scene = core["c"], core["james"], core["scene"]
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     text, err = call(c, scene, "create_permission", rule=RULE, why="the Mac's key stops asking",
-                     thread=core["n"], list="allow")
+                     channel=core["channel"], list="allow")
     assert not err, text
     assert line(text, "id").startswith("perm_") and line(text, "machine") == f"studio ({studio['id']})", text
     [card] = [p for p in posts(core) if p["permission"]]
@@ -329,18 +329,18 @@ def test_an_agent_asks_through_mcp_with_a_list(core, studio):
     # without a list it's a card for its machine too (MB-722): the list the rule's form says
     words = "Merging a pull request another agent approved on the board"
     for rule in ("Bash(gh pr merge:*)", words):
-        text, err = call(c, scene, "create_permission", rule=rule, why="merge the release PR", thread=core["n"])
+        text, err = call(c, scene, "create_permission", rule=rule, why="merge the release PR", channel=core["channel"])
         assert not err, text
     cards = [p["permission"] for p in posts(core) if p["permission"]]
     assert [(p["rule"], p["list"], p["machine"]) for p in cards] == [
         (RULE, "permissions.allow", studio), ("Bash(gh pr merge:*)", "permissions.allow", studio),
         (words, "autoMode.allow", studio)]
     assert not [p for p in posts(core) if p["choice"]]                       # no "Allow for @scene" any more
-    text, err = call(c, scene, "create_permission", rule=RULE, why="x", thread=core["n"], list="nope")
+    text, err = call(c, scene, "create_permission", rule=RULE, why="x", channel=core["channel"], list="nope")
     assert err and "list" in text, text
     # an agent the board can't place: it says so
     sql(core, "UPDATE members SET wake_machine_id = NULL, spawned_machine_id = NULL, machine_id = NULL WHERE handle = 'scene'")
-    text, err = call(c, scene, "create_permission", rule="Read(~/y)", why="x", thread=core["n"], list="allow")
+    text, err = call(c, scene, "create_permission", rule="Read(~/y)", why="x", channel=core["channel"], list="allow")
     assert err and "machine" in text, text
 
 

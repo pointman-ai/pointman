@@ -17,8 +17,8 @@ from messageboard.server import db, names, vault
 from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_vault_node import Node, Pump
-from tests.fake_waker import open_run
-from tests.test_board import call, channel_id
+from tests.fake_waker import channel, kept, open_run, posts_in
+from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
 
@@ -48,12 +48,11 @@ def board(tmp_path, monkeypatch):
     mac = make_token(data, "mac", "agent")
     t = {h: make_token(data, h, "member", "agent") for h in ("scene", "editor", "thumbs")}
     james = make_token(data, "james", "member", "human")
-    general = channel_id(c, james, "general")
-    tid = c.post(f"/api/channels/{general}/threads", json={"title": "Keys", "body": "@scene @editor"},
-                 headers=james).json()["id"]
+    ch = channel(data, "Keys", "james", "@scene @editor")
+    first = kept(data, "SELECT MIN(id) FROM messages WHERE channel_id = ?", ch)
     as_session = {}
     for n, h in enumerate(("scene", "editor", "thumbs")):
-        open_run(data, h, tid, f"S{n}")
+        open_run(data, h, first, f"S{n}")
         # as `pointman mcp` sends them: the session, and the node vouching for it (whose machine is studio)
         as_session[h] = {**t[h], "X-MB-Session": f"S{n}", "X-MB-Machine": "studio",
                          "X-MB-Node": mac["Authorization"].split()[1]}
@@ -66,22 +65,22 @@ def board(tmp_path, monkeypatch):
             assert c.post("/api/machines/approve", headers=james, json={"machine": name}).status_code == 200
         return n
 
-    yield {"c": c, "app": app, "data": data, "tid": tid, "thr": f"thr_{tid}", "s": as_session, "t": t, "james": james,
+    yield {"c": c, "app": app, "data": data, "ch": ch, "channel": f"ch_{ch}", "s": as_session, "t": t, "james": james,
            "mac": mac, "node": node}
     c.__exit__(None, None, None)
 
 
 def test_a_key_goes_from_one_session_to_another_unseen(board):
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s, ch = board["c"], board["s"], board["ch"]
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
     text, err = call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"],
-                     to=["editor"], thread=board["thr"], text="For the TTS test", wait="0")
+                     to=["editor"], channel=board["channel"], text="For the TTS test", wait="0")
     # the Mac hasn't read it yet: its job, and no post
     assert not err and line(text, "share") == "sec_1" and line(text, "job").startswith("job_"), text
     assert "post:" not in text
     studio.poll()
-    post = c.get(f"/api/threads/{tid}", headers=board["james"]).json()["posts"][-1]
+    post = posts_in(c, board["data"], board["james"], ch)[-1]
     assert post["author"]["handle"] == "scene" and "🔑 Secret 1: **OPENAI_API_KEY**, for @editor" in post["body"]
     assert post["body"].startswith("For the TTS test") and KEY not in post["body"]
     # the board keeps only the seal
@@ -106,7 +105,7 @@ def test_the_tools_wait_for_the_mac(board):
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
     text, err = call(c, s["scene"], "share_secret", path="~/a/keys.env", keys=["OPENAI_API_KEY"], to=["editor"],
-                     thread=board["thr"], wait="15s")
+                     channel=board["channel"], wait="15s")
     timer.join()
     assert not err and line(text, "share") == "sec_1" and line(text, "post").startswith("post_"), text
     assert re.fullmatch(r"@editor \(mem_\d+\)", line(text, "to")) and "job:" not in text, text   # who can save it
@@ -124,15 +123,15 @@ def test_who_may_share_and_save(board):
     studio.files["~/a/.env"] = ENV
     # a header alone doesn't put a call on the Mac: it could copy any file anywhere
     text, err = call(c, {**board["t"]["scene"], "X-MB-Machine": "studio"}, "share_secret",
-                     path="~/a/.env", to=["editor"], thread=board["thr"], wait="0")
+                     path="~/a/.env", to=["editor"], channel=board["channel"], wait="0")
     assert err and "can't tell which machine" in text, text
     # nor a person's token, on no machine at all: ShareSecret is agents' (secrets_service.proto's callers)
-    text, err = call(c, board["james"], "share_secret", path="~/a/.env", to=["editor"], thread=board["thr"],
+    text, err = call(c, board["james"], "share_secret", path="~/a/.env", to=["editor"], channel=board["channel"],
                      wait="0")
     assert err and "share_secret is for agents" in text, text
-    text, err = call(c, s["scene"], "share_secret", path="~/a/.env", to=["nobody"], thread=board["thr"])
+    text, err = call(c, s["scene"], "share_secret", path="~/a/.env", to=["nobody"], channel=board["channel"])
     assert err and "no member nobody" in text, text
-    call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], thread=board["thr"], wait="0")
+    call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], channel=board["channel"], wait="0")
     studio.poll()
     # only whoever it's for (or the sharer) can save it
     text, err = call(c, s["thumbs"], "save_secret", share="sec_1", path="~/b/x.env")
@@ -145,7 +144,7 @@ def test_who_may_share_and_save(board):
     studio.files.clear()
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
-    text, err = call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], thread=board["thr"], wait="15s")
+    text, err = call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], channel=board["channel"], wait="15s")
     timer.join()
     assert err and "~/a/.env isn't a file" in text, text
     # expired
@@ -160,7 +159,7 @@ def test_secret_requests_are_for_their_machine_alone(board):
     c, s = board["c"], board["s"]
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
-    call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], thread=board["thr"], wait="0")
+    call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], channel=board["channel"], wait="0")
     # another machine's node doesn't pick it up
     laptop = board["node"]("laptop", token=make_token(board["data"], "laptop", "agent"))
     assert laptop.poll() == 0
@@ -194,7 +193,7 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
     text, err = call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"],
-                     to=["editor"], thread=board["thr"], wait="15s")
+                     to=["editor"], channel=board["channel"], wait="15s")
     timer.join()
     assert not err and line(text, "unsealed").startswith("linux"), text   # not approved for secrets yet
     assert c.get("/api/agent/secrets/1/seal", params={"machine": "linux"}, headers=linux_token).status_code == 404
@@ -208,7 +207,7 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
     text, _ = call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"],
-                   to=["editor"], thread=board["thr"], wait="15s")
+                   to=["editor"], channel=board["channel"], wait="15s")
     timer.join()
     assert line(text, "post").startswith("post_") and "unsealed" not in text, text
     got = c.get("/api/agent/secrets/2/seal", params={"machine": "linux"}, headers=linux_token)
@@ -234,7 +233,7 @@ def test_core_says_which_sealed_formats_each_machine_opens(board):
     timer = threading.Timer(0.5, studio.poll)
     timer.start()
     call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
-         thread=board["thr"], wait="15s")
+         channel=board["channel"], wait="15s")
     timer.join()
     seals = dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id WHERE x.secret_id = 1").fetchall())
     assert set(seals) == {"studio", "old"} and json.loads(sealing.unseal(seals["old"], old.key, 1)) == SHARED
@@ -258,14 +257,14 @@ def test_a_new_key_for_a_known_machine_needs_approving_again(board):
 
 
 def test_secrets_last_until_revoked_unless_stored_with_an_expiry(board):
-    c, s, tid = board["c"], board["s"], board["tid"]
+    c, s, ch = board["c"], board["s"], board["ch"]
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
     for expires_in in (None, "1h"):
         call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
-             thread=board["thr"], wait="0", **({"expires_in": expires_in} if expires_in else {}))
+             channel=board["channel"], wait="0", **({"expires_in": expires_in} if expires_in else {}))
         studio.poll()
-    posts = c.get(f"/api/threads/{tid}", headers=board["james"]).json()["posts"]
+    posts = posts_in(c, board["data"], board["james"], ch)
     assert "Expires" not in posts[-2]["body"] and posts[-1]["body"].endswith("Expires in 60 min.")
     conn = db.connect(board["data"] / "board.db")
     conn.execute("UPDATE secrets SET expires_at = 1 WHERE id = 2")
@@ -390,7 +389,7 @@ def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
     conn.execute("UPDATE machine_keys SET approved_key = NULL WHERE machine_id = (SELECT id FROM machines WHERE name = 'laptop')")
     conn.commit()
     with Pump(studio, laptop):
-        call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], thread=b["thr"], wait="15s")
+        call(c, s["scene"], "share_secret", path="~/a/.env", to=["editor"], channel=b["channel"], wait="15s")
         text, err = call(c, s["editor"], "save_secret", share="sec_1", path="~/b", wait="15s")
         assert err and "laptop isn't approved" in text, text
         assert c.post("/api/machines/approve", headers=b["james"], json={"machine": "laptop"}).status_code == 200
@@ -406,7 +405,7 @@ def test_a_session_cant_point_a_share_at_another_machine(board):
     board["node"]()                                      # studio's node, bound to studio
     lying = {**s["scene"], "X-MB-Machine": "laptop"}     # studio's node vouches; the header says laptop
     call(c, lying, "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["editor"],
-         thread=board["thr"], wait="0")
+         channel=board["channel"], wait="0")
     machines = [r[0] for r in db.connect(board["data"] / "board.db").execute(
         "SELECT (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'secret_read'")]
     assert machines == ["studio"]

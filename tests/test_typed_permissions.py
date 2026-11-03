@@ -1,5 +1,5 @@
 """Permission rules' calls from permissions_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's
-/v1 routes. A request is a card in its thread; an owner approves it signed by their device, or declines it, through
+/v1 routes. A request is a card in its channel; an owner approves it signed by their device, or declines it, through
 an app; a machine's rules are read by its node. Without a list, the rule's form says which list (MB-722)."""
 
 from tests.test_permissions import FILE, NODE, RULE, a_device, in_background, payload, sql
@@ -9,9 +9,9 @@ from tests.test_terminals import core, next_of, sign, stream  # noqa: F401  (cor
 NEXT = "/v1/workspaces/ws_1"
 
 
-def newest(c, who, thread) -> dict:
-    """A thread's newest post (ListPosts, newest first)."""
-    r = c.get(f"{NEXT}/posts", headers=who, params={"thread": thread, "order": "ORDER_NEWEST", "limit": 1})
+def newest(c, who, channel) -> dict:
+    """A channel's newest post (ListPosts, newest first)."""
+    r = c.get(f"{NEXT}/posts", headers=who, params={"channel": channel, "order": "ORDER_NEWEST", "limit": 1})
     assert r.status_code == 200, r.text
     return r.json()["posts"][0]
 
@@ -22,10 +22,10 @@ def ask_of(post) -> dict:
 
 
 def ask(core, who=None, **over):
-    """scene (an agent on studio) asks for a rule in the thread."""
+    """scene (an agent on studio) asks for a rule in the channel."""
     sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     body = {"rule": RULE, "list": "PERMISSION_LIST_ALLOW", "why": "the Mac's key stops asking",
-            "thread": {"id": core["thread"]}, **over}
+            "channel": {"id": core["channel"]}, **over}
     body = {k: v for k, v in body.items() if v is not None}   # (list=None: the list the rule's form says)
     return core["c"].post(f"{NEXT}/permissions", headers=who or core["scene"], json=body)
 
@@ -36,7 +36,7 @@ def test_a_rule_asked_approved_signed_and_declined_through_the_typed_routes(core
     r = ask(core)
     assert r.status_code == 201, r.text
     perm = r.json()["permission"]
-    card = newest(c, james, core["thread"])
+    card = newest(c, james, core["channel"])
     assert r.json()["post"] == {"id": card["id"]} and ask_of(card)["permission"]["id"] == perm["id"]
     assert perm["id"].startswith("perm_")
     asker = next(m for m in r.json()["linked"]["members"] if m["handle"] == "scene")
@@ -97,12 +97,12 @@ def test_what_a_machine_has_through_the_typed_route(core, studio):  # noqa: F811
 
 def test_what_a_typed_permission_request_may_ask_for(core):  # noqa: F811
     for over, field in (({"rule": ""}, "rule"), ({"rule": "x" * 1001}, "rule"), ({"why": ""}, "why"),
-                        ({"list": "PERMISSION_LIST_UNSPECIFIED"}, "list"), ({"thread": {"id": "868"}}, "thread"),
+                        ({"list": "PERMISSION_LIST_UNSPECIFIED"}, "list"), ({"channel": {"id": "868"}}, "channel"),
                         ({"machine": {"name": "x" * 129}}, "machine")):
         r = ask(core, **over)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (over, r.text)
     assert ask(core, list="permissions.allow").status_code == 400      # /v1's word isn't the enum's
-    assert ask(core, thread={"id": "thr_99999"}).status_code == 404
+    assert ask(core, channel={"id": "ch_99999"}).status_code == 404
     assert ask(core, who=core["mac"]).status_code == 403               # a node asks for nothing
     assert core["c"].get(f"{NEXT}/permissions/perm_99999", headers=core["james"]).status_code == 404
 
@@ -119,7 +119,7 @@ def test_without_a_list_a_rule_goes_in_the_list_its_form_says(core, studio):  # 
     assert {k: v for k, v in perm.items() if k != "id"} == {
         "rule": "Bash(gh pr view:*)", "list": "PERMISSION_LIST_ALLOW", "machine": studio, "file": FILE,
         "why": "to read the PR's checks", "askedBy": {"id": asker["id"], "name": "scene"}, "state": "STATE_OPEN"}
-    card = newest(c, james, core["thread"])
+    card = newest(c, james, core["channel"])
     assert r.json()["post"] == {"id": card["id"]} and ask_of(card)["permission"]["id"] == perm["id"]
     words = "Reading a pull request's checks on any of James's repos"
     r = ask(core, rule=words, list=None)
@@ -139,4 +139,4 @@ def test_without_a_list_a_rule_goes_in_the_list_its_form_says(core, studio):  # 
     assert ask(core, rule="Bash(ls:*)", list=None, machine={"name": "studio"}).status_code == 201
     r = ask(core, who=james, rule="Bash(ls -la:*)", list=None, machine={"name": "studio"})
     assert r.status_code == 201 and r.json()["permission"]["list"] == "PERMISSION_LIST_ALLOW", r.text
-    assert ask(core, who=scene, rule="Bash(ls:*)", list=None, thread={"id": "thr_99999"}).status_code == 404
+    assert ask(core, who=scene, rule="Bash(ls:*)", list=None, channel={"id": "ch_99999"}).status_code == 404
