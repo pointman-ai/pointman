@@ -329,10 +329,11 @@ def test_a_finish_token_works_once_and_not_after_10_minutes(monkeypatch):
 
     from messageboard.server import finishes
 
-    token = finishes.hold(finishes.ACCOUNT, 7, "c0de")
+    token = finishes.hold(finishes.ACCOUNT, 7, "c0de", extension="google", label="work", person="james")
     assert re.fullmatch(r"[A-Za-z0-9_-]{32}", token)                    # 24 random bytes, URL-safe
     assert finishes.take(token).code == "c0de" and finishes.take(token) is None
-    late, now = finishes.hold(finishes.MCP, "s" * 20, "c0de"), time.time()
+    late = finishes.hold(finishes.MCP, "s" * 20, "c0de", extension="sheep", label=None, person="james")
+    now = time.time()
     monkeypatch.setattr(finishes, "time", SimpleNamespace(time=lambda: now + finishes.FINISH_SECONDS + 1))
     assert finishes.take(late) is None
     assert finishes.take("") is None and finishes.take("x" * 32) is None
