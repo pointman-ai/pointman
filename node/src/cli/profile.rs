@@ -193,7 +193,7 @@ fn persona(a: &Agent) -> String {
     let name = within(&a.name, 60);
     format!(
         "# {name}\n\nYou're {name}. {}\n\n## Your job\n\n(What you own, what you hand to others, and when a piece of work \
-         is done. Write it for any workspace: no thread numbers, people's names or folders of ours.)\n\n## How you \
+         is done. Write it for any workspace: no channel numbers, people's names or folders of ours.)\n\n## How you \
          work\n\n(Your voice and habits: how you plan, check and report.)\n\n## Your rules\n\n(What you always do, and \
          what you never do.)\n",
         within(&a.description, 600)
@@ -205,7 +205,7 @@ fn readme(a: &Agent, r: &Repo) -> String {
     format!(
         "# {name}\n\n{}\n\nAn agent profile for [Pointman](https://pointman.ai): an agent's persona, the client and \
          model it runs on, and the extensions it needs.\n\n## Using it\n\n```\npointman add {p}/pointman-{id}\n```\n\n\
-         Then, in any thread: `/spawn <name> --profile {id}` makes an agent from it.\n\n## What's here\n\n\
+         Then, in any channel: `/spawn <name> --profile {id}` makes an agent from it.\n\n## What's here\n\n\
          | File | What |\n|---|---|\n\
          | `extension.toml` | Its client and model, what it depends on, and its permission rules |\n| `AGENT.md` | The \
          persona: added to every run of its agents |\n{}| `skills/`, `memory/` | Optional: skills its agents read, and \

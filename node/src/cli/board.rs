@@ -27,23 +27,21 @@ pub struct PushArgs {
     pub caption: Option<String>,
     #[arg(long, help = "who published it (e.g. claude)")]
     pub by: Option<String>,
-    #[arg(long, help = "post it in this thread")]
-    pub thread: Option<i64>,
-    #[arg(long, help = "start a new thread here ('#scene', '@james') ...")]
+    #[arg(long, value_name = "CHANNEL", help = "post it in this channel: its id (ch_2800), or @handle for your DM with them")]
     pub channel: Option<String>,
-    #[arg(long, help = "... with this title")]
-    pub title: Option<String>,
+    #[arg(long, value_name = "POST", help = "post it as a reply in this post's thread (post_33052, or 33052)")]
+    pub in_thread: Option<String>,
     #[arg(long, help = "the file exactly as it is: no proxy, poster or thumbnail (a video's full-quality original, to fetch elsewhere)")]
     pub as_is: bool,
     #[arg(long, value_name = "@AGENT|MACHINE", help = "deliver it, as it is, into that agent's machine's inbox (or that machine's): node to node when they can reach each other, else through the board; posted naming the agent once it's there")]
     pub to: Option<String>,
     #[arg(long, value_name = "FOLDER", requires = "to", help = "with --to: a folder in its inbox (renders/C0028)")]
     pub into: Option<String>,
-    #[arg(long, help = "keep publishing it into the thread whenever it changes")]
+    #[arg(long, help = "keep publishing it into the channel (or thread) whenever it changes")]
     pub watch: bool,
     #[arg(long, help = "with --watch: also post what's there now")]
     pub existing: bool,
-    #[arg(long, help = "what's watched, and into which thread")]
+    #[arg(long, help = "what's watched, and into which channel")]
     pub watching: bool,
     #[arg(long, value_name = "ID", help = "stop watching one (its id from --watching)")]
     pub unwatch: Option<String>,
@@ -280,7 +278,7 @@ fn fnmatch(name: &str, pat: &str) -> bool {
 // ---------------------------------------------------------------- push
 
 pub fn push(a: PushArgs) -> Result<()> {
-    // a folder kept published into a thread (James, thread 2255 [3395]: was `pointman sync
+    // a folder kept published into a channel (James, thread 2255 [3395]: was `pointman sync
     // add|list|remove`, so `sync` can mean "match core")
     if a.watching {
         return watch_list(&setup()?);
@@ -308,16 +306,10 @@ pub fn push(a: PushArgs) -> Result<()> {
     }
     let cfg = setup()?;
     let core = cfg.core()?;
-    let mut post = None;
-    if let Some(thread) = a.thread {
-        post = Some(json!({"thread_id": thread, "text": a.caption}));
-    } else if let Some(ch) = &a.channel {
-        let Some(title) = &a.title else {
-            bail!("--channel starts a new thread: give it a --title (or use --thread <id>)")
-        };
-        let id = super::post::channel_for(&core, ch)?["id"].clone();
-        post = Some(json!({"channel_id": id, "title": title, "text": a.caption}));
-    }
+    let mut post = post_target(&core, &a)?.map(|mut t| {
+        t["text"] = json!(a.caption);
+        t
+    });
     let root = absolute(&cfg.root()?);
     let mut targets = Vec::new();
     for p in &a.paths {
@@ -347,14 +339,16 @@ pub fn push(a: PushArgs) -> Result<()> {
         let at = message.map(|m| format!(", posted [{m}]")).unwrap_or_default();
         let line = format!("\r{rel}: v{}{note} -> asset {}{at}", plain(&out["number"]), plain(&out["asset_id"]));
         println!("{line:<60}");
-        if let (Some(m), true) = (message, post.as_ref().is_some_and(|p| !p["channel_id"].is_null())) {
-            // the rest of the files go in the same thread
-            let thread = core.get(&format!("/v1/node/messages/{m}"))?["thread_id"].as_i64().filter(|t| *t != 0);
-            post = Some(json!({"thread_id": thread.unwrap_or(m), "text": null}));
+        if let (Some(m), Some(p)) = (message, post.as_mut()) {
+            // the rest of the files go in the first one's thread (or the thread it's in), with no words again
+            if p["in_thread"].is_null() {
+                p["in_thread"] = json!(m);
+            }
+            p["text"] = Value::Null;
         }
     }
     if post.is_none() {
-        println!("(published, not posted: add --thread <id>, or --channel '#…' --title '…', to post them)");
+        println!("(published, not posted: add --channel ch_N (or @handle), or --in-thread <post>, to post them)");
     }
     Ok(())
 }
@@ -370,16 +364,9 @@ fn deliver(cfg: &Setup, a: &PushArgs) -> Result<()> {
     }
     let core = cfg.core()?;
     let to = a.to.clone().unwrap_or_default();
-    let mut post = json!({"text": a.caption, "by": a.by});
-    if let Some(thread) = a.thread {
-        post["thread_id"] = thread.into();
-    } else if let Some(ch) = &a.channel {
-        let Some(title) = &a.title else {
-            bail!("--channel starts a new thread: give it a --title (or use --thread <id>)")
-        };
-        post["channel_id"] = super::post::channel_for(&core, ch)?["id"].clone();
-        post["title"] = json!(title);
-    }
+    let mut post = post_target(&core, a)?.unwrap_or_else(|| json!({}));
+    post["text"] = json!(a.caption);
+    post["by"] = json!(a.by);
     let mut sends: Vec<(PathBuf, String, Option<String>)> = Vec::new();
     for p in &a.paths {
         let path = absolute(&config::expand(Path::new(p)));
@@ -411,10 +398,12 @@ fn deliver(cfg: &Setup, a: &PushArgs) -> Result<()> {
         body["into"] = json!(into);
         match deliver_one(&core, &body, &shown) {
             Ok(landed) => {
-                // the rest go in the thread the first started
+                // the rest go in the first one's thread (or the thread it's in), with no words again
                 if let (false, Some(m)) = (post["channel_id"].is_null(), landed["message_id"].as_i64()) {
-                    let thread = core.get(&format!("/v1/node/messages/{m}"))?["thread_id"].as_i64().filter(|t| *t != 0);
-                    post = json!({"thread_id": thread.unwrap_or(m), "text": null, "by": a.by});
+                    if post["in_thread"].is_null() {
+                        post["in_thread"] = json!(m);
+                    }
+                    post["text"] = Value::Null;
                 }
             }
             Err(e) => {
@@ -711,17 +700,10 @@ fn watch_list(cfg: &Setup) -> Result<()> {
     let rows = rows.as_array().cloned().unwrap_or_default();
     for s in &rows {
         let paused = if s["paused"].as_bool().unwrap_or(false) { "  [paused]" } else { "" };
-        println!(
-            "{:>3}  {:<40} → “{}” (thread {}) in {}{paused}",
-            plain(&s["id"]),
-            plain(&s["path"]),
-            plain(&s["thread_title"]),
-            plain(&s["thread_id"]),
-            plain(&s["channel_title"])
-        );
+        println!("{:>3}  {:<40} → {}{paused}", plain(&s["id"]), plain(&s["path"]), sync_place(s));
     }
     if rows.is_empty() {
-        println!("nothing is watched: pointman push <folder> --watch --channel '#scene' --title 'Renders'");
+        println!("nothing is watched: pointman push <folder> --watch --channel ch_N");
     }
     Ok(())
 }
@@ -743,28 +725,45 @@ fn watch_add(cfg: &Setup, target: &str, a: &PushArgs) -> Result<()> {
         }
     }
     let mut body = json!({"path": posix(&path), "include_existing": a.existing});
-    if let Some(thread) = a.thread {
-        body["thread_id"] = thread.into();
-    } else if let Some(ch) = &a.channel {
-        body["channel_id"] = super::post::channel_for(&core, ch)?["id"].clone();
-        body["title"] = json!(a.title);
-    } else {
-        bail!("where to: --thread <id>, or --channel '#…' [--title '…'] for a new thread");
+    match post_target(&core, a)? {
+        Some(t) => {
+            body["channel_id"] = t["channel_id"].clone();
+            body["in_thread"] = t["in_thread"].clone();
+        }
+        None => bail!("where to: --channel ch_N (or @handle), or --in-thread <post> for its thread"),
     }
     let (status, s) = core.request("POST", "/v1/node/syncs", Some(&body), &[])?;
     if status >= 400 {
         bail!("POST /v1/node/syncs -> {status}: {}", plain(&s["message"]));
     }
     println!(
-        "watching {}: {} → “{}” (thread {}) in {} (pointman push --unwatch {} stops it)",
+        "watching {}: {} → {} (pointman push --unwatch {} stops it)",
         plain(&s["id"]),
         plain(&s["path"]),
-        plain(&s["thread_title"]),
-        plain(&s["thread_id"]),
-        plain(&s["channel_title"]),
+        sync_place(&s),
         plain(&s["id"])
     );
     Ok(())
+}
+
+/// Where a push posts, from `--channel` and `--in-thread`: `{channel_id, in_thread}` as core's publish, deliveries and
+/// syncs take them (a thread alone: core finds its channel). None: posted nowhere.
+fn post_target(core: &Core, a: &PushArgs) -> Result<Option<Value>> {
+    let in_thread = a.in_thread.as_deref().map(super::post::post_number).transpose()?;
+    let channel = a.channel.as_deref().map(|c| super::post::channel_id(core, c)).transpose()?;
+    Ok((channel.is_some() || in_thread.is_some()).then(|| json!({"channel_id": channel, "in_thread": in_thread})))
+}
+
+/// A sync's channel as its line says it: “Renders” (ch_N), or a DM (ch_N), and the thread it posts in, if any.
+fn sync_place(s: &Value) -> String {
+    let channel = match s["channel_name"].as_str() {
+        Some(name) => format!("“{}” (ch_{})", name.split_whitespace().collect::<Vec<_>>().join(" "), plain(&s["channel_id"])),
+        None => format!("a DM (ch_{})", plain(&s["channel_id"])),
+    };
+    match s["in_thread"].as_i64() {
+        Some(t) => format!("{channel}, in [{t}]'s thread"),
+        None => channel,
+    }
 }
 
 // ---------------------------------------------------------------- projects

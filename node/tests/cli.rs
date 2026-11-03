@@ -107,57 +107,47 @@ fn text(b: &[u8]) -> String {
 
 #[test]
 fn post_to_a_channel_and_a_dm() {
+    // a channel by its id (names repeat), a reply in a post's thread, and @handle: your DM with them, opened first
     let core = Core::start(vec![
-        (
-            200,
-            json!([{"id": 3, "name": "general", "title": "#general"}, {"id": 4, "name": "scene", "title": "#scene"}]),
-        ),
-        (201, json!({"id": 41})),
-        (200, json!({"id": 9, "title": "Scene"})),
-        (201, json!({"id": 42})),
+        (201, json!({"id": 41, "channel_id": 4, "in_thread": 7})),
+        (200, json!({"id": 9, "kind": "dm", "name": "Scene"})),
+        (201, json!({"id": 42, "channel_id": 9, "in_thread": null})),
     ]);
     let dir = scratch("post", &core);
-    let out = pointman(&dir, &["post", "#scene", "lights", "are", "up", "--reply-to", "7"]);
+    let out = pointman(&dir, &["post", "ch_4", "lights", "are", "up", "--in-thread", "post_7"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout).trim(), "posted [41] in #scene");
+    assert_eq!(text(&out.stdout).trim(), "posted [41] in ch_4, in [7]'s thread");
     let out = pointman(&dir, &["post", "@scene", "a DM"]);
-    assert_eq!(text(&out.stdout).trim(), "posted [42] in Scene", "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "posted [42] in ch_9", "{}", text(&out.stderr));
     let got = core.got();
     let calls: Vec<String> = got.iter().map(|g| format!("{} {}", g.method, g.path)).collect();
     assert_eq!(
         calls,
-        [
-            "GET /v1/node/channels",
-            "POST /v1/node/channels/4/messages",
-            "POST /v1/node/dms",
-            "POST /v1/node/channels/9/messages"
-        ]
+        ["POST /v1/node/channels/4/messages", "POST /v1/node/dms", "POST /v1/node/channels/9/messages"]
     );
     assert!(got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")));
-    assert_eq!(got[1].body, json!({"body": "lights are up", "thread_id": 7}));
-    assert_eq!(got[2].body, json!({"handle": "scene"}));
-    assert_eq!(got[3].body, json!({"body": "a DM", "thread_id": null}));
+    assert_eq!(got[0].body, json!({"body": "lights are up", "in_thread": 7}));
+    assert_eq!(got[1].body, json!({"handle": "scene"}));
+    assert_eq!(got[2].body, json!({"body": "a DM", "in_thread": null}));
 }
 
 #[test]
 fn post_about_a_task() {
     // `--task` says which project item it's about (create_post's task); core says so when there's none
     let core = Core::start(vec![
-        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
-        (201, json!({"id": 43, "item": {"id": "item_12", "ref": "PFE-12"}})),
-        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 43, "channel_id": 4, "in_thread": 7, "item": {"id": "item_12", "ref": "PFE-12"}})),
         (400, json!({"detail": "no task PFE-999 in this workspace: give a ref like MB-12"})),
     ]);
     let dir = scratch("post-task", &core);
-    let out = pointman(&dir, &["post", "#scene", "render queued", "--reply-to", "7", "--task", "PFE-12"]);
+    let out = pointman(&dir, &["post", "ch_4", "render queued", "--in-thread", "7", "--task", "PFE-12"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout).trim(), "posted [43] in #scene");
-    let out = pointman(&dir, &["post", "#scene", "hi", "--task", "PFE-999"]);
+    assert_eq!(text(&out.stdout).trim(), "posted [43] in ch_4, in [7]'s thread");
+    let out = pointman(&dir, &["post", "4", "hi", "--task", "PFE-999"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("no task PFE-999 in this workspace"), "{}", text(&out.stderr));
     let got = core.got();
-    assert_eq!(got[1].body, json!({"body": "render queued", "thread_id": 7, "item": "PFE-12"}));
-    assert_eq!(got[3].body, json!({"body": "hi", "thread_id": null, "item": "PFE-999"}));
+    assert_eq!(got[0].body, json!({"body": "render queued", "in_thread": 7, "item": "PFE-12"}));
+    assert_eq!(got[1].body, json!({"body": "hi", "in_thread": null, "item": "PFE-999"}));
 }
 
 #[test]
@@ -165,11 +155,8 @@ fn post_with_blocks() {
     // `--blocks FILE` sends its blocks with the post, as create_post's blocks (a list, or a pane's
     // `{"blocks": [...]}`); core checks them and says where one's wrong. A file that isn't a list sends nothing.
     let core = Core::start(vec![
-        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
-        (201, json!({"id": 44})),
-        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
-        (201, json!({"id": 45})),
-        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 44, "channel_id": 4, "in_thread": 7})),
+        (201, json!({"id": 45, "channel_id": 4})),
         (
             400,
             json!({"error": {"code": "invalid_request", "message": "blocks[0].label: missing: a stat block needs label (text)"}}),
@@ -185,38 +172,38 @@ fn post_with_blocks() {
     let pane = file("pane.json", json!({"blocks": stat}).to_string());
     let bad = file("bad.json", json!([{"type": "stat", "id": "t", "value": 1}]).to_string());
     let junk = file("junk.json", json!({"type": "stat"}).to_string());
-    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &list, "--reply-to", "7"]);
+    let out = pointman(&dir, &["post", "ch_4", "All green", "--blocks", &list, "--in-thread", "7"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout).trim(), "posted [44] in #scene");
-    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &pane]);
-    assert_eq!(text(&out.stdout).trim(), "posted [45] in #scene", "{}", text(&out.stderr));
-    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &bad]);
+    assert_eq!(text(&out.stdout).trim(), "posted [44] in ch_4, in [7]'s thread");
+    let out = pointman(&dir, &["post", "ch_4", "All green", "--blocks", &pane]);
+    assert_eq!(text(&out.stdout).trim(), "posted [45] in ch_4", "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "ch_4", "All green", "--blocks", &bad]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("blocks[0].label: missing"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &junk]);
+    let out = pointman(&dir, &["post", "ch_4", "All green", "--blocks", &junk]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("a JSON list of blocks"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", "/nowhere/blocks.json"]);
+    let out = pointman(&dir, &["post", "ch_4", "All green", "--blocks", "/nowhere/blocks.json"]);
     assert!(text(&out.stderr).contains("--blocks /nowhere/blocks.json"), "{}", text(&out.stderr));
     let got = core.got();
-    assert_eq!(got.len(), 6, "the junk and missing files sent nothing");
-    assert_eq!(got[1].body, json!({"body": "All green", "thread_id": 7, "blocks": stat}));
-    assert_eq!(got[3].body, json!({"body": "All green", "thread_id": null, "blocks": stat}));
+    assert_eq!(got.len(), 3, "the junk and missing files sent nothing");
+    assert_eq!(got[0].body, json!({"body": "All green", "in_thread": 7, "blocks": stat}));
+    assert_eq!(got[1].body, json!({"body": "All green", "in_thread": null, "blocks": stat}));
 }
 
 #[test]
 fn says_what_core_refused() {
-    let core = Core::start(vec![
-        (200, json!([{"id": 3, "name": "general", "title": "#general"}])),
-        (403, json!({"error": {"code": "forbidden", "message": "agents use MCP"}})),
-        (200, json!([{"id": 3, "name": "general", "title": "#general"}])),
-    ]);
+    let core = Core::start(vec![(403, json!({"error": {"code": "forbidden", "message": "agents use MCP"}}))]);
     let dir = scratch("refused", &core);
-    let out = pointman(&dir, &["post", "general", "hi"]);
+    let out = pointman(&dir, &["post", "ch_3", "hi"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("403 agents use MCP"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["post", "#nowhere", "hi"]);
-    assert!(text(&out.stderr).contains("no channel #nowhere"), "{}", text(&out.stderr));
+    // a channel is its id: names repeat, so one is never found by its name, and core isn't asked
+    for name in ["#general", "general"] {
+        let out = pointman(&dir, &["post", name, "hi"]);
+        assert!(text(&out.stderr).contains("a channel is its id (ch_2800, or 2800)"), "{}", text(&out.stderr));
+    }
+    assert_eq!(core.got().len(), 1);
 }
 
 /// A machine key in `dir`, and `payload` sealed to it as core hands a ticket's secret over.

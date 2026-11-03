@@ -403,7 +403,7 @@ fn add_list_and_upgrade_from_cores_package() {
     // one line, people-first (James, thread 649 [12177]), and nothing written to any allowlist
     assert_eq!(
         out,
-        "Demo 0.2.0 added on studio\nIt needs a work account: in the apps, /demo add in any thread (or the alert on \
+        "Demo 0.2.0 added on studio\nIt needs a work account: in the apps, /demo add in any channel (or the alert on \
          Machines).\n"
     );
     assert!(dest.join("pointman_demo/__main__.py").exists());

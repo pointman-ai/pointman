@@ -1373,6 +1373,8 @@ pub struct Spawn<'a> {
     pub profile: Option<&'a str>,
     pub node: Option<&'a str>,
     pub no_open: bool,
+    /// The channel its spawn card goes in (ch_N): core spawns in a channel only.
+    pub channel: Option<&'a str>,
 }
 
 /// What `spawn` needs besides the machine: whether the agent is in this node's wake.toml, the command as you through
@@ -1391,7 +1393,8 @@ pub struct SpawnWith<'a> {
 /// as it on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
 /// here once this node has set it up. `--no-open` only spawns it. `--profile` (AP1, MB-399; a flag since thread 7431
 /// [13557]) goes to /spawn as it is. One whose profile needs setting up first waits on its setup card (AP4, MB-402):
-/// that's said, with who has the card, and nothing waits here.
+/// that's said, with who has the card, and nothing waits here. Core spawns in a channel only, so asking it needs
+/// `--channel`, where its card goes.
 pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
     let handle = a.name.trim_start_matches('@').to_lowercase();
     // the words after the name, by what they look like, as /spawn reads them
@@ -1414,6 +1417,9 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
             bail!("@{handle} already runs on this node ({})", w.here);
         }
         return (w.open)(&handle);
+    }
+    if a.channel.is_none_or(|c| c.trim().is_empty()) {
+        bail!("pointman spawn {handle}: --channel ch_N, the channel its spawn card goes in");
     }
     let mut words: Vec<String> = vec!["/spawn".into(), handle.clone()];
     words.extend(kind.cloned());
@@ -1832,6 +1838,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         WakeConfig::parse(&std::fs::read_to_string(&p.wake_toml).unwrap_or_default(), "", &p.home)
             .is_ok_and(|c| c.agents.iter().any(|x| x.handle == a.name.trim_start_matches('@').to_lowercase()))
     };
+    let channel = a.channel.map(super::slash::channel_ref).transpose()?;
     // you, approved on your device, only when core is asked: an agent that's here just opens
     let mut person: Option<Core> = None;
     let mut run = |text: &str| -> Result<Value> {
@@ -1841,7 +1848,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
                 api::Card::new(format!("Run {}", text.trim()), 2).route("POST", &super::slash::run_route("spawn"));
             person = Some(board.as_person(card)?);
         }
-        command(person.as_ref().expect("set above"), text)
+        super::slash::send(person.as_ref().expect("set above"), text, channel.as_deref())
     };
     let mut open = |handle: &str| open_here(handle, &p, &here);
     // A client on another machine needn't have a spec installed here. Read the workspace's catalogue with
@@ -2957,7 +2964,7 @@ mod tests {
         let a = |rest: &'static [&str]| words(rest);
         let rest = a(&["Codex"]);
         let said =
-            go(Spawn { name: "@Thumbs", rest: &rest, profile: None, node: None, no_open: false }, &mut m, &spawning)
+            go(Spawn { name: "@Thumbs", rest: &rest, profile: None, node: None, no_open: false, channel: Some("ch_5") }, &mut m, &spawning)
                 .unwrap();
         assert_eq!(said, "Spawning thumbs: Codex CLI on studio, working in `~/agents/thumbs`\n");
         // nobody at the terminal: it's not opened
@@ -2968,7 +2975,7 @@ mod tests {
         let mut m = Fake { tty: true, ..Default::default() };
         here_now.set(false);
         let rest = a(&["~/x", "codex:o4-mini"]);
-        let r = go(Spawn { name: "thumbs", rest: &rest, profile: None, node: None, no_open: false }, &mut m, &|t| {
+        let r = go(Spawn { name: "thumbs", rest: &rest, profile: None, node: None, no_open: false, channel: Some("ch_5") }, &mut m, &|t| {
             here_now.set(true);
             spawning(t)
         });
@@ -2977,10 +2984,10 @@ mod tests {
         assert_eq!(*opened.borrow(), ["thumbs"]);
         assert_eq!(m.slept, Duration::ZERO);
         // already here: it just opens; --no-open refuses
-        let r = go(Spawn { name: "thumbs", rest: &[], profile: None, node: None, no_open: false }, &mut m, &spawning);
+        let r = go(Spawn { name: "thumbs", rest: &[], profile: None, node: None, no_open: false, channel: Some("ch_5") }, &mut m, &spawning);
         assert!(r.is_ok() && opened.borrow().len() == 2 && commands.borrow().len() == 2);
         let r = go(
-            Spawn { name: "thumbs", rest: &[], profile: None, node: Some("studio"), no_open: true },
+            Spawn { name: "thumbs", rest: &[], profile: None, node: Some("studio"), no_open: true, channel: Some("ch_5") },
             &mut m,
             &spawning,
         );
@@ -2988,13 +2995,13 @@ mod tests {
         // on another node: core's, and nothing opens here
         let rest = a(&["nixos"]);
         let mut m = Fake { tty: true, ..Default::default() };
-        let r = go(Spawn { name: "docs", rest: &rest, profile: None, node: None, no_open: false }, &mut m, &|_| {
+        let r = go(Spawn { name: "docs", rest: &rest, profile: None, node: None, no_open: false, channel: Some("ch_5") }, &mut m, &|_| {
             Ok("Spawning **docs**: Claude Code on nixos, …".into())
         });
         assert!(r.is_ok() && commands.borrow().last().unwrap() == "/spawn docs nixos" && opened.borrow().len() == 2);
         // core knows this machine by another name: it picks
         here_now.set(false);
-        let r = go(Spawn { name: "docs", rest: &[], profile: None, node: None, no_open: true }, &mut m, &|t| {
+        let r = go(Spawn { name: "docs", rest: &[], profile: None, node: None, no_open: true, channel: Some("ch_5") }, &mut m, &|t| {
             if t.contains("studio") {
                 Err(anyhow!("server: no machine called 'studio'"))
             } else {
@@ -3004,13 +3011,22 @@ mod tests {
         assert_eq!(r.unwrap(), "Spawning docs: Claude Code on mac\n");
         assert_eq!(commands.borrow()[commands.borrow().len() - 2..], ["/spawn docs studio", "/spawn docs"]);
         let r = go(
-            Spawn { name: "more", rest: &a(&["nixos"]), profile: None, node: None, no_open: false },
+            Spawn { name: "more", rest: &a(&["nixos"]), profile: None, node: None, no_open: false, channel: Some("ch_5") },
             &mut m,
             &|_| Err(anyhow!("no machine called 'nixos'")),
         );
         assert_eq!(r.unwrap_err(), "no machine called 'nixos'");
+        // core spawns in a channel only: none given, core isn't asked
+        let asked = commands.borrow().len();
         let r = go(
-            Spawn { name: "x", rest: &a(&["a", "b", "c"]), profile: None, node: None, no_open: false },
+            Spawn { name: "x", rest: &a(&["nixos"]), profile: None, node: None, no_open: false, channel: None },
+            &mut m,
+            &spawning,
+        );
+        assert_eq!(r.unwrap_err(), "pointman spawn x: --channel ch_N, the channel its spawn card goes in");
+        assert_eq!(commands.borrow().len(), asked);
+        let r = go(
+            Spawn { name: "x", rest: &a(&["a", "b", "c"]), profile: None, node: None, no_open: false, channel: Some("ch_5") },
             &mut m,
             &spawning,
         );
@@ -3018,7 +3034,7 @@ mod tests {
         // gemini goes to core as a type, and core's words come back (AGC-21)
         let no = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)";
         let r = go(
-            Spawn { name: "gem", rest: &a(&["gemini:pro", "nixos", "~/w"]), profile: None, node: None, no_open: true },
+            Spawn { name: "gem", rest: &a(&["gemini:pro", "nixos", "~/w"]), profile: None, node: None, no_open: true, channel: Some("ch_5") },
             &mut m,
             &|_| Err(anyhow!(no)),
         );
@@ -3033,20 +3049,20 @@ mod tests {
             (&["nixos", "claude"], "/spawn ux2 claude nixos --profile loupe"),
             (&["cairn"], "/spawn ux2 cairn --profile loupe"),
         ] {
-            let sp = Spawn { name: "ux2", rest: &words(rest), profile: Some("loupe"), node: None, no_open: true };
+            let sp = Spawn { name: "ux2", rest: &words(rest), profile: Some("loupe"), node: None, no_open: true, channel: Some("ch_5") };
             let r = go(sp, &mut m, &spawning);
             assert!(r.is_ok(), "{rest:?}");
             assert_eq!(commands.borrow().last().unwrap(), said);
         }
         let r =
-            go(Spawn { name: "ux2", rest: &a(&["loupe"]), profile: None, node: None, no_open: true }, &mut m, &|_| {
+            go(Spawn { name: "ux2", rest: &a(&["loupe"]), profile: None, node: None, no_open: true, channel: Some("ch_5") }, &mut m, &|_| {
                 Err(anyhow!("server: loupe is an agent profile: /spawn ux2 --profile loupe"))
             });
         assert_eq!(r.unwrap_err(), "server: loupe is an agent profile: /spawn ux2 --profile loupe");
         assert_eq!(commands.borrow().last().unwrap(), "/spawn ux2 loupe");
         // set up too slowly: it says how to open it later
         let mut m = Fake { tty: true, ..Default::default() };
-        let r = go(Spawn { name: "slow", rest: &[], profile: None, node: None, no_open: false }, &mut m, &|_| {
+        let r = go(Spawn { name: "slow", rest: &[], profile: None, node: None, no_open: false, channel: Some("ch_5") }, &mut m, &|_| {
             Ok("Spawning slow: Claude Code on studio, …".into())
         });
         assert!(r
@@ -3060,7 +3076,7 @@ mod tests {
         let clients = vec!["grok".to_string(), "a-custom-client".to_string()];
         for id in ["grok", "grok:fast", "a-custom-client"] {
             let rest = vec![id.to_string(), "nixos".into(), "~/work".into()];
-            let a = Spawn { name: "scout", rest: &rest, profile: None, node: None, no_open: true };
+            let a = Spawn { name: "scout", rest: &rest, profile: None, node: None, no_open: true, channel: Some("ch_5") };
             let mut command = String::new();
             let mut run = |text: &str| {
                 command = text.to_string();
@@ -3096,7 +3112,7 @@ mod tests {
             let with =
                 SpawnWith { here: "studio", clients: &[], on_this_node: &on, run_command: &mut run, open: &mut open };
             let (mut m, mut out) = (Fake { tty: true, ..Default::default() }, Vec::new());
-            let a = Spawn { name: "ux2", rest: &[], profile: Some("loupe"), node: None, no_open: false };
+            let a = Spawn { name: "ux2", rest: &[], profile: Some("loupe"), node: None, no_open: false, channel: Some("ch_5") };
             spawn(&a, with, &mut m, &mut out).unwrap();
             (text(out), m.slept)
         };
