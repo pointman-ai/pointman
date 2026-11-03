@@ -642,7 +642,7 @@ def test_bs_agent_cant_make_a_dm_with_as_agent(walls):
 def test_b_cant_mention_into_as_inbox(walls):
     b = b_talk(walls)
     made(reply(walls, "bea", 2, b["channel"], "@ada click this"))
-    inbox = made(walls["c"].get("/v1/me/inbox", headers=walls["ada"]))
+    inbox = made(walls["c"].get("/v1/workspaces/ws_1/inbox", headers=walls["ada"]))
     assert "click this" not in str(inbox), str(inbox)[:300]
 
 
@@ -1009,9 +1009,8 @@ def test_bs_folders_show_none_of_as_files(walls):
     assert [e["name"] for e in made(walls["c"].get("/api/files", headers=walls["ada"]))["entries"]] == ["zebracorp"]
 
 
-@gap("reads", "A memory B keeps can cite A's post, and its answer names that post's channel", "memory.create / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
-     "refs only to posts in the memory's workspace")
 def test_bs_memory_cant_cite_as_post(walls, a_channel):
+    """A memory B keeps can't cite A's post: a channel is seen only in its own workspace (board.visible_sql)."""
     r = walls["c"].post("/v1/workspaces/ws_2/memories", headers=walls["bea"],
                         json={"text": "a note", "posts": [{"id": a_channel["post"]}]})
     assert refused(r) or r.status_code in (400, 422) or not r.json()["memory"].get("sources"), r.text[:300]
