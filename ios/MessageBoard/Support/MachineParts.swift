@@ -363,7 +363,7 @@ struct UpkeepSection: View {
                 Spacer()
                 if mine.count > 1 {
                     Button("Fix all \(mine.count)") { fix(mine) }
-                        .font(.subheadline.weight(.semibold)).textCase(nil)
+                        .font(.subheadline.weight(.semibold)).textCase(nil).tint(Tone.new)   // a text action: blue (MB-803)
                         .hoverTarget()
                         .accessibilityIdentifier("upkeep-fix-all")
                 }
@@ -384,7 +384,7 @@ struct UpkeepSection: View {
         } label: {
             if upkeep.checking { MarkLoader().controlSize(.small) } else { Text("Check now") }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderless).tint(Tone.new)   // a bare text action in a card reads as a link: blue (MB-803)
         .disabled(upkeep.checking)
         .hoverTarget()
     }
