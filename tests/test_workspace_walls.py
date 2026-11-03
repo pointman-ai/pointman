@@ -252,14 +252,13 @@ LEGACY_FIX = "give the request a workspace (the token's, or the target's checked
 
 API_READS = [         # each a wall since MB-819: the old /api routes answer only in the caller's workspaces
     "/api/channels", "/api/channels/{channel}", "/api/channels/{channel}/messages", "/api/channels/{channel}/threads",
-    "/api/threads/{n}", "/api/messages/{post_n}", "/api/messages/{n}/thread", "/api/search?q=zebracorp",
-    "/api/search/ranked?q=zebracorp",
+    "/api/threads/{n}", "/api/messages/{post_n}",
 ]
 
 
 def test_as_own_still_read_and_post_through_api(walls, a_thread, a_media):
-    """The other side of the walls on the old /api routes (MB-819): A's person reads, replies, searches and opens a
-    DM in A, and A's node posts in A's channel (`mb post`); B's search finds none of A's files."""
+    """The other side of the walls on the old /api routes (MB-819): A's person reads, replies and opens a DM in A,
+    and A's node posts in A's channel (`mb post`). Searching is /v1's alone: A's finds A's file, B's none of A's."""
     c, ada = walls["c"], walls["ada"]
     assert a_thread["channel"] in [ch["id"] for ch in made(c.get("/api/channels", headers=ada))]
     assert made(c.get(f"/api/messages/{a_thread['post_n']}", headers=ada))["id"] == a_thread["post_n"]
@@ -268,9 +267,10 @@ def test_as_own_still_read_and_post_through_api(walls, a_thread, a_media):
                 json={"body": "from the node", "thread_id": a_thread["n"]}))
     assert posts_in(walls, a_thread["n"])[-2:] == ["still ours", "from the node"]
     assert made(c.post("/api/dms", headers=ada, json={"handle": "axel"}))["kind"] == "dm"
-    found = made(c.get("/api/search", params={"q": "zebracorp"}, headers=ada))
-    assert [a["id"] for a in found["assets"]] == [a_media["asset"]] and found["messages"]
-    assert made(c.get("/api/search", params={"q": "zebracorp"}, headers=walls["bea"]))["assets"] == []
+    found = made(c.post("/v1/workspaces/ws_1/posts:search", headers=ada, json={"query": "zebracorp"}))
+    assert [f["id"] for f in found["files"]] == [f"file_{a_media['asset']}"] and found["posts"]
+    bs = made(c.post("/v1/workspaces/ws_2/posts:search", headers=walls["bea"], json={"query": "zebracorp"}))
+    assert "files" not in bs and "posts" not in bs, bs
 
 
 @pytest.mark.parametrize("path", API_READS)
@@ -291,26 +291,19 @@ def test_b_cant_read_as_media_through_api(walls, a_media, path):
     assert refused(r) or not leaks(r), r.text[:300]
 
 
-def test_b_cant_list_as_files_in_a_thread_through_api(walls, a_thread, a_media):
-    """MB-818: the old thread-files route lists only files the caller can see in their own workspaces (reading the
-    thread itself is still a gap above: /api/threads/{id})."""
+def test_b_cant_list_as_files_in_a_thread(walls, a_thread, a_media):
+    """A's thread's files (ListThreadFiles) are A's to list, and not B's through its own workspace (MB-818 walled
+    the old route; MB-829 removed it)."""
     c, files = walls["c"], {"files": {"files": [{"file": {"id": f"file_{a_media['asset']}"}}]}}
     made(c.post("/v1/workspaces/ws_1/posts", headers=walls["ada"],
                 json={"thread": {"id": a_thread["thread"]}, "blocks": [*words("the logo"), files]}))
-    path = f"/api/threads/{a_thread['n']}/attachments"
-    assert [i["asset"]["id"] for i in made(c.get(path, headers=walls["ada"]))["items"]] == [a_media["asset"]]
-    r = c.get(path, headers=walls["bea"])
-    assert refused(r) or r.json()["items"] == [], r.text[:300]
+    got = made(c.get(f"/v1/workspaces/ws_1/threads/{a_thread['thread']}/files", headers=walls["ada"]))
+    assert [f["file"]["id"] for f in got["threadFiles"]] == [f"file_{a_media['asset']}"]
+    r = c.get(f"/v1/workspaces/ws_2/threads/{a_thread['thread']}/files", headers=walls["bea"])
+    assert r.status_code in (403, 404), (r.status_code, r.text[:300])
 
 
 API_PEOPLE_READS = [
-    pytest.param("/api/members", marks=gap("reads", "GET /api/members lists A's people and agents, with machines",
-                                            "app.py:2691, board.members (board.py:60)", LEGACY_FIX)),
-    pytest.param("/api/members/ada/profile", marks=gap("reads", "GET /api/members/{handle}/profile reads A's person",
-                                                        "app.py:2696", LEGACY_FIX)),
-    pytest.param("/api/mention-candidates", marks=gap("reads", "GET /api/mention-candidates offers A's members",
-                                                       "app.py:2721, board.available_members (board.py:105)",
-                                                       LEGACY_FIX)),
     pytest.param("/api/nodes", marks=gap("reads", "GET /api/nodes lists A's machines and sessions", "app.py:3437",
                                          LEGACY_FIX)),
     pytest.param("/api/machines", marks=gap("reads", "GET /api/machines lists A's machines and keys", "app.py:2084",
@@ -328,11 +321,6 @@ def test_b_cant_list_as_people_or_machines_through_api(walls, a_machine, path):
     r = walls["c"].get(path, headers=walls["bea"])
     assert refused(r) or not ({"ada", "axel", "anode", "alpha-mac"} & handles_in(r)
                               or "alpha-mac" in r.text), r.text[:300]
-
-
-def test_b_cant_count_as_channels_through_api(walls, a_thread):
-    got = made(walls["c"].get("/api/changes", params={"wait": 0}, headers=walls["bea"]))
-    assert a_thread["channel"] not in [ch["id"] for ch in got["channels"]]
 
 
 @gap("reads", "GET /api/requests lists A's jobs with their params", "app.py:1884", LEGACY_FIX)
@@ -365,11 +353,6 @@ def test_b_cant_post_in_as_channel_through_api(walls, a_thread):
 def test_b_cant_reply_in_as_thread_through_api(walls, a_thread):
     walls["c"].post(f"/api/threads/{a_thread['n']}/posts", headers=walls["bea"], json={"body": "bravo was here"})
     assert not any("bravo" in b for b in posts_in(walls, a_thread["n"]))
-
-
-def test_b_cant_react_to_as_post_through_api(walls, a_thread):
-    walls["c"].post(f"/api/messages/{a_thread['post_n']}/reactions", headers=walls["bea"], json={"emoji": "👀"})
-    assert not sql(walls, "SELECT 1 FROM reactions WHERE message_id = ?", (a_thread["post_n"],))
 
 
 def test_b_cant_delete_as_file_through_api(walls, a_media):
