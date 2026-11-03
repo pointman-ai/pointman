@@ -1,5 +1,5 @@
 """traces_service.proto's TraceService in core (MB-669; James, thread 23172 [23222], [23223]): every agent run's
-events, sent by the node that ran it as they happen, read as a run's list, a thread's waterfall or the traces list,
+events, sent by the node that ran it as they happen, read as a run's list, a channel's waterfall or the traces list,
 searched, and followed live. Trace was an extension reading one machine's run logs (pointman-trace); its reading is
 server/traces.py now, over every machine's runs.
 
@@ -8,13 +8,13 @@ server/traces.py now, over every machine's runs.
 - **In order, once each:** a batch follows on from the run's last seq + 1 (else 409, saying which), and a seq core has
   already keeps its first copy, so a retry is safe. One batch at a time per run (an advisory lock).
 - **Each batch of a running run is a run.events event** (run_event_batches names its seqs): Event.run_events, with
-  each text cut to 2 KB, only to the streams whose traces_held names the run or its thread (v1/events.read), never a
+  each text cut to 2 KB, only to the streams whose traces_held names the run or its channel (v1/events.read), never a
   long poll. A finished run's (a backfill's) makes none.
 - **What a running run is doing** (its activity and steps) comes with its events once it changed, rather than in a
   PATCH a step (VEL-9), and is kept as the run's, as update_run keeps it.
 - **Words are kept from most readers:** a run's text (its prompt, what it wrote and thought, tool inputs and results)
   is for the person whose agent it is (oauth.person_of: up its spawners) and the workspace's owners and admins.
-  Everyone else who sees the run's thread gets the shape: kinds, tools, timings, tokens, cost (RunEvent.withheld).
+  Everyone else who sees the run's channel gets the shape: kinds, tools, timings, tokens, cost (RunEvent.withheld).
 - **Searched** by words (the words index, kind trace, filled by pg.SCHEMA's trigger) and meaning (the search service,
   through trace_outbox: prompts, text and thinking), over the runs whose words you may read.
 - **The run's whole log** is a blob in storage (S3), named by its sha256, which the workspace must have.
@@ -35,7 +35,7 @@ from ..server import traces as model
 from ..server.pg import EVENTS_LOCK
 from ..server.v1 import agents as v1_agents
 from ..server.v1.common import ApiError, decode, encode
-from ..server.v1.conversations import thread_row
+from ..server.v1.conversations import channel_row
 from ..server.v1.files import has_bytes
 from . import convert
 from .routes import Call
@@ -51,9 +51,9 @@ DAY = 86_400
 LIST_DAYS = 7
 SNIPPET = 600
 COLUMNS = ("run_id", "seq", "at", "kind", "model", "tool", "call", "parent_call", "request", "text", "cut", "error",
-           "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms", "thread_id")
+           "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms", "channel_id")
 SHAPE = ("seq", "at", "kind", "model", "tool", "call", "parent_call", "request", "cut", "error", "tokens_in",
-         "tokens_out", "tokens_cached", "cost_usd", "ms", "thread_id")
+         "tokens_out", "tokens_cached", "cost_usd", "ms", "channel_id")
 Span = waterfall_pb2.WaterfallView.Span
 SPAN_KINDS = {"agent": Span.KIND_AGENT, "run": Span.KIND_RUN, "llm": Span.KIND_LLM, "tool": Span.KIND_TOOL,
               "task": Span.KIND_TASK}
@@ -119,7 +119,7 @@ def nodes_run(x: Call, run: str):
 
 
 def seen_run(x: Call, run: str):
-    """A run the caller may read: one in a thread they can see, as GetRun has it; a node, its own machine's."""
+    """A run the caller may read: one in a channel they can see, as GetRun has it; a node, its own machine's."""
     if node_binding.is_node(x.p):
         return nodes_run(x, run)
     return v1_agents.run_row(x.c, x.w, x.p, run)
@@ -238,7 +238,7 @@ def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEven
                                text, e.cut, e.error,
                                *(getattr(e, f) if e.HasField(f) else None
                                  for f in ("tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms")),
-                               model.thread_named(tool, text) if e.kind == RE.KIND_TOOL_CALL else None))
+                               model.channel_named(tool, text) if e.kind == RE.KIND_TOOL_CALL else None))
             row_marks = "(" + ",".join("?" * len(COLUMNS)) + ")"
             c.execute(f"INSERT INTO run_events ({', '.join(COLUMNS)}) VALUES {','.join([row_marks] * len(values))}",
                       [v for vs in values for v in vs])
@@ -308,7 +308,7 @@ def live(c, p, event_ids) -> dict[int, tuple[int, list]]:
 
 def runs_of(c, rows, words: Words, texts: bool = True) -> list[model.Run]:
     """agent_runs rows as the model's Runs, read from their events: with their words for those who may read them
-    (`texts`: at all), else their shape alone (a tool call's name, and the thread it named, are its own columns)."""
+    (`texts`: at all), else their shape alone (a tool call's name, and the channel it named, are its own columns)."""
     if not rows:
         return []
     ids = [r["id"] for r in rows]
@@ -335,7 +335,7 @@ def runs_of(c, rows, words: Words, texts: bool = True) -> list[model.Run]:
         if r["id"] in out:
             continue
         ended = None if r["status"] in RUNNING else int((r["finished_at"] or r["started_at"]) * 1000)
-        run = model.Run(r["id"], r["handle"], r["thread_id"], int(r["started_at"] * 1000), ended, texts=keep[r["id"]])
+        run = model.Run(r["id"], r["handle"], r["channel_id"], int(r["started_at"] * 1000), ended, texts=keep[r["id"]])
         out[r["id"]] = run.take(events[r["id"]]).close()
         if r["id"] in lasts and events[r["id"]]:
             # kept only while its events are those it was read from (a change to them drops it, pg.SCHEMA's trigger)
@@ -356,12 +356,12 @@ def spawners(c, handles) -> dict[str, str]:
                                               WHERE m.handle IN ({convert.marks(handles)})""", handles)}
 
 
-def titles(c, threads) -> dict[int, str]:
-    threads = sorted({t for t in threads if t})
-    if not threads:
+def channel_names(c, channels) -> dict[int, str]:
+    channels = sorted({t for t in channels if t})
+    if not channels:
         return {}
-    return {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({convert.marks(threads)})",
-                                          threads) if r[1]}
+    return {r[0]: r[1] for r in c.execute(f"SELECT id, name FROM channels WHERE id IN ({convert.marks(channels)})",
+                                          channels) if r[1]}
 
 
 def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
@@ -370,8 +370,8 @@ def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
                                       started=stamp_ms(v["started"]), compact=v["compact"])
     for k, n in v["totals"].items():
         setattr(out.totals, k, n)
-    if v["thread"]:
-        out.thread.id = encode("thread", v["thread"])
+    if v["channel"]:
+        out.channel.id = encode("channel", v["channel"])
     for s in v["spans"]:
         span = out.spans.add(id=s["id"], kind=SPAN_KINDS[s["kind"]], name=s["name"], start_ms=s["start_ms"],
                              state=SPAN_STATES[s["state"]])
@@ -400,17 +400,17 @@ def GetTrace(req: ts.GetTraceRequest, x: Call) -> ts.GetTraceResponse:
     if req.HasField("run"):
         row = seen_run(x, req.run.id)
         runs = runs_of(c, [row], words)
-        thread = row["thread_id"]
-        title = titles(c, [thread]).get(thread) or f"Run {row['id']}"
-        v = model.Waterfall(title, [t for r in runs for t in r.turns], thread=None, compact=req.compact,
+        channel = row["channel_id"]
+        title = channel_names(c, [channel]).get(channel) or f"Run {row['id']}"
+        v = model.Waterfall(title, [t for r in runs for t in r.turns], channel=None, compact=req.compact,
                             spawner={}).view(texts=True)
-        v["thread"] = thread
+        v["channel"] = channel
         return ts.GetTraceResponse(trace=traces_pb2.Trace(view=view_pb(v, {row["handle"]: row["member_id"]})))
-    root = thread_row(c, x.w, x.p, req.thread.id)
-    thread = root["id"]
-    rows = c.execute(v1_agents.RUN_SELECT + f""" WHERE {cond} AND (r.thread_id = ? OR r.id IN
-                         (SELECT DISTINCT run_id FROM run_events WHERE thread_id = ?)) ORDER BY r.id""",
-                     (*args, thread, thread)).fetchall()
+    ch = channel_row(c, x.w, x.p, req.channel.id)
+    channel = ch["id"]
+    rows = c.execute(v1_agents.RUN_SELECT + f""" WHERE {cond} AND (r.channel_id = ? OR r.id IN
+                         (SELECT DISTINCT run_id FROM run_events WHERE channel_id = ?)) ORDER BY r.id""",
+                     (*args, channel, channel)).fetchall()
     now = core_db.now()
     until = req.until.ToMilliseconds() / 1000 if req.HasField("until") else None
     if req.HasField("since"):
@@ -419,11 +419,11 @@ def GetTrace(req: ts.GetTraceRequest, x: Call) -> ts.GetTraceResponse:
         since = max((now if r["status"] in RUNNING else r["finished_at"] or r["started_at"] for r in rows),
                     default=now) - DAY
     rows = [r for r in rows if (r["finished_at"] or now) >= since and (until is None or r["started_at"] <= until)]
-    turns = [t for run in runs_of(c, rows, words) for t in run.turns if thread in t.threads
-             and (t.running_for(thread) or t.last_for(thread) >= since * 1000)
-             and (until is None or t.span(thread)["start_ms"] <= until * 1000)]
+    turns = [t for run in runs_of(c, rows, words) for t in run.turns if channel in t.channels
+             and (t.running_for(channel) or t.last_for(channel) >= since * 1000)
+             and (until is None or t.span(channel)["start_ms"] <= until * 1000)]
     handles = {r["handle"]: r["member_id"] for r in rows}
-    v = model.Waterfall(root["title"] or f"Thread {thread}", turns, thread=thread, compact=req.compact,
+    v = model.Waterfall(ch["name"] or f"Channel {channel}", turns, channel=channel, compact=req.compact,
                         spawner=spawners(c, handles)).view(texts=True)
     return ts.GetTraceResponse(trace=traces_pb2.Trace(view=view_pb(v, handles)))
 
@@ -432,7 +432,7 @@ def GetTrace(req: ts.GetTraceRequest, x: Call) -> ts.GetTraceResponse:
 
 
 def summaries(c, rows, words: Words) -> list[tuple[str, str | None, dict]]:
-    """Each run's (handle, machine, its summary by thread), oldest first: a finished run's summed up once and kept
+    """Each run's (handle, machine, its summary by channel), oldest first: a finished run's summed up once and kept
     (run_summaries), a running one's each time."""
     if not rows:
         return []
@@ -467,23 +467,21 @@ def ListTraces(req: ts.ListTracesRequest, x: Call) -> ts.ListTracesResponse:
                      "OR COALESCE(r.finished_at, r.started_at) >= ?) ORDER BY r.id",
                      (*args, now - days * DAY)).fetchall()
     listed = model.rows(summaries(c, rows, words_for(x)), int(now * 1000), days)
-    # only threads they can see: a run's work in another thread is listed under that thread
-    seen = {r[0] for r in c.execute(f"""SELECT m.id FROM messages m JOIN channels k ON k.id = m.channel_id
-                                        WHERE m.id IN ({convert.marks([r['thread'] for r in listed]) or 'NULL'})
-                                        AND m.thread_id IS NULL AND m.deleted = 0 AND k.workspace_id = ?
-                                        AND k.deleted_at IS NULL AND (k.kind = 'channel' OR k.id IN
-                                            (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
-                                     (*[r["thread"] for r in listed], x.w.id, x.p.member_id))}
-    listed = [r for r in listed if r["thread"] in seen]
+    # only channels they can see: a run's work in another channel is listed under that channel
+    seen = {r[0] for r in c.execute(f"""SELECT k.id FROM channels k
+                                        WHERE k.id IN ({convert.marks([r['channel'] for r in listed]) or 'NULL'})
+                                        AND k.workspace_id = ? AND {board.visible_sql("k", x.p.member_id)}""",
+                                     (*[r["channel"] for r in listed], x.w.id))}
+    listed = [r for r in listed if r["channel"] in seen]
     if req.HasField("agent"):
         who = c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(req.agent.id),)).fetchone()
         listed = [r for r in listed if who is not None and who[0] in r["agents"]]
-    named, ids = titles(c, [r["thread"] for r in listed]), {r["handle"]: r["member_id"] for r in rows}
+    named, ids = channel_names(c, [r["channel"] for r in listed]), {r["handle"]: r["member_id"] for r in rows}
     page = listed[start:start + limit]
     out = ts.ListTracesResponse(traces=traces_pb2.TracesView(days=days))
     for r in page:
-        item = out.traces.items.add(id=str(r["thread"]), thread=refs_pb2.ThreadRef(id=encode("thread", r["thread"])),
-                                    title=named.get(r["thread"]) or f"Thread {r['thread']}",
+        item = out.traces.items.add(id=str(r["channel"]), channel=refs_pb2.ChannelRef(id=encode("channel", r["channel"])),
+                                    title=named.get(r["channel"]) or f"Channel {r['channel']}",
                                     state=VIEW_STATES[r["state"]], start=stamp_ms(r["start"]))
         if r["end"] is not None:
             item.end.CopyFrom(stamp_ms(r["end"]))
@@ -543,10 +541,6 @@ def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesRespons
     if "from" in filters:
         where.append("r.member_id = (SELECT id FROM members WHERE handle = ?)")
         wargs.append(filters["from"].lower())
-    if "in" in filters:
-        where.append("c.id = COALESCE((SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL), "
-                     "(SELECT channel_id FROM channel_names WHERE name = ?))")
-        wargs += [filters["in"].lower()] * 2
     for key, op in (("before", "<"), ("after", ">=")):
         if key in dates:
             where.append(f"e.at {op} ?")
@@ -575,7 +569,7 @@ def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesRespons
     ranked = sorted(score, key=lambda i: -score[i])
     page = ranked[start:n]
     rows = {r["id"]: r for r in c.execute(f"""SELECT e.id, e.run_id, e.seq, e.at, e.kind, e.tool, e.text, r.member_id,
-                                                     r.thread_id FROM run_events e JOIN agent_runs r ON r.id = e.run_id
+                                                     r.channel_id FROM run_events e JOIN agent_runs r ON r.id = e.run_id
                                               WHERE e.id IN ({convert.marks(page) or 'NULL'})""", page)}
     said = [w.lower() for w in re.findall(r"[A-Za-z0-9_-]+", text)]
     out = ts.SearchTracesResponse()
@@ -586,8 +580,8 @@ def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesRespons
         hit = out.hits.add(run=refs_pb2.RunRef(id=encode("run", r["run_id"])), seq=r["seq"],
                            agent=refs_pb2.MemberRef(id=encode("member", r["member_id"])), at=convert.stamp(r["at"]),
                            kind=KINDS.get(r["kind"], RE.KIND_SYSTEM), snippet=snippet(r["text"], said))
-        if r["thread_id"]:
-            hit.thread.id = encode("thread", r["thread_id"])
+        if r["channel_id"]:
+            hit.channel.id = encode("channel", r["channel_id"])
         if r["tool"]:
             hit.tool = r["tool"]
     if n < len(ranked):
@@ -637,7 +631,7 @@ def prune(conn, collect_garbage=None, now: float | None = None) -> tuple[int, in
 
 
 def collect_logs(conn, collect_garbage) -> int:
-    """The bytes of deleted threads' runs' logs (board.forget_runs queued them) to `collect_garbage`, which drops
+    """The bytes of deleted posts' runs' logs (board.forget_runs queued them) to `collect_garbage`, which drops
     each from storage unless something else has it. How many."""
     gone = [r[0] for r in conn.execute("SELECT blob FROM run_logs_gone ORDER BY at, blob LIMIT ?", (LOG_BATCH * 10,))]
     if gone and collect_garbage is not None:
