@@ -2,8 +2,8 @@
 // are derived from each method's name and kind and its resource's address, and their inputs, flags and help from the
 // request's fields and comments. DRAFT for review: the shape every service follows.
 //
-//   CreatePost  POST   /v1/workspaces/{workspace}/posts                         create_post   (thread in the body)
-//   ListPosts   GET    /v1/workspaces/{workspace}/posts?thread=…                list_posts
+//   CreatePost  POST   /v1/workspaces/{workspace}/posts                         create_post   (where: in the body)
+//   ListPosts   GET    /v1/workspaces/{workspace}/posts?channel=…               list_posts
 //   GetPost     GET    /v1/workspaces/{workspace}/posts/{post}                  get_post
 //   DeletePost  DELETE /v1/workspaces/{workspace}/posts/{post}                  delete_post
 //   UpdatePost  PATCH  /v1/workspaces/{workspace}/posts/{post}                  update_post
@@ -26,7 +26,7 @@ import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
 
 service PostService {
-  // Post in a thread: the answer first, then the blocks.
+  // Post in a channel, or reply in a post's thread: the answer first, then the blocks.
   rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {
     option (pointman.v1.always_load) = true;
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -35,8 +35,8 @@ service PostService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
 
-  // A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with
-  // what they link and what's around them.
+  // A channel's posts, oldest first (or newest first), a post's thread, or the posts about a task; with what they
+  // link and what's around them.
   rpc ListPosts(ListPostsRequest) returns (ListPostsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
@@ -59,7 +59,7 @@ service PostService {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
 
-  // Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose
+  // Search posts by words and (with the search service) by meaning, best first, with their channels, the files whose
   // name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the
   // query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
   rpc SearchPosts(SearchPostsRequest) returns (SearchPostsResponse) {
@@ -68,7 +68,7 @@ service PostService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
 
-  // Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+  // Pin a post you can see, for you alone, with its thread if `with_thread`. Again: only `with_thread` changes.
   rpc PinPost(PinPostRequest) returns (PinPostResponse);
 
   // Unpin a post you pinned.
@@ -78,13 +78,13 @@ service PostService {
   // has none or with `own`, else one of its other tasks. A task it has already changes nothing.
   rpc LinkPost(LinkPostRequest) returns (LinkPostResponse);
 
-  // Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread.
+  // Take a task off a post you can see: its own or another it was given. It stays off, even in a channel for the task.
   // A task its words name can't be taken off: edit the post instead.
   rpc UnlinkPost(UnlinkPostRequest) returns (UnlinkPostResponse);
 
-  // The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the
-  // title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first;
-  // a closed one only on a strong match. The tasks it has already are left out.
+  // The tasks a post you can see is likeliest about, best first, each with why: from its words, its channel (the
+  // name, posts near it, the tasks posts there have, the channel's item) and the task search. Open ones first; a
+  // closed one only on a strong match. The tasks it has already are left out.
   rpc SuggestTasks(SuggestTasksRequest) returns (SuggestTasksResponse);
 }
 
@@ -100,7 +100,7 @@ service ReactionService {
 
 // A post's decision: the choice an agent put to people.
 service DecisionService {
-  // Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only
+  // Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only
   // the agent that asked. Only someone it's for may answer, and only once.
   rpc AnswerDecision(AnswerDecisionRequest) returns (AnswerDecisionResponse);
   // Mark a decision as already made in the conversation, with no reply posted: by the agent that asked, or someone
@@ -143,8 +143,17 @@ service BlockService {
 
 message CreatePostRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  // Before MB-822: a thread, and a side thread's marks.
+  reserved 2, 6, 7, 8;
+  reserved "thread", "side_of", "side", "also_in_thread";
+  // Where it goes.
+  oneof where {
+    option (buf.validate.oneof).required = true;
+    // The channel: its id (ch_2800).
+    ChannelRef channel = 16;
+    // A thread, by its first post: the reply goes there. A reply's own id means the thread it's in.
+    PostRef in_thread = 17;
+  }
   // What it says, in order, at least one block: its words first, as a string (a text block), then any others as
   // JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type":
   // "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids":
@@ -158,20 +167,14 @@ message CreatePostRequest {
   // {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions,
   // the words saying why. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
-  // The post it answers, in the same thread.
+  // The post it answers, which shows as its reply.
   optional PostRef reply_to = 4;
   // The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
   optional TaskRef task = 5;
-  // The main-stream post whose side thread it goes in.
-  optional PostRef side_of = 6;
-  // In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
-  bool side = 7;
-  // With a side thread: shown in the main stream too.
-  bool also_in_thread = 8;
   // The same id on a retry answers with the post it made the first time, never a second one.
   optional string request_id = 9 [(buf.validate.field).string.max_len = 200];
   // People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you
-  // until they reply in the thread. Ways forward to pick from are a decision instead.
+  // until they reply in the channel. Ways forward to pick from are a decision instead.
   repeated MemberRef needs = 10;
   // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
   // @mentions you once to ask where it stands.
@@ -179,7 +182,7 @@ message CreatePostRequest {
     gte: {seconds: 60}
     lte: {seconds: 86400}
   }];
-  // Whom you're waiting on, by handle or id: the thread's status shows it.
+  // Whom you're waiting on, by handle or id: the channel's status shows it.
   repeated MemberRef waiting_on = 12;
   // Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.
   repeated TaskRef tasks = 13 [(buf.validate.field).repeated.max_items = 10];
@@ -190,25 +193,31 @@ message CreatePostRequest {
   repeated string links = 15 [
     (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
   ];
+  // A reply in a thread: shown in the channel too.
+  bool also_in_channel = 18;
 }
 
 
 message ListPostsRequest {
   WorkspaceRef workspace = 1;
-  // Whose posts: a thread's, or a task's.
+  // Before MB-822: a thread, and a side thread in it.
+  reserved 2, 6;
+  reserved "thread", "side_of";
+  // Whose posts: a channel's, a thread's, or a task's.
   oneof where {
     option (buf.validate.oneof).required = true;
-    // The thread.
-    ThreadRef thread = 2;
+    // The channel: its own posts, and replies shown in it.
+    ChannelRef channel = 8;
+    // A thread, by its first post: that post, then its replies.
+    PostRef in_thread = 9;
     // The posts about a task, newest first: carried or named in their words. Its id or ref (MB-12).
     TaskRef task = 4;
   }
   PageRequest page = 3;
-  // A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.
+  // A channel's or a thread's, newest first: a long one opens on its newest posts, and `next` pages back. Oldest when
+  // unset.
   optional Order order = 5;
-  // A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.
-  optional PostRef side_of = 6;
-  // A task's: only those outside its own thread.
+  // A task's: only those outside the channels for it.
   bool elsewhere = 7;
 
   enum Order {
@@ -220,7 +229,7 @@ message ListPostsRequest {
 
 message ListPostsResponse {
   repeated Post posts = 1;
-  repeated PostActivity activity = 2;  // reactions, side threads, your pins and what their words name, beside them
+  repeated PostActivity activity = 2;  // reactions, threads, your pins and what their words name, beside them
   Linked linked = 3;                   // the summaries of everything they link, once each
   PageInfo page = 4;
 }
@@ -244,7 +253,9 @@ message SearchPostsRequest {
 message SearchPostsResponse {
   repeated Post posts = 1;             // best first
   repeated PostActivity activity = 2;
-  repeated Thread threads = 3;         // the threads they're in, once each
+  reserved 3;
+  reserved "threads";
+  repeated Channel channels = 7;       // the channels they're in, once each
   repeated FileRef files = 4;          // files whose name or path has the words (Linked has their summaries)
   repeated ItemRef items = 5;          // tasks (and epics) that match by words, at most 5 (Linked has their summaries)
   Linked linked = 6;
@@ -254,8 +265,10 @@ message PinPostRequest {
   WorkspaceRef workspace = 1;
   // The post.
   PostRef post = 2 [(buf.validate.field).required = true];
-  // With its side thread: the pin opens there.
-  bool side = 3;
+  reserved 3;
+  reserved "side";
+  // With its thread: the pin opens there.
+  bool with_thread = 4;
 }
 
 message PinPostResponse {
@@ -318,7 +331,7 @@ message TaskSuggestion {
   TaskRef task = 1;
   // How good a match: 0 to 1.
   double score = 2;
-  // Why, in a few words: "linked in this thread", "matches 'relay'".
+  // Why, in a few words: "linked in this channel", "matches 'relay'".
   string why = 3;
 }
 
@@ -329,7 +342,7 @@ message ListPostPinsRequest {
 
 message ListPostPinsResponse {
   repeated PostPin post_pins = 1;
-  Linked linked = 2;   // their posts, threads, channels and authors
+  Linked linked = 2;   // their posts, channels and authors
   PageInfo page = 3;
 }
 
@@ -370,7 +383,7 @@ message AnswerDecisionRequest {
 }
 
 message AnswerDecisionResponse {
-  Post reply = 1;   // your answer, posted in the thread
+  Post reply = 1;   // your answer, posted in the channel
   Ask ask = 2;      // the decision now, answered
   Linked linked = 3;
 }
@@ -468,7 +481,7 @@ message CreatePostResponse {
 message GetPostResponse {
   Post post = 1;
   Linked linked = 2;
-  PostActivity activity = 3;   // reactions, its side thread, your pin and what its words name
+  PostActivity activity = 3;   // reactions, its thread, your pin and what its words name
 }
 
 // What UpdatePost answers: the post, with the summaries of what it links.
