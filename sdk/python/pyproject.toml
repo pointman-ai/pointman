@@ -26,4 +26,3 @@ bypass-selection = true
 "../../src/messageboard/extensions/sdk/pointman_extension_testing.py" = "pointman_extension_testing.py"
 # the old names (thread 2255 [3561]), for one release
 "../../src/messageboard/extensions/sdk/mb_extension.py" = "mb_extension.py"
-"../../src/messageboard/extensions/sdk/mb_extension_testing.py" = "mb_extension_testing.py"
