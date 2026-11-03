@@ -154,5 +154,5 @@ def test_no_new_name_is_shaped_like_an_id(conn):
     assert sessions.handle_for(conn, "mem_5", "abcdef") == "mem-5"          # a session's own name is made safe
     # names that only look a little like ids are fine
     assert board.rename(conn, scene, "scene_v2") == ("scene", "scene_v2")
-    assert board.create_channel(conn, "pm_voice", None, james) > 0
+    assert board.create_channel(conn, 1, "pm_voice", james) > 0
     assert names.member(conn, name="scene_v2") == scene

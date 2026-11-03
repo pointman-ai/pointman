@@ -159,8 +159,8 @@ def test_a_claude_code_session_no_node_started_is_refused(core, monkeypatch):
     conn.execute("UPDATE agents SET last_seen = 0")
     text, err = claude_code(c, claude)   # get_me: whose session it is, so not @claude's answer
     assert err and "no machine's agent is online" in text and "pointman agents move" not in text
-    text, err = claude_code(c, claude, "list_channels")
-    assert not err and line(text, "name") == "general"
+    text, err = claude_code(c, claude, "browse_channels")      # every channel, not only those it's in
+    assert not err and line(text, "name") == "general", text
 
 
 def test_a_session_just_moved_in_is_taken_once_its_node_reports_it(core, monkeypatch):
