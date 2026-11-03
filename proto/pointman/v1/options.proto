@@ -66,7 +66,7 @@ extend google.protobuf.FieldOptions {
   repeated Caller set_by = 51007;
   // A field of settings.proto's: an app setting (TYPES-21).
   SettingOptions setting = 51008;
-  // Its key in today's JSON, where that isn't its name (TYPES-20: `thread` is stored as `thread_id`). Unlike
+  // Its key in today's JSON, where that isn't its name (TYPES-20: `channel` is stored as `channel_id`). Unlike
   // json_name, the typed wire keeps the field's own name.
   string v1_key = 51013;
   // A `bytes` field that's a picture, by its media type (image/jpeg): an MCP tool's answer sends it as an image, after

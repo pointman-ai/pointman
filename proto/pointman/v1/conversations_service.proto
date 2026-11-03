@@ -1,11 +1,13 @@
-// Channels, threads, search and commands. Routes, tools and commands are derived from the methods (types.md).
-// Reads are for nodes too, as /v1's are: a node reads as its machine's own member, and never writes (MB-549).
+// Channels, threads, groups and commands (MB-822, docs/dev/flatter-board.md: as in Slack). Routes, tools and commands
+// are derived from the methods (types.md). Reads are for nodes too, as /v1's are: a node reads as its machine's own
+// member, and never writes (MB-549).
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/field_mask.proto";
 import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
@@ -14,100 +16,127 @@ import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
 
 service ChannelService {
-  // Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
+  // Your channels and DMs (those you're in), the most recently active first, each with what's unread for you; or a
+  // group's, or the channels for a task, epic or project.
   rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // One channel.
+  // The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post
+  // there, to be in it.
+  rpc BrowseChannels(BrowseChannelsRequest) returns (BrowseChannelsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts
+  // and pins too when asked, so a channel's screen is one request.
   rpc GetChannel(GetChannelRequest) returns (GetChannelResponse) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.callers) = CALLER_NODE;
-  }
-  // A new channel, open to the workspace (not for guests).
-  rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse);
-  // Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until
-  // another channel takes it.
-  rpc UpdateChannel(UpdateChannelRequest) returns (UpdateChannelResponse);
-  // Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list
-  // until an owner or admin restores it. A project's channel stays while the project names it.
-  rpc DeleteChannel(DeleteChannelRequest) returns (DeleteChannelResponse);
-  // Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
-  rpc RestoreChannel(RestoreChannelRequest) returns (RestoreChannelResponse);
-}
-
-service DmService {
-  // The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
-  rpc OpenDm(OpenDmRequest) returns (OpenDmResponse);
-}
-
-service ThreadService {
-  // A channel's threads, or a project's, the latest activity first, each with what's unread for you.
-  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.callers) = CALLER_NODE;
-  }
-  // One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked,
-  // so a thread's screen is one request.
-  rpc GetThread(GetThreadRequest) returns (GetThreadResponse) {
     option (pointman.v1.always_load) = true;
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Start a thread: a title, and the first post's blocks.
-  rpc CreateThread(CreateThreadRequest) returns (CreateThreadResponse);
-  // Rename a thread: whoever started it, or the workspace's owners and admins.
-  rpc UpdateThread(UpdateThreadRequest) returns (UpdateThreadResponse);
-  // Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits,
-  // reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still
-  // work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
-  rpc ArchiveThread(ArchiveThreadRequest) returns (ArchiveThreadResponse) {
+  // A new channel, open to the workspace (not for guests): a name, and a first post when you give its blocks. You're
+  // in it.
+  rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse);
+  // Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be
+  // renamed.
+  rpc UpdateChannel(UpdateChannelRequest) returns (UpdateChannelResponse);
+  // Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits,
+  // reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work.
+  // Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.
+  rpc ArchiveChannel(ArchiveChannelRequest) returns (ArchiveChannelResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Bring an archived thread back as it was, its sync too. Who may: as for archiving.
-  rpc RestoreThread(RestoreThreadRequest) returns (RestoreThreadResponse) {
+  // Bring an archived channel back as it was, its sync too. Who may: as for archiving.
+  rpc RestoreChannel(RestoreChannelRequest) returns (RestoreChannelResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often
-  // people found what they wanted in it and by recent activity. The same filters as SearchPosts.
-  rpc SearchThreads(SearchThreadsRequest) returns (SearchThreadsResponse) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.callers) = CALLER_NODE;
-  }
-}
-
-service ThreadPinService {
-  // Links pinned to a thread, first first. `/pin <link> [title]` in the thread pins one, so it shows who did.
-  rpc ListThreadPins(ListThreadPinsRequest) returns (ListThreadPinsResponse) {
+  // Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it.
+  // Joining it already is the same as once.
+  rpc JoinChannel(JoinChannelRequest) returns (JoinChannelResponse);
+  // Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.
+  rpc LeaveChannel(LeaveChannelRequest) returns (LeaveChannelResponse);
+  // Who's in a channel.
+  rpc ListChannelMembers(ListChannelMembersRequest) returns (ListChannelMembersResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
 }
 
-service ThreadFileService {
-  // Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
-  rpc ListThreadFiles(ListThreadFilesRequest) returns (ListThreadFilesResponse) {
+service DmService {
+  // The DM with these people or agents (and you), made the first time: one per set of people. Everyone in it must be
+  // in the workspace.
+  rpc OpenDm(OpenDmRequest) returns (OpenDmResponse);
+}
+
+// Threads: a post's replies, named by that post.
+service ThreadService {
+  // A post's thread: how many replies, who replied, and whether you follow it. Its replies are ListPosts' with
+  // `in_thread`; the threads you follow are ListFollows'.
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
 }
 
-// A thread's watches of PRs' CI (/github-watches create, list, delete), each a person's or an agent's.
+// Your own groups of channels, seen by nobody else. Only a person: agents have no group tools.
+service GroupService {
+  // Your groups, in your order, each with its channels in order.
+  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // A new group of yours, empty: SetChannelGroup puts channels in it.
+  rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Rename one of your groups, fold or unfold it, or move it among your groups.
+  rpc UpdateGroup(UpdateGroupRequest) returns (UpdateGroupResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Delete one of your groups. Its channels stay, ungrouped.
+  rpc DeleteGroup(DeleteGroupRequest) returns (DeleteGroupResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Put a channel in one of your groups, after another of its channels (or first), or in none. A channel is in at
+  // most one of your groups, so it leaves any other.
+  rpc SetChannelGroup(SetChannelGroupRequest) returns (SetChannelGroupResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service ChannelPinService {
+  // Links pinned to a channel, first first. `/pin <link> [title]` in the channel pins one, so it shows who did.
+  rpc ListChannelPins(ListChannelPinsRequest) returns (ListChannelPinsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service ChannelFileService {
+  // Every file posted in a channel and its threads, first to last, each version once: what swiping through its media
+  // pages over.
+  rpc ListChannelFiles(ListChannelFilesRequest) returns (ListChannelFilesResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+// A channel's watches of PRs' CI (/github-watches create, list, delete), each a person's or an agent's.
 service GithubWatchService {
-  // Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention for
-  // you. Its CI already finished: the note says how, and nothing is watched. Needs the GitHub App on the repo's
-  // owner for this workspace.
+  // Watch a PR's CI from this channel: when every check has finished, the result comes with an @mention for you, as a
+  // reply in the thread you asked in, or a post in the channel when you asked there. Its CI already finished: the note
+  // says how, and nothing is watched. Needs the GitHub App on the repo's owner for this workspace.
   rpc CreateGithubWatch(CreateGithubWatchRequest) returns (CreateGithubWatchResponse);
-  // The PRs this thread is watching, first first.
+  // The PRs this channel is watching, first first.
   rpc ListGithubWatches(ListGithubWatchesRequest) returns (ListGithubWatchesResponse);
-  // Stop this thread watching a watch's PR: for everyone watching it here, as /github unwatch does.
+  // Stop this channel watching a watch's PR: for everyone watching it here, as /github unwatch does.
   rpc DeleteGithubWatch(DeleteGithubWatchRequest) returns (DeleteGithubWatchResponse);
 }
 
@@ -118,81 +147,48 @@ service CommandService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb)
-  // needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
+  // Run a slash command as you. One that acts in a channel (/pin, /github, /secrets allow, an extension's verb)
+  // needs `channel`, and posts there, in the thread when it's run in one; the rest answer only you. Each needs the
+  // role its own call does.
   rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
 }
 
 message ListChannelsRequest {
   WorkspaceRef workspace = 1;
-  PageRequest page = 2;   // (every channel comes in one page today)
+  PageRequest page = 2;
+  // Which: yours (those you're in) unless you say.
+  oneof where {
+    // One of your groups: its channels, in your order.
+    GroupRef group = 3;
+    // A task's, epic's or project's channels: its id or ref (MB-12).
+    ItemRef item = 4;
+  }
+  // Only channels (KIND_CHANNEL) or only DMs (KIND_DM); unset: both.
+  optional Channel.Kind kind = 5 [(buf.validate.field).enum.defined_only = true];
+  // Only archived channels (true) or only open ones (false); unset: both.
+  optional bool archived = 6;
 }
 message ListChannelsResponse {
   repeated Channel channels = 1;
-  Linked linked = 3;   // the threads, posts and members they name
+  Linked linked = 3;   // the posts, members and items they name
   PageInfo page = 2;
 }
-message GetChannelRequest {
+message BrowseChannelsRequest {
   WorkspaceRef workspace = 1;
-  // The channel.
-  ChannelRef channel = 2 [(buf.validate.field).required = true];
-}
-message CreateChannelRequest {
-  WorkspaceRef workspace = 1;
-  // Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is
-  // look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
-  string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 80];
-  // What it's for, in a line.
-  optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
-}
-message UpdateChannelRequest {
-  WorkspaceRef workspace = 1;
-  // The channel.
-  ChannelRef channel = 2 [(buf.validate.field).required = true];
-  // Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is
-  // look-dev), then letters, numbers, - and _, up to 64.
-  string name = 3 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 80];
-}
-message DeleteChannelRequest {
-  WorkspaceRef workspace = 1;
-  // The channel.
-  ChannelRef channel = 2 [(buf.validate.field).required = true];
-}
-message DeleteChannelResponse {}
-message RestoreChannelRequest {
-  WorkspaceRef workspace = 1;
-  // The channel.
-  ChannelRef channel = 2 [(buf.validate.field).required = true];
-}
-message OpenDmRequest {
-  WorkspaceRef workspace = 1;
-  // Who it's with, besides you: ids or handles, 1 to 8.
-  repeated MemberRef members = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
-}
-message ListThreadsRequest {
-  WorkspaceRef workspace = 1;
-  // Where: a channel's threads, or a project's (its channel's, and its tasks' own).
-  oneof where {
-    option (buf.validate.oneof).required = true;
-    // The channel whose threads to list.
-    ChannelRef channel = 2;
-    // The project whose threads to list: its id or key (MB).
-    ProjectRef project = 4;
-  }
+  // Words in its name or topic; unset: every channel you're not in.
+  optional string query = 2 [(buf.validate.field).string.max_len = 500];
   PageRequest page = 3;
-  // Only archived threads (true) or only open ones (false); unset: both.
-  optional bool archived = 5;
 }
-message ListThreadsResponse {
-  repeated Thread threads = 1;
+message BrowseChannelsResponse {
+  repeated Channel channels = 1;   // the newest first
   Linked linked = 2;
   PageInfo page = 3;
 }
-message GetThreadRequest {
+message GetChannelRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
-  // Its newest posts too (`limit` of them), oldest first.
+  // The channel: its id (ch_2800).
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+  // Its newest posts too (`limit` of them), oldest first: the channel's own, and replies shown in it.
   bool include_posts = 3;
   // Its pinned links too.
   bool include_pins = 4;
@@ -200,103 +196,243 @@ message GetThreadRequest {
   optional int32 limit = 5 [(buf.validate.field).int32 = {gte: 1, lte: 200}];
   // Agents' runs going on in it too, newest first.
   bool include_runs = 6;
-  // Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this thread.
+  // Whom the reply box suggests for @ here too, best first, as ListAvailable gives them for this channel.
   bool include_available = 7;
 }
-message CreateThreadRequest {
+// What GetChannel answers: the channel, who's in it and what's going on, and what it was asked to include.
+message GetChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+  repeated Presence present = 3;      // who's in it now
+  repeated StatusLine status = 4;     // what's going on in it; empty when nothing is
+  repeated Post posts = 5;            // include_posts: the newest, oldest first
+  repeated PostActivity activity = 6;
+  optional string earlier = 7;        // include_posts: ListPosts' `after` for the posts before those, with order newest
+  repeated ChannelPin pins = 8;       // include_pins: links pinned to it, first first
+  repeated Run runs = 9;              // include_runs: agents' runs going on in it, newest first
+  repeated Available available = 10;  // include_available: whom the reply box suggests for @, best first
+}
+message CreateChannelRequest {
   WorkspaceRef workspace = 1;
-  // The channel to start it in.
-  ChannelRef channel = 2 [(buf.validate.field).required = true];
-  // A short title.
-  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
-  // The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a
-  // person's is an Ask block with a choice, as in CreatePost.
+  // Its name, up to 200 characters, as you write it. Names repeat: its id tells it apart.
+  string name = 2 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
+  // What it's for, in a line.
+  optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
+  // The task, epic or project it's for: its id or ref (MB-12).
+  optional ItemRef item = 4;
+  // Its first post's blocks, if it has one: its words are a text block. A decision that's a person's is an Ask block
+  // with a choice, as in CreatePost.
   repeated Block blocks = 5;
-  // The task it's about: its id or ref (MB-12).
-  optional TaskRef task = 6;
-  // The same id on a retry answers with the thread it made the first time, never a second one.
-  optional string request_id = 7 [(buf.validate.field).string.max_len = 200];
-  // People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
-  repeated MemberRef needs = 8;
+  // The same id on a retry answers with the channel it made the first time, never a second one.
+  optional string request_id = 6 [(buf.validate.field).string.max_len = 200];
+  // People who must do something, by handle or id: it stays in their Needs you until they post in the channel,
+  // replies in its threads included.
+  repeated MemberRef needs = 7;
   // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
   // @mentions you once to ask where it stands.
-  optional google.protobuf.Duration expect = 9 [(buf.validate.field).duration = {
+  optional google.protobuf.Duration expect = 8 [(buf.validate.field).duration = {
     gte: {seconds: 60}
     lte: {seconds: 86400}
   }];
-  // Whom you're waiting on, by handle or id: the thread's status shows it.
-  repeated MemberRef waiting_on = 10;
-  reserved 4;
-  reserved "text";
+  // Whom you're waiting on, by handle or id: the channel's status shows it.
+  repeated MemberRef waiting_on = 9;
 }
-message UpdateThreadRequest {
+// What CreateChannel answers: the channel, with the summaries of what it links.
+message CreateChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+message UpdateChannelRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
-  // Its new title.
-  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+  // Its new name, up to 200 characters, as you write it.
+  optional string name = 3 [
+    (pointman.v1.text) = TEXT_KIND_TITLE,
+    (buf.validate.field).string = {min_len: 1, max_len: 200}
+  ];
+  // Its new topic.
+  optional string topic = 4 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
+  // The task, epic or project it's for now: its id or ref (MB-12).
+  optional ItemRef item = 5;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 6;
 }
-message SearchThreadsRequest {
+// What UpdateChannel answers: the channel, with the summaries of what it links.
+message UpdateChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+message ArchiveChannelRequest {
   WorkspaceRef workspace = 1;
-  // Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
-  string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
-  // How many at most, 1 to 100 (20 when unset).
-  optional int32 limit = 3 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
-  // What to find: threads, items (tasks, projects…), or both when unset.
-  repeated Kind kinds = 4 [(buf.validate.field).repeated.unique = true];
-  enum Kind {
-    KIND_UNSPECIFIED = 0;
-    KIND_THREAD = 1;
-    KIND_ITEM = 2;
-  }
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
 }
-message SearchThreadsResponse {
-  repeated Hit hits = 1;   // best first
-  Linked linked = 2;       // the tasks, epics and projects found, and what the threads name
-  message Hit {
-    double score = 1;
-    oneof found {
-      Thread thread = 2;
-      ItemRef item = 3;
-    }
-  }
+// What ArchiveChannel answers: the channel, archived, with the summaries of what it links.
+message ArchiveChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
 }
-message ListThreadPinsRequest {
+message RestoreChannelRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
 }
-message ListThreadPinsResponse {
-  repeated ThreadPin thread_pins = 1;
+// What RestoreChannel answers: the channel, open again, with the summaries of what it links.
+message RestoreChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+message JoinChannelRequest {
+  WorkspaceRef workspace = 1;
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+}
+// What JoinChannel answers: the channel, with you in it.
+message JoinChannelResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+message LeaveChannelRequest {
+  WorkspaceRef workspace = 1;
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+}
+message LeaveChannelResponse {}
+message ListChannelMembersRequest {
+  WorkspaceRef workspace = 1;
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+message ListChannelMembersResponse {
+  repeated MemberRef members = 1;
+  Linked linked = 2;   // their names and pictures
+  PageInfo page = 3;
+}
+message OpenDmRequest {
+  WorkspaceRef workspace = 1;
+  // Who it's with, besides you: ids or handles, 1 to 8.
+  repeated MemberRef members = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
+}
+// What OpenDm answers: the DM's channel, with the summaries of who's in it.
+message OpenDmResponse {
+  Channel channel = 1;
+  Linked linked = 2;
+}
+message GetThreadRequest {
+  WorkspaceRef workspace = 1;
+  // Before MB-822: an old thread, now GetChannel's.
+  reserved 2 to 7;
+  reserved "thread", "include_posts", "include_pins", "limit", "include_runs", "include_available";
+  // The thread: its first post.
+  PostRef post = 8 [(buf.validate.field).required = true];
+}
+// What GetThread answers: the thread, with the summaries of what it links.
+message GetThreadResponse {
+  Thread thread = 1;
+  Linked linked = 2;
+  // Before MB-822: an old thread's screen, now GetChannel's.
+  reserved 3 to 10;
+  reserved "present", "status", "posts", "activity", "earlier", "pins", "runs", "available";
+}
+message ListGroupsRequest {
+  WorkspaceRef workspace = 1;
+}
+message ListGroupsResponse {
+  repeated Group groups = 1;   // in your order
+  Linked linked = 2;           // their channels
+}
+message CreateGroupRequest {
+  WorkspaceRef workspace = 1;
+  // Its name.
+  string name = 2 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
+}
+message CreateGroupResponse {
+  Group group = 1;
+  Linked linked = 2;
+}
+message UpdateGroupRequest {
+  WorkspaceRef workspace = 1;
+  // The group.
+  GroupRef group = 2 [(buf.validate.field).required = true];
+  // Its new name.
+  optional string name = 3 [
+    (pointman.v1.text) = TEXT_KIND_TITLE,
+    (buf.validate.field).string = {min_len: 1, max_len: 200}
+  ];
+  // Folded (true) or open (false) in your sidebar.
+  optional bool folded = 4;
+  // Its place among your groups: after this one. Named in update_mask and left out: first.
+  optional GroupRef after = 5;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 6;
+}
+message UpdateGroupResponse {
+  Group group = 1;
+  Linked linked = 2;
+}
+message DeleteGroupRequest {
+  WorkspaceRef workspace = 1;
+  // The group.
+  GroupRef group = 2 [(buf.validate.field).required = true];
+}
+message DeleteGroupResponse {}
+message SetChannelGroupRequest {
+  WorkspaceRef workspace = 1;
+  // The channel, or a DM.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+  // The group to put it in; unset: none.
+  optional GroupRef group = 3;
+  // Its place: after this channel of the group's; unset: first.
+  optional ChannelRef after = 4;
+}
+message SetChannelGroupResponse {
+  optional Group group = 1;   // the group it's in now; unset: none
+  Linked linked = 2;
+}
+message ListChannelPinsRequest {
+  WorkspaceRef workspace = 1;
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
+}
+message ListChannelPinsResponse {
+  repeated ChannelPin channel_pins = 1;
   Linked linked = 2;   // who pinned them
 }
-message ListThreadFilesRequest {
+message ListChannelFilesRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  // The channel.
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
 }
-message ListThreadFilesResponse {
-  repeated ThreadFile thread_files = 1;
+message ListChannelFilesResponse {
+  repeated ChannelFile channel_files = 1;
   Linked linked = 2;   // each file's name, kind and picture
 }
 message CreateGithubWatchRequest {
   WorkspaceRef workspace = 1;
-  // The thread the result comes to.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
-  // The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.
+  reserved 2;
+  reserved "thread";
+  // The PR: its link, owner/repo#123, or #123 in a channel that follows one repo.
   string pr = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300, pattern: "^\\S+$"}];
+  // The channel it's asked in.
+  ChannelRef channel = 4 [(buf.validate.field).required = true];
+  // The thread it's asked in, by its first post: the result is a reply there. Unset: a post in the channel.
+  optional PostRef in_thread = 5;
 }
 message CreateGithubWatchResponse {
   // The watch; unset when the PR's CI had already finished, and the note says how.
   optional GithubWatch github_watch = 1;
-  // The note it posted in the thread.
+  // The note it posted, where it was asked.
   PostRef post = 2;
   Linked linked = 3;
 }
 message ListGithubWatchesRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  reserved 2;
+  reserved "thread";
+  // The channel.
+  ChannelRef channel = 3 [(buf.validate.field).required = true];
 }
 message ListGithubWatchesResponse {
   repeated GithubWatch github_watches = 1;
@@ -304,13 +440,15 @@ message ListGithubWatchesResponse {
 }
 message DeleteGithubWatchRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  reserved 2;
+  reserved "thread";
   // The watch.
   GithubWatchRef github_watch = 3 [(buf.validate.field).required = true];
+  // The channel.
+  ChannelRef channel = 4 [(buf.validate.field).required = true];
 }
 message DeleteGithubWatchResponse {
-  // The note it posted in the thread.
+  // The note it posted in the channel.
   PostRef post = 1;
 }
 message ListCommandsRequest {
@@ -325,13 +463,17 @@ message RunCommandRequest {
   string command = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // The rest of the line, as typed after it.
   string args = 3 [(buf.validate.field).string.max_len = 2000];
-  // The thread it's run in: needed by one that acts in a thread.
-  optional ThreadRef thread = 4;
+  reserved 4;
+  reserved "thread";
+  // The channel it's run in: needed by one that acts in a channel.
+  optional ChannelRef channel = 5;
+  // Run in a thread: its first post. One that posts answers there.
+  optional PostRef in_thread = 6;
 }
 message RunCommandResponse {
   // For whoever ran it only: it can hold a new token or a pairing link, so show it once.
   string reply = 1 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
-  // The post it made in the thread, if it did.
+  // The post it made, if it did.
   optional PostRef post = 2;
   // A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
   optional Setup setup = 3;
@@ -339,80 +481,4 @@ message RunCommandResponse {
     ApprovalRef approval = 1;
     repeated MemberRef decides = 2;
   }
-}
-
-// What GetChannel answers: the channel, with the summaries of what it links.
-message GetChannelResponse {
-  Channel channel = 1;
-  Linked linked = 2;
-}
-
-// What CreateChannel answers: the channel, with the summaries of what it links.
-message CreateChannelResponse {
-  Channel channel = 1;
-  Linked linked = 2;
-}
-
-// What UpdateChannel answers: the channel, with the summaries of what it links.
-message UpdateChannelResponse {
-  Channel channel = 1;
-  Linked linked = 2;
-}
-
-// What RestoreChannel answers: the channel, with the summaries of what it links.
-message RestoreChannelResponse {
-  Channel channel = 1;
-  Linked linked = 2;
-}
-
-// What OpenDm answers: the DM's channel, with the summaries of who's in it.
-message OpenDmResponse {
-  Channel channel = 1;
-  Linked linked = 2;
-}
-
-// What GetThread answers: the thread, who's in it and what's going on, and what it was asked to include.
-message GetThreadResponse {
-  Thread thread = 1;
-  Linked linked = 2;
-  repeated Presence present = 3;      // who's in it now
-  repeated StatusLine status = 4;     // what's going on in it; empty when nothing is
-  repeated Post posts = 5;            // include_posts: the newest, oldest first
-  repeated PostActivity activity = 6;
-  optional string earlier = 7;        // include_posts: ListPosts' `after` for the posts before those, with order newest
-  repeated ThreadPin pins = 8;        // include_pins: links pinned to it, first first
-  repeated Run runs = 9;              // include_runs: agents' runs going on in it, newest first
-  repeated Available available = 10;  // include_available: whom the reply box suggests for @, best first
-}
-
-// What CreateThread answers: the thread, with the summaries of what it links.
-message CreateThreadResponse {
-  Thread thread = 1;
-  Linked linked = 2;
-}
-
-// What UpdateThread answers: the thread, with the summaries of what it links.
-message UpdateThreadResponse {
-  Thread thread = 1;
-  Linked linked = 2;
-}
-message ArchiveThreadRequest {
-  WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
-}
-// What ArchiveThread answers: the thread, archived, with the summaries of what it links.
-message ArchiveThreadResponse {
-  Thread thread = 1;
-  Linked linked = 2;
-}
-message RestoreThreadRequest {
-  WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
-}
-// What RestoreThread answers: the thread, open again, with the summaries of what it links.
-message RestoreThreadResponse {
-  Thread thread = 1;
-  Linked linked = 2;
 }

@@ -1,4 +1,4 @@
-// Calls, built in (VOICE-16, docs/dev/calls.md): a call in a thread, hosted by one machine's node. Core keeps who
+// Calls, built in (VOICE-16, docs/dev/calls.md): a call in a channel, hosted by one machine's node. Core keeps who
 // started it, who's in it as its node reports them, and how it ended. The sound never passes through core: each
 // device's call pane talks to the hosting node (call.md).
 syntax = "proto3";
@@ -19,8 +19,8 @@ message Call {
     (buf.validate.field).string.pattern = "^call_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];
-  // Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
-  ThreadRef thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  reserved 2;
+  reserved "thread";
   // The machine whose node hosts it.
   MachineRef machine = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -39,7 +39,7 @@ message Call {
   repeated MemberRef joined = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
   repeated MemberRef agents = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+  // Its card: a post in its channel, live while the call is, then with its transcript once it has ended.
   optional PostRef post = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core
   // keeps who shared what and when, never a frame.
@@ -47,6 +47,8 @@ message Call {
   // Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now
   // with InviteCall's `force` (VOICE-40). The apps show them as busy.
   repeated CallWait waiting = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its channel: its card is a post there, and only those who can see the channel may join (VOICE-15).
+  ChannelRef channel = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -65,19 +67,21 @@ message Call {
   }
 }
 
-// What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.
+// What a call's chip draws (MB-659): its channel, its state, who's in it now (or was, once it's ended) and when.
 message CallSummary {
   string id = 1 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^call_[1-9][0-9]*$"
   ];
-  ThreadRef thread = 2;
+  reserved 2;
+  reserved "thread";
   Call.State state = 3;
   Call.EndReason end_reason = 4;
   // Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
   repeated MemberRef members = 5;
   google.protobuf.Timestamp started_at = 6;
   optional google.protobuf.Timestamp ended_at = 7;
+  ChannelRef channel = 8;
 }
 
 // One member of a call now, as its node reports them.
@@ -97,10 +101,12 @@ message CallMember {
 // An agent asked into a call while it has a run going (VOICE-39, VOICE-40): it's busy until that run ends.
 message CallWait {
   MemberRef agent = 1;
-  // The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+  // The run it's finishing, and that run's channel; unset once the run has just ended and its join is on its way.
   optional RunRef run = 2;
-  optional ThreadRef thread = 3;
+  reserved 3;
+  reserved "thread";
   google.protobuf.Timestamp since = 4;
+  optional ChannelRef channel = 5;
 }
 
 // One share in a call: a person's camera, a screen or window of theirs, or a video pane they have open, shown on every

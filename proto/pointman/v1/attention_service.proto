@@ -5,7 +5,7 @@
 //   TakeInbox               POST   /v1/workspaces/{workspace}/inbox:take
 //   UpdateInboxReadState    PATCH  /v1/workspaces/{workspace}/inbox/readState
 //   ListUnreadMentions      GET    /v1/workspaces/{workspace}/channels/{channel}/mentions
-//   UpdateThreadReadState   PATCH  /v1/workspaces/{workspace}/threads/{thread}/readState
+//   UpdateThreadReadState   PATCH  /v1/workspaces/{workspace}/threads/{post}/readState
 //   UpdateChannelReadState  PATCH  /v1/workspaces/{workspace}/channels/{channel}/readState
 //   ListNeedsYou            GET    /v1/workspaces/{workspace}/needsYou
 //   ClearNeedsYou           POST   /v1/workspaces/{workspace}/needsYou:clear
@@ -36,15 +36,15 @@ import "pointman/v1/refs.proto";
 // Your inbox, and what @mentions you. Reads take a node's token too, as its machine's own member, as /v1's do
 // (MB-549): its own, never a person's.
 service InboxService {
-  // What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts
-  // that need you, each saying why; and how many are unread. Not every post in threads you're in.
+  // What's for you, newest first: @mentions, DMs, replies to your posts, replies in threads you follow, and posts
+  // that need you, each saying why; and how many are unread. Not every post in channels you're in.
   rpc ListInbox(ListInboxRequest) returns (ListInboxResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions,
-  // DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads
+  // DMs, replies to your posts, replies in threads you follow, what needs you, and a person's posts in the channels
   // you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an
   // answer.
   rpc TakeInbox(TakeInboxRequest) returns (TakeInboxResponse) {
@@ -62,9 +62,9 @@ service InboxService {
 service ReadStateService {
   // You've seen your inbox up to this post: what's older isn't unread any more.
   rpc UpdateInboxReadState(UpdateInboxReadStateRequest) returns (UpdateInboxReadStateResponse);
-  // Mark a thread read, up to a post or all of it.
+  // Mark a thread read, up to a reply or all of it.
   rpc UpdateThreadReadState(UpdateThreadReadStateRequest) returns (UpdateThreadReadStateResponse);
-  // Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
+  // Mark a channel read, up to a post or all of it.
   rpc UpdateChannelReadState(UpdateChannelReadStateRequest) returns (UpdateChannelReadStateResponse);
 }
 
@@ -107,26 +107,27 @@ service NeedsYouService {
   }
 }
 
-// The side threads you follow.
+// The threads you follow, each named by its first post.
 service FollowService {
-  // The side threads you follow: those with unread replies first, then the rest, the latest reply first.
+  // The threads you follow (Slack's Threads view): those with unread replies first, then the rest, the latest reply
+  // first.
   rpc ListFollows(ListFollowsRequest) returns (ListFollowsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is
-  // the same as once.
+  // Follow a post's thread (it needn't have one yet): its replies come to your inbox. Following it already is the
+  // same as once.
   rpc CreateFollow(CreateFollowRequest) returns (CreateFollowResponse);
-  // Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
+  // Stop following a post's thread. Replying in it again, or an @mention there, follows it again.
   rpc DeleteFollow(DeleteFollowRequest) returns (DeleteFollowResponse);
-  // A side thread you follow is done (and read): it's off your unread follows until something new comes.
+  // A thread you follow is done (and read): it's off your unread follows until something new comes.
   rpc CompleteFollow(CompleteFollowRequest) returns (CompleteFollowResponse);
 }
 
 // The visits the apps log: what's opened, from where, and for how long. Only a person's are kept.
 service EngagementService {
-  // You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
+  // You've opened a channel or a task: a visit starts now. Close it with its id when you leave. Only a person.
   rpc CreateEngagement(CreateEngagementRequest) returns (CreateEngagementResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -149,7 +150,7 @@ message ListInboxResponse {
   int32 unread = 2;
   Linked linked = 3;  // the summaries of everything they link, once each
   PageInfo page = 4;
-  // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+  // What's around each item's post (reactions, its thread, what its words name), in the items' order.
   repeated PostActivity activity = 5;
 }
 
@@ -175,8 +176,8 @@ message ListUnreadMentionsRequest {
   WorkspaceRef workspace = 1;
   // The channel.
   ChannelRef channel = 2 [(buf.validate.field).required = true];
-  // Only this thread's.
-  optional ThreadRef thread = 3;
+  reserved 3;
+  reserved "thread";
   // At most 200 a page; 50 unless you say.
   PageRequest page = 4;
 }
@@ -196,9 +197,11 @@ message UpdateInboxReadStateResponse {
 
 message UpdateThreadReadStateRequest {
   WorkspaceRef workspace = 1;
-  // The thread.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
-  // Read up to this post; unset: the whole thread.
+  reserved 2;
+  reserved "thread";
+  // The thread: its first post.
+  PostRef post = 4 [(buf.validate.field).required = true];
+  // Read up to this reply; unset: the whole thread.
   optional PostRef through = 3;
 }
 message UpdateThreadReadStateResponse {}
@@ -207,8 +210,10 @@ message UpdateChannelReadStateRequest {
   WorkspaceRef workspace = 1;
   // The channel.
   ChannelRef channel = 2 [(buf.validate.field).required = true];
-  // Read every thread started up to this one; unset: all of them.
-  optional ThreadRef through = 3;
+  reserved 3;
+  reserved "through";
+  // Read up to this post; unset: the whole channel.
+  optional PostRef read_through = 4;
 }
 message UpdateChannelReadStateResponse {}
 
@@ -218,7 +223,7 @@ message ListNeedsYouRequest {
 message ListNeedsYouResponse {
   repeated NeedsYouItem items = 1;
   Linked linked = 2;  // the summaries of everything they link, once each
-  // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+  // What's around each item's post (reactions, its thread, what its words name), in the items' order.
   repeated PostActivity activity = 3;
 }
 
@@ -309,12 +314,12 @@ message ListFollowsRequest {
 }
 message ListFollowsResponse {
   repeated Follow follows = 1;
-  Linked linked = 2;  // their posts and threads, once each
+  Linked linked = 2;  // their posts and channels, once each
 }
 
 message CreateFollowRequest {
   WorkspaceRef workspace = 1;
-  // The post whose side thread to follow: one in its thread's main stream.
+  // The post whose thread to follow: one in a channel, not a reply.
   PostRef post = 2 [(buf.validate.field).required = true];
 }
 message CreateFollowResponse {
@@ -324,25 +329,27 @@ message CreateFollowResponse {
 
 message DeleteFollowRequest {
   WorkspaceRef workspace = 1;
-  // The post whose side thread you follow.
+  // The post whose thread you follow.
   PostRef post = 2 [(buf.validate.field).required = true];
 }
 message DeleteFollowResponse {}
 
 message CompleteFollowRequest {
   WorkspaceRef workspace = 1;
-  // The post whose side thread you follow.
+  // The post whose thread you follow.
   PostRef post = 2 [(buf.validate.field).required = true];
 }
 message CompleteFollowResponse {}
 
 message CreateEngagementRequest {
   WorkspaceRef workspace = 1;
-  // What's opened: a thread, or a task.
+  reserved 2;
+  reserved "thread";
+  // What's opened: a channel, or a task.
   oneof subject {
     option (buf.validate.oneof).required = true;
-    // The thread.
-    ThreadRef thread = 2;
+    // The channel.
+    ChannelRef channel = 6;
     // The task: its id or ref (MB-14).
     TaskRef task = 3;
   }
@@ -367,7 +374,7 @@ message CloseEngagementRequest {
     (buf.validate.field).required = true,
     (buf.validate.field).duration.gte = {}
   ];
-  // They saw its last post (a thread) or the end of it (a task).
+  // They saw its last post (a channel) or the end of it (a task).
   bool read_to_end = 4;
 }
 message CloseEngagementResponse {}

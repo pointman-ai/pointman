@@ -40,26 +40,29 @@ message Event {
   WorkspaceRef workspace = 3;
   // The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
   optional ChannelRef channel = 4;
-  // The thread it's about, when it's one's.
-  optional ThreadRef thread = 5;
+  // Before MB-822: the thread it was about.
+  reserved 5;
+  reserved "thread";
+  // A reply's, or a thread's: the thread, by its first post.
+  optional PostRef in_thread = 6;
+
+  // Before MB-822: kinds over threads and old channels, now channel_created, channel_read and thread_read,
+  // channel_present, channel_status, thread_updated, channel_archived and channel_restored (channel.deleted goes).
+  reserved 10, 15, 16, 17, 20, 25, 50, 51;
+  reserved "thread_created", "thread_present", "thread_status", "side_updated", "channel_deleted", "thread_archived",
+    "thread_restored";
 
   oneof payload {
-    ThreadCreated thread_created = 10;
     PostCreated post_created = 11;
     PostEdited post_edited = 12;
     PostDeleted post_deleted = 13;
     ReactionChanged reaction_changed = 14;
-    ThreadRead thread_read = 15;
-    ThreadPresent thread_present = 16;
-    ThreadStatus thread_status = 17;
     QuestionUpdated question_updated = 18;
     PermissionUpdated permission_updated = 19;
-    SideUpdated side_updated = 20;
     FollowUpdated follow_updated = 21;
     PinAdded pin_added = 22;
     PinRemoved pin_removed = 23;
     ChannelUpdated channel_updated = 24;
-    ChannelDeleted channel_deleted = 25;
     ChannelRestored channel_restored = 26;
     MemberCreated member_created = 27;
     MemberUpdated member_updated = 28;
@@ -84,32 +87,40 @@ message Event {
     ConfigUpdated config_updated = 47;
     ThemesUpdated themes_updated = 48;
     DeviceUpdated device_updated = 49;
-    ThreadArchived thread_archived = 50;
-    ThreadRestored thread_restored = 51;
     CallStarted call_started = 52;
     CallUpdated call_updated = 53;
     CallEnded call_ended = 54;
     RunEvents run_events = 55;
+    ChannelCreated channel_created = 56;
+    ChannelRead channel_read = 57;
+    ThreadRead thread_read = 58;
+    ChannelPresent channel_present = 59;
+    ChannelArchived channel_archived = 60;
+    ChannelStatus channel_status = 61;
+    ThreadUpdated thread_updated = 62;
+    ChannelMembers channel_members = 63;
+    GroupUpdated group_updated = 64;
   }
 
   // Your badges after a post came, went or was read, so an app needn't ask.
   message Counts {
-    int32 unread = 1;     // the event's channel: threads with new posts from someone else
+    int32 unread = 1;     // the event's channel: posts from others you haven't read
     int32 mentions = 2;   // the event's channel: unread posts that @mention you
     int32 inbox = 3;      // your inbox: posts waiting for you
     int32 needs_you = 4;  // what's waiting on you in the workspace (needs_you_changed brings the list)
   }
 
-  // ---------------------------------------------------------------- posts and threads
+  // ---------------------------------------------------------------- channels, posts and threads
 
-  // A thread started: its first post, as it is now.
-  message ThreadCreated {
-    Post post = 1;
-    PostActivity activity = 2;
-    Counts counts = 3;
+  // A channel made: as it is now, with its first post if it has one.
+  message ChannelCreated {
+    Channel channel = 1;
+    optional Post post = 2;
+    optional PostActivity activity = 3;
+    Counts counts = 4;
   }
 
-  // A post in a thread (or a side thread), as it is now.
+  // A post in a channel (or a reply in a thread), as it is now.
   message PostCreated {
     Post post = 1;
     PostActivity activity = 2;
@@ -134,19 +145,25 @@ message Event {
     PostActivity activity = 2;
   }
 
-  // Yours: you read the thread in another app.
-  message ThreadRead {
+  // Yours: you read the channel in another app.
+  message ChannelRead {
     optional PostRef read_through = 1;  // read up to this post
     Counts counts = 2;
   }
 
-  // Who's in the thread changed: who's there now.
-  message ThreadPresent {
+  // Yours: you read a thread (Event.in_thread) in another app.
+  message ThreadRead {
+    optional PostRef read_through = 1;  // read up to this reply
+    Counts counts = 2;
+  }
+
+  // Who's in the channel changed: who's there now.
+  message ChannelPresent {
     repeated Presence present = 1;
   }
 
-  // What's going on in the thread changed: one line per member at work in it now.
-  message ThreadStatus {
+  // What's going on in the channel changed: one line per member at work in it now.
+  message ChannelStatus {
     repeated StatusLine status = 1;
   }
 
@@ -162,19 +179,18 @@ message Event {
     Permission permission = 2;
   }
 
-  // A side thread's count or newest reply changed: its root post's side thread now (unread: yours).
-  message SideUpdated {
-    PostRef root = 1;
-    SideThread side = 2;
+  // A thread's count or newest reply changed: the thread now (unread and following: yours).
+  message ThreadUpdated {
+    Thread thread = 1;
   }
 
-  // Yours: a side thread you follow, read, marked done, or followed or unfollowed.
+  // Yours: a thread you follow, read, marked done, or followed or unfollowed.
   message FollowUpdated {
-    PostRef root = 1;
+    PostRef root = 1;            // the thread's first post
     optional Follow follow = 2;  // unset: you don't follow it any more
   }
 
-  // Yours: a post pinned, or its side changed.
+  // Yours: a post pinned, or its with_thread changed.
   message PinAdded {
     PostRef post = 1;
     optional PostPin pin = 2;  // unset: unpinned since (a pin_removed follows)
@@ -185,33 +201,37 @@ message Event {
     PostRef post = 1;
   }
 
-  // ---------------------------------------------------------------- channels and members
+  // ---------------------------------------------------------------- channels, groups and members
 
-  // A channel made, renamed, given a topic or archived: as your list has it now.
+  // A channel renamed, or given a new topic or item: as your list has it now.
   message ChannelUpdated {
-    optional Channel channel = 1;  // unset: archived, deleted, or not one you see
+    optional Channel channel = 1;  // unset: not one you see
   }
 
-  // A channel deleted (Event.channel): take it and its threads away.
-  message ChannelDeleted {}
+  // A channel archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's
+  // restored.
+  message ChannelArchived {
+    Channel channel = 1;
+  }
 
-  // A deleted channel brought back: as your list has it now.
+  // An archived channel restored: as it is now, open again.
   message ChannelRestored {
     optional Channel channel = 1;
   }
 
-  // A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's
-  // restored.
-  message ThreadArchived {
-    Thread thread = 1;
+  // Someone joined the channel (Event.channel) or left it.
+  message ChannelMembers {
+    MemberRef member = 1;
+    bool joined = 2;  // false: left
   }
 
-  // An archived thread restored: as it is now, open again.
-  message ThreadRestored {
-    Thread thread = 1;
+  // Only to its person: one of your groups made, changed or deleted, or its channels changed.
+  message GroupUpdated {
+    GroupRef group = 1;
+    optional Group now = 2;  // unset: deleted
   }
 
-  // A call started in the thread (VOICE-16): as it is now, starting.
+  // A call started in the channel (VOICE-16): as it is now, starting.
   message CallStarted {
     Call call = 1;
   }
@@ -246,7 +266,7 @@ message Event {
   }
 
   // A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names
-  // the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not),
+  // the run or its channel, never to every device; words as ListRunEvents gives them to that person (withheld or not),
   // each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
   message RunEvents {
     RunRef run = 1;

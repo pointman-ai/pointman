@@ -22,7 +22,7 @@ service PermissionService {
   // for a command with arguments; Bash(cmd) is only `cmd` alone) goes in permissions.allow; what auto mode refused,
   // in words, in autoMode.allow. Word it for the kind of work, so the next one is covered too ("merge a PR another
   // agent approved on the board"), never one PR, file or date, nor a whole tool. A card for the workspace's
-  // owners in the thread, approved in their app: once it's added your session starts again with it and their
+  // owners in the channel, approved in their app: once it's added your session starts again with it and their
   // reply wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by
   // hand. The same rule asked again while it's open is that card. Not guests.
   rpc CreatePermission(CreatePermissionRequest) returns (CreatePermissionResponse);
@@ -33,7 +33,7 @@ service PermissionService {
   rpc ApprovePermission(ApprovePermissionRequest) returns (ApprovePermissionResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+  // Not now: it's declined, and your reply in the channel tells whoever asked. Owners only, unsigned; audited.
   rpc DeclinePermission(DeclinePermissionRequest) returns (DeclinePermissionResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -51,17 +51,19 @@ message CreatePermissionRequest {
   optional PermissionList list = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // What it's for, in a line.
   string why = 4 [(buf.validate.field).string = {min_len: 1, max_len: 2000}];
-  // The thread the card goes in.
-  ThreadRef thread = 5 [(buf.validate.field).required = true];
+  reserved 5;
+  reserved "thread";
   // Whose settings: an agent's own machine unless it names one; a person names one.
   optional MachineRef machine = 6;
+  // The channel the card goes in.
+  ChannelRef channel = 7 [(buf.validate.field).required = true];
 }
 
 message CreatePermissionResponse {
   // The rule asked for.
   Permission permission = 1;
   Linked linked = 2;  // who asked
-  // Its card, in the thread.
+  // Its card, in the channel.
   PostRef post = 3;
 }
 

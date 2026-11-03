@@ -153,7 +153,7 @@ service ExtensionHostService {
   rpc FilesGet(FilesGetRequest) returns (FilesGetResponse);
   // The agents this machine wakes, with their latest session (permissions.agents).
   rpc AgentsSessions(AgentsSessionsRequest) returns (AgentsSessionsResponse);
-  // Post in a thread as the machine (permissions.post).
+  // Post in a channel, or reply in a thread, as the machine (permissions.post).
   rpc BoardPost(BoardPostRequest) returns (BoardPostResponse);
   // One of the few core routes an extension may call through its node.
   rpc CoreCall(CoreCallRequest) returns (CoreCallResponse);
@@ -709,7 +709,7 @@ message OauthPeopleResponse {
 
 message AgentsJoinRequest {
   pointman.v1.MemberRef agent = 1;
-  // One of its own call panes, whose context names a thread.
+  // One of its own call panes, whose context names a channel.
   pointman.v1.PaneRef pane = 2;
   optional string instructions = 3 [(buf.validate.field).string.max_len = 16384];
   optional Effort effort = 4;
@@ -901,14 +901,18 @@ message AgentSessionOnMachine {
   optional string client = 2;
   // What the node resumes it with.
   string session_id = 3;
-  // The thread of its latest wake.
-  optional pointman.v1.ThreadRef thread = 4;
+  reserved 4;
+  reserved "thread";
   // The folder that wake started it in.
   optional string folder = 5;
+  // The channel of its latest wake.
+  optional pointman.v1.ChannelRef channel = 6;
 }
 
 message BoardPostRequest {
-  pointman.v1.ThreadRef thread = 1;
+  // Before MB-822: a thread, and a side thread in it.
+  reserved 1, 6;
+  reserved "thread", "side_of";
   // Not a slash command.
   string text = 2 [(buf.validate.field).string.min_len = 1];
   // Drawn under the text.
@@ -919,8 +923,10 @@ message BoardPostRequest {
   repeated string links = 5 [
     (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
   ];
-  // The main-stream post whose side thread it goes in, in the same thread.
-  optional pointman.v1.PostRef side_of = 6;
+  // The channel.
+  pointman.v1.ChannelRef channel = 7;
+  // A thread in that channel, by its first post: the post is a reply there.
+  optional pointman.v1.PostRef in_thread = 8;
 }
 
 message BoardPostResponse {
