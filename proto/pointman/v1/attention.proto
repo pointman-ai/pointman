@@ -1,5 +1,5 @@
 // What's for you and how far you've read (TYPES-5): your inbox, Needs you and its records, unread mentions, read
-// states, the side threads you follow, and the visits the apps log. Each resource's address names its routes; the
+// states, the threads you follow, and the visits the apps log. Each resource's address names its routes; the
 // calls are in attention_service.proto.
 syntax = "proto3";
 
@@ -14,7 +14,7 @@ import "pointman/v1/conversations.proto";
 import "pointman/v1/refs.proto";
 
 // A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in
-// threads you're in.
+// channels you're in.
 message InboxItem {
   option (google.api.resource) = {
     type: "pointman.ai/InboxItem"
@@ -31,14 +31,15 @@ message InboxItem {
   bool alert = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Why {
+    reserved "WHY_SIDE", "WHY_THREAD";  // before MB-822: 6 and 7's names
     WHY_UNSPECIFIED = 0;
     WHY_JOB = 1;      // the result of a job you asked for, posted as you
     WHY_NEEDS = 2;    // it needs you, or puts a decision to you
     WHY_MENTION = 3;  // it @mentions you
     WHY_DM = 4;       // in a DM you're in
     WHY_REPLY = 5;    // it answers a post of yours
-    WHY_SIDE = 6;     // in a side thread you follow
-    WHY_THREAD = 7;   // a person's post in a thread you're in: an agent's TakeInbox has these, as they wake it
+    WHY_FOLLOW = 6;   // a reply in a thread you follow
+    WHY_CHANNEL = 7;  // a person's post in a channel you're in: an agent's TakeInbox has these, as they wake it
   }
 }
 
@@ -72,31 +73,38 @@ message UnreadMention {
     pattern: "workspaces/{workspace}/channels/{channel}/mentions/{post}"
   };
   PostRef post = 1 [(google.api.field_behavior) = IDENTIFIER];
-  ThreadRef thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // The post whose side thread it's in; unset: the thread's own stream.
-  optional PostRef side_of = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  reserved 2, 3;
+  reserved "thread", "side_of";
+  ChannelRef channel = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The thread it's in, by its first post; unset: the channel itself.
+  optional PostRef in_thread = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// How far you've read a thread (as Google Chat's ThreadReadState): set it to mark the thread read.
+// How far you've read a thread, a post's replies (as Google Chat's ThreadReadState): set it to mark the thread read.
 message ThreadReadState {
   option (google.api.resource) = {
     type: "pointman.ai/ThreadReadState"
-    pattern: "workspaces/{workspace}/threads/{thread}/readState"
+    pattern: "workspaces/{workspace}/threads/{post}/readState"
   };
-  ThreadRef thread = 1 [(google.api.field_behavior) = IDENTIFIER];
-  // The last post you've read.
+  reserved 1;
+  reserved "thread";
+  // The thread: its first post.
+  PostRef post = 3 [(google.api.field_behavior) = IDENTIFIER];
+  // The last reply you've read.
   optional PostRef through = 2;
 }
 
-// How far you've read a channel: every thread in it started up to `through`, each to its newest post.
+// How far you've read a channel: set it to mark the channel read.
 message ChannelReadState {
   option (google.api.resource) = {
     type: "pointman.ai/ChannelReadState"
     pattern: "workspaces/{workspace}/channels/{channel}/readState"
   };
   ChannelRef channel = 1 [(google.api.field_behavior) = IDENTIFIER];
-  // The newest thread you've read.
-  optional ThreadRef through = 2;
+  reserved 2;
+  reserved "through";
+  // The last post you've read.
+  optional PostRef read_through = 3;
 }
 
 // How far you've seen your inbox: what's older isn't unread.
@@ -108,13 +116,15 @@ message InboxReadState {
   int32 unread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// A side thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose
-// to. Its replies come to your inbox.
+// A thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose to. Its
+// replies come to your inbox.
 message Follow {
   option (google.api.resource) = { type: "pointman.ai/Follow" pattern: "workspaces/{workspace}/follows/{post}" };
-  // The post whose side thread it is.
+  // The thread: its first post.
   PostRef post = 1 [(google.api.field_behavior) = IDENTIFIER];
-  ThreadRef thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  reserved 2;
+  reserved "thread";
+  ChannelRef channel = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its newest reply.
   optional PostRef latest = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Replies from others since where you've read it to.
@@ -166,8 +176,10 @@ message NeedRecord {
   optional MemberRef agent = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The node it's from: its machine.
   optional MachineRef node = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // The thread its button opens.
-  optional ThreadRef thread = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  reserved 14;
+  reserved "thread";
+  // The channel its button opens.
+  optional ChannelRef channel = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The post its button opens.
   optional PostRef post = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
@@ -224,7 +236,7 @@ message NeedRecordSummary {
   bool dismissed = 5;
 }
 
-// A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it
+// A visit (engage.py; thread 9495): a person opened a channel or a task, from somewhere, and stayed a while. What it
 // counts ranks search and suggestions.
 message Engagement {
   option (google.api.resource) = {
@@ -236,9 +248,11 @@ message Engagement {
     (buf.validate.field).string.pattern = "^eng_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];
+  reserved 2;
+  reserved "thread";
   // What was opened.
   oneof subject {
-    ThreadRef thread = 2;
+    ChannelRef channel = 6;
     TaskRef task = 3;
   }
   Source source = 4;
@@ -250,7 +264,7 @@ message Engagement {
     SOURCE_UNSPECIFIED = 0;
     SOURCE_MENTION = 1;  // a mention: Needs you, the inbox
     SOURCE_SEARCH = 2;   // a search result
-    SOURCE_LIST = 3;     // a list: a channel, the board, a project
+    SOURCE_LIST = 3;     // a list: your sidebar, Browse, a project
     SOURCE_PUSH = 4;     // a push notification
     SOURCE_LINK = 5;     // a link in a post
     SOURCE_OTHER = 6;
