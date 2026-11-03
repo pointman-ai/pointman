@@ -144,8 +144,8 @@ def test_a_post_to_a_handle_goes_in_the_workflows_dm_with_them(env):
     from messageboard.server.thread_status import board_member
 
     conn = env["conn"]
-    save(env, "to_dm", TO_DM)
-    rid = fire(env, "to_dm", {})
+    save(env, "to-dm", TO_DM)
+    rid = fire(env, "to-dm", {})
     workflow_runs.run_ready(conn)
     run = run_of(env, rid)
     assert run["state"] == "done", run["log"]

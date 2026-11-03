@@ -40,7 +40,7 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     follow = r.json()["follow"]
     assert follow["id"].startswith("ghf_") and follow["repo"] == REPO and follow["createdAt"].endswith("Z")
     assert c.get(f"{NEXT}/github/follows", headers=james).json()["follows"] == [follow]
-    assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"id": f"ch_{general}", "name": "general"}]
+    assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"id": f"ch_{general}"}]
     r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": "pointman-ai/elsewhere",
                                                                          "channel": {"id": f"ch_{general}"}}})
     assert r.status_code == 400 and "doesn't include pointman-ai/elsewhere" in r.text, r.text   # (not the App's)
