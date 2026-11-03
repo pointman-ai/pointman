@@ -2587,7 +2587,13 @@ class GroupChanges(BaseModel):
     after: str | None = Field(None, description="grp_N, or \"\" for first")
 
 
-class ChannelGroup(BaseModel):
+class ChannelMemberOut(BaseModel):
+    """Someone in a channel, and since when."""
+    member: AuthorOut
+    joined_at: str
+
+
+class ChannelMove(BaseModel):
     """Where a channel goes among your groups: in `group` after the channel `after` (or first), or in none."""
     group: str | None = Field(None, description="grp_N; none: take it out of your groups")
     after: str | None = Field(None, description="ch_N; none: first in the group")

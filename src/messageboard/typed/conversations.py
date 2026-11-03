@@ -10,7 +10,7 @@ from pointman.v1 import posts_service_pb2 as ps
 from ..server import board, db as core_db, github_watch
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
 from ..server.v1.common import ApiError, decode, not_found
-from ..server.v1.models import (Answer, ChannelChanges, ChannelGroup, ChannelOut, CommandRun, GroupChanges, NewChannel,
+from ..server.v1.models import (Answer, ChannelChanges, ChannelMove, ChannelOut, CommandRun, GroupChanges, NewChannel,
                                 NewDM, NewGroup, Settle)
 from . import blockrows, convert
 from .agents import available_pb, run_pb
@@ -143,7 +143,8 @@ def LeaveChannel(req: cs.LeaveChannelRequest, x: Call) -> cs.LeaveChannelRespons
 def ListChannelMembers(req: cs.ListChannelMembersRequest, x: Call) -> cs.ListChannelMembersResponse:
     after, limit = page_of(req, 200, 500)
     page = v1_conv.list_channel_members(req.channel.id, after, limit, w=x.w, p=x.p, c=x.c, x=x.ctx)
-    out = cs.ListChannelMembersResponse(members=[convert.member(decode("member", a.id)) for a in page.items])
+    out = cs.ListChannelMembersResponse(members=[conversations_pb2.ChannelMember(
+        member=convert.member(decode("member", m.member.id)), joined_at=stamp(m.joined_at)) for m in page.items])
     out.linked.CopyFrom(convert.linked(x, out))
     if page.next:
         out.page.next = page.next
@@ -230,11 +231,11 @@ def DeleteGroup(req: cs.DeleteGroupRequest, x: Call) -> cs.DeleteGroupResponse:
     return cs.DeleteGroupResponse()
 
 
-def SetChannelGroup(req: cs.SetChannelGroupRequest, x: Call) -> cs.SetChannelGroupResponse:
-    body = ChannelGroup(group=req.group.id if req.HasField("group") else None,
-                        after=req.after.id if req.HasField("after") else None)
-    groups = v1_conv.set_channel_group(req.channel.id, body, w=x.w, p=x.p, c=x.c)
-    out = cs.SetChannelGroupResponse()
+def MoveChannel(req: cs.MoveChannelRequest, x: Call) -> cs.MoveChannelResponse:
+    body = ChannelMove(group=req.group.id if req.HasField("group") else None,
+                       after=req.after.id if req.HasField("after") else None)
+    groups = v1_conv.move_channel(req.channel.id, body, w=x.w, p=x.p, c=x.c)
+    out = cs.MoveChannelResponse()
     if body.group:
         out.group.CopyFrom(convert.group_pb(next(g for g in groups if g.id == body.group)))
     out.linked.CopyFrom(convert.linked(x, out))
@@ -431,10 +432,9 @@ def TapAction(req: ps.TapActionRequest, x: Call) -> ps.TapActionResponse:
 
 
 IMPLS = {
-    # (ListChannelMembers and SetChannelGroup wait for a door: their resources have no path yet)
     **{f"ChannelService.{fn.__name__}": fn for fn in (ListChannels, BrowseChannels, GetChannel, CreateChannel,
                                                        UpdateChannel, ArchiveChannel, RestoreChannel, JoinChannel,
-                                                       LeaveChannel)},
+                                                       LeaveChannel, ListChannelMembers, MoveChannel)},
     "DmService.OpenDm": OpenDm,
     "ThreadService.GetThread": GetThread,
     **{f"GroupService.{fn.__name__}": fn for fn in (ListGroups, CreateGroup, UpdateGroup, DeleteGroup)},

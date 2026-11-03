@@ -142,6 +142,16 @@ message Group {
   bool folded = 4;                   // shown folded in your sidebar
 }
 
+// Someone in a channel (ListChannelMembers): who, and since when. A DM's members are always in it.
+message ChannelMember {
+  option (google.api.resource) = {
+    type: "pointman.ai/ChannelMember"
+    pattern: "workspaces/{workspace}/channels/{channel}/members/{member}"
+  };
+  MemberRef member = 1;
+  google.protobuf.Timestamp joined_at = 2;
+}
+
 // Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
 message Post {
   option (google.api.resource) = { type: "pointman.ai/Post" pattern: "workspaces/{workspace}/posts/{post}" };

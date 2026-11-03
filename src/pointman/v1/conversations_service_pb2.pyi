@@ -234,10 +234,10 @@ class ListChannelMembersResponse(_message.Message):
     MEMBERS_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    members: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    members: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.ChannelMember]
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
-    def __init__(self, members: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+    def __init__(self, members: _Optional[_Iterable[_Union[_conversations_pb2.ChannelMember, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class OpenDmRequest(_message.Message):
     __slots__ = ("workspace", "members")
@@ -337,7 +337,7 @@ class DeleteGroupResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
-class SetChannelGroupRequest(_message.Message):
+class MoveChannelRequest(_message.Message):
     __slots__ = ("workspace", "channel", "group", "after")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
@@ -349,7 +349,7 @@ class SetChannelGroupRequest(_message.Message):
     after: _refs_pb2.ChannelRef
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., group: _Optional[_Union[_refs_pb2.GroupRef, _Mapping]] = ..., after: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
-class SetChannelGroupResponse(_message.Message):
+class MoveChannelResponse(_message.Message):
     __slots__ = ("group", "linked")
     GROUP_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]

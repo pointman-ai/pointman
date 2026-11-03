@@ -146,6 +146,14 @@ class Group(_message.Message):
     folded: bool
     def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., channels: _Optional[_Iterable[_Union[_refs_pb2.ChannelRef, _Mapping]]] = ..., folded: _Optional[bool] = ...) -> None: ...
 
+class ChannelMember(_message.Message):
+    __slots__ = ("member", "joined_at")
+    MEMBER_FIELD_NUMBER: _ClassVar[int]
+    JOINED_AT_FIELD_NUMBER: _ClassVar[int]
+    member: _refs_pb2.MemberRef
+    joined_at: _timestamp_pb2.Timestamp
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., joined_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class Post(_message.Message):
     __slots__ = ("id", "author", "created_at", "edited_at", "reply_to", "blocks", "machine", "item", "tasks", "links", "call", "channel", "in_thread", "also_in_channel")
     ID_FIELD_NUMBER: _ClassVar[int]

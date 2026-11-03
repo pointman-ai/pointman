@@ -122,7 +122,7 @@ Callers as today: people, agents and nodes, unless a row says otherwise.
 | ThreadService | GetThread | a post's thread: its replies' count, people, your follow | (new; today in PostActivity) |
 | FollowService | CreateFollow, DeleteFollow, CompleteFollow, ListFollows | as today, keyed by the thread's post; ListFollows is Slack's Threads view, newest reply first | the same |
 | GroupService | ListGroups, CreateGroup, UpdateGroup, DeleteGroup | people only, their own; UpdateGroup takes a name, folded and `after` (a group, or none for first); deleting one leaves its channels ungrouped | `app.sidebar.groups` |
-| | SetChannelGroup | put a channel in one of your groups after another (or first), or in none | (new) |
+| | MoveChannel (ChannelService) | put a channel in one of your groups after another (or first), or in none; people only | (new) |
 | ReadStateService | UpdateChannelReadState | read through a post in a channel | UpdateThreadReadState |
 | | UpdateThreadReadState | read through a reply in a thread | `side_follows.last_read_id` |
 | ChannelPinService, ChannelFileService | as today, per channel | | ThreadPinService, ThreadFileService |

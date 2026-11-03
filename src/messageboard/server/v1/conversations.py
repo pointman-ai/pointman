@@ -19,7 +19,7 @@ from .. import agent_registry, agent_extensions, alerts, answer, audit, board, c
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges,
-                     ChannelFileOut, ChannelGroup, ChannelOut, DecisionOut, EditPost, FollowOut, GroupChanges, GroupOut,
+                     ChannelFileOut, ChannelMemberOut, ChannelMove, ChannelOut, DecisionOut, EditPost, FollowOut, GroupChanges, GroupOut,
                      InboxCount, InboxItem, InboxPage, InboxSeen, LastPostOut, MentionOut, NeedDone, NeedsYouItem,
                      NewChannel, NewDM, NewGroup, NewPost, Page, PinOut, PostInChannel, PostItemOut, PostOut,
                      PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
@@ -706,18 +706,20 @@ def leave_channel(ch: str, w: Workspace = Depends(workspace), p=Depends(actor), 
     return Response(status_code=204)
 
 
-@router.get("/workspaces/{ws}/channels/{ch}/members", response_model=Page[AuthorOut], tags=["conversations"])
+@router.get("/workspaces/{ws}/channels/{ch}/members", response_model=Page[ChannelMemberOut], tags=["conversations"])
 def list_channel_members(ch: str, after: str | None = None, limit: int = Query(200, ge=1, le=500),
                          w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                          x=Depends(core)):
-    """Who's in a channel (a DM: its members), by handle."""
+    """Who's in a channel (a DM: its members), by handle, each with when they joined."""
     row = channel_row(c, w, p, ch)
     since = after[4:] if after and after.startswith("cur_") else ""
+    joined = dict(c.execute("SELECT member_id, joined_at FROM channel_members WHERE channel_id = ?", (row["id"],)).fetchall())
     people = [m for m in board.members_of(c, row["id"]) if m["handle"] > since]
     more = len(people) > limit
     people = people[:limit]
-    return Page[AuthorOut](items=[author_out(m, x) for m in people],
-                           next=f"cur_{people[-1]['handle']}" if more and people else None)
+    return Page[ChannelMemberOut](items=[ChannelMemberOut(member=author_out(m, x), joined_at=iso(joined[m["id"]]))
+                                         for m in people],
+                                  next=f"cur_{people[-1]['handle']}" if more and people else None)
 
 
 @router.post("/workspaces/{ws}/dms", response_model=ChannelOut, tags=["conversations"])
@@ -1319,9 +1321,9 @@ def delete_group(grp: str, w: Workspace = Depends(workspace), p=Depends(actor), 
     return Response(status_code=204)
 
 
-@router.put("/workspaces/{ws}/channels/{ch}/group", response_model=list[GroupOut], tags=["conversations"])
-def set_channel_group(ch: str, body: ChannelGroup, w: Workspace = Depends(workspace), p=Depends(actor),
-                      c: sqlite3.Connection = Depends(conn)):
+@router.post("/workspaces/{ws}/channels/{ch}/move", response_model=list[GroupOut], tags=["conversations"])
+def move_channel(ch: str, body: ChannelMove, w: Workspace = Depends(workspace), p=Depends(actor),
+                 c: sqlite3.Connection = Depends(conn)):
     """Put a channel in one of your groups after another channel there (or first), or (no group) in none. A channel
     is in at most one of your groups. Your groups come back as they are now."""
     person(p)

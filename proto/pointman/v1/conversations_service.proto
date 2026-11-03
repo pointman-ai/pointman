@@ -65,6 +65,11 @@ service ChannelService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
+  // Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is
+  // in at most one of your groups, so it leaves any other. People only: groups are each person's own.
+  rpc MoveChannel(MoveChannelRequest) returns (MoveChannelResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
 }
 
 service DmService {
@@ -90,7 +95,7 @@ service GroupService {
   rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // A new group of yours, empty: SetChannelGroup puts channels in it.
+  // A new group of yours, empty: MoveChannel puts channels in it.
   rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -100,11 +105,6 @@ service GroupService {
   }
   // Delete one of your groups. Its channels stay, ungrouped.
   rpc DeleteGroup(DeleteGroupRequest) returns (DeleteGroupResponse) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-  }
-  // Put a channel in one of your groups, after another of its channels (or first), or in none. A channel is in at
-  // most one of your groups, so it leaves any other.
-  rpc SetChannelGroup(SetChannelGroupRequest) returns (SetChannelGroupResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
 }
@@ -306,7 +306,7 @@ message ListChannelMembersRequest {
   PageRequest page = 3;
 }
 message ListChannelMembersResponse {
-  repeated MemberRef members = 1;
+  repeated ChannelMember members = 1;
   Linked linked = 2;   // their names and pictures
   PageInfo page = 3;
 }
@@ -378,16 +378,16 @@ message DeleteGroupRequest {
   GroupRef group = 2 [(buf.validate.field).required = true];
 }
 message DeleteGroupResponse {}
-message SetChannelGroupRequest {
+message MoveChannelRequest {
   WorkspaceRef workspace = 1;
   // The channel, or a DM.
   ChannelRef channel = 2 [(buf.validate.field).required = true];
-  // The group to put it in; unset: none.
+  // The group of yours to put it in; unset: none (ungrouped).
   optional GroupRef group = 3;
   // Its place: after this channel of the group's; unset: first.
   optional ChannelRef after = 4;
 }
-message SetChannelGroupResponse {
+message MoveChannelResponse {
   optional Group group = 1;   // the group it's in now; unset: none
   Linked linked = 2;
 }
