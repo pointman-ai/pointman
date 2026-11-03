@@ -199,7 +199,7 @@ struct FailedUploads: View {
             Button { pending.removeAll { $0.error != nil } } label: { target("Remove") }
         }
         .font(.footnote.weight(.semibold))
-        .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+        .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
         .accessibilityIdentifier("failed-uploads")
     }
 

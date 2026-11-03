@@ -660,6 +660,17 @@ enum MentionsOfYou {
     }
 }
 
+/// A link in a post is blue, `Tone.new`, whatever the tint (MB-803: the tint is chrome's, black or white in Night and
+/// Day). A person's @name is the exception: a name isn't a colour, so it keeps the text's.
+enum LinkColour {
+    static func mark(_ text: inout AttributedString) {
+        for run in text.runs where run.link != nil && run.swiftUI.foregroundColor == nil {
+            guard let link = run.link, !(link.host() == "member" && (link.scheme == "pointman" || link.scheme == "messageboard")) else { continue }
+            text[run.range].foregroundColor = Tone.new
+        }
+    }
+}
+
 /// `code` in a post reads as code (James, thread 649 [9749]): SwiftUI only gives it a monospaced font, and in a
 /// post's text a command barely stood apart from the words around it. A soft fill behind it, as GitHub and Slack
 /// draw it, in the text's own colour so it suits every theme, light and dark, a step smaller as theirs is.

@@ -133,7 +133,7 @@ struct QuestionCard: View {
                     #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
             .padding(.leading, 8)
             .accessibilityIdentifier("question-open-session")
         }

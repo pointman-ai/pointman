@@ -95,6 +95,7 @@ struct MessageText: View {
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
+        LinkColour.mark(&out)                                          // links blue, names not (MB-803)
         return out
     }
 
@@ -133,6 +134,9 @@ enum MacTextMemo {
         /// the post's time and the reader's zone, for its UTC times (MB-690)
         var posted: Date? = nil
         var zone: String = TimeZone.current.identifier
+        /// the theme it was made in (ActiveLook's revision): its links hold that theme's blue (LinkColour), so a switch of
+        /// theme makes it again, not a link left in the last one's (MB-803: Pulse's near-white by Day)
+        var look: Int = ActiveLook.shared.revision
     }
 
     private struct Made {

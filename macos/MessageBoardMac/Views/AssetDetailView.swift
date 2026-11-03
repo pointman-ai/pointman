@@ -584,7 +584,7 @@ struct NoteRow: View {
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }
-                        .buttonStyle(.plain).clickable().foregroundStyle(.tint)
+                        .buttonStyle(.plain).clickable().foregroundStyle(Tone.new)
                         .help("Play from here")
                     }
                     if let pinIndex {
@@ -612,7 +612,7 @@ struct NoteRow: View {
                         RefLink(Ref.post(mid, thread: mid)) {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption.weight(.medium))
                         }
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Tone.new)
                     }
                 }
             }

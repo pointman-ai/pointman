@@ -328,7 +328,7 @@ struct AssetDetailView: View {
                                 .font(.callout).lineLimit(3).multilineTextAlignment(.leading)
                             if m.replyCount > 0 {
                                 Text("\(m.replyCount) \(m.replyCount == 1 ? "reply" : "replies")")
-                                    .font(.caption.weight(.medium)).foregroundStyle(.tint)
+                                    .font(.caption.weight(.medium)).foregroundStyle(Tone.new)
                             }
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -408,7 +408,7 @@ struct AssetDetailView: View {
         Menu {
             ShowInCallItem { CallShow.file(assetId) }       // first while you're in a call (VOICE-16)
             if let link = version?.link {                 // a design: where it lives (Open in Claude)
-                Link(destination: link.url) { Label(link.label, systemImage: "arrow.up.right.square") }
+                Link(destination: link.url) { Label(link.label, systemImage: "arrow.up.right.square") }.tint(Tone.new)
             }
             if let v = version, let main = mainFile(v) {
                 if offline {
@@ -593,7 +593,7 @@ struct NoteRow: View {
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plain).foregroundStyle(Tone.new)
                     }
                     if let pinIndex {
                         Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
@@ -625,7 +625,7 @@ struct NoteRow: View {
                         Button { model.openLink(.thread(mid, focus: mid)) } label: {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption2.weight(.medium))
                         }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plain).foregroundStyle(Tone.new)
                     }
                 }
             }

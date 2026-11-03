@@ -3915,6 +3915,10 @@ Task { @MainActor in
         await needsMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "chrome" {        // just these: KEYS_SMOKE_ONLY=chrome
+        await chromeChecks(model: model, main: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "threadmenu" {    // just these: KEYS_SMOKE_ONLY=threadmenu
         await threadMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5593,6 +5597,7 @@ Task { @MainActor in
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
+        await chromeChecks(model: model, main: nil)                         // Night and Day's chrome, Dusk's accent (Chrome.swift, MB-803)
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
         await refsChecks(model: model, nav: nav, window: window)            // ⌥⌘L on what has the keys (Refs.swift, MB-660)
         await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
