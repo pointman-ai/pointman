@@ -12,7 +12,7 @@ from messageboard.typed.blocks import block_pb
 from messageboard.typed.posts import placed
 from pointman.v1 import blocks_pb2, conversations_pb2, text_pb2
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_typed_conversations import general, ok
+from tests.test_typed_conversations import ok
 from tests.test_charts import loss_spec
 from tests.test_v1 import app_token, png
 
@@ -34,13 +34,13 @@ STATS = {"layout": {"stack": {"horizontal": True, "children": [
 TABLE = today({"type": "table", "id": "checks", "columns": ["Check", "Result"], "rows": [{"id": "r1", "cells": ["iOS", "pass"]}]})
 
 
-def thread(c, who) -> str:
-    return ok(c.post(f"{NEXT}/threads", headers=who, json={"channel": {"id": general(c, who)}, "title": "Blocks"}),
-              201)["thread"]["id"]
+def channel(c, who) -> str:
+    """A new channel with no posts yet: its id."""
+    return ok(c.post(f"{NEXT}/channels", headers=who, json={"name": "Blocks"}), 201)["channel"]["id"]
 
 
-def create(c, who, thr, *blocks, status=201):
-    r = c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr}, "blocks": list(blocks)})
+def create(c, who, ch, *blocks, status=201):
+    r = c.post(f"{NEXT}/posts", headers=who, json={"channel": {"id": ch}, "blocks": list(blocks)})
     assert r.status_code == status, r.text
     return r.json()["post"] if status == 201 else r
 
@@ -103,8 +103,8 @@ def rows(env, post) -> list[int]:
 
 def test_a_post_keeps_its_blocks(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = thread(c, james)
-    post = create(c, scene, thr, words("Release 52 is live, @james."), STATS, TABLE, words("Both nodes too."))
+    ch = channel(c, james)
+    post = create(c, scene, ch, words("Release 52 is live, @james."), STATS, TABLE, words("Both nodes too."))
     # each block, a stack's children too, has core's own id, from the table's sequence
     assert len(set(ids(post))) == 6 and all(i.startswith("block_") for i in ids(post))
     assert sorted(int(i.split("_")[1]) for i in ids(post)) == rows(env, post)
@@ -114,7 +114,7 @@ def test_a_post_keeps_its_blocks(env):  # noqa: F811
     # its body is its words, which search, notifications, mentions and agents read
     assert stored(env, post) == ("Release 52 is live, @james.\n\nBoth nodes too.", ["james"])
     assert ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"] == post
-    listed = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"]
+    listed = ok(c.get(f"{NEXT}/posts", headers=james, params={"channel": ch}))["posts"]
     assert post in listed
     # a person deletes it, and its rows go with it
     ok(c.delete(f"{NEXT}/posts/{post['id']}", headers=james))
@@ -123,8 +123,8 @@ def test_a_post_keeps_its_blocks(env):  # noqa: F811
 
 def test_what_a_post_holds_is_what_v1_takes(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    thr = thread(c, james)
-    before = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"]   # (the thread's own)
+    ch = channel(c, james)
+    before = ok(c.get(f"{NEXT}/posts", headers=james, params={"channel": ch})).get("posts", [])   # (none yet)
     say = words("What I found")
     for block, why in [
         ({"input": {"actions": {"buttons": [{"id": "go", "title": "Go"}]}}}, "can't have buttons"),
@@ -133,20 +133,20 @@ def test_what_a_post_holds_is_what_v1_takes(env):  # noqa: F811
         ({"spawn": {"agent": {"id": "mem_2"}}}, "core's"),
         ({}, "one of its families"),
     ]:
-        r = create(c, james, thr, say, block, status=422)
+        r = create(c, james, ch, say, block, status=422)
         assert why in r.text, (block, r.text)
-    assert "needs words too" in create(c, james, thr, TABLE, status=422).text
-    assert "at least 1 item" in create(c, james, thr, status=422).text   # (protovalidate)
-    r = create(c, james, thr, {"id": "block_1", **say}, status=422)
+    assert "needs words too" in create(c, james, ch, TABLE, status=422).text
+    assert "at least 1 item" in create(c, james, ch, status=422).text   # (protovalidate)
+    r = create(c, james, ch, {"id": "block_1", **say}, status=422)
     assert "isn't one of this post's blocks" in r.text
     # nothing was posted by a refusal
-    assert ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": thr}))["posts"] == before
+    assert ok(c.get(f"{NEXT}/posts", headers=james, params={"channel": ch})).get("posts", []) == before
 
 
 def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = thread(c, james)
-    post = create(c, scene, thr, words("First words."), STATS, TABLE)
+    ch = channel(c, james)
+    post = create(c, scene, ch, words("First words."), STATS, TABLE)
     pid = post["id"]
     first, stack, table = (b["id"] for b in post["blocks"])
     tests, nodes = (k["id"] for k in post["blocks"][1]["layout"]["stack"]["children"])
@@ -185,7 +185,7 @@ def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
     # only its author changes it, only here, and only with its own blocks' ids
     r = c.patch(f"{NEXT}/posts/{pid}", headers=james, json={"blocks": [words("Mine now")]})
     assert r.status_code == 403
-    other = create(c, scene, thr, words("Another"))
+    other = create(c, scene, ch, words("Another"))
     r = c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": [other["blocks"][0]]})
     assert r.status_code == 422 and "isn't one of this post's blocks" in r.text
     assert c.delete(f"{NEXT}/posts/{pid}/blocks/block_999999", headers=scene).status_code == 404
@@ -193,22 +193,22 @@ def test_changing_blocks_keeps_their_ids(env):  # noqa: F811
 
 def test_files_blocks_attach_as_v1_does(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    thr = thread(c, james)
+    ch = channel(c, james)
     f = a_file(c, james)
     fid, ver = f["id"], f["latest"]["id"]
     pinned = {"files": {"files": [{"file": {"id": fid}, "version": {"id": ver}, "alt": "Loft"}]}}
-    post = create(c, james, thr, words("The loft"), pinned)
+    post = create(c, james, ch, words("The loft"), pinned)
     assert post["blocks"][1]["files"] == pinned["files"]
     assert attached(env, post) == [(fid, ver)]                                   # attached as /v1 attached it
-    alone = create(c, james, thr, {"files": {"files": [{"file": {"id": fid}}]}})   # files alone need no words
+    alone = create(c, james, ch, {"files": {"files": [{"file": {"id": fid}}]}})   # files alone need no words
     assert stored(env, alone)[0] == "" and attached(env, alone) == [(fid, None)]
-    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"id": "file_999999"}}]}}, status=404)
+    r = create(c, james, ch, words("x"), {"files": {"files": [{"file": {"id": "file_999999"}}]}}, status=404)
     assert "file" in r.text
-    r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"id": fid}, "version": {"id": "ver_999999"}}]}},
+    r = create(c, james, ch, words("x"), {"files": {"files": [{"file": {"id": fid}, "version": {"id": "ver_999999"}}]}},
                status=422)
     assert "not one of" in r.text
     for side in ({"width": 5e9}, {"width": 640, "height": 0}):   # an image 1 to 4096 a side: blocks.proto's rule
-        r = create(c, james, thr, words("x"), {"files": {"files": [{"file": {"id": fid}, **side}]}}, status=422)
+        r = create(c, james, ch, words("x"), {"files": {"files": [{"file": {"id": fid}, **side}]}}, status=422)
         assert "greater than or equal to 1 and less than or equal to 4096" in r.text
     # dropping the files block takes the file off the post
     got = ok(c.patch(f"{NEXT}/posts/{post['id']}", headers=james, json={"blocks": [post["blocks"][0]]}))["post"]
@@ -221,16 +221,16 @@ def test_every_post_is_its_rows_from_the_start(env):  # noqa: F811
     from messageboard.server import board
 
     c, james = env["client"], env["james"]
-    thr = thread(c, james)
+    ch = channel(c, james)
+    root = number(create(c, james, ch, words("Root")))
     f = a_file(c, james)
     conn = db.connect(env["data"] / "board.db")
     try:
         me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-        root = number(thr.replace("thr", "post"))
-        channel = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (root,)).fetchone()[0]
+        n = int(ch.split("_")[1])
         with db.transaction(conn):
-            look = board.post(conn, channel, me, "Look", thread_id=root, attachments=[(number(f), None)])
-            counts = board.post(conn, channel, me, "Counts", thread_id=root, blocks=[
+            look = board.post(conn, n, me, "Look", in_thread=root, attachments=[(number(f), None)])
+            counts = board.post(conn, n, me, "Counts", in_thread=root, blocks=[
                 {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}])
     finally:
         conn.close()
@@ -275,7 +275,7 @@ def test_a_change_reads_the_post_inside_its_write(env, monkeypatch):  # noqa: F8
     """Two changes at once can't lose one: each reads the post's blocks inside the write transaction that saves them,
     and those run one at a time (cairn, 5918 [19877])."""
     c, scene, james = env["client"], env["scene"], env["james"]
-    post = create(c, scene, thread(c, james), words("Words"))
+    post = create(c, scene, channel(c, james), words("Words"))
     seen = []
     real = blockrows.current
 
@@ -294,7 +294,7 @@ def test_a_rename_reaches_a_posts_text_blocks(env):  # noqa: F811
     from messageboard.server import board
 
     c, james = env["client"], env["james"]
-    post = create(c, james, thread(c, james), words("Over to @scene."), STATS, words("Thanks, @scene"))
+    post = create(c, james, channel(c, james), words("Over to @scene."), STATS, words("Thanks, @scene"))
     conn = db.connect(env["data"] / "board.db")
     try:
         board.rename(conn, conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], "cutter")
@@ -320,14 +320,14 @@ def test_a_chart_that_doesnt_check_says_where_and_one_redrawn_isnt_an_edit(env):
     alone redraws it without marking the post edited (no notice), as board.redraw_chart's; any other change is an
     edit (shipwright, thread 20439 [20641])."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr = thread(c, james)
+    ch = channel(c, james)
     chart = today({"type": "chart", "id": "loss", "spec": loss_spec()})
     wrong = json_format.MessageToDict(block_pb({"type": "chart", "id": "loss", "spec": loss_spec()}))
     wrong["chart"]["encoding"]["x"]["field"] = "stp"
-    r = create(c, scene, thr, words("Loss so far"), wrong, status=422)
+    r = create(c, scene, ch, words("Loss so far"), wrong, status=422)
     message = r.json()["error"]["message"]
     assert message.startswith("blocks[1].spec") and "CHART_" in message and "stp" in message, message
-    post = create(c, scene, thr, words("Loss so far"), chart)
+    post = create(c, scene, ch, words("Loss so far"), chart)
     pid, block = post["id"], post["blocks"][1]["id"]
     was = edited(env, post)
     more = json_format.MessageToDict(block_pb({"type": "chart", "id": "loss",
@@ -345,19 +345,19 @@ def test_a_command_with_other_blocks_is_refused(env):  # noqa: F811
     """A post whose words are a /command runs as those words alone, so blocks beside it would be lost: refused, as
     the board's posting tool refused them before the switch (typesmcp, thread 20439 [20640])."""
     c, james = env["client"], env["james"]
-    thr = thread(c, james)
-    r = create(c, james, thr, words("/pin https://example.com"), TABLE, status=422)
+    ch = channel(c, james)
+    r = create(c, james, ch, words("/pin https://example.com"), TABLE, status=422)
     assert "a /command runs as its words alone" in r.json()["error"]["message"]
-    r = create(c, james, thr, words("/pin https://example.com"), words("and this"), status=422)
+    r = create(c, james, ch, words("/pin https://example.com"), words("and this"), status=422)
     assert "a /command runs as its words alone" in r.json()["error"]["message"]
 
 
 def test_a_deleted_file_leaves_the_posts_files_blocks(env):  # noqa: F811
     c, james = env["client"], env["james"]
     app = app_token(env["data"], "james", "iphone")
-    thr = thread(c, james)
+    ch = channel(c, james)
     made = [a_file(c, james, color) for color in ((10, 10, 10), (240, 240, 240))]
-    post = create(c, james, thr, words("Two frames"), {"files": {"files": [{"file": {"id": f["id"]}} for f in made]}})
+    post = create(c, james, ch, words("Two frames"), {"files": {"files": [{"file": {"id": f["id"]}} for f in made]}})
     assert c.delete(f"{NEXT}/files/{made[0]['id']}", headers=app).status_code == 200
     got = ok(c.get(f"{NEXT}/posts/{post['id']}", headers=james))["post"]
     assert got["blocks"][1]["files"]["files"] == [{"file": {"id": made[1]["id"]}}]           # the other stays
