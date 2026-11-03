@@ -60,7 +60,7 @@ BOARD_EVENTS = graph.BOARD_EVENTS
 
 # each kind of step: its fields (required with a *), and what it gives the steps after it
 STEPS: dict[str, dict] = {
-    "post": {"fields": {"channel": "ch_N, or @handle for your DM with them",
+    "post": {"fields": {"channel": "ch_N, or @handle for the workflow's DM with them",
                         "thread": "steps.<id>.post: in that post's thread",
                         "reply_to": "steps.<id>.post: a reply to that post", "text*": "the post, Markdown"},
              "gives": ["post"]},

@@ -140,15 +140,28 @@ def _signed(text: str, flow: wf.Workflow) -> str:
     return f"{text}\n\n*Workflow: {flow.name.replace('@', '@' + chr(0x2060))}*"
 
 
-def _where(conn, channel, person: int) -> int:
-    """The channel a post that isn't in a step's post's thread goes in: ch_N, or @handle for the DM with them, as its
-    person may see it."""
+def _where(conn, channel, person: int, me: int, ws: int) -> int:
+    """The channel a post that isn't in a step's post's thread goes in: ch_N, one of this workspace's its person may
+    see, or @handle for the workflow's DM with them (its poster's, `me`: @board's or its robot's, as a wake's or an
+    ask's with no thread)."""
     if not channel:
         raise StepError("say where: a channel, or a step's post")
+    if str(channel).strip().startswith("@"):
+        handle = str(channel).strip().removeprefix("@").lower()
+        other = board.member_by_handle(conn, handle)
+        if other is None or not conn.execute("SELECT 1 FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                                             (ws, other["id"])).fetchone():
+            raise StepError(f"@{handle} isn't in this workspace")
+        if other["id"] == me:
+            raise StepError(f"@{handle} is who the workflow posts as: name a channel, or someone else's DM")
+        return board.open_dm(conn, ws, [me, other["id"]])
     try:
-        return board.resolve_channel(conn, channel, person)["id"]
+        ch = board.resolve_channel(conn, channel, person, ws)
     except board.BoardError as e:
         raise StepError(str(e)) from None
+    if ch["workspace_id"] != ws:
+        raise StepError(f"{channel} isn't a channel of this workspace")
+    return ch["id"]
 
 
 class Limit(Exception):
@@ -185,7 +198,7 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
             m = board.message(conn, pid)
             cid, thread = m["channel_id"], m["in_thread"] or m["id"]
         else:
-            cid, thread = _where(conn, a.get("channel"), person), None
+            cid, thread = _where(conn, a.get("channel"), person, me, ws), None
         mid = board.post(conn, cid, me, _signed(a["text"], flow), in_thread=thread, reply_to=a.get("reply_to"),
                          meta=mark)
         return {"gave": {"post": mid}, "did": f"posted post {mid}"}

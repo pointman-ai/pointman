@@ -128,6 +128,35 @@ def test_an_if_that_doesnt_hold_skips_its_step(env):
     assert needs.for_member(conn, board.member_by_handle(conn, "james")["id"], 1) == []
 
 
+TO_DM = '''name = "To a DM"
+on = true
+[trigger]
+kind = "webhook"
+[[step]]
+id = "say"
+post = { channel = "@james", text = "For you" }
+'''
+
+
+def test_a_post_to_a_handle_goes_in_the_workflows_dm_with_them(env):
+    """`channel = "@james"`: the DM between who the workflow posts as (@board here) and James, not James's DM with
+    someone else, which @board couldn't post in."""
+    from messageboard.server.thread_status import board_member
+
+    conn = env["conn"]
+    save(env, "to_dm", TO_DM)
+    rid = fire(env, "to_dm", {})
+    workflow_runs.run_ready(conn)
+    run = run_of(env, rid)
+    assert run["state"] == "done", run["log"]
+    said = post(env, run["gave"]["say"]["post"])
+    assert conn.execute("SELECT kind FROM channels WHERE id = ?", (said["channel_id"],)).fetchone()[0] == "dm"
+    members = {r[0] for r in conn.execute("SELECT member_id FROM channel_members WHERE channel_id = ?",
+                                          (said["channel_id"],))}
+    assert members == {board_member(conn), board.member_by_handle(conn, "james")["id"]}
+    assert said["in_thread"] is None and said["body"].startswith("For you")
+
+
 WAITS = '''name = "Waits"
 on = true
 [trigger]

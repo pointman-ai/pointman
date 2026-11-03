@@ -179,7 +179,8 @@ CATALOG: dict[str, Kind] = {
         {"inputs": [{"name": "sha", "type": "text", "required": True, "help": "the commit"}],
          "starters": ["james"]}, trigger=True),
     "post": action((
-        i("channel", "text", "ch_N, or @handle for your DM with them"), i("thread", "post", "in this post's thread"),
+        i("channel", "text", "ch_N, or @handle for the workflow's DM with them"),
+        i("thread", "post", "in this post's thread"),
         i("reply_to", "post", "a reply to this post, where it is"), i("text", "text", "the post, Markdown", req=True)),
         (o("done", ORDER), o("post", "post", "the post it made")),
         "Post in a channel, in a post's thread, or as a reply", {"channel": "ch_101",
