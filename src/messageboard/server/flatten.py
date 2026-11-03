@@ -587,6 +587,18 @@ def _settings(x, moved: dict) -> None:
         r["channel"] = channel
         r["in_thread"] = side_of if side_of is not None else (thread if channel != thread else None)
         x("UPDATE messages SET meta = %s WHERE id = %s", (json.dumps(m), rid))
+    # where a spawn was, in its audit row (agent_log.py reads `channel`, fbrest [33403])
+    for rid, detail in x("SELECT id, detail FROM audit WHERE action = 'agent.spawn' AND detail LIKE %s",
+                         ('%"thread"%',)).fetchall():
+        d = json.loads(detail)
+        t = d.pop("thread", None)
+        if isinstance(t, int):
+            d["channel"] = merged.get(t, t)
+        x("UPDATE audit SET detail = %s WHERE id = %s", (json.dumps(d), rid))
+    # traces' caches, keyed and spanned by threads: typed/traces.py makes them again from run_events on the next read
+    # (fbitems, [33406])
+    x("DELETE FROM run_turns")
+    x("DELETE FROM run_summaries")
     # the notes writer's batch in flight names its spans by thread: let go, its spans are noted again
     x("""UPDATE note_batches SET ended_at = extract(epoch FROM clock_timestamp()), result = 'flatter board move'
          WHERE ended_at IS NULL""")
