@@ -641,9 +641,10 @@ def test_bs_agent_cant_make_a_dm_with_as_agent(walls):
      "board.post (board.py:531), board.inbox", "resolve mentions within the channel's workspace")
 def test_b_cant_mention_into_as_inbox(walls):
     b = b_talk(walls)
-    made(reply(walls, "bea", 2, b["channel"], "@ada click this"))
-    inbox = made(walls["c"].get("/v1/workspaces/ws_1/inbox", headers=walls["ada"]))
-    assert "click this" not in str(inbox), str(inbox)[:300]
+    post = made(reply(walls, "bea", 2, b["channel"], "@ada click this"))["post"]["id"]
+    # the mention itself, not a workspace's inbox page: ws_1's would leave out B's post whether or not it's ada's
+    assert not sql(walls, """SELECT 1 FROM mentions x JOIN members m ON m.id = x.member_id
+                             WHERE m.handle = 'ada' AND x.message_id = ?""", (int(post.removeprefix("post_")),))
 
 
 def test_bs_mentions_dont_name_as_members(walls):
