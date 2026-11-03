@@ -3,9 +3,10 @@ not raw JSON), from its response message alone: the MCP tools answer with it, an
 5918 [19923], [19924]; proto/tools/text.py prints it, for the CLI's test to hold its own equal).
 
 - **References are named by Linked** (TYPES-20). A reference with a summary beside it says what it is, its id after
-  it: `@scene (mem_7)`, `#general (ch_2)`, `“Types” (thr_868)`, `MB-12 “Voice picker” · In review (task_412)`,
-  `MB (project_3)`, `report.pdf (file_12)`. Any other is its name and its id (`@scene (mem_7)`, `MB-12 (task_412)`: @
-  for a member, # for a channel), else whichever of them it has (`@scene`, `mem_7`). An item's own `id` is its text.
+  it: `@scene (mem_7)`, `“Planning” (ch_2800)` (a channel's name in quotes, since names repeat; `a DM (ch_30210)`),
+  `MB-12 “Voice picker” · In review (task_412)`, `MB (project_3)`, `report.pdf (file_12)`. Any other is its name and
+  its id (`@scene (mem_7)`, `MB-12 (task_412)`: @ for a member), else whichever of them it has (`@scene`, `mem_7`). An
+  item's own `id` is its text.
   Linked isn't printed itself. node/src/cli/printer.rs prints the same.
 - **An item is `field: value` lines**, in the .proto's order and with its names (the inputs' names): a message it
   holds indented under its name, each of a list's messages starting `- `, a value of several lines under its name.
@@ -32,7 +33,7 @@ from typing import Callable
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.internal import type_checkers
 
-from pointman.v1 import options_pb2
+from pointman.v1 import conversations_pb2, options_pb2
 
 from .jsonout import as_json
 
@@ -93,10 +94,10 @@ def linked_names(linked) -> dict[str, str]:
     for m in linked.members:
         out[m.id] = f"@{m.handle} ({m.id})"
     for c in linked.channels:
-        if c.HasField("name") and c.name:
-            out[c.id] = f"#{c.name} ({c.id})"
-    for t in linked.threads:
-        out[t.id] = f"“{t.title}” ({t.id})"
+        if c.kind == conversations_pb2.Channel.KIND_DM:
+            out[c.id] = f"a DM ({c.id})"
+        elif c.HasField("name") and c.name:
+            out[c.id] = f"“{' '.join(c.name.split())}” ({c.id})"
     for f in linked.files:
         out[f.id] = f"{f.name} ({f.id})"
     for p in linked.projects:
@@ -189,7 +190,7 @@ def value(f: FieldDescriptor, v, names: dict, own_id: bool = False) -> str:
             name = getattr(v, "name", "") if "name" in m.fields_by_name else ""
             if not name:
                 return v.id
-            name = {"MemberRef": "@", "ChannelRef": "#"}.get(m.name, "") + name
+            name = ("@" if m.name == "MemberRef" else "") + name
             return f"{name} ({v.id})" if v.id else name
         if m.name.endswith("Ref") and ref_members(m):
             which = next((g for g in ref_members(m) if v.HasField(g.name)), None)

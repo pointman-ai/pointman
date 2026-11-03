@@ -2,8 +2,9 @@
 make (its `callers`) becomes a tool named and described by its doors (doors.py), one input for each of the door's
 inputs, put where its `at` says in the request. A reference is two inputs that say which half they are (TYPES-20,
 doors.py): `task`, its name as people write it (MB-12, a leading @ or # off), and `task_id`, its id as its text
-(task_412) or its number; a kind with no name is its id alone (`thread`). A channel's name is found in the caller's
-workspace, and `@james` is your DM with them. A kind is the word people type (in_review), a date YYYY-MM-DD, a post's
+(task_412) or its number; a kind with no name is its id alone (`channel`). A channel is its id alone, since names
+repeat, or `@james` for your DM with them, which OpenDm opens first (docs/dev/flatter-board.md, "Agents' tools and wake
+headings"). A kind is the word people type (in_review), a date YYYY-MM-DD, a post's
 blocks words (each a text block) or blocks in protobuf's JSON, and any other message its JSON. The request is
 checked as the route checks it (protovalidate, the method's callers), and the implementation is the route's.
 
@@ -34,8 +35,7 @@ from starlette.requests import Request
 from pointman.v1 import options_pb2
 
 from ..server import audit, board, names, sessions
-from ..server.v1 import common as v1_common, conversations as v1_conv
-from ..server.v1.models import NewDM
+from ..server.v1 import common as v1_common
 from . import refs, text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
@@ -45,8 +45,9 @@ log = logging.getLogger(__name__)
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
 WORDS = {"duration": "a duration: 90s, 45m or 1h30m", "time": "a time, RFC 3339: 2026-10-24T09:00:00Z",
-         "channel name": "channel name, or @handle for your DM with them"}
-CHANNEL = "pointman.v1.ChannelRef"   # its name found in the caller's workspace (channel_named), or @handle: a DM
+         "channel id": "ch_N, or @handle for your DM with them"}
+CHANNEL = "pointman.v1.ChannelRef"   # by its id (ch_N), or @handle: your DM with them, opened first (OpenDm)
+CHANNEL_ID = re.compile(r"(?:ch_)?[1-9]\d{0,17}")
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 
 
@@ -57,6 +58,9 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
     """Add a tool for each call in `impls` that agents may make to `server`; `session(context)` gives (conn, principal,
     url) as the board's own tools have it (mcp_tools.session), `ctx` is core's. Returns the tools' names."""
     services = {svc.name: svc for f in descriptors().file if f.package == "pointman.v1" for svc in f.service}
+    # a channel input's @handle is your DM with them: OpenDm's, as any caller opens one
+    dm = next(((message(x.input_type), impls["DmService.OpenDm"]) for x in services["DmService"].method
+               if x.name == "OpenDm"), None) if "DmService.OpenDm" in impls else None
     names = []
     for s in doors(descriptors())["services"]:
         for door in s["methods"]:
@@ -64,24 +68,27 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
             if name not in impls or not door["mcp"]:
                 continue
             desc = next(x for x in services[s["service"]].method if x.name == door["method"])
-            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx, name), name=door["mcp"],
+            server.add_tool(tool(door, message(desc.input_type), impls[name], session, ctx, name, dm), name=door["mcp"],
                             description=door["doc"],
                             meta=ALWAYS_LOAD if desc.options.Extensions[options_pb2.always_load] else None)
             names.append(door["mcp"])
     return names
 
 
-# reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's
+# reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's (ListChannels:
+# the channels and DMs you're in; BrowseChannels shows only the workspace's open channels, anyone there may read them)
 YOURS = {"MeService.GetMe", "MeService.GetMyProgress", "InboxService.ListInbox", "InboxService.ListUnreadMentions",
          "NeedsYouService.ListNeedsYou", "FollowService.ListFollows", "GithubFollowService.ListGithubFollows",
-         "MemoryService.ListMemories"}
+         "MemoryService.ListMemories", "ChannelService.ListChannels"}
 
 
 def reading() -> set[str]:
-    """The tools that only read (their route is a GET) and aren't about the caller (YOURS): they speak for no one,
-    so a session on a shared token needn't wait to be named before them (mcp_tools.identify)."""
+    """The tools that only read (their route is a GET, or they browse: BrowseChannels' POST …:browse) and aren't about
+    the caller (YOURS): they speak for no one, so a session on a shared token needn't wait to be named before them
+    (mcp_tools.identify)."""
     return {m["mcp"] for s in doors(descriptors())["services"] for m in s["methods"]
-            if m["mcp"] and m["http"] == "GET" and f"{s['service']}.{m['method']}" not in YOURS}
+            if m["mcp"] and (m["http"] == "GET" or m["method"].startswith("Browse"))
+            and f"{s['service']}.{m['method']}" not in YOURS}
 
 
 def leaf(req_cls, at: list[str]):
@@ -202,38 +209,58 @@ def duration(name: str, text: str) -> str:
     return f"{int(seconds) if seconds.is_integer() else seconds}s"
 
 
-# What an agent is doing in a thread, as its tools say it (board.in_thread: the apps show who's reading or posting
+# What an agent is doing in a channel, as its tools say it (board.in_channel: the apps show who's reading or posting
 # where, for a while after), and the posts whose machine an MCP call's X-MB-Machine gives when its member has none
-READING = {"ThreadService.GetThread", "PostService.GetPost", "PostService.ListPosts"}
-POSTING = {"PostService.CreatePost", "PostService.UpdatePost", "ThreadService.CreateThread", "BlockService.CreateBlock",
-           "BlockService.UpdateBlock", "BlockService.DeleteBlock", "BlockService.MoveBlock",
+READING = {"ChannelService.GetChannel", "ThreadService.GetThread", "PostService.GetPost", "PostService.ListPosts"}
+POSTING = {"PostService.CreatePost", "PostService.UpdatePost", "ChannelService.CreateChannel",
+           "BlockService.CreateBlock", "BlockService.UpdateBlock", "BlockService.DeleteBlock", "BlockService.MoveBlock",
            "DecisionService.AnswerDecision"}
 REACTING = {"ReactionService.CreateReaction", "ReactionService.DeleteReaction"}
-MADE = {"PostService.CreatePost", "ThreadService.CreateThread"}
+MADE = {"PostService.CreatePost", "ChannelService.CreateChannel"}
 
 
 def after(conn, p, context: Context, name: str, req, out) -> None:
-    """What an MCP call did beside its answer: the thread it was in (presence), and a new post's machine."""
+    """What an MCP call did beside its answer: the channel it was in (presence), and a new post's machine."""
     doing = "reading" if name in READING else "posting" if name in POSTING else "reacting" if name in REACTING else None
-    mid = touched(req, out)
-    if doing and mid:
-        board.in_thread(conn, p.member_id, mid, doing)
-    if name in MADE and mid and not board.member(conn, p.member_id)["machine"]:
+    channel, post = touched(req, out)
+    if channel is None and post is not None:
+        row = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (post,)).fetchone()
+        channel = row["channel_id"] if row else None
+    if doing and channel:
+        board.in_channel(conn, p.member_id, channel, doing)
+    if name in MADE and channel and not board.member(conn, p.member_id)["machine"]:
         if machine := sessions.clean_machine((context.headers or {}).get("x-mb-machine")):
-            conn.execute("UPDATE messages SET machine_id = ? WHERE id = ? AND machine_id IS NULL",
-                         (names.machine_number(conn, machine, make=True), mid))
+            number = names.machine_number(conn, machine, make=True)
+            if name == "ChannelService.CreateChannel":     # its first post, if it was made with one
+                conn.execute("UPDATE messages SET machine_id = ? WHERE channel_id = ? AND author_id = ? "
+                             "AND machine_id IS NULL", (number, channel, p.member_id))
+            elif post:
+                conn.execute("UPDATE messages SET machine_id = ? WHERE id = ? AND machine_id IS NULL", (number, post))
 
 
-def touched(req, out) -> int | None:
-    """The post or thread a call answered with or was about: core's number of it."""
-    for msg, fields in ((out, ("post", "reply", "thread")), (req, ("post", "thread", "decision"))):
+def touched(req, out) -> tuple[int | None, int | None]:
+    """The channel and the post a call answered with or was about, as core's numbers: a channel's own, a post's (and
+    its channel, when the post says it)."""
+    channel = post = None
+    for msg, fields in ((out, ("post", "channel")), (req, ("channel", "post", "in_thread", "decision"))):
         for f in fields:
             fd = msg.DESCRIPTOR.fields_by_name.get(f)
-            if fd is not None and fd.message_type is not None and msg.HasField(f):   # (a message: a post, its id)
-                number = getattr(msg, f).id.rsplit("_", 1)[-1]   # (a Ref's id, or a post's or thread's own)
-                if number.isdigit():
-                    return int(number)
-    return None
+            if fd is None or fd.message_type is None or fd.is_repeated or not msg.HasField(f):
+                continue
+            got = getattr(msg, f)
+            if fd.message_type.name in ("Channel", "ChannelRef"):
+                channel = channel or number(got.id)
+                continue
+            post = post or number(got.id)
+            if fd.message_type.name == "Post" and got.HasField("channel"):
+                channel = channel or number(got.channel.id)
+    return channel, post
+
+
+def number(ident: str) -> int | None:
+    """An id's number (ch_2800: 2800), if it has one."""
+    n = ident.rsplit("_", 1)[-1]
+    return int(n) if n.isdigit() else None
 
 
 def said(e: v1_common.ApiError) -> str:
@@ -264,7 +291,9 @@ def http_request(context: Context, core) -> Request:
     return Request(scope)
 
 
-def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
+def tool(door: dict, req_cls, impl: Callable, session, core, name: str = "", dm=None):
+    """The tool for one door: its inputs as the request, `dm` (OpenDm's request class and implementation)
+    opening the DM a channel input's @handle names."""
     inputs = [(d, leaf(req_cls, d["at"]), ref_field(req_cls, d)) for d in door["fields"]]
     has_workspace = "workspace" in req_cls.DESCRIPTOR.fields_by_name
     allowed = {CALLERS[c] for c in door["callers"] if c in CALLERS}
@@ -296,19 +325,29 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
         except json_format.ParseError as e:
             raise ToolError(str(e)) from None
 
-    def channel_named(conn, w, p, ref: str) -> str:
-        """#scene (or a name it had before a rename), or @james for your DM with them (opened if it isn't yet), in
-        the caller's workspace: its id."""
-        if ref.startswith("@"):
-            return v1_conv.open_dm(NewDM(with_=[ref]), w=w, p=p, c=conn, x=core).id
-        name = ref.lstrip("#").strip().lower()
-        row = conn.execute("SELECT id FROM channels WHERE name = ? AND workspace_id = ? AND deleted_at IS NULL",
-                           (name, w.id)).fetchone() or \
-            conn.execute("""SELECT c.id FROM channel_names o JOIN channels c ON c.id = o.channel_id
-                            WHERE o.name = ? AND c.workspace_id = ? AND c.deleted_at IS NULL""", (name, w.id)).fetchone()
-        if row is None:
-            raise ToolError(f"no channel {ref} (list_channels shows them; create_channel makes one)")
-        return v1_common.encode("channel", row["id"])
+    channels = [(d, ref) for d, f, ref in inputs if ref is not None and ref.message_type.full_name == CHANNEL]
+
+    async def run(fn, req, x):
+        """An implementation's answer: an async one on the event loop (a long poll), a sync one in a worker thread, as
+        typed/routes.py runs it: its reads never hold up the loop, and one that waits on the loop can (RunCommand's
+        /config update: shipwright, thread 20439 [20921])."""
+        if inspect.iscoroutinefunction(fn):
+            return await refs.called(fn, req, x)
+        out = await anyio.to_thread.run_sync(refs.called, fn, req, x)
+        return await out if inspect.isawaitable(out) else out
+
+    async def channel_of(name: str, given, x, ws: str):
+        """A channel input as given: its id (ch_N, or its number), or @james for your DM with them, opened if it
+        isn't yet (OpenDm). Never a name: names repeat."""
+        written = str(given).strip()
+        if written.startswith("@") and dm is not None:
+            req_cls_, open_dm = dm
+            req = json_format.ParseDict({"workspace": {"id": ws}, "members": [{"name": written[1:]}]}, req_cls_())
+            return (await run(open_dm, req, x)).channel.id
+        if not CHANNEL_ID.fullmatch(written):
+            raise ToolError(f"{name}: a channel's id (ch_N), or @handle for your DM with them, not {written!r}. Names "
+                            "repeat, so a channel is never found by one: list_channels and browse_channels give ids")
+        return given
 
     async def call(context: Context, **given):
         request(given)   # (what doesn't parse is said before anything else)
@@ -321,19 +360,19 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 # (a call outside one, `me/…`, has none)
                 ws = v1_common.encode("workspace", audit.workspace_of(conn, p.member_id)) if has_workspace else None
                 w = v1_common.workspace(ws, p=p, c=conn) if has_workspace else None
-                for d, f, ref in inputs:   # a channel by its name: #scene, or @james for your DM with them
-                    if ref is not None and d["ref"] == "name" and not ref.is_repeated and \
-                            ref.message_type.full_name == CHANNEL and isinstance(given.get(d["name"]), str):
-                        ident = next(i["name"] for i, _, r in inputs
-                                     if r is not None and r.full_name == ref.full_name and i["ref"] == "id")
-                        found = channel_named(conn, w, p, given.pop(d["name"]))
-                        if given.get(ident) is not None and half(ref.message_type, "id", given[ident]) != found:
-                            raise ToolError(f"{d['name']}: it's {found}, not {given[ident]}")
-                        given[ident] = found
+                x = Call(http_request(context, core), conn, w, p)
+                for d, ref in channels:   # a channel: ch_N, or @james for your DM with them
+                    if (got := given.get(d["name"])) is None:
+                        continue
+                    here = ws or v1_common.encode("workspace", audit.workspace_of(conn, p.member_id))
+                    given[d["name"]] = ([await channel_of(d["name"], g, x, here) for g in got] if isinstance(got, list)
+                                        else await channel_of(d["name"], got, x, here))
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None
-            except board.BoardError as e:
+            except (board.BoardError, names.NotFound) as e:
                 raise ToolError(str(e)) from None
+            except HTTPException as e:
+                raise ToolError(str(e.detail)) from None
             req = request(given)
             if has_workspace:
                 req.workspace.id = ws
@@ -342,15 +381,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
             except protovalidate.ValidationError as e:
                 raise ToolError("; ".join(f"{v['field']}: {v['message']}" for v in violations(e))) from None
             try:
-                x = Call(http_request(context, core), conn, w, p)
-                if inspect.iscoroutinefunction(impl):   # an async implementation (a long poll), on the event loop
-                    out = await refs.called(impl, req, x)
-                else:
-                    # a sync one in a worker thread, as typed/routes.py runs it: its reads never hold up the loop, and
-                    # one that waits on the loop can (RunCommand's /config update: shipwright, thread 20439 [20921])
-                    out = await anyio.to_thread.run_sync(refs.called, impl, req, x)
-                    if inspect.isawaitable(out):
-                        out = await out
+                out = await run(impl, req, x)
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
                 raise ToolError(said(e)) from None
