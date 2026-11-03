@@ -172,7 +172,7 @@ def rank_near(conn, item: dict, *, before: dict | None = None, after: dict | Non
 
 FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "start", "target", "deadline", "why", "appetite",
           "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind", "slug",
-          "lead_id", "team", "goal", "channel_id", "auto")
+          "lead_id", "team", "goal", "auto")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -592,36 +592,21 @@ def touched(conn, member_id: int | None, item_ids) -> None:
                             ON CONFLICT (item_id, run_id) DO NOTHING""", (iid, run, db.now()))
 
 
-def _projects_channel(conn, workspace_id: int, by: int) -> int:
-    """Where items' threads go when their project names no channel: #projects, made when first needed."""
-    name = "projects" if workspace_id == 1 else f"projects-{workspace_id}"
-    row = conn.execute("SELECT id FROM channels WHERE name = ? AND workspace_id = ? AND deleted_at IS NULL",
-                       (name, workspace_id)).fetchone()
-    if row:
-        return row[0]
-    cid = board.create_channel(conn, name, "Threads for project items: each item's talk, PRs and runs", by)
-    conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (workspace_id, cid))
-    return cid
-
-
-def thread_for(conn, it: dict, by: int, *, first: str | None = None, meta: dict | None = None) -> int:
-    """The item's own thread, made the first time it's asked for: in its project's channel (else
-    #projects), titled with its ref, its body the first post (or `first`, with `meta`: auto mode's alert, so
-    the body's @mentions don't wake anyone). Inside the caller's transaction."""
-    if it["thread_id"] and conn.execute("SELECT 1 FROM messages WHERE id = ? AND deleted = 0",
-                                        (it["thread_id"],)).fetchone():
-        return it["thread_id"]
-    project = conn.execute("SELECT channel_id FROM items WHERE id = ?", (it["project_id"],)).fetchone() \
-        if it["project_id"] else None
-    channel = project["channel_id"] if project and project["channel_id"] else \
-        _projects_channel(conn, it["workspace_id"], by)
-    title = f"{it['ref']} · {it['title']}" if it["ref"] else it["title"]
+def channel_for(conn, it: dict, by: int, *, first: str | None = None, meta: dict | None = None) -> int:
+    """The item's own channel (items.channel_id, Work.channel), made the first time it's asked for: named with its
+    ref and title, linked to the item, its body the first post (or `first`, with `meta`: auto mode's alert, so the
+    body's @mentions don't wake anyone). Inside the caller's transaction."""
+    if it["channel_id"] and conn.execute("SELECT 1 FROM channels WHERE id = ?", (it["channel_id"],)).fetchone():
+        return it["channel_id"]
+    name = f"{it['ref']} · {it['title']}" if it["ref"] else it["title"]
+    if len(name) > board.CHANNEL_NAME_MAX:
+        name = name[:board.CHANNEL_NAME_MAX - 1].rstrip() + "…"
+    cid = board.create_channel(conn, it["workspace_id"], name, by, item_id=it["id"])
     body = first or (it["body"] or "").strip()[:4000] or f"Talk about {it['ref'] or 'this item'} here."
-    tid = board.post(conn, channel, by, body, title=title, meta={"item": f"item_{it['id']}", **(meta or {})},
-                     item_id=it["id"])
-    conn.execute("UPDATE items SET thread_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
-                 (tid, db.now(), it["id"]))
-    return tid
+    board.post(conn, cid, by, body, meta={"item": f"item_{it['id']}", **(meta or {})}, item_id=it["id"])
+    conn.execute("UPDATE items SET channel_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
+                 (cid, db.now(), it["id"]))
+    return cid
 
 
 # ---------------------------------------------------------------- posts about items (MB-526)
@@ -651,7 +636,7 @@ def linked(conn, item_ids) -> dict[int, dict]:
 
 def about(ids: list[int]) -> tuple[str, list]:
     """The posts about these items, as (item_id, post_id) rows and their arguments: each post that carries one
-    (create_post's task, /v1's `item`, its own thread's), was given one (its tasks, post_tasks: EXT-83) or names one
+    (create_post's task, /v1's `item`, its own channel's), was given one (its tasks, post_tasks: EXT-83) or names one
     in its text (text_refs; MB-618, James, thread 1018 [19146]: agents name tasks in their words more often than
     they pass a task). A post that does more than one is there once. A post only names an item of its own workspace (text_refs.find), so of its poster's."""
     marks = ",".join("?" * len(ids))
@@ -663,13 +648,13 @@ def about(ids: list[int]) -> tuple[str, list]:
 
 
 # a task's posts, as its card lists and counts them (`about`): in channels (a DM's can carry or name it, but the
-# card is the workspace's) and, `elsewhere`, outside its own thread. `m` is messages, `i` the item
-LISTED = """m.deleted = 0 AND m.channel_id IN (SELECT id FROM channels WHERE kind = 'channel' AND deleted_at IS NULL)"""
-ELSEWHERE = "COALESCE(m.thread_id, m.id) IS DISTINCT FROM i.thread_id"
+# card is the workspace's) and, `elsewhere`, outside its own channel. `m` is messages, `i` the item
+LISTED = """m.deleted = 0 AND m.channel_id IN (SELECT id FROM channels WHERE kind = 'channel')"""
+ELSEWHERE = "m.channel_id IS DISTINCT FROM i.channel_id"
 
 
 def post_counts(conn, item_ids) -> dict[int, int]:
-    """How many posts outside its own thread each item has (ItemOut.post_count), in one query."""
+    """How many posts outside its own channel each item has (ItemOut.post_count), in one query."""
     ids = sorted({i for i in item_ids if i})
     if not ids:
         return {}
