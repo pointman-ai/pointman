@@ -5788,6 +5788,35 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CheckSignInRequest`.
+        internal struct CheckSignInRequest: Codable, Hashable, Sendable {
+            /// The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CheckSignInRequest/hash`.
+            internal var hash: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CheckSignInRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CheckSignInRequest`.
+            ///
+            /// - Parameters:
+            ///   - hash: The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).
+            ///   - workspace:
+            internal init(
+                hash: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.hash = hash
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case hash
+                case workspace
+            }
+        }
+        /// It's yours and waiting: open it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CheckSignInResponse`.
+        internal typealias CheckSignInResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest`.
         internal struct ClearNeedRecordRequest: Codable, Hashable, Sendable {
             /// One of your ids (deploy): it and every one under it. Empty: all of yours.
@@ -9666,6 +9695,10 @@ extension Components {
             internal var code: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
             internal var prompt: Swift.String?
+            /// The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/providerUrl`.
+            internal var providerUrl: Swift.String?
             /// It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
             ///
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/redirects`.
@@ -9687,6 +9720,7 @@ extension Components {
             /// - Parameters:
             ///   - code: A code to show while it waits.
             ///   - prompt:
+            ///   - providerUrl: The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
             ///   - redirects: It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
             ///   - secret: The vault item it fills.
             ///   - state: The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
@@ -9695,6 +9729,7 @@ extension Components {
             internal init(
                 code: Swift.String? = nil,
                 prompt: Swift.String? = nil,
+                providerUrl: Swift.String? = nil,
                 redirects: Swift.Bool? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 state: Swift.String? = nil,
@@ -9703,6 +9738,7 @@ extension Components {
             ) {
                 self.code = code
                 self.prompt = prompt
+                self.providerUrl = providerUrl
                 self.redirects = redirects
                 self.secret = secret
                 self.state = state
@@ -9712,6 +9748,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case code
                 case prompt
+                case providerUrl
                 case redirects
                 case secret
                 case state
@@ -14814,6 +14851,48 @@ extension Components {
                 case height
                 case version
                 case width
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FinishSignInRequest`.
+        internal struct FinishSignInRequest: Codable, Hashable, Sendable {
+            /// The one-time token the callback page gave the browser that came back: single use, for about 10 minutes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FinishSignInRequest/token`.
+            internal var token: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FinishSignInRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `FinishSignInRequest`.
+            ///
+            /// - Parameters:
+            ///   - token: The one-time token the callback page gave the browser that came back: single use, for about 10 minutes.
+            ///   - workspace:
+            internal init(
+                token: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.token = token
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case token
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FinishSignInResponse`.
+        internal struct FinishSignInResponse: Codable, Hashable, Sendable {
+            /// The sign-in, now storing (an MCP server's has no id: its node's job finishes it).
+            ///
+            /// - Remark: Generated from `#/components/schemas/FinishSignInResponse/signIn`.
+            internal var signIn: Components.Schemas.SignIn?
+            /// Creates a new `FinishSignInResponse`.
+            ///
+            /// - Parameters:
+            ///   - signIn: The sign-in, now storing (an MCP server's has no id: its node's job finishes it).
+            internal init(signIn: Components.Schemas.SignIn? = nil) {
+                self.signIn = signIn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signIn
             }
         }
         /// - Remark: Generated from `#/components/schemas/FixHealthRequest`.

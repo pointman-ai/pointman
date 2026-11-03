@@ -2590,6 +2590,7 @@ impl Extensions {
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
         let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let redirect_uri = self.redirect_or_refuse()?;
         let person = Some(p.person.name.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
@@ -2597,7 +2598,7 @@ impl Extensions {
             person: person.into(),
             session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
             // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816)
-            redirect_uri: self.redirect_uri(),
+            redirect_uri,
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
@@ -2622,6 +2623,10 @@ impl Extensions {
         };
         let prompt: String = got.prompt.as_deref().unwrap_or(said).chars().take(200).collect();
         let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), state: state.map(str::to_string), ..Default::default() };
+        if let Some(s) = state {
+            // people get core's go link; the provider's goes up beside the state, for core to keep in memory (MB-820)
+            (out.url, out.provider_url) = (self.go_link(s)?, Some(url.to_string()));
+        }
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
         if got.waits {
             let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
@@ -4441,6 +4446,15 @@ for line in sys.stdin:
         assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
         let waited = CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: None, ..Default::default() };
         assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
+        // a sign-in is refused while the node doesn't know core's address, rather than sent an empty redirect_uri (MB-820)
+        assert!(x.redirect_or_refuse().unwrap_err().contains("doesn't know the board's address"));
+        x.set_core_url("https://core.example/");
+        assert_eq!(x.redirect_or_refuse().unwrap(), "https://core.example/oauth/callback");
+        // and the link people get for one that comes back by redirect: core's go link, by the state's hash (MB-820)
+        assert_eq!(
+            x.go_link("st-james").unwrap(),
+            "https://core.example/oauth/go/253b1730802f809c8d93cd9477b0625a22ffbe393496e00b5cae62a2429a4776"
+        );
         // one that comes back by redirect (MB-816): its state goes up as `state`, which core takes out before keeping it
         let state = "St-8_x.y~".repeat(4);
         let redirected = CredentialSignInResult { url: "https://accounts.google.com/o/oauth2/v2/auth".into(), prompt: "Sign in".into(), state: Some(state.clone()), ..Default::default() };

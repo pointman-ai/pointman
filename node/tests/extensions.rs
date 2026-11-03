@@ -265,12 +265,14 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     let done =
         core.call(10.0, |f| f["path"] == "/v1/node/requests/507" && f["body"]["status"].is_string()).await.unwrap();
     assert_eq!(done["body"]["status"], "done", "{done}");
-    let redirect = format!("{}/oauth/callback", core.url().trim_end_matches('/'));
+    let server = core.url().trim_end_matches('/').to_string();
     assert_eq!(
         done["body"]["result"],
-        json!({"url": format!("https://accounts.example/auth?redirect_uri={redirect}"),
+        json!({"url": format!("{server}/oauth/go/551e78b337979caae1c11cb826e98ad6fb3cdf5f0c9ced8050bdb1f93632cefa"),
+               "provider_url": format!("https://accounts.example/auth?redirect_uri={server}/oauth/callback"),
                "prompt": "Sign in on the page that opens: it finishes by itself.", "item": "demo.redirect",
-               "state": "St-8_x.y~".repeat(4)})
+               "state": "St-8_x.y~".repeat(4)}),
+        "people get core's go link; the provider's link and its state go up for core to keep (MB-820)"
     );
     ctl.send(Ctl::Send(json!({"t": "command", "id": 508, "kind": "credential.sign_in",
                               "params": {"ext": "demo", "form": "account", "label": "badstate", "sign_in": "si_4"}})))

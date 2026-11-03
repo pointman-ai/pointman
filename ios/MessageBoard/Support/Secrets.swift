@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CryptoKit
 import Foundation
 import SwiftUI
@@ -560,7 +561,9 @@ struct SignInSection: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var opened: String?
+    @State private var finishing = false          // its page is in the sign-in window, or it's finishing (MB-820)
     @FocusState private var codeFocused: Bool
+    @Environment(\.webAuthenticationSession) private var webSession
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
     init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
@@ -609,7 +612,11 @@ struct SignInSection: View {
                         .accessibilityIdentifier("sign-in-open")
                 }
                 if let shown = now?.code { SignInCode(code: shown) }
-                Label { Text("Waiting for \(site)'s page…") } icon: { MarkLoader().controlSize(.small) }
+                if finishing {
+                    Label { Text("Signing in to \(site)…") } icon: { MarkLoader().controlSize(.small) }
+                } else {
+                    Label { Text("Waiting for \(site)'s page…") } icon: { MarkLoader().controlSize(.small) }
+                }
             case "storing", "done":
                 Label { Text("\(MachineNames.shared.name(form.machine)) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
             default:                                    // not started, or failed
@@ -711,10 +718,31 @@ struct SignInSection: View {
         }
     }
 
-    /// The sign-in's page, named for the extension it's for (SignInPages).
+    /// The sign-in's page, named for the extension it's for (SignInPages). One that comes back to core's /oauth/callback
+    /// opens in the system's sign-in window instead, and is finished here as you (SignInWindow, MB-820).
     private func openPage(_ url: URL) {
+        if SignInWindow.isSignIn(url, board: model.api?.baseURL) {
+            Task { await signInWindow(url) }
+            return
+        }
         SignInPages.opened(url, by: form.ext)
         openURL(url)
+    }
+
+    private func signInWindow(_ url: URL) async {
+        guard !finishing else { return }
+        finishing = true
+        problem = nil
+        defer { finishing = false }
+        do {
+            if let s = try await SignInWindow.run(url, session: webSession, model: model) { show(s) }   // closed: as it was
+        } catch is SignInWindow.NotYours {
+            problem = SignInWindow.cantOpen                                    // not yours, or not waiting (MB-832)
+        } catch let refused as SignInWindow.Refused {
+            problem = "\(site) didn't sign you in: \(refused.words)"          // the provider's words, or the callback's
+        } catch {
+            problem = LoadFailure(error).message                               // core's: whose it is, used or expired
+        }
     }
 }
 

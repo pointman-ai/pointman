@@ -906,6 +906,26 @@ extension BoardV1 {
         }
     }
 
+    /// Finishes a sign-in that came back by redirect (MB-820): the one-time token core's callback page gave this device.
+    /// Core finishes it only for the sign-in's own person, and answers once its node is done (or after about 25 s).
+    func finishSignIn(token: String, in ws: String) async throws -> ExtensionSignIn.State {
+        let body = Components.Schemas.FinishSignInRequest(token: token)
+        switch try await client.finishSignIn(path: .init(workspace_id: ws), body: .json(body)) {
+        case .ok(let ok): return try ExtensionSignIn.State(ok.body.json.signIn).orThrow()
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Whether a go link's hash is one of your own waiting sign-ins (MB-832): false for core's one 404 (someone else's,
+    /// used, expired or unknown, never said which).
+    func checkSignIn(hash: String, in ws: String) async throws -> Bool {
+        switch try await client.checkSignIn(path: .init(workspace_id: ws), body: .json(.init(hash: hash))) {
+        case .ok: return true
+        case .undocumented(404, _): return false
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     // MARK: you
 
     /// Changes your name, handle or description: only what's given. You as you are now.

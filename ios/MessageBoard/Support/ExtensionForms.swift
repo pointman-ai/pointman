@@ -1,4 +1,6 @@
+import AuthenticationServices
 import Foundation
+import SwiftUI
 
 // What an extension needs from a person (MB-154; James, thread 2255 [2737]; patchbay's shape [2738],
 // interface [2807]): its manifest's [[credentials]], which its node reports with how many this
@@ -202,6 +204,103 @@ enum ExtensionSignIn {
 
     static func code(_ code: String, for id: String, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) { try await BoardV1(api).answerSignIn(id, code: code, in: ws) }
+    }
+
+    /// A sign-in that came back by redirect, finished by you (MB-820): the token from core's callback page.
+    static func finish(token: String, api: API, ws: String) async throws -> State {
+        try await VaultWrite.said(missing: missing) { try await BoardV1(api).finishSignIn(token: token, in: ws) }
+    }
+}
+
+/// Where core's /oauth/callback sends the browser back once a sign-in comes back by redirect (MB-820):
+/// `pointman://finish-sign-in#<token>`, or `?error=<words>` when it didn't work. Only the app's own sign-in window
+/// (SignInWindow) takes it; one that reaches the app any other way is refused. The token is in the fragment, so it
+/// stays out of logs.
+enum FinishSignInLink {
+    static func matches(_ url: URL) -> Bool { AppModel.schemes.contains(url.scheme ?? "") && url.host == "finish-sign-in" }
+
+    static func token(in url: URL) -> String? {
+        guard matches(url), let token = url.fragment,
+              token.range(of: "^[A-Za-z0-9_-]{22,64}$", options: .regularExpression) != nil else { return nil }
+        return token
+    }
+
+    static func error(in url: URL) -> String? {
+        guard matches(url) else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "error" }?.value
+    }
+
+    /// What the app says when one came some other way (Messages, Mail, Safari, a post).
+    static let notFromPointman = "This sign-in link didn't come from Pointman. Start the sign-in from Pointman."
+}
+
+/// A sign-in that comes back by redirect (MB-820; boardsmith and shipwright, thread 32338 [32573]–[32640]) is given out
+/// as this board's go link, `<board>/oauth/go/<hash>`, and only that opens in the system's sign-in window, never a
+/// browser tab or a panel. Core 302s it to the provider's page it holds, the provider sends the window back to core's
+/// callback, and core sends it back to `pointman://finish-sign-in#<token>`, so the token reaches only the sign-in this
+/// app started. A link that leaked finishes nothing for whoever opens it (their token comes back in their own browser),
+/// and no other page, a provider's link or an attacker's page that redirects to pointman://, is ever opened in the window.
+/// The app then finishes it at once as you (FinishSignIn), and core refuses anyone but the person who started it.
+@MainActor
+enum SignInWindow {
+    /// Whether `url` is this board's go link (`https://<board>/oauth/go/<64 hex>`), the only page the window opens.
+    static func isSignIn(_ url: URL, board: URL?) -> Bool {
+        guard let board, let host = url.host?.lowercased(), host == board.host?.lowercased(),
+              url.scheme?.lowercased() == board.scheme?.lowercased(), url.port == board.port,
+              url.query == nil, url.fragment == nil else { return false }
+        return url.path.range(of: "^/oauth/go/[0-9a-f]{64}$", options: .regularExpression) != nil
+    }
+
+    struct Refused: LocalizedError {
+        let words: String
+        var errorDescription: String? { words }
+    }
+
+    /// Core says the go link isn't one of your own waiting sign-ins (MB-832), so nothing opens.
+    struct NotYours: LocalizedError {
+        var errorDescription: String? { SignInWindow.cantOpen }
+    }
+
+    static let cantOpen = "You can't open this sign-in link. It may be someone else's, or used, or expired. "
+        + "Start your own sign-in from Pointman."
+
+    /// Opens it in the sign-in window and finishes it as you once it comes back: the sign-in as core answers, or nil when
+    /// you closed the window. Throws with what to say when it didn't work.
+    static func run(_ url: URL, session: WebAuthenticationSession, model: AppModel) async throws -> ExtensionSignIn.State? {
+        // someone else's go link would show you a real consent page for their sign-in: core says first (MB-832)
+        guard let api = model.api, let ws = try await model.workspaceID(BoardV1(api)) else {
+            throw Refused(words: "Sign in to your board in this app first, then start the sign-in again.")
+        }
+        guard try await BoardV1(api).checkSignIn(hash: url.lastPathComponent, in: ws) else { throw NotYours() }
+        let back: URL
+        do {
+            back = try await session.authenticate(using: url, callbackURLScheme: "pointman")
+        } catch {
+            if error is CancellationError || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return nil }
+            throw error
+        }
+        if let words = FinishSignInLink.error(in: back) { throw Refused(words: words) }
+        guard let token = FinishSignInLink.token(in: back) else {
+            throw Refused(words: "The sign-in didn't finish. Start it again from Pointman.")
+        }
+        return try await ExtensionSignIn.finish(token: token, api: api, ws: ws)
+    }
+
+    /// A sign-in opened from a link (a post, the health fix, a pane): run, and say how it went in the app's notice, or,
+    /// when it wasn't yours to open, with one Close (signInRefusal).
+    static func open(_ url: URL, session: WebAuthenticationSession, model: AppModel) async {
+        do {
+            guard let s = try await run(url, session: session, model: model) else { return }   // closed: nothing
+            if s.state == "failed" {
+                model.notice = s.error ?? "Couldn't finish this sign-in. Start it again from Pointman."
+            } else {
+                model.notice = s.item.map { "Signed in (\($0))" } ?? "Signed in"
+            }
+        } catch is NotYours {
+            model.signInRefusal = cantOpen
+        } catch {
+            model.notice = LoadFailure(error).message
+        }
     }
 }
 
