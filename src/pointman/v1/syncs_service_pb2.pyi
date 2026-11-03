@@ -30,20 +30,18 @@ class ListSyncsResponse(_message.Message):
     def __init__(self, syncs: _Optional[_Iterable[_Union[_syncs_pb2.Sync, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class CreateSyncRequest(_message.Message):
-    __slots__ = ("workspace", "path", "thread", "channel", "title", "include_existing")
+    __slots__ = ("workspace", "path", "channel", "include_existing", "in_thread")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    TITLE_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_EXISTING_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     path: str
-    thread: _refs_pb2.ThreadRef
     channel: _refs_pb2.ChannelRef
-    title: str
     include_existing: bool
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., include_existing: _Optional[bool] = ...) -> None: ...
+    in_thread: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., include_existing: _Optional[bool] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class CreateSyncResponse(_message.Message):
     __slots__ = ("sync", "linked")

@@ -212,16 +212,16 @@ class DeleteMcpServerResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class AskMcpServerRequest(_message.Message):
-    __slots__ = ("workspace", "server", "why", "thread")
+    __slots__ = ("workspace", "server", "why", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SERVER_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     server: str
     why: str
-    thread: _refs_pb2.ThreadRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AskMcpServerResponse(_message.Message):
     __slots__ = ("post", "server")

@@ -416,7 +416,7 @@ class MissingDependency(_message.Message):
     def __init__(self, id: _Optional[str] = ..., why: _Optional[str] = ..., how: _Optional[str] = ...) -> None: ...
 
 class AgentWakeParams(_message.Message):
-    __slots__ = ("run", "agent", "thread", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers", "mcp_records", "permissions", "profile", "notes", "missing", "prompt", "resident", "permission_mode", "allowed_tools", "eyes", "person")
+    __slots__ = ("run", "agent", "folder", "client", "model", "mcp", "session", "behaviors", "mcp_servers", "mcp_records", "permissions", "profile", "notes", "missing", "prompt", "resident", "permission_mode", "allowed_tools", "eyes", "person", "channel")
     class Session(_message.Message):
         __slots__ = ("id", "how")
         class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -434,7 +434,6 @@ class AgentWakeParams(_message.Message):
         def __init__(self, id: _Optional[str] = ..., how: _Optional[_Union[AgentWakeParams.Session.How, str]] = ...) -> None: ...
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     CLIENT_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
@@ -453,9 +452,9 @@ class AgentWakeParams(_message.Message):
     ALLOWED_TOOLS_FIELD_NUMBER: _ClassVar[int]
     EYES_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
-    thread: _refs_pb2.ThreadRef
     folder: str
     client: str
     model: str
@@ -474,7 +473,8 @@ class AgentWakeParams(_message.Message):
     allowed_tools: _containers.RepeatedScalarFieldContainer[str]
     eyes: _refs_pb2.PostRef
     person: _refs_pb2.MemberRef
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[_Union[_refs_pb2.ExtensionRef, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AgentWakeResult(_message.Message):
     __slots__ = ("state", "pane", "pid", "into_run")
@@ -489,20 +489,20 @@ class AgentWakeResult(_message.Message):
     def __init__(self, state: _Optional[str] = ..., pane: _Optional[str] = ..., pid: _Optional[int] = ..., into_run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ...) -> None: ...
 
 class AgentPromptParams(_message.Message):
-    __slots__ = ("run", "agent", "text", "thread", "eyes", "person")
+    __slots__ = ("run", "agent", "text", "eyes", "person", "channel")
     RUN_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     EYES_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     run: _refs_pb2.RunRef
     agent: _refs_pb2.MemberRef
     text: str
-    thread: _refs_pb2.ThreadRef
     eyes: _refs_pb2.PostRef
     person: _refs_pb2.MemberRef
-    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., text: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., text: _Optional[str] = ..., eyes: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AgentPromptResult(_message.Message):
     __slots__ = ("state", "reason")
@@ -523,7 +523,7 @@ class AgentStopResult(_message.Message):
     def __init__(self) -> None: ...
 
 class SpawnParams(_message.Message):
-    __slots__ = ("agent", "type", "dir", "thread", "channel", "spawned_by", "card", "model", "profile", "profile_version", "resident", "task", "setup")
+    __slots__ = ("agent", "type", "dir", "channel", "spawned_by", "card", "model", "profile", "profile_version", "resident", "task", "setup")
     class Setup(_message.Message):
         __slots__ = ("approvals", "ran")
         APPROVALS_FIELD_NUMBER: _ClassVar[int]
@@ -534,7 +534,6 @@ class SpawnParams(_message.Message):
     AGENT_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     DIR_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     SPAWNED_BY_FIELD_NUMBER: _ClassVar[int]
     CARD_FIELD_NUMBER: _ClassVar[int]
@@ -547,7 +546,6 @@ class SpawnParams(_message.Message):
     agent: _refs_pb2.MemberRef
     type: str
     dir: str
-    thread: _refs_pb2.ThreadRef
     channel: _refs_pb2.ChannelRef
     spawned_by: _refs_pb2.MemberRef
     card: _refs_pb2.PostRef
@@ -557,7 +555,7 @@ class SpawnParams(_message.Message):
     resident: bool
     task: str
     setup: SpawnParams.Setup
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., type: _Optional[str] = ..., dir: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., spawned_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., card: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., model: _Optional[str] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., profile_version: _Optional[str] = ..., resident: _Optional[bool] = ..., task: _Optional[str] = ..., setup: _Optional[_Union[SpawnParams.Setup, _Mapping]] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., type: _Optional[str] = ..., dir: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., spawned_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., card: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., model: _Optional[str] = ..., profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., profile_version: _Optional[str] = ..., resident: _Optional[bool] = ..., task: _Optional[str] = ..., setup: _Optional[_Union[SpawnParams.Setup, _Mapping]] = ...) -> None: ...
 
 class SpawnResult(_message.Message):
     __slots__ = ("post", "profile_missing")
@@ -835,8 +833,7 @@ class TerminalDriveResult(_message.Message):
 class PaneOpenParams(_message.Message):
     __slots__ = ("pane", "extension", "open", "target", "context", "viewer", "sealed_key", "open_id", "signed", "call")
     class Context(_message.Message):
-        __slots__ = ("thread", "item", "agent", "post", "file", "path", "line", "end")
-        THREAD_FIELD_NUMBER: _ClassVar[int]
+        __slots__ = ("item", "agent", "post", "file", "path", "line", "end", "channel")
         ITEM_FIELD_NUMBER: _ClassVar[int]
         AGENT_FIELD_NUMBER: _ClassVar[int]
         POST_FIELD_NUMBER: _ClassVar[int]
@@ -844,7 +841,7 @@ class PaneOpenParams(_message.Message):
         PATH_FIELD_NUMBER: _ClassVar[int]
         LINE_FIELD_NUMBER: _ClassVar[int]
         END_FIELD_NUMBER: _ClassVar[int]
-        thread: _refs_pb2.ThreadRef
+        CHANNEL_FIELD_NUMBER: _ClassVar[int]
         item: _refs_pb2.ItemRef
         agent: _refs_pb2.MemberRef
         post: _refs_pb2.PostRef
@@ -852,7 +849,8 @@ class PaneOpenParams(_message.Message):
         path: str
         line: int
         end: int
-        def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., item: _Optional[_Union[_refs_pb2.ItemRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., end: _Optional[int] = ...) -> None: ...
+        channel: _refs_pb2.ChannelRef
+        def __init__(self, item: _Optional[_Union[_refs_pb2.ItemRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., end: _Optional[int] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
     class Viewer(_message.Message):
         __slots__ = ("person", "device")
         PERSON_FIELD_NUMBER: _ClassVar[int]
@@ -901,22 +899,22 @@ class PaneOpenResult(_message.Message):
     def __init__(self, seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., inputs: _Optional[int] = ..., sent: _Optional[int] = ..., dropped: _Optional[int] = ..., bytes_down: _Optional[int] = ..., bytes_up: _Optional[int] = ..., sound_dropped: _Optional[int] = ...) -> None: ...
 
 class PermissionAddParams(_message.Message):
-    __slots__ = ("request", "rule", "list", "file", "thread", "asked_by", "signed")
+    __slots__ = ("request", "rule", "list", "file", "asked_by", "signed", "channel")
     REQUEST_FIELD_NUMBER: _ClassVar[int]
     RULE_FIELD_NUMBER: _ClassVar[int]
     LIST_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     ASKED_BY_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     request: _refs_pb2.PermissionRef
     rule: str
     list: str
     file: str
-    thread: _refs_pb2.ThreadRef
     asked_by: _refs_pb2.MemberRef
     signed: _signed_pb2.Signed
-    def __init__(self, request: _Optional[_Union[_refs_pb2.PermissionRef, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[str] = ..., file: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, request: _Optional[_Union[_refs_pb2.PermissionRef, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[str] = ..., file: _Optional[str] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class PermissionAddResult(_message.Message):
     __slots__ = ("request", "rule", "list", "file", "added", "device", "again")
@@ -1197,7 +1195,7 @@ class Published(_message.Message):
     def __init__(self, file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ..., number: _Optional[int] = ..., deduped: _Optional[bool] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class PublishParams(_message.Message):
-    __slots__ = ("path", "channel", "thread", "text", "title", "caption", "as_is", "link", "job", "by")
+    __slots__ = ("path", "channel", "text", "caption", "as_is", "link", "job", "by", "in_thread")
     class Link(_message.Message):
         __slots__ = ("url", "label")
         URL_FIELD_NUMBER: _ClassVar[int]
@@ -1207,25 +1205,23 @@ class PublishParams(_message.Message):
         def __init__(self, url: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
     PATH_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
-    TITLE_FIELD_NUMBER: _ClassVar[int]
     CAPTION_FIELD_NUMBER: _ClassVar[int]
     AS_IS_FIELD_NUMBER: _ClassVar[int]
     LINK_FIELD_NUMBER: _ClassVar[int]
     JOB_FIELD_NUMBER: _ClassVar[int]
     BY_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     path: str
     channel: _refs_pb2.ChannelRef
-    thread: _refs_pb2.ThreadRef
     text: str
-    title: str
     caption: str
     as_is: bool
     link: PublishParams.Link
     job: _refs_pb2.JobRef
     by: _refs_pb2.MemberRef
-    def __init__(self, path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., text: _Optional[str] = ..., title: _Optional[str] = ..., caption: _Optional[str] = ..., as_is: _Optional[bool] = ..., link: _Optional[_Union[PublishParams.Link, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
+    in_thread: _refs_pb2.PostRef
+    def __init__(self, path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., text: _Optional[str] = ..., caption: _Optional[str] = ..., as_is: _Optional[bool] = ..., link: _Optional[_Union[PublishParams.Link, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class PublishResult(_message.Message):
     __slots__ = ("file", "version", "number", "deduped", "post", "message")
@@ -1311,7 +1307,7 @@ class DocsPublishResult(_message.Message):
     def __init__(self, commit: _Optional[str] = ..., pages: _Optional[_Iterable[_Union[DocsPublishResult.Page, _Mapping]]] = ..., changed: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RenderJoinParams(_message.Message):
-    __slots__ = ("render", "kind", "file", "name", "thread", "parts")
+    __slots__ = ("render", "kind", "file", "name", "parts", "channel")
     class Part(_message.Message):
         __slots__ = ("frames", "machine", "folder", "url")
         FRAMES_FIELD_NUMBER: _ClassVar[int]
@@ -1327,15 +1323,15 @@ class RenderJoinParams(_message.Message):
     KIND_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     PARTS_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     render: _refs_pb2.JobRef
     kind: str
     file: str
     name: str
-    thread: _refs_pb2.ThreadRef
     parts: _containers.RepeatedCompositeFieldContainer[RenderJoinParams.Part]
-    def __init__(self, render: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., kind: _Optional[str] = ..., file: _Optional[str] = ..., name: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., parts: _Optional[_Iterable[_Union[RenderJoinParams.Part, _Mapping]]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, render: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., kind: _Optional[str] = ..., file: _Optional[str] = ..., name: _Optional[str] = ..., parts: _Optional[_Iterable[_Union[RenderJoinParams.Part, _Mapping]]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class RenderJoinResult(_message.Message):
     __slots__ = ("file", "version", "number", "deduped", "post")
@@ -1354,14 +1350,12 @@ class RenderJoinResult(_message.Message):
 class Delivery(_message.Message):
     __slots__ = ("to", "to_machine", "into", "post", "caption", "by", "path", "first_job", "file")
     class Post(_message.Message):
-        __slots__ = ("thread", "channel", "title")
-        THREAD_FIELD_NUMBER: _ClassVar[int]
+        __slots__ = ("channel", "in_thread")
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
-        TITLE_FIELD_NUMBER: _ClassVar[int]
-        thread: _refs_pb2.ThreadRef
+        IN_THREAD_FIELD_NUMBER: _ClassVar[int]
         channel: _refs_pb2.ChannelRef
-        title: str
-        def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ...) -> None: ...
+        in_thread: _refs_pb2.PostRef
+        def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
     TO_FIELD_NUMBER: _ClassVar[int]
     TO_MACHINE_FIELD_NUMBER: _ClassVar[int]
     INTO_FIELD_NUMBER: _ClassVar[int]
@@ -1544,20 +1538,20 @@ class FileUploadResult(_message.Message):
     def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ...) -> None: ...
 
 class CallStartParams(_message.Message):
-    __slots__ = ("call", "workspace", "thread", "agents", "started_by", "wait_for_people")
+    __slots__ = ("call", "workspace", "agents", "started_by", "wait_for_people", "channel")
     CALL_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     STARTED_BY_FIELD_NUMBER: _ClassVar[int]
     WAIT_FOR_PEOPLE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     call: _refs_pb2.CallRef
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
     agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     started_by: _refs_pb2.MemberRef
     wait_for_people: _duration_pb2.Duration
-    def __init__(self, call: _Optional[_Union[_refs_pb2.CallRef, _Mapping]] = ..., workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., started_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., wait_for_people: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, call: _Optional[_Union[_refs_pb2.CallRef, _Mapping]] = ..., workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., started_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., wait_for_people: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class CallInviteParams(_message.Message):
     __slots__ = ("call", "agents")

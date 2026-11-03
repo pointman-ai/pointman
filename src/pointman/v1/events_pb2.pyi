@@ -29,7 +29,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Event(_message.Message):
-    __slots__ = ("id", "time", "workspace", "channel", "thread", "thread_created", "post_created", "post_edited", "post_deleted", "reaction_changed", "thread_read", "thread_present", "thread_status", "question_updated", "permission_updated", "side_updated", "follow_updated", "pin_added", "pin_removed", "channel_updated", "channel_deleted", "channel_restored", "member_created", "member_updated", "run_updated", "agent_updated", "job_updated", "work_updated", "node_updated", "extension_updated", "item_created", "item_updated", "item_moved", "project_updated", "project_archived", "project_restored", "needs_you_changed", "today_updated", "approval_created", "approval_updated", "layout_updated", "pane_controlled", "config_updated", "themes_updated", "device_updated", "thread_archived", "thread_restored", "call_started", "call_updated", "call_ended", "run_events")
+    __slots__ = ("id", "time", "workspace", "channel", "in_thread", "post_created", "post_edited", "post_deleted", "reaction_changed", "question_updated", "permission_updated", "follow_updated", "pin_added", "pin_removed", "channel_updated", "channel_restored", "member_created", "member_updated", "run_updated", "agent_updated", "job_updated", "work_updated", "node_updated", "extension_updated", "item_created", "item_updated", "item_moved", "project_updated", "project_archived", "project_restored", "needs_you_changed", "today_updated", "approval_created", "approval_updated", "layout_updated", "pane_controlled", "config_updated", "themes_updated", "device_updated", "call_started", "call_updated", "call_ended", "run_events", "channel_created", "channel_read", "thread_read", "channel_present", "channel_archived", "channel_status", "thread_updated", "channel_members", "group_updated")
     class Counts(_message.Message):
         __slots__ = ("unread", "mentions", "inbox", "needs_you")
         UNREAD_FIELD_NUMBER: _ClassVar[int]
@@ -41,15 +41,17 @@ class Event(_message.Message):
         inbox: int
         needs_you: int
         def __init__(self, unread: _Optional[int] = ..., mentions: _Optional[int] = ..., inbox: _Optional[int] = ..., needs_you: _Optional[int] = ...) -> None: ...
-    class ThreadCreated(_message.Message):
-        __slots__ = ("post", "activity", "counts")
+    class ChannelCreated(_message.Message):
+        __slots__ = ("channel", "post", "activity", "counts")
+        CHANNEL_FIELD_NUMBER: _ClassVar[int]
         POST_FIELD_NUMBER: _ClassVar[int]
         ACTIVITY_FIELD_NUMBER: _ClassVar[int]
         COUNTS_FIELD_NUMBER: _ClassVar[int]
+        channel: _conversations_pb2.Channel
         post: _conversations_pb2.Post
         activity: _conversations_pb2.PostActivity
         counts: Event.Counts
-        def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., activity: _Optional[_Union[_conversations_pb2.PostActivity, _Mapping]] = ..., counts: _Optional[_Union[Event.Counts, _Mapping]] = ...) -> None: ...
+        def __init__(self, channel: _Optional[_Union[_conversations_pb2.Channel, _Mapping]] = ..., post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., activity: _Optional[_Union[_conversations_pb2.PostActivity, _Mapping]] = ..., counts: _Optional[_Union[Event.Counts, _Mapping]] = ...) -> None: ...
     class PostCreated(_message.Message):
         __slots__ = ("post", "activity", "counts")
         POST_FIELD_NUMBER: _ClassVar[int]
@@ -80,6 +82,13 @@ class Event(_message.Message):
         post: _conversations_pb2.Post
         activity: _conversations_pb2.PostActivity
         def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., activity: _Optional[_Union[_conversations_pb2.PostActivity, _Mapping]] = ...) -> None: ...
+    class ChannelRead(_message.Message):
+        __slots__ = ("read_through", "counts")
+        READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
+        COUNTS_FIELD_NUMBER: _ClassVar[int]
+        read_through: _refs_pb2.PostRef
+        counts: Event.Counts
+        def __init__(self, read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., counts: _Optional[_Union[Event.Counts, _Mapping]] = ...) -> None: ...
     class ThreadRead(_message.Message):
         __slots__ = ("read_through", "counts")
         READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
@@ -87,12 +96,12 @@ class Event(_message.Message):
         read_through: _refs_pb2.PostRef
         counts: Event.Counts
         def __init__(self, read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., counts: _Optional[_Union[Event.Counts, _Mapping]] = ...) -> None: ...
-    class ThreadPresent(_message.Message):
+    class ChannelPresent(_message.Message):
         __slots__ = ("present",)
         PRESENT_FIELD_NUMBER: _ClassVar[int]
         present: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Presence]
         def __init__(self, present: _Optional[_Iterable[_Union[_conversations_pb2.Presence, _Mapping]]] = ...) -> None: ...
-    class ThreadStatus(_message.Message):
+    class ChannelStatus(_message.Message):
         __slots__ = ("status",)
         STATUS_FIELD_NUMBER: _ClassVar[int]
         status: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.StatusLine]
@@ -111,13 +120,11 @@ class Event(_message.Message):
         post: _conversations_pb2.Post
         permission: _permissions_pb2.Permission
         def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., permission: _Optional[_Union[_permissions_pb2.Permission, _Mapping]] = ...) -> None: ...
-    class SideUpdated(_message.Message):
-        __slots__ = ("root", "side")
-        ROOT_FIELD_NUMBER: _ClassVar[int]
-        SIDE_FIELD_NUMBER: _ClassVar[int]
-        root: _refs_pb2.PostRef
-        side: _conversations_pb2.SideThread
-        def __init__(self, root: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., side: _Optional[_Union[_conversations_pb2.SideThread, _Mapping]] = ...) -> None: ...
+    class ThreadUpdated(_message.Message):
+        __slots__ = ("thread",)
+        THREAD_FIELD_NUMBER: _ClassVar[int]
+        thread: _conversations_pb2.Thread
+        def __init__(self, thread: _Optional[_Union[_conversations_pb2.Thread, _Mapping]] = ...) -> None: ...
     class FollowUpdated(_message.Message):
         __slots__ = ("root", "follow")
         ROOT_FIELD_NUMBER: _ClassVar[int]
@@ -142,24 +149,30 @@ class Event(_message.Message):
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
         channel: _conversations_pb2.Channel
         def __init__(self, channel: _Optional[_Union[_conversations_pb2.Channel, _Mapping]] = ...) -> None: ...
-    class ChannelDeleted(_message.Message):
-        __slots__ = ()
-        def __init__(self) -> None: ...
+    class ChannelArchived(_message.Message):
+        __slots__ = ("channel",)
+        CHANNEL_FIELD_NUMBER: _ClassVar[int]
+        channel: _conversations_pb2.Channel
+        def __init__(self, channel: _Optional[_Union[_conversations_pb2.Channel, _Mapping]] = ...) -> None: ...
     class ChannelRestored(_message.Message):
         __slots__ = ("channel",)
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
         channel: _conversations_pb2.Channel
         def __init__(self, channel: _Optional[_Union[_conversations_pb2.Channel, _Mapping]] = ...) -> None: ...
-    class ThreadArchived(_message.Message):
-        __slots__ = ("thread",)
-        THREAD_FIELD_NUMBER: _ClassVar[int]
-        thread: _conversations_pb2.Thread
-        def __init__(self, thread: _Optional[_Union[_conversations_pb2.Thread, _Mapping]] = ...) -> None: ...
-    class ThreadRestored(_message.Message):
-        __slots__ = ("thread",)
-        THREAD_FIELD_NUMBER: _ClassVar[int]
-        thread: _conversations_pb2.Thread
-        def __init__(self, thread: _Optional[_Union[_conversations_pb2.Thread, _Mapping]] = ...) -> None: ...
+    class ChannelMembers(_message.Message):
+        __slots__ = ("member", "joined")
+        MEMBER_FIELD_NUMBER: _ClassVar[int]
+        JOINED_FIELD_NUMBER: _ClassVar[int]
+        member: _refs_pb2.MemberRef
+        joined: bool
+        def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., joined: _Optional[bool] = ...) -> None: ...
+    class GroupUpdated(_message.Message):
+        __slots__ = ("group", "now")
+        GROUP_FIELD_NUMBER: _ClassVar[int]
+        NOW_FIELD_NUMBER: _ClassVar[int]
+        group: _refs_pb2.GroupRef
+        now: _conversations_pb2.Group
+        def __init__(self, group: _Optional[_Union[_refs_pb2.GroupRef, _Mapping]] = ..., now: _Optional[_Union[_conversations_pb2.Group, _Mapping]] = ...) -> None: ...
     class CallStarted(_message.Message):
         __slots__ = ("call",)
         CALL_FIELD_NUMBER: _ClassVar[int]
@@ -371,23 +384,17 @@ class Event(_message.Message):
     TIME_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
-    THREAD_CREATED_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     POST_CREATED_FIELD_NUMBER: _ClassVar[int]
     POST_EDITED_FIELD_NUMBER: _ClassVar[int]
     POST_DELETED_FIELD_NUMBER: _ClassVar[int]
     REACTION_CHANGED_FIELD_NUMBER: _ClassVar[int]
-    THREAD_READ_FIELD_NUMBER: _ClassVar[int]
-    THREAD_PRESENT_FIELD_NUMBER: _ClassVar[int]
-    THREAD_STATUS_FIELD_NUMBER: _ClassVar[int]
     QUESTION_UPDATED_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_UPDATED_FIELD_NUMBER: _ClassVar[int]
-    SIDE_UPDATED_FIELD_NUMBER: _ClassVar[int]
     FOLLOW_UPDATED_FIELD_NUMBER: _ClassVar[int]
     PIN_ADDED_FIELD_NUMBER: _ClassVar[int]
     PIN_REMOVED_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_UPDATED_FIELD_NUMBER: _ClassVar[int]
-    CHANNEL_DELETED_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_RESTORED_FIELD_NUMBER: _ClassVar[int]
     MEMBER_CREATED_FIELD_NUMBER: _ClassVar[int]
     MEMBER_UPDATED_FIELD_NUMBER: _ClassVar[int]
@@ -412,33 +419,34 @@ class Event(_message.Message):
     CONFIG_UPDATED_FIELD_NUMBER: _ClassVar[int]
     THEMES_UPDATED_FIELD_NUMBER: _ClassVar[int]
     DEVICE_UPDATED_FIELD_NUMBER: _ClassVar[int]
-    THREAD_ARCHIVED_FIELD_NUMBER: _ClassVar[int]
-    THREAD_RESTORED_FIELD_NUMBER: _ClassVar[int]
     CALL_STARTED_FIELD_NUMBER: _ClassVar[int]
     CALL_UPDATED_FIELD_NUMBER: _ClassVar[int]
     CALL_ENDED_FIELD_NUMBER: _ClassVar[int]
     RUN_EVENTS_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_CREATED_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_READ_FIELD_NUMBER: _ClassVar[int]
+    THREAD_READ_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_PRESENT_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_ARCHIVED_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_STATUS_FIELD_NUMBER: _ClassVar[int]
+    THREAD_UPDATED_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_MEMBERS_FIELD_NUMBER: _ClassVar[int]
+    GROUP_UPDATED_FIELD_NUMBER: _ClassVar[int]
     id: str
     time: _timestamp_pb2.Timestamp
     workspace: _refs_pb2.WorkspaceRef
     channel: _refs_pb2.ChannelRef
-    thread: _refs_pb2.ThreadRef
-    thread_created: Event.ThreadCreated
+    in_thread: _refs_pb2.PostRef
     post_created: Event.PostCreated
     post_edited: Event.PostEdited
     post_deleted: Event.PostDeleted
     reaction_changed: Event.ReactionChanged
-    thread_read: Event.ThreadRead
-    thread_present: Event.ThreadPresent
-    thread_status: Event.ThreadStatus
     question_updated: Event.QuestionUpdated
     permission_updated: Event.PermissionUpdated
-    side_updated: Event.SideUpdated
     follow_updated: Event.FollowUpdated
     pin_added: Event.PinAdded
     pin_removed: Event.PinRemoved
     channel_updated: Event.ChannelUpdated
-    channel_deleted: Event.ChannelDeleted
     channel_restored: Event.ChannelRestored
     member_created: Event.MemberCreated
     member_updated: Event.MemberUpdated
@@ -463,10 +471,17 @@ class Event(_message.Message):
     config_updated: Event.ConfigUpdated
     themes_updated: Event.ThemesUpdated
     device_updated: Event.DeviceUpdated
-    thread_archived: Event.ThreadArchived
-    thread_restored: Event.ThreadRestored
     call_started: Event.CallStarted
     call_updated: Event.CallUpdated
     call_ended: Event.CallEnded
     run_events: Event.RunEvents
-    def __init__(self, id: _Optional[str] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., thread_created: _Optional[_Union[Event.ThreadCreated, _Mapping]] = ..., post_created: _Optional[_Union[Event.PostCreated, _Mapping]] = ..., post_edited: _Optional[_Union[Event.PostEdited, _Mapping]] = ..., post_deleted: _Optional[_Union[Event.PostDeleted, _Mapping]] = ..., reaction_changed: _Optional[_Union[Event.ReactionChanged, _Mapping]] = ..., thread_read: _Optional[_Union[Event.ThreadRead, _Mapping]] = ..., thread_present: _Optional[_Union[Event.ThreadPresent, _Mapping]] = ..., thread_status: _Optional[_Union[Event.ThreadStatus, _Mapping]] = ..., question_updated: _Optional[_Union[Event.QuestionUpdated, _Mapping]] = ..., permission_updated: _Optional[_Union[Event.PermissionUpdated, _Mapping]] = ..., side_updated: _Optional[_Union[Event.SideUpdated, _Mapping]] = ..., follow_updated: _Optional[_Union[Event.FollowUpdated, _Mapping]] = ..., pin_added: _Optional[_Union[Event.PinAdded, _Mapping]] = ..., pin_removed: _Optional[_Union[Event.PinRemoved, _Mapping]] = ..., channel_updated: _Optional[_Union[Event.ChannelUpdated, _Mapping]] = ..., channel_deleted: _Optional[_Union[Event.ChannelDeleted, _Mapping]] = ..., channel_restored: _Optional[_Union[Event.ChannelRestored, _Mapping]] = ..., member_created: _Optional[_Union[Event.MemberCreated, _Mapping]] = ..., member_updated: _Optional[_Union[Event.MemberUpdated, _Mapping]] = ..., run_updated: _Optional[_Union[Event.RunUpdated, _Mapping]] = ..., agent_updated: _Optional[_Union[Event.AgentUpdated, _Mapping]] = ..., job_updated: _Optional[_Union[Event.JobUpdated, _Mapping]] = ..., work_updated: _Optional[_Union[Event.WorkUpdated, _Mapping]] = ..., node_updated: _Optional[_Union[Event.NodeUpdated, _Mapping]] = ..., extension_updated: _Optional[_Union[Event.ExtensionUpdated, _Mapping]] = ..., item_created: _Optional[_Union[Event.ItemCreated, _Mapping]] = ..., item_updated: _Optional[_Union[Event.ItemUpdated, _Mapping]] = ..., item_moved: _Optional[_Union[Event.ItemMoved, _Mapping]] = ..., project_updated: _Optional[_Union[Event.ProjectUpdated, _Mapping]] = ..., project_archived: _Optional[_Union[Event.ProjectArchived, _Mapping]] = ..., project_restored: _Optional[_Union[Event.ProjectRestored, _Mapping]] = ..., needs_you_changed: _Optional[_Union[Event.NeedsYouChanged, _Mapping]] = ..., today_updated: _Optional[_Union[Event.TodayUpdated, _Mapping]] = ..., approval_created: _Optional[_Union[Event.ApprovalCreated, _Mapping]] = ..., approval_updated: _Optional[_Union[Event.ApprovalUpdated, _Mapping]] = ..., layout_updated: _Optional[_Union[Event.LayoutUpdated, _Mapping]] = ..., pane_controlled: _Optional[_Union[Event.PaneControlled, _Mapping]] = ..., config_updated: _Optional[_Union[Event.ConfigUpdated, _Mapping]] = ..., themes_updated: _Optional[_Union[Event.ThemesUpdated, _Mapping]] = ..., device_updated: _Optional[_Union[Event.DeviceUpdated, _Mapping]] = ..., thread_archived: _Optional[_Union[Event.ThreadArchived, _Mapping]] = ..., thread_restored: _Optional[_Union[Event.ThreadRestored, _Mapping]] = ..., call_started: _Optional[_Union[Event.CallStarted, _Mapping]] = ..., call_updated: _Optional[_Union[Event.CallUpdated, _Mapping]] = ..., call_ended: _Optional[_Union[Event.CallEnded, _Mapping]] = ..., run_events: _Optional[_Union[Event.RunEvents, _Mapping]] = ...) -> None: ...
+    channel_created: Event.ChannelCreated
+    channel_read: Event.ChannelRead
+    thread_read: Event.ThreadRead
+    channel_present: Event.ChannelPresent
+    channel_archived: Event.ChannelArchived
+    channel_status: Event.ChannelStatus
+    thread_updated: Event.ThreadUpdated
+    channel_members: Event.ChannelMembers
+    group_updated: Event.GroupUpdated
+    def __init__(self, id: _Optional[str] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., post_created: _Optional[_Union[Event.PostCreated, _Mapping]] = ..., post_edited: _Optional[_Union[Event.PostEdited, _Mapping]] = ..., post_deleted: _Optional[_Union[Event.PostDeleted, _Mapping]] = ..., reaction_changed: _Optional[_Union[Event.ReactionChanged, _Mapping]] = ..., question_updated: _Optional[_Union[Event.QuestionUpdated, _Mapping]] = ..., permission_updated: _Optional[_Union[Event.PermissionUpdated, _Mapping]] = ..., follow_updated: _Optional[_Union[Event.FollowUpdated, _Mapping]] = ..., pin_added: _Optional[_Union[Event.PinAdded, _Mapping]] = ..., pin_removed: _Optional[_Union[Event.PinRemoved, _Mapping]] = ..., channel_updated: _Optional[_Union[Event.ChannelUpdated, _Mapping]] = ..., channel_restored: _Optional[_Union[Event.ChannelRestored, _Mapping]] = ..., member_created: _Optional[_Union[Event.MemberCreated, _Mapping]] = ..., member_updated: _Optional[_Union[Event.MemberUpdated, _Mapping]] = ..., run_updated: _Optional[_Union[Event.RunUpdated, _Mapping]] = ..., agent_updated: _Optional[_Union[Event.AgentUpdated, _Mapping]] = ..., job_updated: _Optional[_Union[Event.JobUpdated, _Mapping]] = ..., work_updated: _Optional[_Union[Event.WorkUpdated, _Mapping]] = ..., node_updated: _Optional[_Union[Event.NodeUpdated, _Mapping]] = ..., extension_updated: _Optional[_Union[Event.ExtensionUpdated, _Mapping]] = ..., item_created: _Optional[_Union[Event.ItemCreated, _Mapping]] = ..., item_updated: _Optional[_Union[Event.ItemUpdated, _Mapping]] = ..., item_moved: _Optional[_Union[Event.ItemMoved, _Mapping]] = ..., project_updated: _Optional[_Union[Event.ProjectUpdated, _Mapping]] = ..., project_archived: _Optional[_Union[Event.ProjectArchived, _Mapping]] = ..., project_restored: _Optional[_Union[Event.ProjectRestored, _Mapping]] = ..., needs_you_changed: _Optional[_Union[Event.NeedsYouChanged, _Mapping]] = ..., today_updated: _Optional[_Union[Event.TodayUpdated, _Mapping]] = ..., approval_created: _Optional[_Union[Event.ApprovalCreated, _Mapping]] = ..., approval_updated: _Optional[_Union[Event.ApprovalUpdated, _Mapping]] = ..., layout_updated: _Optional[_Union[Event.LayoutUpdated, _Mapping]] = ..., pane_controlled: _Optional[_Union[Event.PaneControlled, _Mapping]] = ..., config_updated: _Optional[_Union[Event.ConfigUpdated, _Mapping]] = ..., themes_updated: _Optional[_Union[Event.ThemesUpdated, _Mapping]] = ..., device_updated: _Optional[_Union[Event.DeviceUpdated, _Mapping]] = ..., call_started: _Optional[_Union[Event.CallStarted, _Mapping]] = ..., call_updated: _Optional[_Union[Event.CallUpdated, _Mapping]] = ..., call_ended: _Optional[_Union[Event.CallEnded, _Mapping]] = ..., run_events: _Optional[_Union[Event.RunEvents, _Mapping]] = ..., channel_created: _Optional[_Union[Event.ChannelCreated, _Mapping]] = ..., channel_read: _Optional[_Union[Event.ChannelRead, _Mapping]] = ..., thread_read: _Optional[_Union[Event.ThreadRead, _Mapping]] = ..., channel_present: _Optional[_Union[Event.ChannelPresent, _Mapping]] = ..., channel_archived: _Optional[_Union[Event.ChannelArchived, _Mapping]] = ..., channel_status: _Optional[_Union[Event.ChannelStatus, _Mapping]] = ..., thread_updated: _Optional[_Union[Event.ThreadUpdated, _Mapping]] = ..., channel_members: _Optional[_Union[Event.ChannelMembers, _Mapping]] = ..., group_updated: _Optional[_Union[Event.GroupUpdated, _Mapping]] = ...) -> None: ...

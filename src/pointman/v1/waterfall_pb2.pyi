@@ -13,7 +13,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class WaterfallView(_message.Message):
-    __slots__ = ("title", "state", "started", "totals", "compact", "thread", "spans", "machine")
+    __slots__ = ("title", "state", "started", "totals", "compact", "spans", "machine", "channel")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[WaterfallView.State]
@@ -107,15 +107,15 @@ class WaterfallView(_message.Message):
     STARTED_FIELD_NUMBER: _ClassVar[int]
     TOTALS_FIELD_NUMBER: _ClassVar[int]
     COMPACT_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     SPANS_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     title: str
     state: WaterfallView.State
     started: _timestamp_pb2.Timestamp
     totals: WaterfallView.Totals
     compact: bool
-    thread: _refs_pb2.ThreadRef
     spans: _containers.RepeatedCompositeFieldContainer[WaterfallView.Span]
     machine: _refs_pb2.MachineRef
-    def __init__(self, title: _Optional[str] = ..., state: _Optional[_Union[WaterfallView.State, str]] = ..., started: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., totals: _Optional[_Union[WaterfallView.Totals, _Mapping]] = ..., compact: _Optional[bool] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[WaterfallView.Span, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, title: _Optional[str] = ..., state: _Optional[_Union[WaterfallView.State, str]] = ..., started: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., totals: _Optional[_Union[WaterfallView.Totals, _Mapping]] = ..., compact: _Optional[bool] = ..., spans: _Optional[_Iterable[_Union[WaterfallView.Span, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
