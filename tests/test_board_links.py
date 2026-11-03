@@ -58,7 +58,9 @@ def test_side_becomes_thread():
 
 
 def test_merged_dm_threads_open_in_the_dm():
-    assert rewrite("pointman://thread/30210") == "pointman://channel/30210"           # the oldest: the DM itself
+    # every merged thread is its first post's thread now, the oldest (the DM's own id) too
+    assert rewrite("pointman://thread/30210") == "pointman://channel/30210?thread=30210"
+    assert rewrite("pointman://thread/30210?post=30210") == "pointman://channel/30210?post=30210"
     assert rewrite("pointman://thread/31000") == "pointman://channel/30210?thread=31000"
     assert rewrite("pointman://thread/31000?post=31000") == "pointman://channel/30210?post=31000"
     assert rewrite("pointman://thread/31000?post=31005") == "pointman://channel/30210?thread=31000&post=31005"
