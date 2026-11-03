@@ -98,7 +98,7 @@ def test_an_overdue_promise_gets_one_reminder(env):
     assert conn.execute("SELECT handle FROM members WHERE id = ?", (reminder["author_id"],)).fetchone()[0] == "board"
     # in @board's DM with the agent, linking the channel and the promise; nothing new in the channel (MB-795)
     dm = board.channel(conn, reminder["channel_id"])
-    assert dm["kind"] == "dm" and {m["handle"] for m in board.dm_members(conn, dm["id"])} == {"board", "scene"}
+    assert dm["kind"] == "dm" and {m["handle"] for m in board.members_of(conn, dm["id"])} == {"board", "scene"}
     assert f"pointman://channel/{root}?post={mid}" in reminder["body"] and "“Loft”" in reminder["body"]
     assert db.loads(reminder["meta"])["reminder"] == {"channel": root, "post": mid, "in_thread": None}  # the channel
     assert not conn.execute("SELECT 1 FROM messages WHERE channel_id = ? AND author_id = ?",

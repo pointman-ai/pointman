@@ -289,7 +289,7 @@ def remind(conn) -> list[int]:
                 late = max(1, round((db.now() - line["expect_by"]) / 60))
                 said = meta.get("expect") or "a time"
                 where = "a DM" if ch["kind"] == "dm" else f"“{(ch['name'] or '').strip() or f'channel {cid}'}”"
-                mid = board.post(conn, board.dm(conn, [me, line["member_id"]]), me,
+                mid = board.post(conn, board.open_dm(conn, ch["workspace_id"], [me, line["member_id"]]), me,
                                  f"⏰ @{line['handle']} you said you'd report in {where} within {said}, and that was "
                                  f"{late} min ago: {board_links.post_link(cid, post['id'], post['in_thread'])}. Post an "
                                  f"update there (with a new `expect` if it needs longer), or say there if it's stuck.",
