@@ -909,7 +909,7 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
             chans[r["channel_id"]] = board.channel(c, r["channel_id"])
     return SearchOut(posts=posts_out(c, x, p.member_id, rows),
                      channels=channels_out(c, x, p.member_id, list(chans.values())),
-                     files=search_files(c, x, w, p, words, 10, filters),
+                     files=search_files(c, x, w, p, words, 10, filters, channel_id=ch),
                      items=items_out(c, search_tasks(c, p.member_id, q, w.id)))
 
 
