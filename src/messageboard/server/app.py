@@ -40,7 +40,7 @@ from ..typed import jobparams
 from . import projects as pj
 from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
-from .v1.files import seen_files, sees_file
+from .v1.files import has_bytes, seen_files, sees_file
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -383,14 +383,6 @@ class NameIn(BaseModel):
 
 class ReactionIn(BaseModel):
     emoji: str
-
-
-class AttachmentIn(BaseModel):
-    name: str
-    kind: str
-    files: list[FileIn]
-    caption: str | None = None
-    meta: dict[str, Any] | None = None
 
 
 class RunLimit(BaseModel):
@@ -1745,15 +1737,29 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # ------------------------------------------------------------ uploads (agent)
 
-    def store_blob(conn, sha: str, size: int, mime: str | None) -> None:
-        """Bytes now in storage: their row, and no longer held elsewhere (a direct delivery's, deliveries.py)."""
+    def caller_workspaces(conn, member_id: int | None) -> list[int]:
+        """The workspaces a member is in: an old /api route names none, so it answers in all of the caller's."""
+        return [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? "
+                                           "ORDER BY workspace_id", (member_id,))]
+
+    def store_blob(conn, sha: str, size: int, mime: str | None, sender: int | None) -> None:
+        """Bytes now in storage: their row, no longer held elsewhere (a direct delivery's, deliveries.py), and the
+        workspaces of the member who sent them have them, as /v1's uploads grant them (MB-819)."""
         conn.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)
                         ON CONFLICT (sha256) DO UPDATE SET held_on = NULL""", (sha, size, mime, db.now()))
+        for ws in caller_workspaces(conn, sender):
+            conn.execute("INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?) "
+                         "ON CONFLICT DO NOTHING", (ws, sha, db.now()))
+
+    def has_bytes_here(conn, p: Principal, sha: str) -> bool:
+        """Whether one of the caller's workspaces has these bytes (v1/files.py's has_bytes): knowing a sha256 isn't
+        having its bytes (MB-819)."""
+        return any(has_bytes(conn, ws, sha) for ws in caller_workspaces(conn, p.member_id))
 
     @app.get("/api/blobs/{sha}")
     def blob_exists(sha: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT * FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
-        if row is None or not storage.has(sha):
+        if row is None or not has_bytes_here(conn, p, sha) or not storage.has(sha):
             raise HTTPException(404, "no such blob")
         return dict(row)
 
@@ -1780,40 +1786,48 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 raise HTTPException(400, "the bytes don't match that sha256")
             if not await asyncio.to_thread(storage.has, sha):      # a bucket request: off the event loop
                 await asyncio.to_thread(storage.put_file, sha, tmp, mime)
-            store_blob(conn, sha, size, mime)
+            store_blob(conn, sha, size, mime, p.member_id)
             return {"sha256": sha, "size": size}
         finally:
             tmp.unlink(missing_ok=True)
 
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        row = conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
-        if storage.has(body.sha256):
-            if row is None or row["held_on"] is not None:   # stored (by mb storage push-s3, say) but not recorded
-                store_blob(conn, body.sha256, body.size, body.mime)
+        """Start sending bytes (or resume): `exists` when one of the caller's workspaces has them already (MB-819).
+        Bytes core stores for others are sent again, through core and checked against their sha256 before they're
+        theirs too: never straight to the bucket, where a wrong upload's check deletes the stored bytes."""
+        stored = storage.has(body.sha256)
+        if stored and has_bytes_here(conn, p, body.sha256):
             return {"exists": True}
-        if body.direct and storage.kind == "s3" and body.size > 0:
-            return start_direct_upload(conn, body)
+        if body.direct and storage.kind == "s3" and body.size > 0 and not stored:
+            return start_direct_upload(conn, body, p)
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL "
-                          "AND workspace_id IS NULL",
-                          (body.sha256, body.size)).fetchone()
+                          "AND workspace_id IS NULL AND member_id = ?",
+                          (body.sha256, body.size, p.member_id)).fetchone()
         if up:
             part = upload_dir / f"{up['id']}.part"
             received = part.stat().st_size if part.exists() else 0
             conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
             return {"exists": False, "id": up["id"], "received": received}
         uid = uuid.uuid4().hex
-        conn.execute("INSERT INTO uploads (id, sha256, size, mime, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (uid, body.sha256, body.size, body.mime, db.now()))
+        conn.execute("INSERT INTO uploads (id, sha256, size, mime, created_at, member_id) VALUES (?, ?, ?, ?, ?, ?)",
+                     (uid, body.sha256, body.size, body.mime, db.now(), p.member_id))
         (upload_dir / f"{uid}.part").touch()
         return {"exists": False, "id": uid, "received": 0}
+
+    def own_upload(conn, uid: str, p: Principal):
+        """An old /api upload the caller may send to (MB-819): through core, only one they started; one straight to
+        the bucket, anyone's who asked for its bytes, as one upload per sha256 keeps two from finishing over each
+        other's stored bytes (but its bytes are its starter's: store_blob). /v1's uploads are a 404 here."""
+        up = conn.execute("SELECT * FROM uploads WHERE id = ? AND workspace_id IS NULL", (uid,)).fetchone()
+        if up is None or (up["s3_upload_id"] is None and up["member_id"] != p.member_id):
+            raise HTTPException(404, "no such upload")
+        return up
 
     @app.put("/api/uploads/{uid}")
     async def upload_chunk(uid: str, offset: int, request: Request, p: Principal = Depends(viewer),
                            conn=Depends(get_db)):
-        up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
-        if up is None:
-            raise HTTPException(404, "no such upload")
+        up = own_upload(conn, uid, p)
         if up["s3_upload_id"]:
             raise HTTPException(409, "this upload goes straight to the bucket: PUT its parts to their URLs")
         part = upload_dir / f"{uid}.part"
@@ -1831,9 +1845,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (size, uid))
         return {"received": size}
 
-    def start_direct_upload(conn, body: UploadIn) -> dict:
+    def start_direct_upload(conn, body: UploadIn, p: Principal) -> dict:
         """Parts go straight from the client to the bucket, in parallel; asking
-        again resumes (only the missing parts get URLs, and fresh ones)."""
+        again resumes (only the missing parts get URLs, and fresh ones). One per sha256, whoever asks: its starter's
+        workspaces get the bytes (own_upload)."""
         from botocore.exceptions import ClientError
 
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL "
@@ -1849,10 +1864,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if up is None:
             part_size = choose_part_size(body.size, body.part_size)
             uid = uuid.uuid4().hex
-            conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size, member_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                          (uid, body.sha256, body.size, body.mime, db.now(),
-                          storage.start_multipart(body.sha256, body.mime), part_size))
+                          storage.start_multipart(body.sha256, body.mime), part_size, p.member_id))
             up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         count = -(-up["size"] // up["part_size"])
         have = {d["PartNumber"] for d in done if d["Size"] == min(up["part_size"],
@@ -1876,7 +1891,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             storage.delete(up["sha256"])
             conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
-        store_blob(conn, up["sha256"], up["size"], up["mime"])
+        store_blob(conn, up["sha256"], up["size"], up["mime"], up["member_id"])
         conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
         return {"sha256": up["sha256"]}
 
@@ -1959,9 +1974,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/uploads/{uid}/complete")
     def complete_upload(uid: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
-        if up is None:
-            raise HTTPException(404, "no such upload")
+        up = own_upload(conn, uid, p)
         if up["s3_upload_id"]:
             return complete_direct_upload(conn, up)
         part = upload_dir / f"{uid}.part"
@@ -1974,16 +1987,44 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
         storage.put_file(up["sha256"], part, up["mime"])
-        store_blob(conn, up["sha256"], up["size"], up["mime"])
+        store_blob(conn, up["sha256"], up["size"], up["mime"], p.member_id)
         conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
         return {"sha256": up["sha256"]}
 
     # ------------------------------------------------------------ publish (agent)
 
+    PUBLISH_TARGETS = {
+        "request_id": "SELECT workspace_id FROM requests WHERE id = ?",
+        "sync_id": "SELECT c.workspace_id FROM syncs s JOIN channels c ON c.id = s.channel_id WHERE s.id = ?",
+        "channel_id": "SELECT workspace_id FROM channels WHERE id = ?",
+        "thread_id": "SELECT c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = ?"}
+
+    def targets_in(conn, post: dict | None, workspace_id: int) -> dict | None:
+        """A publish's `post` with only the targets (its job, sync, channel or thread) in the node's own workspace
+        (MB-819): another workspace's is dropped, as an unknown one posts nothing."""
+        if not post:
+            return post
+        out = dict(post)
+        for key, sql in PUBLISH_TARGETS.items():
+            if out.get(key) is not None:
+                row = conn.execute(sql, (out[key],)).fetchone()
+                if row is not None and row[0] != workspace_id:
+                    del out[key]
+        return out
+
     @app.post("/api/publish")
     def publish(body: PublishIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A node's new version of a file (/v1/node/publish), in its own workspace (MB-819): a project of another
+        workspace's is a 409, as /v1's uploads say; its bytes must be the workspace's (has_bytes), and it posts only
+        where its workspace is. A node sees every file in its workspace (seen_files), so any of them may be given a
+        version."""
+        ws = audit.workspace_of(conn, p.member_id)
+        missing = [f.sha256 for f in body.files if not has_bytes(conn, ws, f.sha256)]
+        if missing:
+            raise HTTPException(400, f"upload these blobs first: {missing}")
+        body = body.model_copy(update={"post": targets_in(conn, body.post, ws)})
         with db.transaction(conn):
-            asset_id, version_id, number, deduped = insert_version(conn, body, p)
+            asset_id, version_id, number, deduped = insert_version(conn, body, p, ws)
             if (body.post or {}).get("request_id"):
                 # shared with a link (a Figma file, say): it goes on the version (design.py)
                 design.attach(conn, version_id, conn.execute("SELECT params FROM requests WHERE id = ?",
@@ -1999,9 +2040,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"asset_id": asset_id, "version_id": version_id, "number": number, "deduped": deduped,
                 "message_id": message_id}
 
-    def insert_version(conn, body: PublishIn, p: Principal) -> tuple[int, int, int, bool]:
-        """Inside a transaction: make the project and asset if needed and add a
-        version, unless it's identical to the latest one (then that's returned)."""
+    def insert_version(conn, body: PublishIn, p: Principal, workspace_id: int) -> tuple[int, int, int, bool]:
+        """Inside a transaction: make the project (in `workspace_id`) and asset if needed and add a
+        version, unless it's identical to the latest one (then that's returned). Project slugs are core-wide, so
+        another workspace's project is a 409 (MB-819)."""
         kind = body.asset.get("kind", "other")
         if kind not in KINDS:
             raise HTTPException(400, f"unknown kind {kind!r}")
@@ -2019,9 +2061,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                    if conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (f.sha256,)).fetchone() is None]
         if missing:
             raise HTTPException(400, f"upload these blobs first: {missing}")
-        conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(slug) DO NOTHING""", (slug, body.project.get("name") or slug, t, t))
-        project_id = conn.execute("SELECT id FROM projects WHERE slug = ?", (slug,)).fetchone()["id"]
+        conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at, workspace_id) VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(slug) DO NOTHING""", (slug, body.project.get("name") or slug, t, t, workspace_id))
+        project = conn.execute("SELECT id, workspace_id FROM projects WHERE slug = ?", (slug,)).fetchone()
+        if project["workspace_id"] != workspace_id:
+            raise HTTPException(409, f"project {slug} belongs to another workspace")
+        project_id = project["id"]
         a = conn.execute("SELECT * FROM assets WHERE project_id = ? AND path = ?", (project_id, path)).fetchone()
         if a is None:
             asset_id = conn.execute("""INSERT INTO assets (project_id, path, title, kind, created_at, updated_at)
@@ -2049,17 +2094,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (t, project_id))
         return asset_id, version_id, number, False
 
-    def add_version(conn, slug: str, path: str, title: str, kind: str, files: list[dict], p: Principal,
-                    caption: str | None = None) -> tuple[int, int, int, bool]:
+    def add_version(conn, workspace_id: int, slug: str, path: str, title: str, kind: str, files: list[dict],
+                    p: Principal, caption: str | None = None) -> tuple[int, int, int, bool]:
         """insert_version for /v1 (v1/files.py), which has its own models."""
         return insert_version(conn, PublishIn(project={"slug": slug}, asset={"path": path, "title": title, "kind": kind},
-                                              caption=caption, files=[FileIn(**f) for f in files]), p)
+                                              caption=caption, files=[FileIn(**f) for f in files]), p, workspace_id)
 
     ctx.add_version, ctx.warm_renditions, ctx.upload_dir = add_version, warm_renditions, upload_dir
 
-    def delivered_version(conn, body: dict, by: str) -> tuple[int, int, int, bool]:
-        """insert_version for a delivery's record (deliveries.py), published by `by`: a PublishIn's fields."""
-        return insert_version(conn, PublishIn(**body, by=by), SimpleNamespace(handle=by))
+    def delivered_version(conn, body: dict, by: str, workspace_id: int) -> tuple[int, int, int, bool]:
+        """insert_version for a delivery's record (deliveries.py), published by `by` in the delivery's workspace: a
+        PublishIn's fields."""
+        return insert_version(conn, PublishIn(**body, by=by), SimpleNamespace(handle=by), workspace_id)
 
     ctx.insert_version = delivered_version
 
@@ -2449,7 +2495,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def get_delivery(did: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Where a delivery is (id: job 1's, `123` or `job_123`): its newest job's kind, status, message and
         progress, and once landed `delivered: {asset_id, version_id, message_id, path, via}`. Its nodes', or its
-        workspace's members'."""
+        workspace's members': to a member who can't see the file it made, without its asset_id, version_id and path
+        (MB-819)."""
         number = did.removeprefix("job_")
         first = conn.execute(f"{names.JOBS} WHERE id = ? AND kind = ?",
                              (int(number), deliveries.OFFER)).fetchone() \
@@ -2462,7 +2509,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             else:
                 mine = audit.workspace_of(conn, p.member_id) == first["workspace_id"]
             if mine:
-                return deliveries.out(conn, first)
+                out = deliveries.out(conn, first)
+                got = out.get("delivered") or {}
+                if got.get("asset_id") and not node_binding.is_node(p) and not sees_file(conn, p, got["asset_id"]):
+                    out["delivered"] = {k: v for k, v in got.items() if k not in ("asset_id", "version_id", "path")}
+                return out
         raise HTTPException(404, "no such delivery")
 
     # ------------------------------------------------------------ agent status + file index
@@ -2848,12 +2899,17 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/files")
     def browse(path: str = "", p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return browse_files(conn, path)
+        return browse_files(conn, p, caller_workspaces(conn, p.member_id), path)
 
-    def browse_files(conn, path: str = "") -> dict:
+    def browse_files(conn, p, workspaces: list[int], path: str = "") -> dict:
         """A folder of the machine's watched tree, from the file list it last sent: folders first,
-        then files, newest first, each with the sync that covers it and the file it published."""
-        row = conn.execute("SELECT * FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
+        then files, newest first, each with the sync that covers it and the file it published. Only
+        `workspaces`' (MB-819): the newest list one of their nodes sent, their syncs `p` may see, and files
+        `p` may see."""
+        marks = ",".join("?" * len(workspaces)) or "NULL"
+        row = conn.execute(f"""SELECT * FROM file_index WHERE member_id IN
+                               (SELECT member_id FROM workspace_members WHERE workspace_id IN ({marks}))
+                               ORDER BY updated_at DESC LIMIT 1""", workspaces).fetchone()
         if row is None:
             return {"updated_at": None, "root": None, "path": path, "entries": []}
         files = json.loads(gzip.decompress(row["data"])).get("files", [])
@@ -2875,7 +2931,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             else:
                 entries.append({"name": rest, "path": fp, "dir": False, "size": f.get("size"),
                                 "mtime": f.get("mtime"), "kind": f.get("kind")})
-        active = board.syncs(conn)
+        active = [s for s in syncs_seen(conn, p) if s["workspace_id"] in workspaces]
 
         def synced(path_: str) -> dict | None:
             best = None
@@ -2887,11 +2943,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     "thread_title": best["thread_title"], "paused": bool(best["paused"])} if best else None
         published = {}
         if entries:
+            seen, seen_args = seen_files(conn, p)
             paths = [e["path"] for e in entries]
             for i in range(0, len(paths), 500):
                 chunk = paths[i:i + 500]
-                for a in conn.execute(f"SELECT id, path FROM assets WHERE path IN ({','.join('?' * len(chunk))})",
-                                      chunk):
+                for a in conn.execute(f"""SELECT a.id, a.path FROM assets a JOIN projects p ON p.id = a.project_id
+                                          WHERE a.path IN ({','.join('?' * len(chunk))})
+                                          AND p.workspace_id IN ({marks}) AND {seen}""",
+                                      (*chunk, *workspaces, *seen_args)):
                     published[a["path"]] = a["id"]
         for e in entries:
             e["asset_id"] = published.get(e["path"])
@@ -3231,8 +3290,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels")
     def new_channel(body: ChannelIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A channel in the caller's workspace (their first, as an old /api route names none), as /v1's
+        CreateChannel makes it in its workspace (MB-819)."""
         with db.transaction(conn):
             cid = board.create_channel(conn, body.name, body.topic, p.member_id)
+            conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (audit.workspace_of(conn, p.member_id), cid))
         return one_channel(conn, cid, p)
 
     def one_channel(conn, cid: int, p: Principal) -> dict:
@@ -3243,11 +3305,22 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/dms")
     def open_dm(body: DMIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The DM with someone in a workspace the caller is in, in that workspace (their first together), as /v1's
+        OpenDm (MB-819): anyone else is nobody here."""
         other = board.member_by_handle(conn, body.handle)
-        if other is None:
+        shared = other and conn.execute("""SELECT a.workspace_id FROM workspace_members a JOIN workspace_members b
+                                           ON b.workspace_id = a.workspace_id AND b.member_id = ?
+                                           WHERE a.member_id = ? ORDER BY a.workspace_id LIMIT 1""",
+                                        (other["id"], p.member_id)).fetchone()
+        if not shared:
             raise HTTPException(404, f"nobody called @{body.handle}")
         with db.transaction(conn):
             cid = board.dm(conn, [p.member_id, other["id"]])
+            made = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (cid,)).fetchone()
+            if made["workspace_id"] not in caller_workspaces(conn, p.member_id):
+                if conn.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]:
+                    raise HTTPException(409, "that DM is in another workspace")
+                conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (shared[0], cid))
         return one_channel(conn, cid, p)
 
     @app.get("/api/channels/{cid}")
@@ -3257,9 +3330,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.get("/api/channels/{cid}/messages")
     def channel_messages(cid: int, before: int | None = None, after: int | None = None,
                          limit: int = Query(50, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        ch = board.channel(conn, cid)
-        if not board.can_see(conn, ch, p.member_id):
-            raise HTTPException(404, "no such channel")
+        visible_channel(conn, cid, p)
         rows = board.history(conn, cid, before=before, after=after, limit=limit)
         return {"messages": messages_out(conn, rows, p.member_id),
                 "has_more": after is None and len(rows) == limit}
@@ -3274,8 +3345,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels/{cid}/messages")
     def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if board.channel(conn, cid)["deleted_at"] is not None:     # (board.post lets core's own posts in)
-            raise HTTPException(404, "no such channel")
+        ch = board.channel(conn, cid)       # (board.post lets core's own posts into a deleted one, and says no to a
+        if ch["deleted_at"] is not None or ch["workspace_id"] not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such channel")     # DM the poster isn't in; another workspace's: MB-819)
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
                 (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
                 (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
@@ -3353,9 +3425,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     # ------------------------------------------------------------ threads (the forum)
 
+    def sees_channel(conn, ch, p: Principal) -> bool:
+        """The caller may read channel `ch`: one of their workspaces' (MB-819: an old /api route names no workspace, so
+        an id alone mustn't reach another's), and board.can_see's (not deleted, or a DM they're in)."""
+        return ch["workspace_id"] in caller_workspaces(conn, p.member_id) and board.can_see(conn, ch, p.member_id)
+
     def visible_channel(conn, cid: int, p: Principal):
         ch = board.channel(conn, cid)
-        if not board.can_see(conn, ch, p.member_id):
+        if not sees_channel(conn, ch, p):
             raise HTTPException(404, "no such channel")
         return ch
 
@@ -3461,12 +3538,30 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if body.channel_id is not None:
             return visible_channel(conn, body.channel_id, p)["id"]
         if body.channel:
-            return board.resolve_channel(conn, body.channel, p.member_id)["id"]
+            return visible_channel(conn, board.resolve_channel(conn, body.channel, p.member_id)["id"], p)["id"]
         raise HTTPException(400, "say where: thread_id, or a channel (a new thread there)")
+
+    def syncs_seen(conn, p) -> list[dict]:
+        """The syncs the caller may see, in the workspaces they're in, each with its `workspace_id` (MB-819): a node's,
+        every one in its workspace, since it runs them; anyone else's, those in channels they can read, as /v1's
+        (v1/syncs.py's seen_syncs)."""
+        node = hasattr(p, "token_kind") and node_binding.is_node(p)
+        reads = "" if node else """AND c.deleted_at IS NULL AND (c.kind = 'channel'
+                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))"""
+        chans = {r[0]: r[1] for r in conn.execute(
+            f"""SELECT c.id, c.workspace_id FROM channels c
+                JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.member_id = ?
+                WHERE true {reads}""", (p.member_id,) if node else (p.member_id, p.member_id))}
+        return [s | {"workspace_id": chans[s["channel_id"]]} for s in board.syncs(conn) if s["channel_id"] in chans]
+
+    def sync_seen(conn, sid: int, p: Principal) -> None:
+        """404 unless the caller may see sync `sid` (syncs_seen), as for an unknown one."""
+        if not any(s["id"] == sid for s in syncs_seen(conn, p)):
+            raise HTTPException(404, f"no sync {sid}")
 
     @app.get("/api/syncs")
     def list_syncs(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return [sync_out(s) for s in board.syncs(conn)]
+        return [sync_out(s) for s in syncs_seen(conn, p)]
 
     @app.post("/api/syncs")
     def new_sync(body: SyncIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3482,6 +3577,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.delete("/api/syncs/{sid}")
     def delete_sync(sid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        sync_seen(conn, sid, p)
         try:
             with db.transaction(conn):
                 board.remove_sync(conn, sid, p.member_id)
@@ -3491,8 +3587,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.patch("/api/syncs/{sid}")
     def patch_sync(sid: int, body: SyncPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if conn.execute("SELECT 1 FROM syncs WHERE id = ?", (sid,)).fetchone() is None:
-            raise HTTPException(404, f"no sync {sid}")
+        sync_seen(conn, sid, p)
         if body.paused is not None:
             conn.execute("UPDATE syncs SET paused = ? WHERE id = ?", (int(body.paused), sid))
         if body.backfilled:
@@ -3513,7 +3608,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     def visible_message(conn, mid: int, p: Principal):
         m = board.message(conn, mid)
-        if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
+        if not sees_channel(conn, board.channel(conn, m["channel_id"]), p):
             raise HTTPException(404, "no such message")
         return m
 
@@ -3595,6 +3690,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        # board.delete says who may (its author, or an admin), only in the caller's own workspaces (MB-819)
+        if board.channel(conn, board.message(conn, mid)["channel_id"])["workspace_id"] \
+                not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such message")
         with db.transaction(conn):
             board.delete(conn, mid, p.member_id, admin=p.admin)
         from ..typed.traces import collect_logs
@@ -3637,7 +3736,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         """Posts that match, best first (board.search: ranked, with filters like from:@x in:#y), the
         threads they're in, in the same order (each with its matching posts' ids), and files by name."""
         try:
-            rows = search.search(conn, p.member_id, q, limit, ctx.search_service)
+            rows = search.search(conn, p.member_id, q, limit, ctx.search_service,      # (their first workspace's:
+                                 workspace_id=audit.workspace_of(conn, p.member_id))    # MB-819)
         except board.BoardError as e:
             raise HTTPException(400, str(e))
         threads: dict[int, dict] = {}
@@ -3649,8 +3749,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             threads[tid]["post_ids"].append(r["id"])
         text, _ = board.search_filters(q)
         like = f"%{db.like_escape(text.strip())}%"
-        found = conn.execute(ASSET_SELECT + f" WHERE {db.contains('a.title')} OR {db.contains('a.path')} "
-                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, limit)).fetchall() if text.strip() else []
+        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-819)
+        found = conn.execute(ASSET_SELECT + f" WHERE ({db.contains('a.title')} OR {db.contains('a.path')}) AND {seen} "
+                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, *seen_args, limit)).fetchall() \
+            if text.strip() else []
         return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
                 "threads": list(threads.values()), "assets": assets_out(conn, found)}
 
@@ -3663,7 +3765,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if not wanted:
             raise HTTPException(400, "kinds: thread, item, or both")
         try:
-            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted)
+            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted,
+                                 workspace_id=audit.workspace_of(conn, p.member_id))      # (MB-819)
         except board.BoardError as e:
             raise HTTPException(400, str(e))
         return {"results": [
@@ -3672,23 +3775,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
              **({"title": h["row"]["title"], "channel_id": h["row"]["channel_id"]} if h["kind"] == "thread" else
                 {"title": h["row"]["title"], "ref": h["row"]["ref"], "state": h["row"]["state"]})}
             for h in hits]}
-
-    @app.post("/api/attachments")
-    def new_attachment(body: AttachmentIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A file uploaded straight from the phone (or an agent): becomes an asset in
-        the 'board' project that a message can attach."""
-        if body.kind not in KINDS:
-            raise HTTPException(400, f"unknown kind {body.kind!r}")
-        name = re.sub(r"[/\\:]", "-", body.name.strip()) or "file"
-        t = db.now()
-        path = f"board/uploads/{p.handle}/{time.strftime('%Y%m%d-%H%M%S', time.localtime(t))}-{name}"
-        pub = PublishIn(project={"slug": "board", "name": "Board uploads"},
-                        asset={"path": path, "title": name, "kind": body.kind},
-                        caption=body.caption, files=body.files, by=p.handle, meta=body.meta)
-        with db.transaction(conn):
-            asset_id, version_id, _, _ = insert_version(conn, pub, p)
-        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
-        return assets_out(conn, [a])[0] | {"version_id": version_id}
 
 
     # ------------------------------------------------------------ the node's long poll

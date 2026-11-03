@@ -479,7 +479,8 @@ def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tu
 
 def channels_for(conn, member_id: int) -> list[dict]:
     """Categories (channels and DMs) as the forum shows them: unread = threads with new
-    posts from someone else, mentioned = unread posts that @mention you."""
+    posts from someone else, mentioned = unread posts that @mention you. Only the workspaces the member
+    is in (MB-819)."""
     rows = conn.execute(f"""
         WITH {MENTIONED_IN}
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read,
@@ -493,6 +494,7 @@ def channels_for(conn, member_id: int) -> list[dict]:
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
         LEFT JOIN mentioned_in mi ON mi.channel_id = c.id
         WHERE c.archived = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel' OR cm.member_id IS NOT NULL)
+            AND c.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = :me)
         ORDER BY COALESCE(c.last_message_at, c.created_at) DESC""", {"me": member_id}).fetchall()
     return [dict(r) for r in rows]
 

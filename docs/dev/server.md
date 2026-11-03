@@ -369,8 +369,10 @@ hidden from `files[]`), `file`.
 
 ### Publish (`POST /api/publish`, daemon)
 
-1. **`insert_version`** (in a transaction). Every file's blob must already exist, or `400 upload
-   these blobs first`. Make the project and the asset if they're new.
+1. **`insert_version`** (in a transaction), in the node's own workspace. Every file's bytes must be
+   that workspace's (`has_bytes`: one of its members uploaded them, or one of its files has them), or
+   `400 upload these blobs first`. Make the project (in that workspace) and the asset if they're
+   new. Project slugs are core-wide, so another workspace's project is a `409`.
 2. **Dedupe.** The fingerprint is a SHA-1 of the sorted `(role, path, sha256)` triples. If it
    matches the latest version, nothing new is made (`deduped: true`), unless
    `force_new_version`.
@@ -386,10 +388,13 @@ hidden from `files[]`), `file`.
 | A `resolve_render` request | The project channel's "Resolve previews" series thread |
 | Nothing | Stored only. It's on the board once someone shares it. |
 
+A target in another workspace (its job, sync, channel or thread) is dropped, as an unknown one is:
+the file is stored, and posted nowhere.
+
 5. If it isn't deduped: pre-make image renditions, and send a push "`<project>: <title>`".
 
-`POST /api/attachments` is the same for an upload from the app (or an agent): the asset goes in
-the `board` project at `board/uploads/<handle>/<timestamp>-<name>`, and a message attaches it.
+An upload from the apps is /v1's `POST /v1/workspaces/{ws}/files`: the asset goes in the
+workspace's `board` project at `board/uploads/<handle>/<timestamp>-<name>`, and a post attaches it.
 
 ### Notes
 

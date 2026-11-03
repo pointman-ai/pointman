@@ -123,7 +123,7 @@ def put_ext_file(ext: str, path: str, body: NodeExtFile, request: Request, machi
         file = {"role": "document", "sha256": sha, "name": path.rsplit("/", 1)[-1], "mime": mime, "size": len(data)}
         _, _, number, same = ctx.insert_version(c, {"project": {"slug": slug},
                                                     "asset": {"path": path, "title": path, "kind": "document"},
-                                                    "files": [file]}, machine)
+                                                    "files": [file]}, machine, ws)
         audit.by(c, p, "extfile.put", f"{ext}/{path}",
                  {"machine": machine, "version": number, "size": len(data), "new": not same}, ws)
     return {"path": path, "version": number}

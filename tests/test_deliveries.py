@@ -447,7 +447,11 @@ def test_a_second_delivery_at_the_same_path_is_version_2(core):
             one = deliver(c, studio).json()["id"]
             finish(c, studio, one, **offered(sha, rel="jev/C0028.mov"))
             finish(c, mac, jobs(conn)[-1]["id"], path=LANDED, sha256=sha, via="direct")
-            landed.append(c.get(f"/api/deliveries/{one}", headers=james).json()["delivered"])
+            landed.append(c.get(f"/v1/node/deliveries/{one}", headers=mac).json()["delivered"])
+            # James follows it too, but its file is only in editor's DM: not which file, nor where it landed (MB-819)
+            hidden = c.get(f"/api/deliveries/{one}", headers=james).json()["delivered"]
+            assert hidden == {k: v for k, v in landed[-1].items() if k not in ("asset_id", "version_id", "path")}
+            assert hidden["message_id"] == landed[-1]["message_id"] and landed[-1]["path"] == LANDED
     assert landed[0]["asset_id"] == landed[1]["asset_id"]
     # read by the receiving node: it's posted only in editor's DM with studio, so James doesn't see it (MB-818)
     assert c.get(f"/api/assets/{landed[0]['asset_id']}", headers=james).status_code == 404
