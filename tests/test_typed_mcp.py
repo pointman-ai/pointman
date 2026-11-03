@@ -163,7 +163,7 @@ def test_what_a_woken_run_answers_with_comes_with_the_session(env):  # noqa: F81
               if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}
     marked = {snake(m.name) for f in descriptors().file for svc in f.service for m in svc.method
               if m.options.Extensions[options_pb2.always_load]}
-    assert loaded == marked == {"take_inbox", "get_thread", "get_post", "create_post", "create_reaction"}
+    assert loaded == marked == {"take_inbox", "get_channel", "get_post", "create_post", "create_reaction"}
 
 
 def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
@@ -269,7 +269,7 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
 
     a = approved_read(core)
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
-    text, err = call(core["c"], token, "create_post", channel=str(core["thread"]), blocks=["From a read card"])
+    text, err = call(core["c"], token, "create_post", channel=core["channel"], blocks=["From a read card"])
     assert err and "only reads" in text
 
 
@@ -347,7 +347,7 @@ def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monke
 
     from messageboard.server.v1 import conversations
 
-    def broken(**_):
+    def broken(*_, **__):
         raise ValueError("filter 'commit' should be key=value")
 
     monkeypatch.setattr(conversations, "list_channels", broken)
@@ -361,7 +361,7 @@ def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monke
     # a BoardError's words are for the caller, as they were (after the MCP library's prefix, on every tool error)
     from messageboard.server import board
 
-    def refused(**_):
+    def refused(*_, **__):
         raise board.BoardError("this post's words are in 3 blocks: change them with UpdatePost or UpdateBlock")
 
     monkeypatch.setattr(conversations, "list_channels", refused)

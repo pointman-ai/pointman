@@ -22,7 +22,7 @@ def test_mention_starts_a_run_and_replies_resume_the_session(world):
     msg = post(http, james, ch, "@scene relight the loft please")
     cmd = node.take("agent.wake")
     p = cmd["params"]
-    assert cmd["machine"] == "studio" and (p["handle"], p["thread"]) == ("scene", msg["id"])
+    assert cmd["machine"] == "studio" and (p["handle"], p["channel"]) == ("scene", ch)
     assert p["session"]["how"] == "new" and p["folder"] == "~/scene-project" and "relight the loft" in p["prompt"]
     assert p["resident"] is False                          # the node runs it as `claude -p` (agent.run)
     active = runs(http, james, active="true")
@@ -37,7 +37,7 @@ def test_mention_starts_a_run_and_replies_resume_the_session(world):
     node.quiet()                       # the same post doesn't wake it again
 
     # a reply in the thread resumes the same session
-    post(http, james, ch, "@scene and warmer light", thread_id=msg["id"])
+    post(http, james, ch, "@scene and warmer light", in_thread=msg["id"])
     again = node.take("agent.wake")["params"]
     assert again["session"] == {"id": p["session"]["id"], "how": "resume"} and "and warmer light" in again["prompt"]
     assert again["run_id"] != p["run_id"]
@@ -54,9 +54,9 @@ def test_a_failed_run_says_why_and_a_machines_post_wakes_only_whom_it_names(worl
     # a post from the machine itself (a script's, a job's) wakes no one, as an agent's doesn't, unless it names the
     # agent: then it wakes it, as anyone's mention does. The Python node's own notes about runs no longer exist, and
     # the Rust node posts nothing of its own (PFE-20: @linux's deliveries never woke @editor)
-    post(http, mac, ch, "dailies are in", thread_id=msg["id"])
+    post(http, mac, ch, "dailies are in", in_thread=msg["id"])
     node.quiet()
-    post(http, mac, ch, "@scene dailies are in", thread_id=msg["id"])
+    post(http, mac, ch, "@scene dailies are in", in_thread=msg["id"])
     assert "@scene dailies are in" in node.take("agent.wake")["params"]["prompt"]
 
 
@@ -96,10 +96,10 @@ def test_thanks_in_a_thread_doesnt_start_a_session(world):
     ch = general(http, james)
     msg = post(http, james, ch, "@scene relight the loft please")
     node.finish(node.take("agent.wake")["params"]["run_id"])
-    post(http, james, ch, "@scene Perfect, thanks! That's all.", thread_id=msg["id"])
+    post(http, james, ch, "@scene Perfect, thanks! That's all.", in_thread=msg["id"])
     node.quiet()
     # a follow-up with an actual question still wakes it
-    post(http, james, ch, "@scene thanks! can you warm it up too?", thread_id=msg["id"])
+    post(http, james, ch, "@scene thanks! can you warm it up too?", in_thread=msg["id"])
     assert "warm it up too" in node.take("agent.wake")["params"]["prompt"]
 
 
@@ -107,10 +107,11 @@ def test_woken_sessions_get_the_thread_and_are_told_how_to_reply(world):
     http, james, node, data = world["http"], world["james"], world["node"], world["data"]
     ch = general(http, james)
     root = post(http, james, ch, "Loft v3 is up")
-    ask = post(http, james, ch, "@scene the window light is too blue, warm it up?", thread_id=root["id"])
+    ask = post(http, james, ch, "@scene the window light is too blue, warm it up?", in_thread=root["id"])
     prompt = node.take("agent.wake")["params"]["prompt"]
     # the prompt carries the thread so far and says exactly how to reply
-    assert "Loft v3 is up" in prompt and f"create_post(thread={root['id']}, reply_to={ask['id']}, side=true" in prompt
+    assert "Loft v3 is up" in prompt and \
+        f"create_post(in_thread=\"post_{ask['id']}\", blocks=[\"…\"]): it goes in [{root['id']}]'s thread" in prompt
     assert "leave the @ off" in prompt
     # and core took the post from the agent's inbox for it
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == ask["id"]
@@ -133,7 +134,7 @@ def test_a_mention_reaches_the_node_at_once(world):
     t = time.monotonic()
     msg = post(http, james, ch, "@scene quick one")
     cmd = node.take("agent.wake", timeout=5)
-    assert cmd["params"]["thread"] == msg["id"] and time.monotonic() - t < 3
+    assert cmd["params"]["channel"] == ch and time.monotonic() - t < 3
 
 
 def test_waker_takes_only_what_the_prompt_shows(world):
@@ -153,7 +154,8 @@ def test_waker_takes_only_what_the_prompt_shows(world):
     assert "item 9" in p["prompt"] and "item 10" not in p["prompt"] and "3 more still in your inbox" in p["prompt"]
     rest = node.take("agent.prompt")["params"]
     assert rest["run_id"] == p["run_id"] and f"[{ids[9]}]" not in rest["text"]
-    assert all(f"[{i}] mention from @james in #general" in rest["text"] for i in ids[10:]), rest["text"]
+    said = rest["text"]
+    assert all(f"[{i}] mention from @james in “general” (channel {ch})" in said for i in ids[10:]), said
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == ids[12]
     node.quiet()
 
@@ -213,11 +215,12 @@ def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
     msg = post(http, james, ch, "@scene relight the loft please")
     node.finish(node.take("agent.wake")["params"]["run_id"])
     # scene is in the thread now (it replied); an update from another agent doesn't wake it
-    assert not call(http, world["scene"], "create_post", thread=msg["id"], blocks=["Relit, 4200K."])[1]
-    assert not call(http, editor, "create_post", thread=msg["id"], blocks=["FYI the cut uses this shot."])[1]
+    there = f"post_{msg['id']}"
+    assert not call(http, world["scene"], "create_post", in_thread=there, blocks=["Relit, 4200K."])[1]
+    assert not call(http, editor, "create_post", in_thread=there, blocks=["FYI the cut uses this shot."])[1]
     node.quiet()
     # James answering in the thread does
-    post(http, james, ch, "Can you make it a bit warmer?", thread_id=msg["id"])
+    post(http, james, ch, "Can you make it a bit warmer?", in_thread=msg["id"])
     assert "a bit warmer" in node.take("agent.wake")["params"]["prompt"]
 
 
@@ -243,16 +246,17 @@ def test_a_post_in_any_thread_goes_into_the_running_run(world):
     ch = general(http, james)
     root = post(http, james, ch, "@scene relight the loft")
     first = node.take("agent.wake")["params"]
-    reply = post(http, james, ch, "@scene and warmer, please", thread_id=root["id"])
+    reply = post(http, james, ch, "@scene and warmer, please", in_thread=root["id"])
     into = node.take("agent.prompt")["params"]
     assert into["run_id"] == first["run_id"] and "thread" not in into
-    assert f"[{reply['id']}] mention from @james in #general" in into["text"] and f"(thread {root['id']})" in into["text"]
+    assert f"[{reply['id']}] mention from @james in “general” (channel {ch}) › thread of [{root['id']}]" \
+        in into["text"]
     # out of its inbox, so it won't start another run
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == reply["id"]
     other = post(http, james, ch, "@scene and the barn?")
     also = node.take("agent.prompt")["params"]
-    assert also["run_id"] == first["run_id"] and f"[{other['id']}]" in also["text"] \
-        and f"(thread {other['id']})" in also["text"]
+    assert also["run_id"] == first["run_id"] and \
+        f"[{other['id']}] mention from @james in “general” (channel {ch})." in also["text"]
     node.quiet()
     node.finish(first["run_id"])
     node.quiet()
