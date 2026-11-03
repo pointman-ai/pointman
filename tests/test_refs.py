@@ -134,6 +134,13 @@ def test_an_items_channels_are_its_own_its_childrens_and_where_its_work_is(env):
     assert dm in item_channels(james) and dm not in item_channels(editor)
     # a task's set: its own channel and those with a post about it, not its project's
     assert item_channels(james, voice["ref"]) == [dm, carried, named, own]
+    # an epic's set: the channels of the tasks under it too
+    epic = ok(c.post(f"{W}/epics", headers=james, json={"project": {"name": "MB"}, "epic": {"work": {"title": "Voices"}}}),
+              201)["epic"]
+    under = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {
+        "epic": {"id": epic["id"]}, "work": {"title": "Voice list"}}}), 201)["task"]
+    its = ok(c.post(f"{W}/tasks/{under['ref']}:discuss", json={}, headers=james))["task"]["work"]["channel"]["id"]
+    assert item_channels(james, epic["ref"]) == [its] and its in item_channels(james)
 
 
 def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
