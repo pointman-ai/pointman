@@ -52,6 +52,17 @@ final class TilesLayoutTests: XCTestCase {
         XCTAssertEqual(TileTitles.refs(nil, model: model), [])
     }
 
+    /// One column at compact width or accessibility text sizes; the three columns otherwise (GTM-27).
+    func testOneColumnAtCompactWidthOrAccessibilitySizes() {
+        XCTAssertFalse(MainTabs.usesStack(sizeClass: .regular, typeSize: .large))
+        XCTAssertFalse(MainTabs.usesStack(sizeClass: .regular, typeSize: .xxxLarge), "the largest that isn't an accessibility size")
+        XCTAssertTrue(MainTabs.usesStack(sizeClass: .regular, typeSize: .accessibility1))
+        XCTAssertTrue(MainTabs.usesStack(sizeClass: .regular, typeSize: .accessibility5))
+        XCTAssertTrue(MainTabs.usesStack(sizeClass: .compact, typeSize: .large))
+        XCTAssertTrue(MainTabs.usesStack(sizeClass: .compact, typeSize: .accessibility3))
+        XCTAssertTrue(MainTabs.usesStack(sizeClass: nil, typeSize: .large), "no size class yet: not the columns")
+    }
+
     /// The sidebar steps aside only at accessibility text sizes with several tiles open (loupe, 7376 [7588]).
     func testTheSidebarStepsAsideOnlyWhenCrowded() {
         XCTAssertTrue(SplitView.crowded(.accessibility1, tiles: 2))

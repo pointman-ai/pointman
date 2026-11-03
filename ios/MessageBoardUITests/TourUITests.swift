@@ -36,7 +36,8 @@ final class TourUITests: XCTestCase {
     }
 
     private func tab(_ app: XCUIApplication, _ name: String) {
-        if phone {
+        // the iPhone's tabs; the iPad has them too at accessibility text sizes (GTM-27), where it's one column
+        if phone || app.tabBars.firstMatch.waitForExistence(timeout: 3) {
             let b = app.tabBars.buttons[name]
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
@@ -295,11 +296,14 @@ final class TourUITests: XCTestCase {
             app.buttons["send"].tap()
             sleep(2)
             shot(app, "07-sent")
-            box.tap()
-            box.typeText("/")
+            // a fresh query: at accessibility sizes the sent composer is rebuilt, and the old one's query times out
+            let again = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch
+            XCTAssertTrue(again.waitForExistence(timeout: 15), "the composer after sending")
+            again.tap()
+            again.typeText("/")
             sleep(2)
             shot(app, "08-commands")
-            box.typeText(XCUIKeyboardKey.delete.rawValue)
+            again.typeText(XCUIKeyboardKey.delete.rawValue)
         }
 
         XCUIDevice.shared.orientation = .landscapeLeft

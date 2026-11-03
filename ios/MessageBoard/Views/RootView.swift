@@ -164,8 +164,15 @@ struct MainTabs: View {
 
     /// The iPad's three columns (SplitView.swift), unless the window is narrow, or its tiles would be too
     /// narrow for the text size (TilesView.fit): then the iPhone's tabs and panes, one at a time.
+    /// One column, the iPhone's tabs and panes: a compact window, or accessibility text sizes, where a 240–340 pt
+    /// sidebar can't hold the text (GTM-27). Else the iPad's three columns, with the selected thread kept.
+    static func usesStack(sizeClass: UserInterfaceSizeClass?, typeSize: DynamicTypeSize) -> Bool {
+        sizeClass != .regular || typeSize.isAccessibilitySize
+    }
+
     private var wantsColumns: Bool {
-        guard UIDevice.current.userInterfaceIdiom == .pad, sizeClass == .regular else { return false }
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              !Self.usesStack(sizeClass: sizeClass, typeSize: typeSize) else { return false }
         guard let width else { return true }
         return TilesView.fit(tiles.tree, width: width - SplitView.list, typeSize: typeSize)
     }
