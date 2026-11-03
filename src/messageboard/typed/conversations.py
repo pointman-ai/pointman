@@ -1,5 +1,5 @@
 """conversations_service.proto's and posts_service.proto's calls beside posts' own (TYPES-5): channels, DMs, threads,
-their pins and files, search, commands, a post's edits, reactions, decisions and buttons. Each is today's /v1 route
+groups, channels' pins and files, search, commands, a post's edits, reactions, decisions and buttons. Each is today's /v1 route
 function underneath, its answer as the .proto's messages with the summaries of what it links (convert.linked)."""
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from pointman.v1 import posts_service_pb2 as ps
 from ..server import board, db as core_db, github_watch
 from ..server.v1 import commands as v1_commands, conversations as v1_conv
 from ..server.v1.common import ApiError, decode, not_found
-from ..server.v1.models import (Answer, ChannelChanges, CommandRun, NewChannel, NewDM, NewThread, Settle,
-                                ThreadChanges, ThreadOut)
+from ..server.v1.models import (Answer, ChannelChanges, ChannelGroup, ChannelOut, CommandRun, GroupChanges, NewChannel,
+                                NewDM, NewGroup, Settle)
 from . import blockrows, convert
 from .agents import available_pb, run_pb
 from .v1bits import checked
@@ -28,47 +28,126 @@ def page_of(req, default: int, most: int) -> tuple[str | None, int]:
     return after, limit
 
 
-# ---------------------------------------------------------------- channels and DMs
+# ---------------------------------------------------------------- channels and DMs (ChannelService, DmService)
 
 
 def channel_out(x: Call, channel) -> tuple:
-    out = convert.channel_pb(channel, x.w)
+    [out] = convert.channels_pb(x.c, [channel], x.w)
     return out, convert.linked(x, out)
 
 
-def ListChannels(req: cs.ListChannelsRequest, x: Call) -> cs.ListChannelsResponse:
-    out = cs.ListChannelsResponse(channels=[convert.channel_pb(ch, x.w)
-                                            for ch in v1_conv.list_channels(w=x.w, p=x.p, c=x.c, x=x.ctx)])
+def channels_page(x: Call, page, out):
+    out.channels.extend(convert.channels_pb(x.c, page.items, x.w))
     out.linked.CopyFrom(convert.linked(x, out))
+    if page.next:
+        out.page.next = page.next
+    return out
+
+
+def ListChannels(req: cs.ListChannelsRequest, x: Call) -> cs.ListChannelsResponse:
+    after, limit = page_of(req, 200, 500)
+    kind = {conversations_pb2.Channel.KIND_CHANNEL: "channel", conversations_pb2.Channel.KIND_DM: "dm"}.get(req.kind)
+    page = v1_conv.list_channels(after, limit, group=req.group.id if req.HasField("group") else None,
+                                 item=item_key(req.item) if req.HasField("item") else None, kind=kind,
+                                 archived=req.archived, w=x.w, p=x.p, c=x.c, x=x.ctx)
+    return channels_page(x, page, cs.ListChannelsResponse())
+
+
+def BrowseChannels(req: cs.BrowseChannelsRequest, x: Call) -> cs.BrowseChannelsResponse:
+    after, limit = page_of(req, 50, 200)
+    page = v1_conv.browse_channels(req.query or None, after, limit, w=x.w, p=x.p, c=x.c, x=x.ctx)
+    return channels_page(x, page, cs.BrowseChannelsResponse())
+
+
+def pins_pb(c, pins) -> list[conversations_pb2.ChannelPin]:
+    by_handle = convert.members_by_handle(c, [p.pinned_by for p in pins])
+    out = []
+    for p in pins:
+        pin = conversations_pb2.ChannelPin(url=p.url, pinned_at=stamp(p.pinned_at))
+        if p.title:
+            pin.title = p.title
+        if p.pinned_by.lower() in by_handle:
+            pin.pinned_by.CopyFrom(convert.member(by_handle[p.pinned_by.lower()]))
+        out.append(pin)
     return out
 
 
 def GetChannel(req: cs.GetChannelRequest, x: Call) -> cs.GetChannelResponse:
-    row = v1_conv.visible(x.c, x.w, x.p, decode("channel", req.channel.id))
-    channel, linked = channel_out(x, v1_conv.channel_listing(x.c, x.w, x.p, x.ctx, row["id"]))
-    return cs.GetChannelResponse(channel=channel, linked=linked)
+    include = ",".join(k for k, on in (("posts", req.include_posts), ("pins", req.include_pins),
+                                        ("runs", req.include_runs), ("available", req.include_available)) if on) or None
+    ch = v1_conv.get_channel(req.channel.id, include, req.limit if req.HasField("limit") else 50,
+                             w=x.w, p=x.p, c=x.c, x=x.ctx)
+    out = cs.GetChannelResponse(channel=convert.channels_pb(x.c, [ch], x.w)[0], present=convert.presence_pb(ch.present or []),
+                                status=convert.status_pb(ch.status or []))
+    if req.include_posts:
+        posts, activity = posts_pb(x.c, ch.posts or [])
+        out.posts.extend(posts)
+        out.activity.extend(activity)
+        if ch.earlier:
+            out.earlier = ch.earlier
+    if req.include_pins:
+        out.pins.extend(pins_pb(x.c, ch.pins or []))
+    out.runs.extend(run_pb(x.c, r) for r in ch.runs or [])
+    out.available.extend(available_pb(a) for a in ch.available or [])
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
 
 
 def CreateChannel(req: cs.CreateChannelRequest, x: Call) -> cs.CreateChannelResponse:
-    body = NewChannel(name=req.name, topic=req.topic if req.HasField("topic") else None)
-    channel, linked = channel_out(x, v1_conv.new_channel(body, w=x.w, p=x.p, c=x.c, x=x.ctx))
+    """A channel, with a first post when it has blocks: checked and kept as rows (blockrows.py), and its needs and
+    promise, as CreatePost's (posts.extras)."""
+    text, attachments = blockrows.check(x, req.blocks) if req.blocks else ("", [])
+    body = checked(NewChannel, name=req.name, topic=req.topic if req.HasField("topic") else None, text=text,
+                   files=[f"file_{a}" for a, _ in attachments], item=item_key(req.item) if req.HasField("item") else None)
+    made = v1_conv.make_channel(body, x.request, req.request_id if req.HasField("request_id") else None, x.w, x.p,
+                                x.c, x.ctx, attachments=attachments, rows=list(req.blocks) if req.blocks else None,
+                                then=extras(x, req))
+    channel, linked = channel_out(x, ChannelOut.model_validate(made) if isinstance(made, dict) else made)
     return cs.CreateChannelResponse(channel=channel, linked=linked)
 
 
 def UpdateChannel(req: cs.UpdateChannelRequest, x: Call) -> cs.UpdateChannelResponse:
-    channel, linked = channel_out(x, v1_conv.edit_channel(req.channel.id, ChannelChanges(name=req.name),
-                                                          w=x.w, p=x.p, c=x.c, x=x.ctx))
+    """Only what update_mask names changes (name, topic, item); a topic or an item named but not given goes."""
+    paths = set(req.update_mask.paths) or {k for k in ("name", "topic", "item") if req.HasField(k)}
+    if paths - {"name", "topic", "item"}:
+        raise ApiError(422, "invalid_request", "update_mask: name, topic, item")
+    body = ChannelChanges(name=req.name if "name" in paths else None,
+                          topic=(req.topic if req.HasField("topic") else "") if "topic" in paths else None,
+                          item=(item_key(req.item) if req.HasField("item") else "") if "item" in paths else None)
+    channel, linked = channel_out(x, v1_conv.edit_channel(req.channel.id, body, w=x.w, p=x.p, c=x.c, x=x.ctx))
     return cs.UpdateChannelResponse(channel=channel, linked=linked)
 
 
-def DeleteChannel(req: cs.DeleteChannelRequest, x: Call) -> cs.DeleteChannelResponse:
-    v1_conv.delete_channel(req.channel.id, w=x.w, p=x.p, c=x.c)
-    return cs.DeleteChannelResponse()
+def ArchiveChannel(req: cs.ArchiveChannelRequest, x: Call) -> cs.ArchiveChannelResponse:
+    channel, linked = channel_out(x, v1_conv.archive_channel(req.channel.id, archive=True, w=x.w, p=x.p, c=x.c,
+                                                             x=x.ctx))
+    return cs.ArchiveChannelResponse(channel=channel, linked=linked)
 
 
 def RestoreChannel(req: cs.RestoreChannelRequest, x: Call) -> cs.RestoreChannelResponse:
-    channel, linked = channel_out(x, v1_conv.restore_channel(req.channel.id, w=x.w, p=x.p, c=x.c, x=x.ctx))
+    channel, linked = channel_out(x, v1_conv.archive_channel(req.channel.id, archive=False, w=x.w, p=x.p, c=x.c,
+                                                             x=x.ctx))
     return cs.RestoreChannelResponse(channel=channel, linked=linked)
+
+
+def JoinChannel(req: cs.JoinChannelRequest, x: Call) -> cs.JoinChannelResponse:
+    channel, linked = channel_out(x, v1_conv.join_channel(req.channel.id, w=x.w, p=x.p, c=x.c, x=x.ctx))
+    return cs.JoinChannelResponse(channel=channel, linked=linked)
+
+
+def LeaveChannel(req: cs.LeaveChannelRequest, x: Call) -> cs.LeaveChannelResponse:
+    v1_conv.leave_channel(req.channel.id, w=x.w, p=x.p, c=x.c)
+    return cs.LeaveChannelResponse()
+
+
+def ListChannelMembers(req: cs.ListChannelMembersRequest, x: Call) -> cs.ListChannelMembersResponse:
+    after, limit = page_of(req, 200, 500)
+    page = v1_conv.list_channel_members(req.channel.id, after, limit, w=x.w, p=x.p, c=x.c, x=x.ctx)
+    out = cs.ListChannelMembersResponse(members=[convert.member(decode("member", a.id)) for a in page.items])
+    out.linked.CopyFrom(convert.linked(x, out))
+    if page.next:
+        out.page.next = page.next
+    return out
 
 
 def OpenDm(req: cs.OpenDmRequest, x: Call) -> cs.OpenDmResponse:
@@ -85,114 +164,16 @@ def OpenDm(req: cs.OpenDmRequest, x: Call) -> cs.OpenDmResponse:
     return cs.OpenDmResponse(channel=channel, linked=linked)
 
 
-# ---------------------------------------------------------------- threads
-
-
-def thread_out(x: Call, t) -> tuple:
-    t = ThreadOut.model_validate(t) if isinstance(t, dict) else t
-    [out] = convert.threads_pb(x.c, [t])
-    return out, convert.linked(x, out)
-
-
-def ListThreads(req: cs.ListThreadsRequest, x: Call) -> cs.ListThreadsResponse:
-    after, limit = page_of(req, 30, 100)
-    if req.WhichOneof("where") == "project":
-        from ..server.v1.project_files import project_threads
-
-        if after is not None:
-            raise ApiError(422, "invalid_request", "a project's threads come in one page (at most 500)")
-        p = req.project
-        key = p.name if p.name else "item_" + p.id.split("_", 1)[1]
-        ids = [number(t.id) for t in project_threads(key, w=x.w, p=x.p, c=x.c).threads]
-        rows = {r["id"]: r for r in x.c.execute(f"SELECT * FROM messages WHERE id IN ({convert.marks(ids)})",
-                                                ids)} if ids else {}
-        found, nxt = v1_conv.threads_out(x.c, x.ctx, x.p.member_id, [rows[i] for i in ids if i in rows]), None
-    else:
-        page = v1_conv.list_threads(req.channel.id, after, limit, w=x.w, p=x.p, c=x.c, x=x.ctx,
-                                    archived=req.archived if req.HasField("archived") else None)
-        found, nxt = page.items, page.next
-    out = cs.ListThreadsResponse(threads=convert.threads_pb(x.c, found))
-    out.linked.CopyFrom(convert.linked(x, out))
-    if nxt:
-        out.page.next = nxt
-    return out
-
-
-def pins_pb(c, pins) -> list[conversations_pb2.ThreadPin]:
-    by_handle = convert.members_by_handle(c, [p.pinned_by for p in pins])
-    out = []
-    for p in pins:
-        pin = conversations_pb2.ThreadPin(url=p.url, pinned_at=stamp(p.pinned_at))
-        if p.title:
-            pin.title = p.title
-        if p.pinned_by.lower() in by_handle:
-            pin.pinned_by.CopyFrom(convert.member(by_handle[p.pinned_by.lower()]))
-        out.append(pin)
-    return out
-
-
-def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
-    include = ",".join(k for k, on in (("posts", req.include_posts), ("pins", req.include_pins),
-                                        ("runs", req.include_runs), ("available", req.include_available)) if on) or None
-    t = v1_conv.get_thread(req.thread.id, include, req.limit if req.HasField("limit") else 50,
-                           w=x.w, p=x.p, c=x.c, x=x.ctx)
-    [thread] = convert.threads_pb(x.c, [t])
-    out = cs.GetThreadResponse(thread=thread, present=convert.presence_pb(t.present or []),
-                               status=convert.status_pb(t.status or []))
-    if req.include_posts:
-        posts, activity = posts_pb(x.c, t.posts or [])
-        out.posts.extend(posts)
-        out.activity.extend(activity)
-        if t.earlier:
-            out.earlier = t.earlier
-    if req.include_pins:
-        out.pins.extend(pins_pb(x.c, t.pins or []))
-    out.runs.extend(run_pb(x.c, r) for r in t.runs or [])
-    out.available.extend(available_pb(a) for a in t.available or [])
+def ListChannelPins(req: cs.ListChannelPinsRequest, x: Call) -> cs.ListChannelPinsResponse:
+    out = cs.ListChannelPinsResponse(channel_pins=pins_pb(x.c, v1_conv.list_pins(req.channel.id, w=x.w, p=x.p, c=x.c)))
     out.linked.CopyFrom(convert.linked(x, out))
     return out
 
 
-def CreateThread(req: cs.CreateThreadRequest, x: Call) -> cs.CreateThreadResponse:
-    """A title alone, or with a first post: its blocks checked and kept as rows (blockrows.py), and its decision, needs
-    and promise, as CreatePost's (posts.extras)."""
-    text, attachments = blockrows.check(x, req.blocks) if req.blocks else ("", [])
-    body = checked(NewThread, title=req.title, text=text, files=[f"file_{a}" for a, _ in attachments],
-                   item=item_key(req.task) if req.HasField("task") else None)
-    thread, linked = thread_out(x, v1_conv.post_thread(
-        req.channel.id, body, x.request, req.request_id if req.HasField("request_id") else None, x.w, x.p, x.c,
-        x.ctx, attachments=attachments, rows=list(req.blocks), then=extras(x, req)))
-    return cs.CreateThreadResponse(thread=thread, linked=linked)
-
-
-def UpdateThread(req: cs.UpdateThreadRequest, x: Call) -> cs.UpdateThreadResponse:
-    thread, linked = thread_out(x, v1_conv.rename_thread(req.thread.id, ThreadChanges(title=req.title),
-                                                         w=x.w, p=x.p, c=x.c, x=x.ctx))
-    return cs.UpdateThreadResponse(thread=thread, linked=linked)
-
-
-def ArchiveThread(req: cs.ArchiveThreadRequest, x: Call) -> cs.ArchiveThreadResponse:
-    thread, linked = thread_out(x, v1_conv.archive_thread(req.thread.id, archive=True, w=x.w, p=x.p, c=x.c,
-                                                          x=x.ctx))
-    return cs.ArchiveThreadResponse(thread=thread, linked=linked)
-
-
-def RestoreThread(req: cs.RestoreThreadRequest, x: Call) -> cs.RestoreThreadResponse:
-    thread, linked = thread_out(x, v1_conv.archive_thread(req.thread.id, archive=False, w=x.w, p=x.p, c=x.c,
-                                                          x=x.ctx))
-    return cs.RestoreThreadResponse(thread=thread, linked=linked)
-
-
-def ListThreadPins(req: cs.ListThreadPinsRequest, x: Call) -> cs.ListThreadPinsResponse:
-    out = cs.ListThreadPinsResponse(thread_pins=pins_pb(x.c, v1_conv.list_pins(req.thread.id, w=x.w, p=x.p, c=x.c)))
-    out.linked.CopyFrom(convert.linked(x, out))
-    return out
-
-
-def ListThreadFiles(req: cs.ListThreadFilesRequest, x: Call) -> cs.ListThreadFilesResponse:
-    out = cs.ListThreadFilesResponse()
-    for f in v1_conv.list_thread_files(req.thread.id, w=x.w, p=x.p, c=x.c, x=x.ctx):
-        one = out.thread_files.add(post=refs_pb2.PostRef(id=f.post), file=refs_pb2.FileRef(id=f.file.id))
+def ListChannelFiles(req: cs.ListChannelFilesRequest, x: Call) -> cs.ListChannelFilesResponse:
+    out = cs.ListChannelFilesResponse()
+    for f in v1_conv.list_channel_files(req.channel.id, w=x.w, p=x.p, c=x.c, x=x.ctx):
+        one = out.channel_files.add(post=refs_pb2.PostRef(id=f.post), file=refs_pb2.FileRef(id=f.file.id))
         if f.file.version:
             one.version.id = f.file.version
         if f.file.number is not None:
@@ -203,34 +184,76 @@ def ListThreadFiles(req: cs.ListThreadFilesRequest, x: Call) -> cs.ListThreadFil
     return out
 
 
-# ---------------------------------------------------------------- search
+# ---------------------------------------------------------------- threads (ThreadService)
 
 
-def SearchPosts(req: ps.SearchPostsRequest, x: Call) -> ps.SearchPostsResponse:
-    found = v1_conv.search(x.request, req.query, req.limit if req.HasField("limit") else 20, w=x.w, p=x.p, c=x.c)
-    posts, activity = posts_pb(x.c, found.posts)
-    about = convert.items(x.c, [number(i.id) for i in found.items])
-    out = ps.SearchPostsResponse(posts=posts, activity=activity, threads=convert.threads_pb(x.c, found.threads),
-                                 files=[refs_pb2.FileRef(id=f.id) for f in found.files],
-                                 items=[convert.item_ref(about[number(i.id)]) for i in found.items
-                                        if number(i.id) in about])
+def GetThread(req: cs.GetThreadRequest, x: Call) -> cs.GetThreadResponse:
+    t = v1_conv.get_thread(req.post.id, w=x.w, p=x.p, c=x.c)
+    out = cs.GetThreadResponse(thread=convert.thread_pb(x.c, t))
     out.linked.CopyFrom(convert.linked(x, out))
     return out
 
 
-def SearchThreads(req: cs.SearchThreadsRequest, x: Call) -> cs.SearchThreadsResponse:
-    kinds = ",".join(cs.SearchThreadsRequest.Kind.Name(k).removeprefix("KIND_").lower()
-                     for k in req.kinds if k) or "thread,item"
-    found = v1_conv.search_ranked(x.request, req.query, req.limit if req.HasField("limit") else 20, kinds,
-                                  w=x.w, p=x.p, c=x.c)
-    threads = convert.threads_pb(x.c, [h.thread for h in found.results if h.kind == "thread" and h.thread])
-    about = convert.items(x.c, [number(h.item.id) for h in found.results if h.kind == "item" and h.item])
-    out, at = cs.SearchThreadsResponse(), iter(threads)
-    for h in found.results:
-        if h.kind == "thread" and h.thread:
-            out.hits.add(score=h.score, thread=next(at))
-        elif h.kind == "item" and h.item and number(h.item.id) in about:
-            out.hits.add(score=h.score, item=convert.item_ref(about[number(h.item.id)]))
+# ---------------------------------------------------------------- groups (GroupService): people's own
+
+
+def group_out(x: Call, g):
+    out = convert.group_pb(g)
+    return out, convert.linked(x, out)
+
+
+def ListGroups(req: cs.ListGroupsRequest, x: Call) -> cs.ListGroupsResponse:
+    out = cs.ListGroupsResponse(groups=[convert.group_pb(g) for g in v1_conv.list_groups(w=x.w, p=x.p, c=x.c)])
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
+
+
+def CreateGroup(req: cs.CreateGroupRequest, x: Call) -> cs.CreateGroupResponse:
+    group, linked = group_out(x, v1_conv.new_group(checked(NewGroup, name=req.name), w=x.w, p=x.p, c=x.c))
+    return cs.CreateGroupResponse(group=group, linked=linked)
+
+
+def UpdateGroup(req: cs.UpdateGroupRequest, x: Call) -> cs.UpdateGroupResponse:
+    """Only what update_mask names changes (name, folded, after); `after` named but not given puts it first."""
+    paths = set(req.update_mask.paths) or {k for k in ("name", "folded", "after") if req.HasField(k)}
+    if paths - {"name", "folded", "after"}:
+        raise ApiError(422, "invalid_request", "update_mask: name, folded, after")
+    body = checked(GroupChanges, name=req.name if "name" in paths else None,
+                   folded=req.folded if "folded" in paths else None,
+                   after=(req.after.id if req.HasField("after") else "") if "after" in paths else None)
+    group, linked = group_out(x, v1_conv.edit_group(req.group.id, body, w=x.w, p=x.p, c=x.c))
+    return cs.UpdateGroupResponse(group=group, linked=linked)
+
+
+def DeleteGroup(req: cs.DeleteGroupRequest, x: Call) -> cs.DeleteGroupResponse:
+    v1_conv.delete_group(req.group.id, w=x.w, p=x.p, c=x.c)
+    return cs.DeleteGroupResponse()
+
+
+def SetChannelGroup(req: cs.SetChannelGroupRequest, x: Call) -> cs.SetChannelGroupResponse:
+    body = ChannelGroup(group=req.group.id if req.HasField("group") else None,
+                        after=req.after.id if req.HasField("after") else None)
+    groups = v1_conv.set_channel_group(req.channel.id, body, w=x.w, p=x.p, c=x.c)
+    out = cs.SetChannelGroupResponse()
+    if body.group:
+        out.group.CopyFrom(convert.group_pb(next(g for g in groups if g.id == body.group)))
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
+
+
+# ---------------------------------------------------------------- search
+
+
+def SearchPosts(req: ps.SearchPostsRequest, x: Call) -> ps.SearchPostsResponse:
+    found = v1_conv.search(x.request, req.query, req.limit if req.HasField("limit") else 20,
+                           req.channel.id if req.HasField("channel") else None, w=x.w, p=x.p, c=x.c)
+    posts, activity = posts_pb(x.c, found.posts)
+    about = convert.items(x.c, [number(i.id) for i in found.items])
+    out = ps.SearchPostsResponse(posts=posts, activity=activity,
+                                 channels=convert.channels_pb(x.c, found.channels, x.w),
+                                 files=[refs_pb2.FileRef(id=f.id) for f in found.files],
+                                 items=[convert.item_ref(about[number(i.id)]) for i in found.items
+                                        if number(i.id) in about])
     out.linked.CopyFrom(convert.linked(x, out))
     return out
 
@@ -267,7 +290,8 @@ def ListCommands(req: cs.ListCommandsRequest, x: Call) -> cs.ListCommandsRespons
 
 def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
     text = f"/{req.command}" + (f" {req.args}" if req.args.strip() else "")
-    body = CommandRun(text=text, thread=req.thread.id if req.HasField("thread") else None)
+    body = CommandRun(text=text, channel=req.channel.id if req.HasField("channel") else None,
+                      in_thread=req.in_thread.id if req.HasField("in_thread") else None)
     r = v1_commands.run_command(body, x.request, w=x.w, p=x.p, c=x.c)
     out = cs.RunCommandResponse(reply=r.reply)
     if r.post:
@@ -280,45 +304,50 @@ def RunCommand(req: cs.RunCommandRequest, x: Call) -> cs.RunCommandResponse:
     return out
 
 
-# ---------------------------------------------------------------- a thread's watches of PRs' CI
+# ---------------------------------------------------------------- a channel's watches of PRs' CI
 
 
 def watch_pb(r) -> conversations_pb2.GithubWatch:
     out = conversations_pb2.GithubWatch(
-        id=f"ghw_{r['id']}", thread=refs_pb2.ThreadRef(id=f"thr_{r['thread_id']}"),
+        id=f"ghw_{r['id']}", channel=refs_pb2.ChannelRef(id=f"ch_{r['channel_id']}"),
         repo=r["repo"], number=r["number"], sha=r["sha"] or "", asked_by=convert.member(r["member_id"]),
         created_at=stamp(r["created_at"]))
+    if r["in_thread"]:
+        out.in_thread.id = f"post_{r['in_thread']}"
     if r["checked_at"]:
         out.checked_at.CopyFrom(stamp(r["checked_at"]))
     return out
 
 
-def watching(x: Call, thread: str, *also: str, args=()) -> list:
-    """The thread's open watches (github_watches), once the reader may see the thread."""
-    root = v1_conv.thread_row(x.c, x.w, x.p, thread)
-    return x.c.execute(f"SELECT * FROM github_watches WHERE thread_id = ? AND done_at IS NULL {' '.join(also)} ORDER BY id",
-                       (root["id"], *args)).fetchall()
+def watching(x: Call, channel: str, *also: str, args=()) -> list:
+    """The channel's open watches (github_watches), once the reader may see the channel."""
+    row = v1_conv.channel_row(x.c, x.w, x.p, channel)
+    return x.c.execute(f"SELECT * FROM github_watches WHERE channel_id = ? AND done_at IS NULL {' '.join(also)} "
+                       "ORDER BY id", (row["id"], *args)).fetchall()
 
 
-def noted(x: Call, thread: str, text: str) -> int:
-    """A watch's change in the thread, as github_watch.py makes it: GitHub asked first, before the transaction (a
-    slow GitHub mustn't hold the writer lock), then the change and its note. Returns the note's id."""
-    root = v1_conv.thread_row(x.c, x.w, x.p, thread)
+def noted(x: Call, channel: str, in_thread: str | None, text: str) -> int:
+    """A watch's change in the channel (or a post's thread), as github_watch.py makes it: GitHub asked first, before
+    the transaction (a slow GitHub mustn't hold the writer lock), then the change and its note. Returns the note's
+    id."""
+    row = v1_conv.channel_row(x.c, x.w, x.p, channel)
+    first = board.thread_of(x.c, v1_conv.post_row(x.c, x.w, x.p, in_thread)["id"]) if in_thread else None
     try:
-        asked = github_watch.ask(x.c, text, thread_id=root["id"])
+        asked = github_watch.ask(x.c, text, channel_id=row["id"])
         with core_db.transaction(x.c):
-            return github_watch.run(x.c, x.p.member_id, text, thread_id=root["id"], asked=asked)
+            return github_watch.run(x.c, x.p.member_id, text, channel_id=row["id"], in_thread=first, asked=asked)
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
 
 
 def CreateGithubWatch(req: cs.CreateGithubWatchRequest, x: Call) -> cs.CreateGithubWatchResponse:
-    """The thread watches the PR's CI (github_watch.py), and its note says so."""
-    post = noted(x, req.thread.id, f"/github watch {req.pr}")
+    """The channel watches the PR's CI (github_watch.py), and its note says so: in the channel, or in the thread it
+    was asked in, where the result goes too."""
+    post = noted(x, req.channel.id, req.in_thread.id if req.HasField("in_thread") else None, f"/github watch {req.pr}")
     out = cs.CreateGithubWatchResponse(post=refs_pb2.PostRef(id=f"post_{post}"))
     asked = (core_db.loads(x.c.execute("SELECT meta FROM messages WHERE id = ?", (post,)).fetchone()["meta"], {})
              or {}).get("github_watch") or {}
-    made = watching(x, req.thread.id, "AND member_id = ? AND LOWER(repo) = LOWER(?) AND number = ?",
+    made = watching(x, req.channel.id, "AND member_id = ? AND LOWER(repo) = LOWER(?) AND number = ?",
                     args=(x.p.member_id, asked.get("repo") or "", asked.get("number") or 0))
     if made:            # (none when its CI had already finished: the note says how)
         out.github_watch.CopyFrom(watch_pb(made[-1]))
@@ -327,18 +356,19 @@ def CreateGithubWatch(req: cs.CreateGithubWatchRequest, x: Call) -> cs.CreateGit
 
 
 def ListGithubWatches(req: cs.ListGithubWatchesRequest, x: Call) -> cs.ListGithubWatchesResponse:
-    out = cs.ListGithubWatchesResponse(github_watches=[watch_pb(r) for r in watching(x, req.thread.id)])
+    out = cs.ListGithubWatchesResponse(github_watches=[watch_pb(r) for r in watching(x, req.channel.id)])
     out.linked.CopyFrom(convert.linked(x, out))
     return out
 
 
 def DeleteGithubWatch(req: cs.DeleteGithubWatchRequest, x: Call) -> cs.DeleteGithubWatchResponse:
-    """The thread stops watching that PR, for everyone, and its note says so."""
-    found = watching(x, req.thread.id, "AND id = ?", args=(number(req.github_watch.id),))
+    """The channel stops watching that PR, for everyone, and its note says so."""
+    found = watching(x, req.channel.id, "AND id = ?", args=(number(req.github_watch.id),))
     if not found:
         raise not_found("github watch")
     w = found[0]
-    post = noted(x, req.thread.id, f"/github unwatch {w['repo']}#{w['number']}")
+    post = noted(x, req.channel.id, f"post_{w['in_thread']}" if w["in_thread"] else None,
+                 f"/github unwatch {w['repo']}#{w['number']}")
     return cs.DeleteGithubWatchResponse(post=refs_pb2.PostRef(id=f"post_{post}"))
 
 
@@ -401,13 +431,15 @@ def TapAction(req: ps.TapActionRequest, x: Call) -> ps.TapActionResponse:
 
 
 IMPLS = {
-    **{f"ChannelService.{fn.__name__}": fn for fn in (ListChannels, GetChannel, CreateChannel, UpdateChannel,
-                                                       DeleteChannel, RestoreChannel)},
+    **{f"ChannelService.{fn.__name__}": fn for fn in (ListChannels, BrowseChannels, GetChannel, CreateChannel,
+                                                       UpdateChannel, ArchiveChannel, RestoreChannel, JoinChannel,
+                                                       LeaveChannel, ListChannelMembers)},
     "DmService.OpenDm": OpenDm,
-    **{f"ThreadService.{fn.__name__}": fn for fn in (ListThreads, GetThread, CreateThread, UpdateThread,
-                                                      ArchiveThread, RestoreThread, SearchThreads)},
-    "ThreadPinService.ListThreadPins": ListThreadPins,
-    "ThreadFileService.ListThreadFiles": ListThreadFiles,
+    "ThreadService.GetThread": GetThread,
+    **{f"GroupService.{fn.__name__}": fn for fn in (ListGroups, CreateGroup, UpdateGroup, DeleteGroup,
+                                                     SetChannelGroup)},
+    "ChannelPinService.ListChannelPins": ListChannelPins,
+    "ChannelFileService.ListChannelFiles": ListChannelFiles,
     "CommandService.ListCommands": ListCommands,
     "CommandService.RunCommand": RunCommand,
     "GithubWatchService.CreateGithubWatch": CreateGithubWatch,
