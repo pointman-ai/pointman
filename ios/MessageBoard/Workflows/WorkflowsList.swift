@@ -208,7 +208,7 @@ struct WorkflowsList: View {
                 }
                 #if os(macOS)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.switch).tint(Tone.new)    // the system's, in the accent (AccentToggle)
                 #else                           // iOS: the chrome switch, from lookPalette (MB-803),
                 .labelsVisibility(.hidden)      // which reads this to draw its track alone
                 #endif

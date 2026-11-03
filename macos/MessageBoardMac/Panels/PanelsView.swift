@@ -340,7 +340,8 @@ struct PanelEdge: View {
 
     var body: some View {
         let marked = focused && nav.keysIn == nil
-        shape.strokeBorder(marked ? AnyShapeStyle(Tone.working) : lone ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LookEdge()),
+        // the keys' mark is the chrome, as the tint is (MB-803; loupe, thread 31543 [32515])
+        shape.strokeBorder(marked ? AnyShapeStyle(.tint) : lone ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LookEdge()),
                            lineWidth: marked ? 1.5 : 1)
             .padding(lone ? 2 : 0)
             .allowsHitTesting(false)

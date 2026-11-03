@@ -384,7 +384,7 @@ struct WorkflowNames: View {
                     // person saves it, and the words under it say what saving does
                     Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) }))
                         #if os(macOS)
-                        .toggleStyle(.switch)
+                        .toggleStyle(.switch).tint(Tone.new)     // the system's, in the accent (AccentToggle)
                         #endif                  // iOS: the chrome switch, from lookPalette (MB-803)
                         .fixedSize()
                         .accessibilityIdentifier("workflow-on")

@@ -288,6 +288,8 @@ extension View {
         tint(theme.hues.chrome ?? theme.hues.accent).accentColor(theme.hues.chrome ?? theme.hues.accent)   // MB-803
             #if os(iOS)
             .toggleStyle(ChromeSwitch(chrome: theme.hues.chrome))     // a white switch keeps a knob you can see
+            #else
+            .toggleStyle(AccentToggle(accent: theme.hues.accent))     // the system's, which keys reach, in the accent
             #endif
             .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
             .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
@@ -1239,12 +1241,13 @@ struct ThemePick: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if held && !centred {             // the strip's are small: the ring says it
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.ink)
-                                .frame(width: 16, height: 16).background(Tone.new, in: Circle()).padding(Space.xs)
+                            // a selection's mark is the chrome, not a link's blue (MB-803; loupe, thread 31543 [32515])
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.onChrome)
+                                .frame(width: 16, height: 16).background(.tint, in: Circle()).padding(Space.xs)
                         }
                     }
                     .overlay {
-                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(Tone.new, lineWidth: 2).padding(-2) }
+                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(.tint, lineWidth: 2).padding(-2) }
                     }
                 HStack(spacing: 0) {
                     Text(entry.title).fontWeight(held ? .semibold : .regular)
@@ -1290,7 +1293,7 @@ struct ThemeRow: View {
             }
             Spacer(minLength: Space.s)
             if picked {
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Tone.new)
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)   // the chrome (MB-803)
             } else if case .trouble = entry {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm).accessibilityHidden(true)
             } else if !open, let share = entry.unlockShare(progress) {

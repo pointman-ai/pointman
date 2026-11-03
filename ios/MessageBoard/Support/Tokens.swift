@@ -33,6 +33,11 @@ enum Tone {
     static var ink: Color { ActiveLook.shared.hues.ink }
     /// and on a fill of red
     static var alertInk: Color { ActiveLook.shared.hues.alertInk }
+    /// and on a fill of the tint (MB-803): the sky's own colour where the theme has a chrome (black on Night's white, white
+    /// on Day's black), else the ink, as on its accent
+    static var onChrome: AnyShapeStyle {
+        ActiveLook.shared.hues.chrome == nil ? AnyShapeStyle(ink) : AnyShapeStyle(SkyEdge.topEdge)
+    }
 }
 
 enum Radius {
@@ -302,6 +307,18 @@ private struct ChromeSwitchRow: View {
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { configuration.isOn.toggle() } }
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }   // a switch to VoiceOver and UI tests
+    }
+}
+
+/// The Mac's switches and checkboxes stay the system's, in the theme's accent as before MB-803: their knob and tick are
+/// always white, so the chrome (white by night) would hide them, and a switch drawn here would lose the keys the system's
+/// has, Tab, Space and a settings row's own (boardsmith and loupe, thread 31543 [32517], [32518]). Each keeps its kind (a
+/// switch in a form, a checkbox elsewhere): this only tints it. One that sets its own style tints itself.
+struct AccentToggle: ToggleStyle {
+    let accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration).tint(accent)
     }
 }
 

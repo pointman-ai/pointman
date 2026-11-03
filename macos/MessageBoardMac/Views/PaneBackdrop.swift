@@ -68,7 +68,7 @@ struct KeysEdge: ViewModifier {
         let has = nav.keysIn == part
         content
             .overlay {
-                RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Tone.working, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(.tint, lineWidth: 1.5)  // the chrome (MB-803)
                     .opacity(has ? 1 : 0)
                     .padding(2)
                     .allowsHitTesting(false)
