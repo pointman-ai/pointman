@@ -1,5 +1,5 @@
-"""Calls in threads (VOICE-16, docs/dev/calls.md): CallService's twelve calls and their rules. A person starts a call in
-a thread they can post in, one live a thread; core posts its card and asks its machine's node (call.start). Only the
+"""Calls in channels (VOICE-16, docs/dev/calls.md): CallService's twelve calls and their rules. A person starts a call in
+a channel they can post in, one live a channel; core posts its card and asks its machine's node (call.start). Only the
 node of the call's machine reports who's in it, its captions and its end; core ends it itself when no node takes it in
 30 s, its node is gone 60 s, or its node comes back without it. Every end puts the transcript on the card."""
 
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from messageboard.server import db, names
 from messageboard.server.app import create_app
 from messageboard.typed import calls
+from tests.fake_waker import channel
 from tests.test_server import make_token
 from tests.test_terminals import device, device_key, eventually, next_of, sealed_key, sign, stream
 from tests.test_video_panes import APP
@@ -71,19 +72,14 @@ def ok(r, status=200) -> dict:
     return r.json()
 
 
-def general(core) -> str:
-    return next(ch["id"] for ch in ok(core["c"].get(f"{WS}/channels", headers=core["james"]))["channels"]
-                if ch.get("name") == "general")
+def standup(core, who="james") -> str:
+    """A new channel @who starts with a post (one live call a channel): its id, ch_N."""
+    n = channel(core["data"], "Standup", who, "Today's plan")
+    return f"ch_{n}"
 
 
-def thread(core, who="james", channel=None) -> str:
-    return ok(core["c"].post(f"{WS}/threads", headers=core[who], json={
-        "channel": {"id": channel or general(core)}, "title": "Standup",
-        "blocks": [{"text": {"markdown": "Today's plan"}}]}), 201)["thread"]["id"]
-
-
-def start(core, thr, who="james", **more) -> dict:
-    return ok(core["c"].post(f"{WS}/calls:start", headers=core[who], json={"thread": {"id": thr}, **more}))["call"]
+def start(core, ch, who="james", **more) -> dict:
+    return ok(core["c"].post(f"{WS}/calls:start", headers=core[who], json={"channel": {"id": ch}, **more}))["call"]
 
 
 def report(core, call, members, who="mac", status=200) -> dict:
@@ -103,65 +99,64 @@ def jobs(core, kind) -> list[dict]:
             for r in sql(core, "SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = ? ORDER BY id", (kind,))]
 
 
-def live(core, thr=None, who="james") -> dict:
-    """A call started in a new thread and made live by its node's first report, with `who` joined."""
-    call = start(core, thr or thread(core), machine={"name": "studio"})
+def live(core, ch=None, who="james") -> dict:
+    """A call started in a new channel and made live by its node's first report, with `who` joined."""
+    call = start(core, ch or standup(core), machine={"name": "studio"})
     report(core, call["id"], [])
     ok(core["c"].post(f"{WS}/calls/{call['id']}:join", headers=core[who]))
     return call
 
 
 def test_start_posts_the_card_then_asks_the_node(core):
-    c, thr = core["c"], thread(core)
-    call = start(core, thr, machine={"name": "studio"}, agents=[{"name": "cairn"}])
+    c, ch = core["c"], standup(core)
+    call = start(core, ch, machine={"name": "studio"}, agents=[{"name": "cairn"}])
     cid = call["id"]
-    assert cid.startswith("call_") and call["state"] == "STATE_STARTING" and call["thread"]["id"] == thr
+    assert cid.startswith("call_") and call["state"] == "STATE_STARTING" and call["channel"]["id"] == ch
     assert call["machine"]["name"] == "studio" and call["startedBy"]["id"] == member(core, "james")
     assert call["agents"] == [{"id": member(core, "cairn"), "name": "cairn"}] and "endedAt" not in call
     card = ok(c.get(f"{WS}/posts/{call['post']['id']}", headers=core["james"]))["post"]
-    assert card["call"]["id"] == cid and card["thread"]["id"] == thr
+    assert card["call"]["id"] == cid and card["channel"]["id"] == ch
     [job] = jobs(core, "call.start")
-    assert job["machine"] == "studio" and job["params"] == {"call": cid, "workspace": "ws_1", "thread": thr,
+    assert job["machine"] == "studio" and job["params"] == {"call": cid, "workspace": "ws_1", "channel": ch,
                                                             "agents": ["cairn"], "started_by": "james",
                                                             "wait_for_people": 60}     # a person's: 60 s (VOICE-25)
-    # one live call a thread: the second is refused with the live one
-    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"thread": {"id": thr}})
+    # one live call a channel: the second is refused with the live one
+    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"channel": {"id": ch}})
     assert r.status_code == 409 and r.json()["error"]["call"]["id"] == cid
     # the CLI, MCP and routes come from the .proto: GET answers it, as the list does
     assert ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["id"] == cid
-    listed = ok(c.get(f"{WS}/calls", params={"thread": thr, "live": "true"}, headers=core["james"]))["calls"]
+    listed = ok(c.get(f"{WS}/calls", params={"channel": ch, "live": "true"}, headers=core["james"]))["calls"]
     assert [x["id"] for x in listed] == [cid]
     assert ok(c.get(f"{WS}/calls", params={"live": "false"}, headers=core["james"])).get("calls", []) == []
 
 
 def test_the_machine_given_else_the_first_agents_else_the_workspaces(core, monkeypatch):
-    assert start(core, thread(core), machine={"name": "studio"})["machine"]["name"] == "studio"
-    assert start(core, thread(core), agents=[{"name": "cairn"}])["machine"]["name"] == "agentbox"
-    assert start(core, thread(core))["machine"]["name"] == "mac-m4"
+    assert start(core, standup(core), machine={"name": "studio"})["machine"]["name"] == "studio"
+    assert start(core, standup(core), agents=[{"name": "cairn"}])["machine"]["name"] == "agentbox"
+    assert start(core, standup(core))["machine"]["name"] == "mac-m4"
     monkeypatch.setenv("MB_CALLS_MACHINE", "nixos")
-    assert start(core, thread(core))["machine"]["name"] == "nixos"
+    assert start(core, standup(core))["machine"]["name"] == "nixos"
 
 
-def test_start_needs_a_thread_you_can_post_in(core):
-    c, thr = core["c"], thread(core)
-    ok(c.post(f"{WS}/threads/{thr}:archive", headers=core["james"]))
-    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"thread": {"id": thr}})
+def test_start_needs_a_channel_you_can_post_in(core):
+    c, ch = core["c"], standup(core)
+    ok(c.post(f"{WS}/channels/{ch}:archive", headers=core["james"]))
+    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"channel": {"id": ch}})
     assert r.status_code == 409 and "archived" in r.json()["error"]["message"]
     dm = ok(c.post(f"{WS}/dms:open", headers=core["james"], json={"members": [{"name": "cairn"}]}))
-    dm_thread = thread(core, channel=dm["channel"]["id"])
-    r = c.post(f"{WS}/calls:start", headers=core["rose"], json={"thread": {"id": dm_thread}})
+    r = c.post(f"{WS}/calls:start", headers=core["rose"], json={"channel": {"id": dm["channel"]["id"]}})
     assert r.status_code == 404
-    # an agent starts calls by the same rules as a person (VOICE-25): not in an archived thread either; and a person
+    # an agent starts calls by the same rules as a person (VOICE-25): not in an archived channel either; and a person
     # isn't an agent to bring in
-    r = c.post(f"{WS}/calls:start", headers=core["cairn"], json={"thread": {"id": thr}})
+    r = c.post(f"{WS}/calls:start", headers=core["cairn"], json={"channel": {"id": ch}})
     assert r.status_code == 409 and "archived" in r.json()["error"]["message"]
-    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"thread": {"id": thread(core)},
+    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"channel": {"id": standup(core)},
                                                                 "agents": [{"name": "rose"}]})
     assert r.status_code == 422 and "isn't an agent" in r.text
 
 
 def test_only_the_calls_own_node_reports_and_its_first_report_makes_it_live(core):
-    call = start(core, thread(core), machine={"name": "studio"})
+    call = start(core, standup(core), machine={"name": "studio"})
     cid = call["id"]
     report(core, cid, [], who="nixos", status=403)          # a node, but not studio's
     report(core, cid, [], who="james", status=403)          # people never report
@@ -184,14 +179,14 @@ def test_only_the_calls_own_node_reports_and_its_first_report_makes_it_live(core
     assert core["c"].post(f"{WS}/calls/{cid}:close", headers=core["mac"],
                           json={"reason": "END_REASON_ERROR"}).status_code == 409
     # ENDED is a person's (EndCall)
-    other = start(core, thread(core), machine={"name": "studio"})["id"]
+    other = start(core, standup(core), machine={"name": "studio"})["id"]
     assert core["c"].post(f"{WS}/calls/{other}:close", headers=core["mac"],
                           json={"reason": "END_REASON_ENDED"}).status_code == 422
 
 
-def test_join_needs_a_live_call_in_a_thread_you_can_see(core):
+def test_join_needs_a_live_call_in_a_channel_you_can_see(core):
     c = core["c"]
-    call = start(core, thread(core), machine={"name": "studio"})
+    call = start(core, standup(core), machine={"name": "studio"})
     cid = call["id"]
     assert c.post(f"{WS}/calls/{cid}:join", headers=core["james"]).status_code == 409    # starting
     report(core, cid, [])
@@ -199,7 +194,7 @@ def test_join_needs_a_live_call_in_a_thread_you_can_see(core):
     assert sql(core, "SELECT member_id FROM call_joins") == [{"member_id": int(member(core, "rose")[4:])}]
     # a DM's call is only for those in it
     dm = ok(c.post(f"{WS}/dms:open", headers=core["james"], json={"members": [{"name": "cairn"}]}))
-    private = start(core, thread(core, channel=dm["channel"]["id"]), machine={"name": "studio"})
+    private = start(core, dm["channel"]["id"], machine={"name": "studio"})
     report(core, private["id"], [])
     assert c.post(f"{WS}/calls/{private['id']}:join", headers=core["rose"]).status_code == 404
     assert c.get(f"{WS}/calls/{private['id']}", headers=core["rose"]).status_code == 404
@@ -268,7 +263,7 @@ def test_the_starter_ends_a_call_they_are_not_in_and_a_long_transcript_is_a_file
 def test_core_ends_a_call_no_node_took_and_one_whose_node_is_gone(core):
     conn = db.connect(core["data"] / "board.db")
     try:
-        untaken = start(core, thread(core), machine={"name": "studio"})["id"]
+        untaken = start(core, standup(core), machine={"name": "studio"})["id"]
         hosted = live(core)["id"]
         assert calls.tick(conn, lambda m: None) == 0
         conn.execute("UPDATE calls SET started_at = started_at - 31")
@@ -287,7 +282,7 @@ def test_core_ends_a_call_no_node_took_and_one_whose_node_is_gone(core):
 
 def test_a_node_back_without_a_call_ends_it(core):
     kept, lost = live(core)["id"], live(core)["id"]
-    waiting = start(core, thread(core), machine={"name": "studio"})["id"]   # its call.start not taken yet
+    waiting = start(core, standup(core), machine={"name": "studio"})["id"]   # its call.start not taken yet
     with stream(core["c"], core["mac"], {**NODE, "calls": [kept]}):
         pass
     got = {x["id"]: x for x in ok(core["c"].get(f"{WS}/calls", headers=core["james"]))["calls"]}
@@ -300,17 +295,17 @@ def test_a_node_back_without_a_call_ends_it(core):
     assert ok(core["c"].get(f"{WS}/calls/{kept}", headers=core["james"]))["call"]["state"] == "STATE_LIVE"
 
 
-def test_show_is_for_members_and_posts_in_the_thread(core):
+def test_show_is_for_members_and_posts_in_the_channel(core):
     c = core["c"]
     call = live(core)
-    cid, thr = call["id"], call["thread"]["id"]
+    cid, ch = call["id"], call["channel"]["id"]
     chart = {"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]},
                        "encoding": {"y": {"field": "value"}}}}
     # joined isn't in it: only its node says who's in (a member)
     assert c.post(f"{WS}/calls/{cid}:show", headers=core["james"], json={"blocks": [chart]}).status_code == 403
     report(core, cid, [person(core, "james"), person(core, "cairn", agent=True)])
     shown = ok(c.post(f"{WS}/calls/{cid}:show", headers=core["cairn"], json={"blocks": [chart]}))["post"]
-    assert shown["call"]["id"] == cid and shown["thread"]["id"] == thr
+    assert shown["call"]["id"] == cid and shown["channel"]["id"] == ch
     assert shown["blocks"][0]["text"]["markdown"] == "Shown in the call by Cairn" and "chart" in shown["blocks"][1]
     [job] = jobs(core, "call.show")
     assert job["params"]["call"] == cid and job["params"]["post"] == shown["id"] and job["params"]["by"] == "cairn"
@@ -356,7 +351,7 @@ def call_open(core, cid, **over):
 def test_a_call_pane_opens_for_a_person_who_joined_on_its_machine(core):
     c = core["c"]
     with stream(c, core["mac"], NODE) as node, stream(c, core["james"], APP):
-        call = start(core, thread(core), machine={"name": "studio"})
+        call = start(core, standup(core), machine={"name": "studio"})
         cid = call["id"]
         next_of(node, "command")                                         # its call.start
         body, asked = call_open(core, cid)
@@ -381,7 +376,7 @@ def test_a_call_pane_opens_for_a_person_who_joined_on_its_machine(core):
 
 def test_post_call_and_the_list_page(core):
     c = core["c"]
-    ids = [start(core, thread(core), machine={"name": "studio"})["id"] for _ in range(3)]
+    ids = [start(core, standup(core), machine={"name": "studio"})["id"] for _ in range(3)]
     page = ok(c.get(f"{WS}/calls", params={"limit": 2}, headers=core["james"]))
     assert [x["id"] for x in page["calls"]] == ids[::-1][:2]
     rest = ok(c.get(f"{WS}/calls", params={"limit": 2, "after": page["page"]["next"]}, headers=core["james"]))
@@ -401,7 +396,7 @@ def test_a_node_back_claims_its_call_panes_by_their_call(core):
     relay = c.app.state.ctx.streams.panes
     with stream(c, core["james"], APP):
         with stream(c, core["mac"], NODE) as node:
-            call = start(core, thread(core), machine={"name": "studio"})
+            call = start(core, standup(core), machine={"name": "studio"})
             cid = call["id"]
             report(core, cid, [])
             ok(c.post(f"{WS}/calls/{cid}:join", headers=core["james"]))

@@ -10,7 +10,7 @@ from tests.test_terminals import next_of
 
 NEXT = "/v1/workspaces/ws_1"
 BODY = {"extension": {"id": "github"}, "open": "view", "target": PR,
-        "context": {"thread": {"id": "thr_4815"}, "item": {"name": "MB-1"}, "agent": {"name": "scene"}}}
+        "context": {"channel": {"id": "ch_4815"}, "item": {"name": "MB-1"}, "agent": {"name": "scene"}}}
 
 
 def mb(core) -> dict:  # noqa: F811
@@ -32,7 +32,7 @@ def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa:
         assert pid.startswith("pane_") and pane["state"] == "STATE_OPENING" and pane["machine"] == studio
         cmd = next_of(node, "command")
         assert cmd["params"]["pane"] == pid and cmd["params"]["target"] == PR
-        assert cmd["params"]["context"] == {"thread": "thr_4815", "item": "MB-1", "agent": "scene"}
+        assert cmd["params"]["context"] == {"channel": "ch_4815", "item": "MB-1", "agent": "scene"}
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
         assert next_of(app, "pane_ctl")["op"] == "opened"
         node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})
@@ -90,7 +90,7 @@ def test_what_a_typed_pane_open_refuses(core):  # noqa: F811
 def windows():
     return [{"tab": 1, "tabs": [
         {"title": "Panes", "root": {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-            {"pane": {"kind": "thread", "thread": "thr_4815"}},
+            {"pane": {"kind": "channel", "channel": "ch_4815"}},
             {"split": {"axis": "AXIS_V", "children": [
                 {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-339"}}},
                 {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "scene"}}}]}}]}}},
@@ -116,7 +116,7 @@ def test_a_layout_through_the_typed_routes(core):  # noqa: F811
 
 def test_what_a_typed_layout_refuses(core):  # noqa: F811
     c, james = core["c"], core["james"]
-    pane = {"pane": {"kind": "thread"}}
+    pane = {"pane": {"kind": "channel"}}
     for windows_, field in (([], "windows"), ([{"tabs": []}], "windows.tabs"),
                             ([{"tabs": [{"root": {"split": {"axis": "AXIS_UNSPECIFIED", "children": [pane]}}}]}],
                              "windows.tabs.root.split.axis"),

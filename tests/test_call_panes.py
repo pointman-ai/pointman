@@ -68,7 +68,7 @@ def core(tmp_path, monkeypatch):
 def call_open(core, **over) -> tuple[dict, dict]:
     """A call pane's open as the app makes it (its key sealed with kind call), and the payload it signed."""
     key, _ = sealed_key("studio", "call")
-    return video_open(core, **{"extension": {"id": "voice"}, "open": "call", "target": {"thread": "thr_17032"}, "sealedKey": key,
+    return video_open(core, **{"extension": {"id": "voice"}, "open": "call", "target": {"channel": "ch_17032"}, "sealedKey": key,
                                **over})
 
 
@@ -115,7 +115,7 @@ def test_a_call_pane_opens_as_a_video_pane_does(core):
                          (sign(k, fp, **{**asked, "op": "terminal.open"}), "op"),
                          (sign(k, fp, **{**asked, "open": "calls"}), "open"),
                          (sign(k, fp, **{**asked, "extension": "cam"}), "extension"),
-                         (sign(k, fp, **{**asked, "target": {"thread": "thr_1"}}), "target"),
+                         (sign(k, fp, **{**asked, "target": {"channel": "ch_1"}}), "target"),
                          (sign(k, fp, **{**asked, "machine": "nixos"}), "machine"),
                          (sign(k, fp, **{**asked, "sealed_key_sha256": "0" * 64}), "sealed_key_sha256")):
             r = c.post(URL, headers=james, json={**body, "signed": bad})
@@ -139,8 +139,8 @@ def test_a_call_pane_opens_as_a_video_pane_does(core):
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["params"] == {
-            "pane": pid, "extension": "voice", "open": "call", "target": {"thread": "thr_17032"},
-            "context": {"thread": "thr_11576"}, "viewer": {"person": "james"},
+            "pane": pid, "extension": "voice", "open": "call", "target": {"channel": "ch_17032"},
+            "context": {"channel": "ch_11576"}, "viewer": {"person": "james"},
             "sealed_key": body["sealedKey"], "open_id": body["openId"], "signed": signed}     # unchanged
         [row] = rows(core, "SELECT *, (SELECT name FROM machines WHERE id = panes.machine_id) AS machine FROM panes")
         assert row["format"] == "call" and body["sealedKey"] not in json.dumps(row, default=str)
@@ -195,9 +195,9 @@ def test_a_call_panes_frames_never_go_through_core(core):
         node.send_json({"t": "pane_ctl", "id": pid, "op": "title", "title": "Call with loupe"})
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "title", "title": "Call with loupe"}
         app.send_json({"t": "pane", "id": pid, "seq": 0, "op": "input", "event": {"kind": "tap", "block": "mute"}})
-        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"thread": "thr_1"}})
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"channel": "ch_1"}})
         assert next_of(node, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "context",
-                                                     "context": {"thread": "thr_1"}}
+                                                     "context": {"channel": "ch_1"}}
         node.send_json({"t": "pane_ctl", "id": pid, "op": "direct", "on": True})
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "direct", "on": True}
         assert c.app.state.ctx.streams.panes.live[int(pid[5:])].direct is True
@@ -335,7 +335,7 @@ def test_a_call_pane_left_open_by_the_last_core_stays_one(tmp_path, monkeypatch)
         eventually(lambda: [p["state"] for p in c.get(URL, headers=james).json().get("panes", [])] == ["STATE_AWAY"])
         with stream(c, james, APP) as app, stream(c, mac, NODE) as node:
             node.send_json({"t": "pane_ctl", "op": "resume",
-                            "panes": [claim(pid, extension="voice", open="call", target={"thread": "thr_17032"})]})
+                            "panes": [claim(pid, extension="voice", open="call", target={"channel": "ch_17032"})]})
             node.send_json({"t": "pane_ctl", "id": pid, "op": "direct", "on": True})
             assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "direct", "on": True}
             node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": []})
