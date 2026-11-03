@@ -1378,16 +1378,16 @@ class PinOut(BaseModel):
 
 
 class NewPostPin(BaseModel):
-    side: bool = Field(False, description="pin it with its side thread: it opens there")
+    with_thread: bool = Field(False, description="pin it with its thread: it opens there")
 
 
 class PostPinOut(BaseModel):
-    """A post you pinned (docs/dev/pins.md, MB-624): yours alone, like a bookmark, one per post. Not a thread's pinned
+    """A post you pinned (docs/dev/pins.md, MB-624): yours alone, like a bookmark, one per post. Not a channel's pinned
     link (PinOut). One whose post was deleted since stays, its `post` a missing Ref and its excerpt empty."""
     post: "Ref"
-    thread: "Ref"
     channel: "Ref"
-    side: bool = Field(description="pinned with its side thread: it opens there")
+    in_thread: str | None = Field(None, description="a reply's: the thread it's in, by its first post")
+    with_thread: bool = Field(description="pinned with its thread: it opens there")
     pinned_at: str
     author: "Ref"
     excerpt: str = Field(description="the post's text on one line, at most 200 characters; empty once it's deleted")

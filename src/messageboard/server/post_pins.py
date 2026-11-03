@@ -1,8 +1,8 @@
 """Posts you pinned (docs/dev/pins.md, MB-624; James, thread 649 [19387]): yours alone, like a bookmark, one per
-post, and only one you can see. `side` pins it with its side thread. Not a thread's pinned links (pins.py).
+post, and only one you can see. `with_thread` pins it with its thread. Not a channel's pinned links (pins.py).
 
-- **Hidden, never dropped:** a pin whose channel you can no longer see (a DM you left) isn't listed, and comes back if
-  you see it again. A post deleted since stays listed, as a missing Ref with no excerpt.
+- **Hidden, never dropped:** a pin whose channel you can no longer see isn't listed, and comes back if you see it
+  again. A post deleted since stays listed, as a missing Ref with no excerpt.
 - **Events** (pg.SCHEMA's events_pin): `pin.added` and `pin.removed`, to you alone, and Pinned in Today.
 """
 
@@ -20,12 +20,12 @@ def excerpt(body: str | None) -> str:
     return line if len(line) <= EXCERPT else line[:EXCERPT - 1].rstrip() + "…"
 
 
-def pin(conn, member_id: int, post_id: int, workspace_id: int, side: bool) -> None:
-    """Pin it (again: only `side` changes, and when it was pinned stays)."""
-    conn.execute("""INSERT INTO post_pins (member_id, post_id, workspace_id, side, pinned_at)
+def pin(conn, member_id: int, post_id: int, workspace_id: int, with_thread: bool) -> None:
+    """Pin it (again: only `with_thread` changes, and when it was pinned stays)."""
+    conn.execute("""INSERT INTO post_pins (member_id, post_id, workspace_id, with_thread, pinned_at)
                     VALUES (?, ?, ?, CAST(? AS BIGINT) <> 0, ?)
-                    ON CONFLICT (member_id, post_id) DO UPDATE SET side = excluded.side""",
-                 (member_id, post_id, workspace_id, bool(side), db.now()))
+                    ON CONFLICT (member_id, post_id) DO UPDATE SET with_thread = excluded.with_thread""",
+                 (member_id, post_id, workspace_id, bool(with_thread), db.now()))
 
 
 def unpin(conn, member_id: int, post_id: int, workspace_id: int) -> bool:
@@ -34,8 +34,8 @@ def unpin(conn, member_id: int, post_id: int, workspace_id: int) -> bool:
                         (member_id, post_id, workspace_id)).fetchone() is not None
 
 
-SEEN = """SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
-                 COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted
+SEEN = """SELECT p.id, p.post_id, p.with_thread, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
+                 m.in_thread
           FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id
           WHERE p.member_id = ? AND p.workspace_id = ? AND ch.workspace_id = p.workspace_id
             AND (ch.kind = 'channel'
@@ -43,7 +43,7 @@ SEEN = """SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.de
 
 
 def mine(conn, member_id: int, workspace_id: int, limit: int, before: int | None = None) -> list:
-    """Your pins here that you can see, newest first (a deleted post's and a deleted channel's too)."""
+    """Your pins here that you can see, newest first (a deleted post's too)."""
     return conn.execute(f"{SEEN} AND (CAST(? AS BIGINT) IS NULL OR p.id < ?) ORDER BY p.id DESC LIMIT ?",
                         (member_id, workspace_id, before, before, limit)).fetchall()
 
@@ -54,21 +54,24 @@ def one(conn, member_id: int, workspace_id: int, post_id: int):
 
 
 def pinned(conn, member_id: int, post_ids: list[int]) -> dict[int, str]:
-    """Which of these posts you pinned: post id -> "post" or "side" (PostOut.pinned)."""
+    """Which of these posts you pinned: post id -> "post" or "thread" (PostOut.pinned)."""
     if not post_ids:
         return {}
-    return {r["post_id"]: "side" if r["side"] else "post" for r in conn.execute(
-        f"SELECT post_id, side FROM post_pins WHERE member_id = ? AND post_id IN ({refs_.marks(post_ids)})",
+    return {r["post_id"]: "thread" if r["with_thread"] else "post" for r in conn.execute(
+        f"SELECT post_id, with_thread FROM post_pins WHERE member_id = ? AND post_id IN ({refs_.marks(post_ids)})",
         (member_id, *post_ids))}
 
 
 def link(row) -> str:
-    """Where a pin opens: its post in its thread, or its side thread for a side pin."""
-    return f"pointman://thread/{row['thread_id']}?post={row['post_id']}" + ("&side=1" if row["side"] else "")
+    """Where a pin opens: its post in its channel, a reply in its thread, and a pin with its thread with that thread
+    open (flatter-board.md "Links and refs")."""
+    thread = row["in_thread"] or (row["post_id"] if row["with_thread"] else None)
+    return (f"pointman://channel/{row['channel_id']}?" + (f"thread={thread}&" if thread else "")
+            + f"post={row['post_id']}")
 
 
 def gone(row) -> bool:
-    return bool(row["deleted"]) or row["channel_deleted"] is not None
+    return bool(row["deleted"])
 
 
 def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
@@ -76,18 +79,17 @@ def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
     r = refs_.Refs(conn, workspace_id, reader)
     for row in rows:
         r.want_post(row["post_id"])
-        r.want_thread(row["thread_id"])
         r.want_channel(row["channel_id"])
         r.want_member(row["author_id"])
     r.resolve()
     found = []
     for row in rows:
-        post, thread = r.post(row["post_id"]), r.thread(row["thread_id"])
-        if gone(row):       # deleted since (or its channel): missing, not "not yours"
+        post = r.post(row["post_id"])
+        if gone(row):       # deleted since: missing, not "not yours"
             post = refs_.ref("post", f"post_{row['post_id']}", f"[{row['post_id']}]", "", "missing")
-            if thread["state"] == "no_access":
-                thread = refs_.ref("thread", f"thr_{row['thread_id']}", f"thread {row['thread_id']}", "", "missing")
-        found.append({"post": post, "thread": thread, "channel": r.channel(row["channel_id"]),
-                      "side": bool(row["side"]), "pinned_at": row["pinned_at"], "author": r.member(row["author_id"]),
+        found.append({"post": post, "channel": r.channel(row["channel_id"]),
+                      "in_thread": f"post_{row['in_thread']}" if row["in_thread"] else None,
+                      "with_thread": bool(row["with_thread"]), "pinned_at": row["pinned_at"],
+                      "author": r.member(row["author_id"]),
                       "excerpt": "" if gone(row) else excerpt(row["body"])})
     return found

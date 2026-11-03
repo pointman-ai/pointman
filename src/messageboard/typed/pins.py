@@ -14,10 +14,13 @@ from .routes import Call
 
 def pin_pb(o) -> conversations_pb2.PostPin:
     """/v1's PostPinOut (Refs) as a PostPin (ids; Linked has their summaries)."""
-    return conversations_pb2.PostPin(post=refs_pb2.PostRef(id=o.post.id), thread=refs_pb2.ThreadRef(id=o.thread.id),
-                                     channel=refs_pb2.ChannelRef(id=o.channel.id), side=o.side,
-                                     pinned_at=convert.stamp(o.pinned_at), author=refs_pb2.MemberRef(id=o.author.id),
-                                     excerpt=o.excerpt, missing=o.post.state == "missing")
+    out = conversations_pb2.PostPin(post=refs_pb2.PostRef(id=o.post.id), channel=refs_pb2.ChannelRef(id=o.channel.id),
+                                    with_thread=o.with_thread, pinned_at=convert.stamp(o.pinned_at),
+                                    author=refs_pb2.MemberRef(id=o.author.id), excerpt=o.excerpt,
+                                    missing=o.post.state == "missing")
+    if o.in_thread:
+        out.in_thread.id = o.in_thread
+    return out
 
 
 def ListPostPins(req: ps.ListPostPinsRequest, x: Call) -> ps.ListPostPinsResponse:
@@ -31,7 +34,7 @@ def ListPostPins(req: ps.ListPostPinsRequest, x: Call) -> ps.ListPostPinsRespons
 
 
 def PinPost(req: ps.PinPostRequest, x: Call) -> ps.PinPostResponse:
-    pin = pin_pb(v1_pins.pin_post(req.post.id, NewPostPin(side=req.side), w=x.w, p=x.p, c=x.c))
+    pin = pin_pb(v1_pins.pin_post(req.post.id, NewPostPin(with_thread=req.with_thread), w=x.w, p=x.p, c=x.c))
     return ps.PinPostResponse(pin=pin, linked=convert.linked(x, pin))
 
 
