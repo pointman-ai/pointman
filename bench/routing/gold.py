@@ -1,5 +1,5 @@
 # Who each person's post (no @mention) is for: a set of acceptable agents, or "none" (nobody needs to answer).
-# Labelled by shipwright from the post, its thread and the post before it (thread 868). "all" = every agent in the thread.
+# Labelled by shipwright from the post, its thread and the post before it (thread 868). "all" = every agent in its conversation.
 SB = {"shipwright", "boardsmith"}
 GOLD = {
     132: {"claude"}, 143: {"claude"}, 148: {"claude"}, 193: {"scene"}, 195: {"scene"}, 217: {"none"},
