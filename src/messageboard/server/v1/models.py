@@ -1738,14 +1738,17 @@ class CommandOut(BaseModel):
 class CommandRun(BaseModel):
     text: str = Field(min_length=2, max_length=2000, examples=["/member add scene agent the virtual set",
                                                                "/pin https://example.com/spec Spec"])
-    thread: int | str | None = Field(None, examples=["thr_868"],
-                                     description="the thread it's run in (thr_… or its number): needed by one that acts "
-                                                 "in a thread (/pin, /github, /secrets allow, an extension's verb)")
+    channel: int | str | None = Field(None, examples=["ch_868"],
+                                      description="the channel it's run in (ch_… or its number): needed by one that "
+                                                  "acts in a channel (/pin, /github, /secrets allow, an extension's verb)")
+    in_thread: int | str | None = Field(None, examples=["post_33052"],
+                                        description="a thread in that channel, by its first post (post_… or its "
+                                                    "number): one that posts answers there")
 
 
 class CommandResult(BaseModel):
     reply: str = Field(description="markdown, for the person who ran it only (it can hold a new token)")
-    post: str | None = Field(None, examples=["post_1803"], description="the post it made in the thread, if it did")
+    post: str | None = Field(None, examples=["post_1803"], description="the post it made in the channel, if it did")
     setup: dict | None = Field(None, description="`pointman spawn` from a profile whose dependencies need setting up: "
                                                  "{approval: \"apr_12\", for: [\"@james\"]}, the setup card it waits "
                                                  "on and whose it is (approvals.py)")
