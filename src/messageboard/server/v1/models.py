@@ -1050,7 +1050,7 @@ class RunItemOut(BaseModel):
     title: str
     state: str
     epic: RunItemEpicOut | None = None
-    how: str = Field(description="thread (the run is in the item's own thread) | changed (it changed the item) | "
+    how: str = Field(description="channel (the run is in a channel for the item) | changed (it changed the item) | "
                                  "mentioned (the post that woke it names it)")
 
 
@@ -1060,7 +1060,6 @@ class RunOut(BaseModel):
     agent: AuthorOut
     status: str = Field(description="running | cancelling | done | failed | cancelled")
     channel: str
-    thread: str | None = None
     trigger: str | None = Field(None, description="the post that woke it")
     started_at: str
     finished_at: str | None = None
@@ -1088,21 +1087,18 @@ class AtWorkOut(BaseModel):
                                    "idle (open, between things)")
     run: str | None = Field(None, examples=["run_412"], description="how = run: GET …/runs/{run} has the rest")
     channel: str | None = None
-    thread: str | None = None
-    thread_title: str | None = None
     activity: str | None = Field(None, description="what it's doing now: a run's activity, else its newest "
-                                                   "doing in that thread")
+                                                   "doing in that channel")
     since: str = Field(description="when this run or session started")
     active_at: str = Field(description="its last sign of life")
     item: RunItemOut | None = Field(None, description="the project item it's on, when there's one")
     recent: list[RecentOut] = Field([], description="up to 3 things it did before `activity`, the latest first: a "
-                                                     "run's earlier activities, a session's doings in other threads")
+                                                     "run's earlier activities, a session's doings in other channels")
 
 
 class LastSeenOut(BaseModel):
     channel: str
-    thread: str
-    title: str | None = None
+    name: str | None = Field(None, description="the channel's name")
     at: str
 
 
@@ -1117,11 +1113,10 @@ class AvailableOut(BaseModel):
     description: str | None = None
     machine: str | None = Field(None, description="an agent session's machine")
     last_active_at: str | None = None
-    in_thread_at: str | None = Field(None, description="last posted in the thread you asked about")
     in_channel_at: str | None = Field(None, description="last posted in the channel you asked about")
     last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
     score: float = Field(0.0, description="how good a suggestion they are here (the list is best first): "
-                                          "posted in the thread or channel, mentioned and answered, recent, available")
+                                          "posted in the channel, mentioned and answered, recent, available")
     limited: dict | None = Field(None, description="out of usage now (unheard.limits): its account's limit, with "
                                                    "resets_at when the node said it")
 
@@ -1353,9 +1348,9 @@ class NodeLiveSession(BaseModel):
     call: str | None = Field(None, examples=["call_12"], pattern=r"^call_[1-9][0-9]*$",
                              description="a live call hosted on another machine, which the agent was asked into "
                                          "(VOICE-23): its words go through core's call relay")
-    thread: int | None = Field(None, examples=[17032], ge=1,
-                               description="the thread the call is in: its first post, or any in it. Needed with "
-                                           "`pane`; with `call`, the call's own when left out")
+    channel: int | None = Field(None, examples=[17032], ge=1,
+                                description="the channel the call is in. Needed with `pane`; with `call`, the "
+                                            "call's own when left out")
 
 
 class UnregisteredAgentOut(BaseModel):
