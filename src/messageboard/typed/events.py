@@ -117,6 +117,10 @@ class Events:
     def one(self, o: EventOut) -> Event:
         kind = o.type.replace(".", "_")
         out = Event(id=o.cursor, time=stamp(o.at), workspace=refs_pb2.WorkspaceRef(id=o.workspace))
+        if o.channel:
+            out.channel.id = o.channel
+        if o.in_thread:
+            out.in_thread.id = o.in_thread
         body = getattr(out, kind)
         body.SetInParent()   # a payload with nothing in it is still its kind
         subject = self.subjects.get(convert.number(o.cursor))

@@ -49,7 +49,8 @@ first post stays a post.
 **Names repeat.** "Planning" is a channel in several old channels today (five). At the switchover, every channel
 whose name another channel shares gets its old channel's name after it, the first one too: "Planning · pm-wake",
 "Planning · board-eng". The apps show names as stored, with no display rules (loupe, [33102]). That
-happens once, in the data, so the model has no field for where a channel came from, and anyone may rename it later.
+happens once, in the data, so the model has no field for where a channel came from. Whoever made a channel, or the
+workspace's owners and admins, may rename it later.
 Lists, Browse, the quick switcher and link cards show a second line: the channel's item, else its topic, else its
 last post's time. A person tells them apart by the group
 they're in and their item, and tools tell them apart by id. So a ChannelRef is **by id only**, and the MCP tools take

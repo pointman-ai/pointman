@@ -241,6 +241,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
             in_thread = post.in_thread
         elif r["kind"] in ("post.deleted", "pin.added", "pin.removed"):
             in_thread = encode("post", threads_of.get(r["subject"]))
+        elif r["kind"] in BY_THREAD:
+            in_thread = encode("post", r["subject"])
         else:
             in_thread = None
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),

@@ -595,7 +595,7 @@ def get_channel(ch: str,
                                          (*args, row["id"])).fetchall())
     if "available" in want:          # as …/available?channel= answers for it
         from .agents import available_out
-        out.available = available_out(c, w, p, None, row["id"])
+        out.available = available_out(c, w, p, row["id"])
     return out
 
 
@@ -624,12 +624,13 @@ def present_out(c: sqlite3.Connection, x, channel_id: int) -> list[PresentOut]:
 
 
 def editable(c: sqlite3.Connection, w: Workspace, p, ch: str) -> sqlite3.Row:
-    """A channel (not a DM) the caller may rename, or give a topic or an item: anyone in the workspace but guests."""
+    """A channel (not a DM) the caller may rename, or give a topic or an item: whoever made it, or the workspace's
+    owners and admins."""
     row = channel_row(c, w, p, ch)
     if row["kind"] == "dm":
         raise ApiError(400, "invalid_request", "a DM has no name, topic or item to change")
-    if w.role == "guest":
-        raise ApiError(403, "forbidden", "a guest can't change a channel")
+    if row["created_by"] != p.member_id and w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only whoever made a channel, or the workspace's owners and admins, change it")
     return row
 
 
