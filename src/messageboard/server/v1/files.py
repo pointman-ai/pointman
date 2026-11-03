@@ -48,7 +48,7 @@ router = APIRouter()
 MiB = 1 << 20
 THROUGH_CORE = 16 * MiB        # bigger than this, with bucket storage: straight to the bucket
 PART_URL_TTL = 12 * 3600
-UPLOADS = "board/uploads/"     # where uploads live in a workspace's "board" project (as /api/attachments)
+UPLOADS = "board/uploads/"     # where uploads live in a workspace's "board" project (CreateFile's, uploads_project)
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
 KIND_OF_ROLE = {"image": "image", "video": "video", "audio": "audio", "document": "document"}
 
