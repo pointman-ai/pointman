@@ -44,6 +44,7 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    c.get(f"{W}/channels", headers=james)               # the token's first call notes it was seen
 
     def channel(n: int) -> str:
         """A channel James started, with n posts from @scene answering his first: each one in his inbox too."""
@@ -94,6 +95,7 @@ def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(en
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    c.get(f"{W}/channels", headers=james)               # the token's first call notes it was seen
 
     def asks(n: int) -> None:
         for _ in range(n):
