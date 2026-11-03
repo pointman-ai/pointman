@@ -89,7 +89,12 @@ def test_score_puts_thread_then_channel_then_who_you_talk_to(conn, monkeypatch):
                                  + agentrank.WEIGHTS["recency"] + agentrank.WEIGHTS["available"])
     assert all(m["score"] >= n["score"] for m, n in zip(got, got[1:]))
     score = {m["handle"]: m["score"] for m in got}
-    assert score["scene"] - score["editor"] == pytest.approx(agentrank.WEIGHTS["thread"] + agentrank.WEIGHTS["turn"], abs=0.5)
+    # scene's thread and its turn there, its later turn in the channel, and the edge editor → scene that its post right
+    # after editor's in the channel made ('follows' is per channel)
+    g = agentrank.Graph.read(conn, james, WS, now)
+    assert score["scene"] - score["editor"] == pytest.approx(
+        agentrank.WEIGHTS["thread"] + agentrank.WEIGHTS["turn"] + agentrank.WEIGHTS["channel_turn"] / 2
+        + agentrank.WEIGHTS["social"] * (g.social(scene) - g.social(editor)), abs=0.01)
     # with no thread or channel, who James talks to leads
     assert board.available_members(conn, james)[0]["handle"] == "sound"
     # someone else, who never mentioned anyone, still sees @sound as the board's most answered
@@ -98,12 +103,12 @@ def test_score_puts_thread_then_channel_then_who_you_talk_to(conn, monkeypatch):
 
 def test_recency_and_availability_add_to_the_score(conn, monkeypatch):
     james, old, new = members(conn, "james", "old", "new")
-    ch = board.create_channel(conn, WS, "Loft", james)
+    a, b = board.create_channel(conn, WS, "A", james), board.create_channel(conn, WS, "B", james)
     now = 3_000_000.0
     monkeypatch.setattr(db, "now", lambda: now - 30 * 86400)
-    board.post(conn, ch, old, "long ago")
+    board.post(conn, a, old, "long ago")
     monkeypatch.setattr(db, "now", lambda: now - 3600)
-    board.post(conn, ch, new, "just now")
+    board.post(conn, b, new, "just now")                  # (in a channel of its own: no edge old → new)
     monkeypatch.setattr(db, "now", lambda: now)
     score = {m["handle"]: m["score"] for m in board.available_members(conn, james)}
     assert score["new"] - score["old"] == pytest.approx(

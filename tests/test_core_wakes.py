@@ -96,7 +96,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         from messageboard.server import db
         kept = db.connect(core["data"] / "board.db").execute(
             "SELECT params FROM requests WHERE id = ?", (cmd["id"],)).fetchone()[0]
-        assert json.loads(kept) == {"run_id": p["run_id"], "handle": "scene", "channel": ch}  # done: the prompt's gone
+        # done: the prompt's gone; what it was for stays, with the post its 👀 went on
+        assert json.loads(kept) == {"run_id": p["run_id"], "handle": "scene", "channel": ch, "eyes": post["id"]}
         run = [r for r in c.get("/api/runs", headers=james).json() if r["id"] == p["run_id"]][0]
         assert run["status"] == "running" and run["handle"] == "scene"
         # the prompt (posts, DMs among them) goes only to the node: a listing shows who, where, which run
@@ -976,16 +977,14 @@ def test_a_post_for_a_new_agent_before_core_first_sees_it_still_wakes_it(core):
     from messageboard.server import db
 
     c, mac, james = core["c"], core["mac"], core["james"]
-    ch = general(c, james)
-    old = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene an old ask"}).json()
+    old = thread(c, james, "Old ask", "@scene an old ask")
     db.connect(core["data"] / "board.db").execute(
         "UPDATE messages SET created_at = created_at - 3600 WHERE id = ?", (old["id"],))
-    task = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene your first task"}).json()
+    task = thread(c, james, "Hello", "@scene your first task")
     with node(c, mac) as ws:
         cmd = command(ws)
-        assert cmd["kind"] == "agent.wake" and cmd["params"]["channel"] == ch, queue(core, cmd)
-        assert f"[{task['id']}]" in cmd["params"]["prompt"] and "your first task" in cmd["params"]["prompt"]
-        assert "an old ask" not in cmd["params"]["prompt"]
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["channel"] == task["channel_id"], queue(core, cmd)
+        assert "your first task" in cmd["params"]["prompt"] and "an old ask" not in cmd["params"]["prompt"]
 
 
 def test_an_agent_away_with_a_long_inbox_still_wakes_for_a_new_post(core):
@@ -994,18 +993,15 @@ def test_an_agent_away_with_a_long_inbox_still_wakes_for_a_new_post(core):
     from messageboard.server import db
 
     c, mac, james = core["c"], core["mac"], core["james"]
-    ch = general(c, james)
-    old = [c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": f"@scene old {n}"}).json()["id"]
-           for n in range(60)]
+    old = [thread(c, james, f"Old {n}", f"@scene old {n}")["id"] for n in range(60)]
     conn = db.connect(core["data"] / "board.db")
     conn.execute(f"UPDATE messages SET created_at = created_at - 3600 WHERE id IN ({','.join('?' * len(old))})", old)
     with node(c, mac) as ws:
         time.sleep(0.5)                                     # core's first look: all of that is a backlog
-        task = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene the real task"}).json()
+        task = thread(c, james, "Task", "@scene the real task")
         cmd = command(ws)
-        assert cmd["kind"] == "agent.wake" and cmd["params"]["channel"] == ch, queue(core, cmd)
-        assert f"[{task['id']}]" in cmd["params"]["prompt"] and "the real task" in cmd["params"]["prompt"]
-        assert "old 5" not in cmd["params"]["prompt"]
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["channel"] == task["channel_id"], queue(core, cmd)
+        assert "the real task" in cmd["params"]["prompt"] and "old 5" not in cmd["params"]["prompt"]
 
 
 def test_posts_that_dont_wake_an_agent_never_hold_back_one_that_does(core, tmp_path):
