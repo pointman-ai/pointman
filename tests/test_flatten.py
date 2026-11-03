@@ -82,8 +82,8 @@ INSERT INTO person_config (member_id, version, config, updated_at)
     VALUES (1, 1, '{{"app.sidebar.groups": [{{"name": "Eng", "channels": [5], "folded": true}}], "app.x": 1}}', 1);
 INSERT INTO layouts (member_id, workspace_id, version, layout, updated_at)
     VALUES (1, 1, 1, '{{"root":{{"kind":"thread","root":"post_131","thread":"thr_140"}}}}', 1);
-INSERT INTO app_timings (workspace_id, member_id, device, app, build, name, ms, detail, at)
-    VALUES (1, 1, 'mac', 'mac', '1', 'thread', 50, 'thread 100', 1), (1, 1, 'mac', 'mac', '1', 'channel', 9, '3 threads', 1);
+INSERT INTO app_timings (workspace_id, member_id, device, app, build, name, ms, detail, at, received_at)
+    VALUES (1, 1, 'mac', 'mac', '1', 'thread', 50, 'thread 100', 1, 1), (1, 1, 'mac', 'mac', '1', 'channel', 9, '3 threads', 1, 1);
 INSERT INTO workflows (id, workspace_id, name, text, revision, created_at, updated_at) VALUES (1, 1, 'canary', '
 [[node]]
 id = "t"
