@@ -22,7 +22,7 @@ struct RobotMark: View {
 
     private var mark: some View {
         Text("BOT")
-            .font(.system(size: 9, weight: .heavy)).tracking(0.4)
+            .typeStyle(.label)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4).padding(.vertical, 1)
             .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
@@ -158,7 +158,7 @@ struct ProfileView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(post.threadTitle ?? "Thread \(post.threadId)").font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Text(Fmt.ago(post.message.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(post.message.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
                 let place = post.channel.map { "#\($0)" } ?? "Direct message"
                 RefLink(RefTarget.channel(post.message.channelId, name: place).url) {    // its channel, a tap of its own (MB-660)

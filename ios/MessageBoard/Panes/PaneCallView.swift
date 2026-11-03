@@ -862,7 +862,7 @@ struct CallNotJoinedView: View {
         } description: {
             Text("A call opens only when you start or join it on this device.")
         } actions: {
-            Button("Join") { join() }.buttonStyle(.borderedProminent).accessibilityIdentifier("call-join")
+            Button("Join") { join() }.inkButton().accessibilityIdentifier("call-join")
             if let close { Button("Close") { close() }.accessibilityIdentifier("call-close") }
         }
         .accessibilityIdentifier("call-not-joined")

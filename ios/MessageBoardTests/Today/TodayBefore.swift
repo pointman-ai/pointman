@@ -10,6 +10,9 @@ import XCTest
 // James's rule (thread 7945 [7955]): Today keeps its look. TodayLookTests draws the same day with these and
 // with today's sections, and they must match. Copied as they were, each named …Before; nothing here is
 // the app's any more. TodayFake makes the sections core would send for a TodayStateBefore.
+// Brand v2 (MB-800) changed Today's look on purpose, so it's mirrored here: Geist (the rings' numbers in its large
+// title, the date and section titles as section labels, times in Geist Mono), Waiting on you's cards lit
+// (LitCardBefore, as NeedsYouLit), and a decision in Needs you's red.
 
 struct TodayStateBefore: Equatable, Codable {
     var needs: [NeedsYouItem] = []
@@ -106,8 +109,8 @@ struct TodayRingBefore: View {
             RingSquareBefore(most: ringSize) {
                 ZStack {
                     DotRing(fill: fill, tone: tone)           // its 24 dots since brand v1 (thread 7991 [8906])
-                    (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
-                        .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
+                    (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.title3).foregroundStyle(.secondary))
+                        .font(.largeTitle.weight(.regular).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
                 }
             }
@@ -184,7 +187,7 @@ struct TodayContentBefore: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
-                .font(.caption.weight(.semibold)).kerning(1).foregroundStyle(.secondary)
+                .typeStyle(.label).foregroundStyle(.secondary)
             rings
             if !state.needs.isEmpty { waiting }
             if !state.doneToday.isEmpty { doneToday }
@@ -225,12 +228,12 @@ struct TodayContentBefore: View {
 
     private var waiting: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            Text("Waiting on you").font(.headline)
+            Text("Waiting on you").typeStyle(.label)
             ForEach(state.needs.prefix(3)) { item in
                 Button { open(.thread(item.thread.id, focus: item.message.id)) } label: {
                     NeedsYouRowBefore(item: item)
                         .padding(Space.m)
-                        .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
+                        .background { LitCardBefore() }
                 }
                 .buttonStyle(.plain)
                 // Done as on the Needs you page (James, 649 [6608]): right-click or a long press, and a swipe on iOS
@@ -249,7 +252,7 @@ struct TodayContentBefore: View {
         let all = state.doneToday
         return VStack(alignment: .leading, spacing: Space.s) {
             HStack {
-                Text("Done today").font(.headline)
+                Text("Done today").typeStyle(.label)
                 Spacer()
                 Text("\(all.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -272,6 +275,15 @@ struct TodayContentBefore: View {
                     .hoverTarget()
             }
         }
+    }
+}
+
+/// A Waiting on you card's ground, lit (brand v2): Needs you's tint and edge, as NeedsYouLit draws it.
+struct LitCardBefore: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        shape.fill(Tone.needsYou.opacity(Fill.needsCard))
+            .overlay(shape.strokeBorder(Tone.needsYou.opacity(Fill.needsEdge)))
     }
 }
 
@@ -339,7 +351,7 @@ struct TodayDoneRowBefore: View {
             Text(TodayStateBefore.headline(m.body)).font(.subheadline).lineLimit(1)
             Spacer(minLength: Space.s)
             Text(Date(timeIntervalSince1970: m.createdAt).formatted(date: .omitted, time: .shortened))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .font(.mono(.caption)).foregroundStyle(.secondary)
         }
         .padding(.vertical, Space.xs)
         .contentShape(Rectangle())
@@ -360,7 +372,7 @@ struct TodayClosedRowBefore: View {
             Spacer(minLength: Space.s)
             if let owner = task.ownerHandle { Avatar(member: model.members.first { $0.handle == owner }, size: 20) }
             Text(Date(timeIntervalSince1970: TodayStateBefore.closedAt(task)).formatted(date: .omitted, time: .shortened))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .font(.mono(.caption)).foregroundStyle(.secondary)
         }
         .padding(.vertical, Space.xs)
         .contentShape(Rectangle())
@@ -369,7 +381,7 @@ struct TodayClosedRowBefore: View {
     }
 }
 
-/// One thing waiting on you: a decision (the warm hand) or a question, where, who asked and what.
+/// One thing waiting on you: a decision (the hand) or a question, where, who asked and what.
 struct NeedsYouRowBefore: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -385,7 +397,7 @@ struct NeedsYouRowBefore: View {
                      + Text(" " + item.label).fontWeight(.semibold)
                      + Text(" " + where_))
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: icon).font(.caption2).foregroundStyle(tint)
@@ -393,13 +405,13 @@ struct NeedsYouRowBefore: View {
                             .foregroundStyle(.secondary)
                         Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 Text(item.thread.title ?? "Thread \(item.thread.id)").fontWeight(.semibold)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium)
-                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(m.body))).foregroundStyle(.secondary))
+                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(m.body), me: model.me?.handle)).foregroundStyle(.secondary))   // @you red (brand v2)
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if let d = m.decision {
                     Text(d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   "))
@@ -418,7 +430,7 @@ struct NeedsYouRowBefore: View {
     #endif
 
     private var icon: String { item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill" }
-    private var tint: Color { item.isDecision ? Tone.warm : Tone.needsYou }
+    private var tint: Color { Tone.needsYou }                  // a decision waits on you too (brand v2)
 
     private var where_: String {
         if item.channel.kind == "dm" { return "· DM" }

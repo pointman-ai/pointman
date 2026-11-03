@@ -4,12 +4,19 @@ value the extension gives back reaches the vault sealed to the machine's key, bo
 made, and opens to the same value; neither it nor the code is in any job."""
 
 import json
+import logging
+import threading
+import time
+from html import unescape
 
-from messageboard.server import db, names
+from fastapi.testclient import TestClient
+
+from messageboard.server import db, names, sign_ins
 from tests import sealing
 from tests.fake_vault_node import Node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_sign_ins import answer, sign_in, start
+from tests.test_oauth import everything_stored
+from tests.test_sign_ins import answer, claim, finish, setup, sign_in, start
 from tests.test_v1 import app_token
 
 URL = "https://claude.com/cai/oauth/authorize?x"
@@ -115,3 +122,140 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
     assert (got["state"], got["secret"]["name"], got["version"]) == ("STATE_DONE", "github.work", 1)
     jobs = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])
     assert "gho_" not in jobs
+
+
+STATE = "St8-" + "k" * 28          # the stand-in extension's state (URL-safe, 16 to 128 characters)
+GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&code_challenge=x&state=" + STATE
+CODE = "4/0Ab-g00gle-c0de"
+
+
+def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog):  # noqa: F811
+    # MB-816 (James, #extensions thread 32338): Google's Gmail and Calendar scopes need the authorization-code flow,
+    # whose page shows no code. The extension's link comes back to core's /oauth/callback with its state and a code,
+    # which go to the node as a pasted code would; the state is taken once, and neither is kept or logged.
+    caplog.set_level(logging.DEBUG)
+    c = env["client"]
+    conn = db.connect(env["data"] / "board.db")
+    node = Node(env["app"], env["mac"])
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, "studio"), node.public, node.public))
+    conn.commit()
+    app = app_token(env["data"], "james", "iphone")
+    refresh = "1//0g-refresh-" + "r" * 40
+
+    # the node's start gives the link and its state: core keeps the state in memory, and the result without it
+    sid = start(c, app, "google", ["studio"], form="account", label="work").json()["signIn"]["id"]
+    req = node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.sign_in"], "machine": "studio"})
+    node.ask("PATCH", f"/v1/node/requests/{req['id']}", json={
+        "status": "done", "message": "Open the link and sign in for google.work",
+        "result": {"url": GOOGLE, "prompt": "Sign in with Google", "item": "google.work", "state": STATE}})
+    kept = db.loads(conn.execute("SELECT result FROM requests WHERE id = ?", (req["id"],)).fetchone()[0])
+    assert kept == {"url": GOOGLE, "prompt": "Sign in with Google", "item": "google.work", "redirects": True}
+    got = sign_in(c, app, sid)
+    assert (got["state"], got["url"], got["waits"], got["secret"]) == ("STATE_WAITING", GOOGLE, True,
+                                                                      {"name": "google.work"})
+    assert not got.get("code")                                          # nothing to show
+    sent = answer(c, app, sid, "pasted")                                # and nothing to paste
+    assert sent.status_code == 409 and "finishes by itself" in sent.text
+    assert node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.wait", "credential.code"],
+                                                             "machine": "studio"}) is None
+
+    # a state that isn't one of ours gets the page as before, and the sign-in still waits
+    wrong = c.get("/oauth/callback", params={"state": "W" * 32, "code": "x"})
+    assert wrong.status_code == 400 and "didn't finish" in unescape(wrong.text)
+    assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
+
+    # Google sends the person back: core queues credential.code, and the node takes the code once, its extension
+    # exchanges it, and the node seals the value and stores it, while the page waits to say how it went
+    problems, phone = [], TestClient(env["app"])      # (the app's own client, from the node's thread)
+
+    def the_node():
+        try:
+            deadline = time.time() + 20
+            while (job := node.ask("POST", "/v1/node/requests/claim",
+                                   json={"kinds": ["credential.code"], "machine": "studio"})) is None:
+                assert time.time() < deadline, "no credential.code job"
+                time.sleep(0.1)
+            assert job["params"] == {"ext": "google", "form": "account", "label": "work", "sign_in": sid}
+            assert sign_in(phone, app, sid)["state"] == "STATE_STORING"
+            assert node.ask("GET", f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"}) == {"code": CODE}
+            assert node.call("GET", f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"}).status_code == 404
+            made = node.ask("POST", "/v1/node/secrets", json={"sign_in": sid, "name": "google.work"})
+            number = int(made["id"].rsplit("_", 1)[-1])
+            node.ask("PUT", f"/v1/node/secrets/{made['id']}/seals", json={"seals": [
+                {"machine": s["machine"], "sealed": sealing.seal(refresh.encode(), s["key"], number)}
+                for s in made["seal_to"]]})
+            node.ask("PATCH", f"/v1/node/requests/{job['id']}", json={
+                "status": "done", "message": "google.work is in the vault, version 1",
+                "result": {"item": "google.work", "version": 1}})
+        except Exception as e:      # noqa: BLE001 (said below, in the test's thread)
+            problems.append(e)
+
+    t = threading.Thread(target=the_node, daemon=True)
+    t.start()
+    page = c.get("/oauth/callback", params={"state": STATE, "code": CODE, "scope": "openid email",
+                                            "authuser": "0", "prompt": "consent"})
+    t.join(30)
+    assert not problems, problems
+    assert page.status_code == 200 and "Signed in to Google" in page.text and "google.work is in the vault" in page.text
+    got = sign_in(c, app, sid)
+    assert (got["state"], got["secret"]["name"], got["version"]) == ("STATE_DONE", "google.work", 1)
+    row = conn.execute("""SELECT x.sealed, s.id FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
+                          JOIN vault_items i ON i.id = s.item_id WHERE i.name = 'google.work'""").fetchone()
+    assert sealing.unseal(row["sealed"], node.key, row["id"]).decode() == refresh
+
+    # its state was taken once: coming back again doesn't finish
+    again = c.get("/oauth/callback", params={"state": STATE, "code": CODE})
+    assert again.status_code == 400 and "didn't finish" in unescape(again.text)
+    # neither the code nor the state is in the database (but in the link the extension made, as an MCP sign-in's
+    # is) or a log line
+    stored = everything_stored(env["data"]).replace(GOOGLE, "")
+    assert CODE not in stored and STATE not in stored and refresh not in stored
+    logged = "\n".join(r.getMessage() for r in caplog.records          # (but the test client's own request lines)
+                       if not r.name.startswith(("httpx", "httpcore"))).replace(GOOGLE, "")
+    assert CODE not in logged and STATE not in logged
+
+
+def test_a_redirect_with_an_error_a_bad_state_or_a_core_restart_fails_the_sign_in(env, monkeypatch):  # noqa: F811
+    c, mac = env["client"], env["mac"]
+    conn, app = setup(env)
+
+    def started(label: str, state: str) -> str:
+        sid = start(c, app, "google", ["studio"], form="account", label=label).json()["signIn"]["id"]
+        finish(c, mac, claim(c, mac, "credential.sign_in"),
+               {"url": "https://accounts.google.com/o/oauth2/v2/auth", "item": f"google.{label}", "state": state})
+        return sid
+
+    # Google says no: the page has its words, and the sign-in ends with them; no code goes to the node
+    sid = started("work", "a" * 32)
+    page = c.get("/oauth/callback", params={"state": "a" * 32, "error": "access_denied",
+                                            "error_description": "The user denied access"})
+    assert page.status_code == 400 and "The user denied access" in page.text
+    got = sign_in(c, app, sid)
+    assert got["state"] == "STATE_FAILED" and got["error"] == "The user denied access"
+    assert c.post("/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"},
+                  headers=mac).json() is None
+    assert c.get("/oauth/callback", params={"state": "a" * 32, "code": "x"}).status_code == 400   # and it's used
+
+    # core restarted: the state is gone from memory, so the sign-in has failed, and its link doesn't finish
+    sid = started("home", "b" * 32)
+    assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
+    monkeypatch.setattr(sign_ins, "_states", {})
+    got = sign_in(c, app, sid)
+    assert got["state"] == "STATE_FAILED" and "restarted" in got["error"]
+    assert c.get("/oauth/callback", params={"state": "b" * 32, "code": "x"}).status_code == 400
+
+    # one left alone past its 15 minutes has failed, and its link doesn't finish either
+    sid = started("old", "c" * 32)
+    conn.execute("UPDATE sign_ins SET created_at = created_at - 1000 WHERE id = ?", (int(sid[4:]),))
+    conn.commit()
+    assert sign_in(c, app, sid)["state"] == "STATE_FAILED"
+    late = c.get("/oauth/callback", params={"state": "c" * 32, "code": "x"})
+    assert late.status_code == 400 and "expired" in late.text
+
+    # a state that isn't URL-safe, or too short to be safe, fails the start, and isn't kept
+    for label, bad in (("short", "s" * 15), ("spaces", "a b " * 8), ("long", "l" * 129)):
+        sid = started(label, bad)
+        got = sign_in(c, app, sid)
+        assert got["state"] == "STATE_FAILED" and "URL-safe" in got["error"], (label, got)
+    assert "s" * 15 not in str(conn.execute("SELECT result FROM requests").fetchall())

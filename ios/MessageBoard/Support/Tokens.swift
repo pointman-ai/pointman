@@ -1,14 +1,19 @@
 import SwiftUI
 
 // One look per state, on both apps (Similarity, Common region, Von Restorff). Badges, dots, cards
-// and tints in lists and threads come from here, so each look means one thing everywhere:
+// and tints in lists and threads come from here, so each look means one thing everywhere. Brand v2
+// (MB-800, route-a/system/tokens.md): the brand is black and white, and colour goes only on what asks
+// for you, always with a shape or a word beside it:
 //
-//   red      needs you: mentions of you, what's waiting on you, failures          Tone.needsYou
-//   accent   new, or at work: unread counts and dots, links, agents working       Tone.new, Tone.working
-//   orange   a decision, or a run past its estimate (the app's one warm colour)   Tone.warm
-//   green    done, or here now: answers, ✅ results, agents online                 Tone.done
-//   highlight  what's picked out: an open row, the post you jumped to            Tone.highlight
-//   pinned   a post you pinned: its tint, its edge and its pin (MB-624)           Tone.pinned
+//   red      needs you: what's waiting on you (decisions to you too), mentions of you, failures   Tone.needsYou
+//   accent   new, or at work: unread counts and dots, links, agents working        Tone.new, Tone.working
+//   orange   a run past its estimate, a warning, a decision waiting on someone else   Tone.warm
+//   green    done, or here now: answers, ✅ results, agents online                  Tone.done
+//   highlight  what's picked out: an open row, the post you jumped to, primary buttons   Tone.highlight
+//   pinned   a post you pinned: its tint, its edge and its pin, grey (MB-624)      Tone.pinned
+//
+// Lit: the Needs you card and rows get a red tint and edge (Fill.needsCard, .needsEdge), count badges
+// are filled, and so is the status pill.
 //
 // Each is the theme's own shade (Looks.swift, Hues: James, thread 649 [2231], [2233]), read from the
 // theme in use, so they change with it and keep their meanings.
@@ -35,17 +40,21 @@ enum Radius {
     static let chip: CGFloat = 6
     /// buttons, option rows, thumbnails
     static let control: CGFloat = 8
-    /// cards: results, decisions, working, sync
-    static let card: CGFloat = 10
+    /// cards: Needs you, results, decisions, working, sync
+    static let card: CGFloat = 12
+    /// the reply box, the phone's cards
+    static let panel: CGFloat = 16
 }
 
-/// Spacing steps: 4, 8, 12, 16, 24.
+/// Spacing steps: 4, 8, 12, 16, 24, and 32 between sections.
 enum Space {
     static let xs: CGFloat = 4
     static let s: CGFloat = 8
     static let m: CGFloat = 12
     static let l: CGFloat = 16
     static let xl: CGFloat = 24
+    /// the gap between sections
+    static let xxl: CGFloat = 32
 }
 
 /// Opacities for tints.
@@ -57,7 +66,13 @@ enum Fill {
     /// a label's or a chip's background
     static let chip = 0.15
     /// a post you pinned, behind it in threads and side threads (MB-624)
-    static let pinned = 0.12
+    static let pinned = 0.10
+    /// lit: the Needs you card and rows, in Tone.needsYou. By night 7% red on black barely shows; by day it's loud
+    static let needsCard = Lit(day: 0.06, night: 0.11)
+    /// lit: their edge, in Tone.needsYou
+    static let needsEdge = Lit(day: 0.30, night: 0.42)
+    /// lit: @you in a post, a chip in Tone.needsYou (its edge at Fill.edge)
+    static let mention = Lit(day: 0.12, night: 0.20)
     /// the post a jump landed on, as it lands: a flash of the highlight over it (LandedMark)
     static let pulse = 0.28
     /// a chart's grid lines (the Timeline's days, weeks or months)
@@ -68,6 +83,34 @@ enum Fill {
     static let muted = 0.22
     /// how far along it is, filled in a bar of its colour
     static let progress = 0.4
+}
+
+/// An opacity that's one value by day and another by night (brand v2's lit fills): `tone.opacity(Fill.needsCard)`.
+struct Lit {
+    let day: Double
+    let night: Double
+}
+
+extension Color {
+    /// This colour at a lit fill's opacity: its day value in light, its night value in dark, resolved where it's drawn
+    /// (a theme's hues are themselves one colour in light and another in dark).
+    func opacity(_ lit: Lit) -> Color {
+        #if os(macOS)
+        let base = NSColor(self)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            var resolved = base
+            appearance.performAsCurrentDrawingAppearance { resolved = base.usingColorSpace(.sRGB) ?? base }
+            return resolved.withAlphaComponent(resolved.alphaComponent * (dark ? lit.night : lit.day))
+        })
+        #else
+        let base = UIColor(self)
+        return Color(uiColor: UIColor { traits in
+            let resolved = base.resolvedColor(with: traits)
+            return resolved.withAlphaComponent(resolved.cgColor.alpha * (traits.userInterfaceStyle == .dark ? lit.night : lit.day))
+        })
+        #endif
+    }
 }
 
 /// A workflow graph's port types (FLOW-12): one hue each, the same on every node, wire and key, by day and by night. The
@@ -91,22 +134,13 @@ enum PortHue {
     }
 }
 
-/// Pointman's own light (brand v1: James, thread 7991 [8899]; tokens.css in the brand system), for the
-/// mark and the dots made from it (Support/Dots.swift). The brand's, not a theme's, so the mark is the
-/// same in every theme: First Light leads by night, Ember by day.
+/// The mark's colour (brand v2, MB-800: thread 31330), for the mark and the dots made from it (Support/Dots.swift):
+/// Night's and Day's highlight on their sky, white by night and black by day. The brand's, not a theme's, so the
+/// mark is the same in every theme.
 enum Brand {
-    static let firstLight = Sky.hex(0xFFD9B8)
-    /// First Light lit up: the lead's flash as a wave starts, by night
-    static let flash = Sky.hex(0xFFF4EA)
-    static let ember = Sky.hex(0xEE5C2A)
-    static let snow = Sky.hex(0xF2F2F7)
-    static let ink = Sky.hex(0x0A0D14)
-
-    /// the lead dot: First Light by night, Ember by day
-    static func lead(_ scheme: ColorScheme) -> Color { scheme == .dark ? firstLight : ember }
-    /// the dots that follow it: Snow by night, Ink by day
-    static func follower(_ scheme: ColorScheme) -> Color { scheme == .dark ? snow : ink }
-    /// a dot not lit yet (a ring's or a progress's track): the follower at this light
+    /// the mark's five dots: white by night, black by day
+    static func mark(_ scheme: ColorScheme) -> Color { scheme == .dark ? .white : .black }
+    /// a dot not lit yet (a ring's or a progress's track): the mark at this light
     static let unlit = 0.2
 }
 
@@ -121,7 +155,7 @@ enum Light {
     static let passStep = 0.09
 }
 
-/// The one count badge: the theme's ink on a capsule (white on red, mostly). Red when it's yours
+/// The one count badge, filled (lit): the theme's ink on a capsule (white on red, mostly). Red when it's yours
 /// to see to ("@2" mentions of you, what needs you), else the accent for what's new ("3", "3 new").
 struct CountBadge: View {
     let text: String
@@ -130,7 +164,7 @@ struct CountBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(tone == Tone.needsYou ? Tone.alertInk : Tone.ink)
+            .font(.mono(.caption2).weight(.bold)).foregroundStyle(tone == Tone.needsYou ? Tone.alertInk : Tone.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(tone, in: Capsule())
             .fixedSize()
@@ -162,11 +196,24 @@ struct UnreadDot: View {
 
 extension View {
     /// The one status card (results, decisions, agents working, auto-sync): a light tint of what
-    /// it's about, a border, the card radius. Quiet once it's settled (an answered decision).
-    func statusCard(_ tone: Color, quiet: Bool = false) -> some View {
+    /// it's about, a border, the card radius. Quiet once it's settled (an answered decision). Lit when it waits on
+    /// you (brand v2): Needs you's stronger tint and edge (Fill.needsCard, .needsEdge), as NeedsYouLit.
+    func statusCard(_ tone: Color, quiet: Bool = false, lit: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-        return background(tone.opacity(quiet ? Fill.card / 2 : Fill.card), in: shape)
-            .overlay(shape.stroke(tone.opacity(quiet ? Fill.edge / 2 : Fill.edge)))
+        return background(lit ? tone.opacity(Fill.needsCard) : tone.opacity(quiet ? Fill.card / 2 : Fill.card), in: shape)
+            .overlay(shape.stroke(lit ? tone.opacity(Fill.needsEdge) : tone.opacity(quiet ? Fill.edge / 2 : Fill.edge)))
+    }
+}
+
+/// Lit (brand v2): what waits on you, tinted red with a red edge. Behind the Needs you card (`Radius.card`) and its rows
+/// in a list (`Radius.control`).
+struct NeedsYouLit: View {
+    var radius: CGFloat = Radius.card
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        shape.fill(Tone.needsYou.opacity(Fill.needsCard))
+            .overlay(shape.strokeBorder(Tone.needsYou.opacity(Fill.needsEdge)))
     }
 }
 
@@ -184,9 +231,10 @@ extension View {
 }
 
 extension View {
-    /// A prominent button on the theme's accent with its ink. Disabled, or in a window that isn't in front (where the
-    /// Mac draws the bezel grey, not in the accent), the label is the system's: ink on that grey (white by day) hid
-    /// it, as New Thread's Post until there was a title, and an empty channel's Start a Thread behind other windows.
+    /// The primary button (brand v2): the theme's highlight (white by night, black by day) with the sky's colour as
+    /// its text, never the accent. Disabled, or in a window that isn't in front (where the Mac draws the bezel grey),
+    /// the label is the system's: the sky's colour on that grey hid it, as New Thread's Post until there was a title,
+    /// and an empty channel's Start a Thread behind other windows.
     func inkButton() -> some View { modifier(InkButton()) }
 }
 
@@ -197,7 +245,7 @@ private struct InkButton: ViewModifier {
     #endif
 
     func body(content: Content) -> some View {
-        content.buttonStyle(.borderedProminent).foregroundStyle(style)
+        content.buttonStyle(.borderedProminent).tint(Tone.highlight).foregroundStyle(style)
     }
 
     private var style: AnyShapeStyle {
@@ -205,7 +253,7 @@ private struct InkButton: ViewModifier {
         #if os(macOS)
         if active == .inactive { return AnyShapeStyle(.primary) }
         #endif
-        return AnyShapeStyle(Tone.ink)
+        return AnyShapeStyle(SkyEdge.topEdge)       // the sky's own colour: black by night, white by day
     }
 }
 

@@ -64,6 +64,12 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Machines.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/KeepAwake.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/KeepAwakeModel.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/KeepAwakeFixtures.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/SpawnCard.swift
       - path: ../ios/MessageBoard/Support/Commands.swift
         group: Shared
@@ -145,6 +151,12 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
+      # brand v2's type (MB-800): Geist for every text style, and the faces as a folder in the app (ATSApplicationFontsPath)
+      - path: ../ios/MessageBoard/Support/Type.swift
+        group: Shared
+      - path: ../ios/Fonts
+        type: folder
+        buildPhase: resources
       - path: ../ios/MessageBoard/Support/Dots.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Looks.swift
@@ -335,6 +347,8 @@ targets:
         LSApplicationCategoryType: public.app-category.social-networking
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: Aurelio AI
+        # brand v2's type (MB-800): the faces in Contents/Resources/Fonts (ios/Fonts)
+        ATSApplicationFontsPath: Fonts
         NSAppTransportSecurity:
           # a local board talks plain HTTP to the Mac; the Hetzner server uses HTTPS
           NSAllowsArbitraryLoads: true
@@ -401,6 +415,8 @@ targets:
       - path: ../ios/MessageBoardTests/Today
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/ThemeTests.swift
+      # the app's text styles as the tests' own, so `.font(.headline)` isn't ambiguous there (MB-800; shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/TypeShadows.swift
       # keys.toml, triggers and yours over the defaults (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/KeysTests.swift
       # the Call button, its picker, ⇧⌘H, the card and the bar, and their renders (VOICE-16; shared with the iOS tests)

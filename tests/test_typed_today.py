@@ -175,7 +175,7 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
     assert cards == {"name": "needs_you", "list": {"style": "STYLE_CARDS", "items": [{
         "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": scene["id"], "name": "scene"},
-        "at": s["asked"]["created_at"].replace("+00:00", "Z"), "icon": "hand.point.up.left.fill", "tone": "TONE_WARN",
+        "at": s["asked"]["created_at"].replace("+00:00", "Z"), "icon": "hand.point.up.left.fill", "tone": "TONE_BAD",
         "badge": "Decision", "context": "#general", "note": "1. SDXL   2. FLUX",
         "link": f"messageboard://thread/{thread}?post={post}",
         "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}]}}

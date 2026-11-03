@@ -130,7 +130,7 @@ struct MarketplacePage: View {
                             .accessibilityIdentifier("market-installed")
                     case .update(let from, let to):
                         Button("Update to \(to)") { Task { await store.update(card, model: model) } }
-                            .buttonStyle(.borderedProminent)
+                            .inkButton()
                             .disabled(!canEdit)
                             .accessibilityIdentifier("market-update")
                         Text("You have \(from)").font(.caption).foregroundStyle(.secondary)
@@ -174,7 +174,7 @@ struct MarketplacePage: View {
             install(card, target)
         }
         .menuStyle(.button)
-        .buttonStyle(.borderedProminent)
+        .inkButton()
         .fixedSize()
         .disabled(!enabled)
         .accessibilityLabel(target.isAll ? "Install \(card.name) on every machine" : "Install \(card.name) on \(ExtensionList.list(target.names))")
@@ -299,7 +299,7 @@ struct MarketplacePage: View {
                 Text(d.keywords.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             }
             if let line = d.card.install, !line.isEmpty {
-                Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                Text(line).font(.mono(.caption)).textSelection(.enabled)
                     .padding(Space.s)
                     .background(RoundedRectangle(cornerRadius: Radius.chip).fill(Color.primary.opacity(0.05)))
             }

@@ -205,7 +205,7 @@ struct WorkflowPhoneGraph: View {
             MarkLoader().controlSize(.small).frame(maxWidth: .infinity)
         } else {
             Text(verbatim: editor.loadedText.isEmpty ? " " : editor.loadedText)
-                .font(.callout.monospaced())
+                .font(.mono(.callout))
                 .textSelection(.enabled)
                 .padding(Space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)

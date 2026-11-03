@@ -107,8 +107,8 @@ struct TodayRing: View {
             RingSquare(most: ringSize) {
                 ZStack {
                     DotRing(fill: fill, tone: tone)           // 24 dots (brand v1, thread 7991 [8906])
-                    (Text(value) + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
-                        .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
+                    (Text(value) + Text(of.map { "/\($0)" } ?? "").font(.title3).foregroundStyle(.secondary))
+                        .font(.largeTitle.weight(.regular).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
                 }
             }
@@ -352,7 +352,7 @@ struct TodayContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
-                .font(.caption.weight(.semibold)).kerning(1).foregroundStyle(.secondary)
+                .typeStyle(.label).foregroundStyle(.secondary)
             ForEach(sections, id: \.section.id) { s in
                 if s.section.isCore {
                     TodaySectionView(section: s.section, blocks: s.blocks, problems: s.problems)
@@ -425,12 +425,12 @@ struct TodaySectionView: View {
             if let title = section.title {
                 if let list, list.limit != nil {
                     HStack {
-                        Text(title).font(.headline)
+                        Text(title).typeStyle(.label)     // NEEDS YOU, AGENTS, MACHINES
                         Spacer()
                         Text("\(list.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text(title).font(.headline)
+                    Text(title).typeStyle(.label)
                 }
             }
             ForEach(blocks) { PaneBlockView(block: $0) }
@@ -694,7 +694,7 @@ struct TodayDoneRow: View {
             Spacer(minLength: Space.s)
             if let at {
                 Text(at.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, Space.xs)
@@ -728,7 +728,7 @@ struct TodayClosedRow: View {
             }
             if let at {
                 Text(at.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.mono(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, Space.xs)
@@ -784,7 +784,7 @@ struct WorkingNowSheet: View {
                             }
                             Spacer(minLength: Space.s)
                             RefLink(RefTarget.run(run.id).url) {      // how long and how far: the run itself
-                                Text(run.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Text(run.detail).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                             #if os(macOS)
                             .help("Open the run")

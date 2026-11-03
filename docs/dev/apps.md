@@ -599,8 +599,8 @@ picked / dropped / pasted file
    │                 POST /api/uploads/{id}/complete (409: parts missing → another round)
    │     otherwise → PUT /api/uploads/{id}?offset=… in 4 MB chunks, then …/complete
    │
-   ├─ POST /api/attachments {name, kind, files: [{role, sha256, name, mime, size, width, height, duration}]}
-   │     → CreatedAttachment {id, version_id}
+   ├─ POST /v1/workspaces/{ws}/files {name, kind, renditions: [{role, sha256, name, mime, width, height, duration}]}
+   │     → File {id, latest}
    └─ on send: POST /api/threads/{id}/posts {body, attachments: [{asset_id, version_id}]}
 ```
 

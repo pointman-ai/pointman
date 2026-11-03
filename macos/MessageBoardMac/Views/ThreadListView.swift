@@ -356,13 +356,13 @@ struct ThreadRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(thread.title)
-                        .fontWeight(thread.unread > 0 ? .semibold : .regular)
+                        .font(.headline.weight(thread.unread > 0 ? .semibold : .regular)).tracking(TypeStyle.headline.kern)
                         .lineLimit(2)
                         .neonGlow(.titles, when: thread.unread > 0)   // in a list, only unread ones glow
                         .accessibilityLabel(label)             // the whole row, shown or not
                     Spacer(minLength: 6)
                     ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
-                    Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(thread.lastPostAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                         .accessibilityHidden(true)             // in the label
                 }
                 if let sync = thread.sync {
@@ -375,7 +375,7 @@ struct ThreadRow: View {
                     Spacer(minLength: 0)
                     if showsDetails {
                         Group {
-                            Text("#\(String(thread.id))").monospacedDigit()
+                            Text("#\(String(thread.id))").font(.mono(.caption))
                             if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                             if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                         }
@@ -676,6 +676,12 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .contextMenu {
+                        Button("Keep Awake Settings…") {                // MB-782: its page in Settings › Machines
+                            MachineSettingsNav.shared.open(m.machine)
+                            SettingsNav.shared.open(.machines, item: SettingsItem.machines.id)
+                        }
+                    }
                     .id("machine-\(MachineNames.shared.name(m.machine))")
                 }
             }
@@ -891,7 +897,7 @@ struct NeedsYouListView: View {
                 Group {
                     switch entry {
                     case .post(let item):
-                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
+                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection, lit: true, again: { open(item) })
                             .refTargets("\(item.message.author?.name ?? "Someone")'s post", Self.refs(item), live: selection == entry.id)
                             .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):
@@ -1027,6 +1033,8 @@ struct NeedsYouListView: View {
 }
 
 struct InboxRow: View {
+    /// who you are: a mention of you in the post is red, as in the thread
+    @Environment(AppModel.self) private var model: AppModel?
     let item: InboxItem
     let channel: String
 
@@ -1050,15 +1058,15 @@ struct InboxRow: View {
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary).fixedSize()
                     if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
-                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
+                    (Text(title) + Text(" ") + Text("#\(item.threadId ?? m.threadId ?? m.id)").font(.mono(.body)).foregroundStyle(.secondary))
                         .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(BoardSearch.flatten(m.body))).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(BoardSearch.flatten(m.body), me: model?.me?.handle)).foregroundStyle(.secondary))
                     .font(.callout).lineLimit(2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")

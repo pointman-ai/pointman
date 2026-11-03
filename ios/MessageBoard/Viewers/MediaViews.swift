@@ -63,7 +63,7 @@ struct AudioScrubber: View {
             }
             .frame(height: 110)
             HStack {
-                Text(Fmt.timecode(player.time)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.time)).font(.mono(.caption))
                 Spacer()
                 Button { player.seek(max(0, player.time - 5)) } label: { Image(systemName: "gobackward.5") }
                 Button { player.toggle() } label: {
@@ -71,7 +71,7 @@ struct AudioScrubber: View {
                 }
                 Button { player.seek(min(player.duration, player.time + 5)) } label: { Image(systemName: "goforward.5") }
                 Spacer()
-                Text(Fmt.timecode(player.duration)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.duration)).font(.mono(.caption))
             }
             .foregroundStyle(.primary)
         }
@@ -485,7 +485,7 @@ struct DocumentViewer: View {
                             if file.fileExtension == "md" {          // as a post's words: its refs, @names and links open (MB-660)
                                 Text(MessageText.attributed(piece)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                             } else {
-                                Text(piece).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                                Text(piece).font(.mono(.footnote)).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }

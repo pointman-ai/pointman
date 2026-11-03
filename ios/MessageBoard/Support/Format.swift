@@ -644,15 +644,16 @@ private struct Clickable: ViewModifier {
     }
 }
 
-/// @mentions of you stand out from the rest (those are only bold): tinted, as in Slack.
+/// @mentions of you stand out from the rest (those are only bold): tinted, as in Slack, in Needs you's red (brand v2: a
+/// mention of you asks for you; Fill.mention). A run of text has no edge, so it's the tint and the colour alone.
 enum MentionsOfYou {
     static func highlight(_ text: inout AttributedString, me: String) {
         var from = text.startIndex
         while from < text.endIndex, let r = text[from...].range(of: "@" + me, options: .caseInsensitive) {
             let next = r.upperBound < text.endIndex ? text.characters[r.upperBound] : " "
             if !(next.isLetter || next.isNumber || next == "_" || next == "-") {   // not @james in @jamesbot
-                text[r].backgroundColor = Color.accentColor.opacity(0.18)
-                text[r].foregroundColor = Color.accentColor
+                text[r].backgroundColor = Tone.needsYou.opacity(Fill.mention)
+                text[r].foregroundColor = Tone.needsYou
             }
             from = r.upperBound
         }
@@ -666,7 +667,7 @@ enum InlineCode {
     static func mark(_ text: inout AttributedString) {
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
             text[run.range].backgroundColor = Color.primary.opacity(0.12)
-            text[run.range].font = .callout.monospaced()     // a step down: monospaced letters read bigger than the words
+            text[run.range].font = .mono(.callout).weight(.regular)   // a step down: monospaced letters read bigger than the words
         }
     }
 }

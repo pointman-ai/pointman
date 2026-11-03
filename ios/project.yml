@@ -54,6 +54,10 @@ targets:
       - path: ../settings
         type: folder
         buildPhase: resources
+      # Geist and Geist Mono (brand v2, MB-800; Support/Type.swift): a folder in the app, its faces in UIAppFonts
+      - path: Fonts
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession
@@ -81,8 +85,18 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
-          UIColorName: LaunchBackground      # the sky's: Dawn's cream by day, Pulse's ink by night
+          UIColorName: LaunchBackground      # the sky's: Day's white by day, Night's black by night (brand v2)
         UIApplicationSupportsIndirectInputEvents: true
+        # brand v2's type (MB-800): the faces in Fonts/, which Support/Type.swift sets every text style in
+        UIAppFonts:
+          - Fonts/Geist-Regular.ttf
+          - Fonts/Geist-Medium.ttf
+          - Fonts/Geist-SemiBold.ttf
+          - Fonts/Geist-Bold.ttf
+          - Fonts/GeistMono-Regular.ttf
+          - Fonts/GeistMono-Medium.ttf
+          - Fonts/GeistMono-SemiBold.ttf
+          - Fonts/GeistMono-Bold.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

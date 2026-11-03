@@ -54,6 +54,8 @@ struct SettingsPageContent: View {
             #else
             MarketplaceSection()
             #endif
+        case .machines:
+            MachineSettingsContent()
         case .security:
             MachinesSection()
             VaultSection()

@@ -373,7 +373,7 @@ struct SecretChip: View {
         Button(action: reveal) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(tint)
-                Text(name).font(.callout.monospaced().weight(.semibold)).lineLimit(1).fixedSize()   // the reason wraps, not the name
+                Text(name).font(.mono(.callout).weight(.semibold)).lineLimit(1).fixedSize()   // the reason wraps, not the name
                 trailing
             }
             .padding(.horizontal, 9).padding(.vertical, 4)
@@ -464,7 +464,7 @@ struct SecretChip: View {
             HStack(spacing: 6) {
                 Image(systemName: "lock.open.fill").font(.caption.weight(.semibold)).foregroundStyle(Tone.warm)
                 RefLink(Ref.secret(name)) {                      // the vault, at it (MB-660)
-                    Text(name).font(.callout.monospaced().weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(name).font(.mono(.callout).weight(.semibold)).lineLimit(1).truncationMode(.middle)
                 }
                 .help("Open \(name) in the vault")
                 Spacer(minLength: 8)
@@ -485,7 +485,7 @@ struct SecretChip: View {
                 .accessibilityIdentifier("secret-hide")
             }
             Text(Self.breakable(value))                           // copied with Copy, as it is
-                .font(.callout.monospaced())
+                .font(.mono(.callout))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("secret \(name)")
@@ -607,7 +607,7 @@ struct SecretDots: View {
     }
 
     private func canvas(at time: Double?) -> some View {
-        let follower = Brand.follower(scheme), lead = Brand.lead(scheme)
+        let follower = Brand.mark(scheme), lead = follower
         return Canvas { context, size in
             let r = dot / 2, step = dot * 5 / 3
             for i in 0..<Self.count {

@@ -454,7 +454,7 @@ struct StatView: View {
         VStack(alignment: .leading, spacing: 4) {
             if let row, let yi = spec.column(e.y) {
                 Text(ChartFormat.cell(row[yi], e.y))
-                    .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .font(.largeTitle).monospacedDigit()
                 Text(spec.column(e.label).map { row[$0].display } ?? e.y?.title ?? "")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let fields = spec.tooltip?.fields, !fields.isEmpty {

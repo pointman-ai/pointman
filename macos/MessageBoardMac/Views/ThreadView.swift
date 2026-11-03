@@ -542,7 +542,7 @@ struct ThreadView: View {
             // a call here (VOICE-16, CallStart.swift): Call and its picker, Join, or the call's time; not in an archived one
             if archive == nil || CallButtonState(thread: threadId, calls: model.callPlace) != .start {
                 CallButton(thread: threadId, posts: posts, picking: $callPicking)
-                    .buttonStyle(.bordered).controlSize(.small).fixedSize()
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -555,7 +555,7 @@ struct ThreadView: View {
     private func titleWords(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !(inPanel && bar == .always) {                    // a strip that's always there has it
-                Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
+                Text(t.title).font(.title2.bold()).tracking(TypeStyle.title2.kern).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
             }
             // each piece whole, onto the next line where they don't fit: as separate texts in a narrow panel each wrapped
             // on its own ("board-" over "eng", "13" over "replies"). (One line cut short would hold the window wider:
@@ -655,7 +655,7 @@ struct ThreadView: View {
             Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Auto-synced from the Mac").font(.callout.weight(.semibold))
-                Text(sync.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                Text(sync.path).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                     .textSelection(.enabled)
             }
             Spacer()
@@ -663,9 +663,9 @@ struct ThreadView: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (sync.path as NSString).expandingTildeInPath)])
                 }
-                .controlSize(.small)
+                .controlSize(.small).font(.smallControl)
             }
-            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
+            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small).font(.smallControl)
         }
         .padding(10)
         .statusCard(Tone.working)

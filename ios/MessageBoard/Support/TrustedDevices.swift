@@ -570,7 +570,7 @@ struct DeviceRow: View {
                 if device.current { Text("This device").font(.caption).foregroundStyle(.secondary) }
             }
             .font(.callout)
-            Text(DeviceJoin.plain(device.fingerprint)).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(DeviceJoin.plain(device.fingerprint)).font(.mono(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             if device.state != nil {
                 Label(net.stateLine(device), systemImage: device.isIn ? "checkmark.shield" : "hourglass")
                     .font(.caption).foregroundStyle(device.isIn ? Tone.done : Tone.needsYou)

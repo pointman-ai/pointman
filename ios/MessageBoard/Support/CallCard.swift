@@ -344,7 +344,7 @@ struct CallBar: View {
                             LiveDot(live: call.phase == .live)
                             Text(title(call)).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Spacer(minLength: Space.xs)
-                            Text(call.length(now: context.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(call.length(now: context.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                         }
                     }
                     Text(call.phase == .starting ? "Starting…" : CallWords.speaking(call, calls.speaking, model: model))

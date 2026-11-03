@@ -425,7 +425,7 @@ struct PinnedRow: View {
                     Image(systemName: pin.side ? "pin.circle.fill" : "pin.fill").font(.caption2).foregroundStyle(Tone.pinned)
                     author { Text(pin.authorName).font(.subheadline.weight(.semibold)).lineLimit(1) }
                     Spacer(minLength: 4)
-                    Text(Fmt.ago(pin.pinnedAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(Fmt.ago(pin.pinnedAt)).font(.mono(.caption)).foregroundStyle(.secondary).fixedSize()
                 }
                 if pin.missing {
                     Text("Deleted post").italic().foregroundStyle(.secondary)

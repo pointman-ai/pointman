@@ -62,7 +62,7 @@ struct TimelineStrip: View {
                 let rect = CGRect(x: x(clip.start), y: y, width: max(1, x(clip.end) - x(clip.start) - 0.5), height: h)
                 ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(base.opacity(i.isMultiple(of: 2) ? 0.9 : 0.7)))
                 if track.type == "video", rect.width > 40 {
-                    ctx.draw(Text(clip.name).font(.system(size: 8)).foregroundStyle(.white.opacity(0.85)),
+                    ctx.draw(Text(clip.name).font(.sans(size: 8)).foregroundStyle(.white.opacity(0.85)),
                              in: rect.insetBy(dx: 3, dy: 3))
                 }
             }

@@ -212,7 +212,6 @@ DELETE /api/messages/1   (not the author)
 | GET | `/api/assets/{id}` | member | | Asset + `versions: [Version]` (newest first) + `notes: [Note]` |
 | DELETE | `/api/assets/{id}` | person or daemon | | `{deleted, freed_bytes}`. Its notes, attachments, versions, files and now-unused blobs go too. |
 | GET | `/api/assets/{id}/messages` | member | | `[Message + channel_title]`: where the file came up |
-| POST | `/api/attachments` | member | `{name, kind, files: [FileIn], caption?, meta?}`. The blobs must be uploaded first. | Asset + `version_id`, in project `board` |
 | GET | `/api/notes` | member | `asset_id`, `open` (bool), `since` (`updated_at`, ascending), `include_deleted`, `limit` ≤5000 (500) | `[Note]` |
 | POST | `/api/assets/{id}/notes` | member | `{body, version_id?, timecode?, x?, y?}`. An @mention also posts it on the board. | Note |
 | PATCH | `/api/notes/{id}` | member | `{body?, resolved?}` | Note |

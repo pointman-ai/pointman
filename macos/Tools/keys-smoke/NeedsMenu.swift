@@ -174,7 +174,9 @@ private struct NeedsMenuTransport: ClientTransport {
     let window = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 560, height: 620),
                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    // on the theme's sky, as its panel puts it (PanelsView): bare, the shots showed the system's list background
     window.contentView = NSHostingView(rootView: NeedsYouListView(asked: Binding(get: { ask.on }, set: { ask.on = $0 }))
+        .paneBackdrop(.sky)
         .overlay(alignment: .bottom) { NeedsUndoToast() }
         .animation(.smooth, value: model.needsPending)
         .environment(model).environment(nav).lookScheme())

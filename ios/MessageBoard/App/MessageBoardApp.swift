@@ -15,6 +15,7 @@ struct MessageBoardApp: App {
         Perf.start("launch")                          // until the first screen has content (MB-199)
         Requests.shared.clicked("launch", for: 15)    // each launch request, as CLICKREQ lines (as on the Mac)
         FrameClock.watchResumes()                     // and coming back to the front (PERF resume)
+        TypeStyle.styleBars()                         // navigation bars' titles in Geist (Type.swift)
     }
 
     var body: some Scene {

@@ -161,7 +161,7 @@ struct OutgoingRow: View {
                     }
                     .clickable()
                     #if os(macOS)
-                    .controlSize(.small)
+                    .controlSize(.small).font(.smallControl)
                     #endif
                     .padding(.top, 2)
                 }

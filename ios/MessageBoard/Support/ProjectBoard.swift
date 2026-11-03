@@ -814,7 +814,7 @@ struct ProjectKey: View {
 
     var body: some View {
         Text(key)
-            .font(.system(size: size * (key.count > 2 ? 0.28 : 0.34), weight: .bold, design: .rounded))
+            .font(.sans(size: size * (key.count > 2 ? 0.28 : 0.34), weight: .bold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
             .background(tint.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
@@ -963,7 +963,7 @@ struct PersonAvatar: View {
             .fill(tint.gradient)
             .frame(width: size, height: size)
             .overlay {
-                Text(person.initials).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(.white)
+                Text(person.initials).font(.sans(size: size * 0.38, weight: .semibold)).foregroundStyle(.white)
                 if let url = person.avatar {
                     AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { Color.clear }
                         .frame(width: size, height: size)

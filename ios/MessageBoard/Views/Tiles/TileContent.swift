@@ -459,7 +459,7 @@ struct TerminalTile: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .frame(minHeight: 36)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .accessibilityIdentifier("terminal-reopen")
                 }
                 TerminalMachines { take($0) }

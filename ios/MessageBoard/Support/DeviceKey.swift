@@ -350,7 +350,7 @@ struct ThisDeviceSection: View {
             Section {
                 if let fingerprint {
                     LabeledContent("Fingerprint") {
-                        Text(fingerprint).font(.body.monospaced()).textSelection(.enabled)
+                        Text(fingerprint).font(.mono(.body)).textSelection(.enabled)
                     }
                     .settingStop(SettingsItem.thisDevice.id)
                     .accessibilityIdentifier("device-fingerprint")

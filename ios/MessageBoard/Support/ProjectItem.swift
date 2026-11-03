@@ -144,7 +144,7 @@ struct ProjectItemView: View {
                 #endif
             }
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("Activity").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                Text("Activity").typeStyle(.label).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 Rectangle().fill(.quaternary).frame(height: 1)
             }
@@ -361,7 +361,7 @@ struct ProjectItemView: View {
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+            Text(title).typeStyle(.label).foregroundStyle(.secondary)
                 .padding(.horizontal, Space.xs)
                 .accessibilityAddTraits(.isHeader)
             content()
@@ -808,8 +808,7 @@ struct TaskPostsSection: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(TaskPosts.title(item.postCount ?? 0)).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                .textCase(.uppercase)
+            Text(TaskPosts.title(item.postCount ?? 0)).typeStyle(.label).foregroundStyle(.secondary)
                 .padding(.horizontal, Space.xs)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
@@ -858,7 +857,7 @@ struct TaskPostsSection: View {
                         Text(e.message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text("in \(e.threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: Space.xs)
-                        Text(Fmt.ago(e.message.createdAt)).font(.caption).foregroundStyle(.tertiary).fixedSize()
+                        Text(Fmt.ago(e.message.createdAt)).font(.mono(.caption)).foregroundStyle(.tertiary).fixedSize()
                     }
                     Text(Replies.quoteText(Replies.quote(of: e.message))).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(2).multilineTextAlignment(.leading)

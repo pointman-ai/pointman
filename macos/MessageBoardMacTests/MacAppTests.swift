@@ -169,7 +169,7 @@ final class PinnedLinksTests: XCTestCase {
                 PinChips(pins: pins) { _ in }      // PinnedLinks scrolls them, which ImageRenderer can't draw
             }
             .padding(16).frame(width: 520, alignment: .leading)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -191,7 +191,7 @@ final class PillRenderTests: XCTestCase {
         for scheme in [ColorScheme.dark, .light] {
             let view = PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
                 .font(.body).frame(width: 640, alignment: .leading).padding(16)
-                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.nsImage)
@@ -400,7 +400,7 @@ final class MacAppTests: XCTestCase {
             }
             .frame(width: 560)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -411,7 +411,7 @@ final class MacAppTests: XCTestCase {
             RunStep(at: now - 80 * 60, activity: "Writing GanttChart.swift", steps: 18),
             RunStep(at: now - 40 * 60, activity: "Building for the simulator", steps: 33),
             RunStep(at: now - 24 * 60, activity: "Running UI tests", steps: 41)])
-            .environment(model).background(Color(white: 0.12)).environment(\.colorScheme, .dark)
+            .environment(model).background(Color.black).environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: history)
         renderer.scale = 2
         let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -443,7 +443,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(set.summary, "2 late · 1 stuck · 2 waiting · 2 working")
         func shoot(_ name: String, _ view: some View, _ scheme: ColorScheme) throws {
             let framed = view.padding(.vertical, 8).frame(width: 340).environment(model)
-                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: framed)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -733,7 +733,7 @@ final class ReadPlaceTests: XCTestCase {
             }
             .frame(width: 560, alignment: .leading).padding(.vertical, 8)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -780,7 +780,7 @@ final class PostShapeTests: XCTestCase {
             }
             .frame(width: 640, alignment: .leading).padding(.vertical, 8)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -880,7 +880,7 @@ final class PostTableTests: XCTestCase {
             }
             .frame(width: width, alignment: .leading).padding(.vertical, 8)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -1204,6 +1204,8 @@ final class SidebarFoldTests: XCTestCase {
         for (name, id) in themes {
             let theme = try XCTUnwrap(ThemeRegistry.shared.theme(id), id)
             let accent = theme.hues.accent
+            TypeLook.shared.use(theme.font)                       // its type in every style (Type.swift), as lookPalette sets it
+            defer { TypeLook.shared.use(nil) }
             for style in PaneStyle.allCases {
                 let rows = VStack(alignment: .leading, spacing: 0) {
                     Text(name == "hackerman" ? "board-eng" : "UI/UX").font(.title3.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 10)
@@ -1453,15 +1455,17 @@ final class DecisionTests: XCTestCase {
         answered["answer"] = ["member_id": 9, "handle": "james", "choice": 1, "text": "FLUX on this Mac",
                               "at": 1_790_000_100, "message_id": 1201]
         let cards = try [open, others, answered].map { try message($0) }
-        let view = VStack(alignment: .leading, spacing: 12) {
-            ForEach(cards, id: \.decision) { m in DecisionCard(message: m, decision: m.decision!) }
+        for scheme in [ColorScheme.light, .dark] {     // on Day's and Night's skies (brand v2), for render-from-log.py
+            let view = VStack(alignment: .leading, spacing: 12) {
+                ForEach(cards, id: \.decision) { m in DecisionCard(message: m, decision: m.decision!) }
+            }
+            .padding(16).frame(width: 560).environment(model)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("decision-cards-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
         }
-        .padding(16).frame(width: 560).environment(model).background(Color.white).environment(\.colorScheme, .light)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        print("render-png-base64 decision-cards:", png.base64EncodedString())
     }
 }
 
@@ -2362,7 +2366,7 @@ final class SearchTests: XCTestCase {
             }.padding(.vertical, 8).frame(width: 360)
             for (name, view) in [("search-jump", AnyView(jump)), ("search-list", AnyView(list))] {
                 let content = view.environment(model).environment(Navigator())
-                    .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                    .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
                 let renderer = ImageRenderer(content: content)
                 renderer.scale = 2
                 let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -2501,7 +2505,7 @@ final class NodesTests: XCTestCase {
                 ForEach(machines) { MachineNodesRow(machine: $0); Divider() }
             }
             .padding(16).frame(width: 380, alignment: .leading)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -2615,7 +2619,7 @@ final class BoardV1Tests: XCTestCase {
                 ForEach(apps, id: \.id) { SignedInAppRow(app: $0) {}; Divider() }
             }
             .padding(16).frame(width: 440, alignment: .leading)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -2696,7 +2700,7 @@ final class ExtensionsSettingsTests: XCTestCase {
                 ForEach(rows, id: \.id) { ExtensionRow(ext: $0, canEdit: true, machines: ["studio", "nixos"]); Divider() }
             }
             .padding(16).frame(width: 460, alignment: .leading).environment(AppModel())
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
