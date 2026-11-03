@@ -483,8 +483,8 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
     if !sessions::valid_handle(&handle) {
         return Err(format!("{handle:?} isn't a handle this node runs"));
     }
-    let thread = p.thread.as_option().and_then(|t| jobs::id_number(&t.id));
-    let thread = thread.and_then(|t| u64::try_from(t).ok()).ok_or("no thread")?;
+    let thread = p.channel.as_option().and_then(|c| jobs::id_number(&c.id));
+    let thread = thread.and_then(|t| u64::try_from(t).ok()).ok_or("no channel")?;
     let person = person_of(p.person.as_option());
     let folder = p.folder.filter(|f| !f.is_empty()).ok_or("no folder")?;
     let client = p.client.clone().unwrap_or_else(|| crate::clientspec::DEFAULT.to_string());
@@ -1458,7 +1458,7 @@ impl Waker {
                     agent: crate::members::member(handle).into(),
                     client: last.map(|l| l.client.clone()),
                     session_id: session_id.clone(),
-                    thread: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::thread_id(t as i64)).into(),
+                    channel: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::channel_id(t as i64)).into(),
                     folder: last.map(|l| l.folder.clone()).filter(|f| !f.is_empty()),
                     ..Default::default()
                 }))
@@ -3030,7 +3030,7 @@ mod tests {
     use super::*;
 
     fn wake_params() -> Value {
-        json!({"run_id": 512, "handle": "scene", "thread": 1229, "folder": "/tmp", "client": "claude",
+        json!({"run_id": 512, "handle": "scene", "channel": 1229, "folder": "/tmp", "client": "claude",
                "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
                "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
                "prompt": "You are @scene on the Message Board"})

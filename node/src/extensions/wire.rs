@@ -12,8 +12,8 @@ use serde_json::Value;
 
 pub use crate::types::pointman::extension::v1::*;
 pub use crate::types::pointman::v1::{
-    health, CommandRef, MachineRef, MemberRef, PaneContent, PaneContext, PaneEdit, PaneInput, PaneRef, PostRef, RunRef,
-    SignInRef, ThreadRef,
+    health, ChannelRef, CommandRef, MachineRef, MemberRef, PaneContent, PaneContext, PaneEdit, PaneInput, PaneRef, PostRef,
+    RunRef, SignInRef,
 };
 
 /// A message read from standard JSON: a field it doesn't know is skipped, and so is an enum value (it reads as the
@@ -350,7 +350,7 @@ pub fn input_json(i: &PaneInput) -> Value {
     Value::Object(o)
 }
 
-// ---- References (TYPES-20): the node holds a pane's, a command's and a run's id as its text, a thread's and a post's
+// ---- References (TYPES-20): the node holds a pane's, a command's and a run's id as its text, a channel's and a post's
 // as its number, a person or agent by handle (a MemberRef's name)
 
 pub fn pane_id(id: &str) -> PaneRef {
@@ -379,13 +379,13 @@ pub fn handle_of(m: &MemberRef) -> Option<&str> {
     Some(m.name.as_str()).filter(|n| !n.is_empty())
 }
 
-/// `thr_5918`, the thread's number.
-pub fn thread_number(t: &ThreadRef) -> Option<i64> {
-    t.id.strip_prefix("thr_")?.parse().ok().filter(|n| *n > 0)
+/// `ch_5918`, the channel's number.
+pub fn channel_number(c: &ChannelRef) -> Option<i64> {
+    c.id.strip_prefix("ch_")?.parse().ok().filter(|n| *n > 0)
 }
 
-pub fn thread_id(n: i64) -> ThreadRef {
-    ThreadRef { id: format!("thr_{n}"), ..Default::default() }
+pub fn channel_id(n: i64) -> ChannelRef {
+    ChannelRef { id: format!("ch_{n}"), ..Default::default() }
 }
 
 pub fn post_id(n: i64) -> PostRef {

@@ -98,7 +98,7 @@ class EngineTests(unittest.TestCase):
         self.engine = Engine(self.host, {"filler_after_s": 0.2},
                              tts=lambda text, voice, speed: np.zeros(480 * 5 * len(text.split()), dtype=np.int16),
                              stt=lambda audio: (self.spoken, 12.0), vad=Vad, decoder=Decoder, encoder=Encoder())
-        self.engine.start("call-1", "thr_1", ["research"])
+        self.engine.start("call-1", "ch_1", ["research"])
         self.engine.seat("call-1", "pane_1", "james")
         self.assertTrue(wait(lambda: self.host.said))
 
@@ -143,7 +143,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.engine.agents_in("call-1"), 2)
 
     def test_agents_invited_before_the_first_seat_join_on_it_and_a_second_seat_joins_nobody(self):
-        self.engine.start("call-2", "thr_2", ["research"])
+        self.engine.start("call-2", "ch_2", ["research"])
         self.engine.invite("call-2", ["design"])
         self.assertEqual(self.host.joined_, ["research"])
         self.engine.seat("call-2", "pane_2", "james")
@@ -249,7 +249,7 @@ class EngineTests(unittest.TestCase):
         host = FakeHost()
         eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480 * 5 * len(t.split()), dtype=np.int16),
                      stt=lambda a: ("hi", 1.0), vad=Vad, decoder=Decoder, encoder=Encoder())
-        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.start("call-2", "ch_2", ["maple", "river"])
         eng.seat("call-2", "pane_1", "james")
         self.assertTrue(wait(lambda: len(host.said) == 2))
         return host, eng
@@ -312,7 +312,7 @@ class EngineTests(unittest.TestCase):
         host, now = FakeHost(), ["hi"]
         eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480 * 2 * len(t.split()), dtype=np.int16),
                      stt=lambda a: (now[0], 1.0), vad=Vad, decoder=Decoder, encoder=Encoder())
-        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.start("call-2", "ch_2", ["maple", "river"])
         eng.seat("call-2", "pane_1", "james")
         self.assertTrue(wait(lambda: len(host.said) == 2))
         c = eng.calls["call-2"]
@@ -375,7 +375,7 @@ class EngineTests(unittest.TestCase):
         host, now = FakeHost(), ["hi"]
         eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480, dtype=np.int16), stt=lambda a: (now[0], 1.0),
                      vad=Vad, decoder=Decoder, encoder=Encoder())
-        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.start("call-2", "ch_2", ["maple", "river"])
         eng.seat("call-2", "pane_1", "james")
         self.assertTrue(wait(lambda: len(host.said) == 2))
         gate, plain = threading.Event(), host.say

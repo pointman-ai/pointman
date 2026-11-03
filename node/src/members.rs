@@ -293,11 +293,11 @@ mod tests {
 
     #[test]
     fn a_commands_members_are_learned() {
-        learn(&json!({"agentWake": {"agent": {"id": "mem_71", "name": "learnt"}, "thread": {"id": "thr_5"},
+        learn(&json!({"agentWake": {"agent": {"id": "mem_71", "name": "learnt"}, "channel": {"id": "ch_5"},
                                     "by": {"name": "nobody"}, "people": [{"id": "mem_72", "name": "other"}]}}));
         assert_eq!(member("learnt").map(|m| m.id), Some("mem_71".into()));
         assert_eq!(member("@other").map(|m| (m.id, m.name)), Some(("mem_72".into(), "other".into())));
-        // a name alone, or a thread's id, isn't one
+        // a name alone, or a channel's id, isn't one
         assert!(member("nobody").is_none());
     }
 }
