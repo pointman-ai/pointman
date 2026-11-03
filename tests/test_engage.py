@@ -160,16 +160,13 @@ def test_closing_twice_counts_once_and_dwell_is_capped_at_the_time_open(env, clo
 
 
 def test_agents_arent_logged(env, clock):
-    c, scene = env["client"], env["scene"]
     t = thread(env, "for the agents @editor", who="james")["id"]
     assert start(env, f"thr_{t}", "list", who="scene").status_code == 403
-    assert c.post("/api/engagements", json={"subject_kind": "thread", "subject_id": t, "source": "list"},
-                  headers=scene).status_code == 403
     assert done(env, t, who="editor").status_code == 200
     assert rows(env, "engagement") == [] and nav(env) == {}
 
 
-def test_a_task_and_the_api_routes(env, clock):
+def test_a_task_and_what_isnt_one(env, clock):
     c, james = env["client"], env["james"]
     c.post(f"{V1}/projects", json={"project": {"key": "EN", "work": {"title": "Engage"}}}, headers=james)
     task = c.post(f"{V1}/tasks", json={"project": {"name": "EN"}, "task": {"work": {"title": "Log it"}}},
@@ -177,18 +174,9 @@ def test_a_task_and_the_api_routes(env, clock):
     visit(env, clock, task["ref"], 40)
     item_id = rows(env, "engagement")[0]["subject_id"]
     assert nav(env)[("item", item_id)] == (1.0, 0.0)
-    # /api: the same, by number
-    t = thread(env)["id"]
-    r = c.post("/api/engagements", json={"subject_kind": "thread", "subject_id": t, "source": "mention"},
-               headers=james)
-    assert r.status_code == 200
-    clock["now"] += 8
-    assert c.post(f"/api/engagements/{r.json()['id']}/close", json={"dwell": 8}, headers=james).json() == {"ok": True}
-    assert nav(env)[("thread", t)] == (1.0, 0.0)
-    assert c.post("/api/engagements", json={"subject_kind": "item", "subject_id": 999, "source": "list"},
-                  headers=james).status_code == 404
-    assert c.post("/api/engagements", json={"subject_kind": "thread", "subject_id": t, "source": "telepathy"},
-                  headers=james).status_code == 422
+    # a task that isn't there, and a source that isn't one
+    assert start(env, "EN-999", "list").status_code == 404
+    assert start(env, task["ref"], "telepathy").status_code == 400
 
 
 def test_a_mention_swiped_done_without_opening_its_thread_is_bad(env, clock):

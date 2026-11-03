@@ -100,7 +100,7 @@ def test_the_canary_workflow_end_to_end(env):
     assert any(i["id"] == woke["id"] and i["workflow"] for i in pending)
 
     ask = wait_of(env, rid)["ask"]
-    r = c.post(f"/api/messages/{ask}/answer", json={"choice": 1}, headers=env["james"])
+    r = c.post(f"/v1/workspaces/ws_1/decisions/post_{ask}:answer", json={"choice": 1}, headers=env["james"])
     assert r.status_code == 200, r.text
     assert run_of(env, rid)["state"] == "queued"
     workflow_runs.run_ready(conn)
@@ -379,7 +379,7 @@ def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(e
     save_as(c, scene, "canary", CANARY.replace("Canary fired", "Canary 2"))
     again = card_of(propose(c, scene, "canary", "james"))
     save_as(c, scene, "canary", CANARY.replace("Canary fired", "Canary 3"))
-    c.post(f"/api/messages/{again}/answer", json={"choice": 1}, headers=env["james"])
+    c.post(f"/v1/workspaces/ws_1/decisions/post_{again}:answer", json={"choice": 1}, headers=env["james"])
     assert conn.execute("SELECT live_revision FROM workflows WHERE name = 'canary'").fetchone()[0] == 1
     assert "has changed since" in conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
     # nothing the drafting agent wrote mentions anyone, every step shows, and asking again settles the last card

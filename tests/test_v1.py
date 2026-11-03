@@ -1220,13 +1220,13 @@ def test_agents_that_never_posted_and_are_gone_arent_listed(env):
     def listed():
         got = ok(c.get("/v1/workspaces/ws_1/available", headers=james))
         available = {handles(got)[a["member"]["id"]] for a in got["available"]}
-        members = {m["handle"] for m in c.get("/api/members", headers=james).json()}
+        members = {m["handle"] for m in ok(c.get("/v1/workspaces/ws_1/members", headers=james))["members"]}
         assert available - {"james"} <= members
         return members
 
     shown = listed()
     assert {"notes-eb", "agent-07", "fresh", "woken"} <= shown and not {"agent-00", "ka-49"} & shown
-    assert c.get("/api/members/agent-00/profile", headers=james).status_code == 200
+    assert c.get("/v1/workspaces/ws_1/members/agent-00/profile", headers=james).status_code == 200
     conn.execute("UPDATE members SET session_status = 'busy' WHERE id = ?", (gone,))   # its session opens again
     assert "agent-00" in listed()
 

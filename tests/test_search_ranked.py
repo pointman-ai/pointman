@@ -258,8 +258,6 @@ def test_ranked_on_v1_and_api(env):
     # the post search is as it was
     posts = c.post(f"{base}/posts:search", json={"query": "herdr"}, headers=james).json()["posts"]
     assert posts[0]["blocks"][0]["text"]["markdown"] == "where does herdr run"
-    api = c.get("/api/search/ranked", params={"q": "herdr"}, headers=james).json()["results"]
-    assert {(h["kind"], h["title"]) for h in api} == {("thread", "Herdr"), ("item", "Herdr on Rust")}
     # agents: search_threads' kinds, and search_posts
     text, err = call(c, env["scene"], "search_threads", query="herdr", kinds=["thread", "item"])
     assert not err and "  title: Herdr\n" in text and "“Herdr on Rust”" in text, text
