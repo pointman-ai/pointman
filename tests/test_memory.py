@@ -11,10 +11,12 @@ from tests.test_typed_mcp import line
 
 
 def a_post(c, who, words: str) -> str:
-    """A new thread in #general, "Memory": its first post."""
-    text, err = call(c, who, "create_thread", channel="#general", title="Memory", blocks=[words])
+    """A post in a new channel, "Memory": its id."""
+    text, err = call(c, who, "create_channel", name="Memory")
     assert not err, text
-    return line(text, "id").replace("thr_", "post_")
+    text, err = call(c, who, "create_post", channel=line(text, "id"), blocks=[words])
+    assert not err, text
+    return line(text, "id")
 
 
 class FakeService:
@@ -57,15 +59,15 @@ DAY = 86400.0
 
 @pytest.fixture
 def b(tmp_path):
-    """A board with James, two agents and two channels: (connection, ids)."""
+    """A board with James, two agents and two channels, in workspace 1: (connection, ids)."""
     path = tmp_path / "board.db"
     db.init(path)
     c = db.connect(path)
     ids = {h: db.ensure_member(c, h, h.title(), kind, None)
            for h, kind in (("james", "human"), ("scene", "agent"), ("editor", "agent"))}
-    ids["eng"] = board.create_channel(c, "board-eng", None, ids["james"])
-    ids["spark"] = board.create_channel(c, "spark", None, ids["james"])
-    ids["ws"] = c.execute("SELECT workspace_id FROM channels WHERE id = ?", (ids["eng"],)).fetchone()[0]
+    ids["ws"] = 1
+    ids["eng"] = board.create_channel(c, ids["ws"], "board-eng", ids["james"])
+    ids["spark"] = board.create_channel(c, ids["ws"], "spark", ids["james"])
     return c, ids
 
 
@@ -79,7 +81,7 @@ def no_recency(**more):
 
 def test_memories_are_their_owners_alone(b):
     conn, i = b
-    post = board.post(conn, i["eng"], i["james"], "Qdrant goes on core", title="Memory")
+    post = board.post(conn, i["eng"], i["james"], "Qdrant goes on core")
     m = memory.create(conn, i["scene"], i["ws"], "  We chose Qdrant for the meaning lane ", "decision", [post])
     row = memory.get(conn, i["scene"], m)
     assert (row["body"], row["kind"], db.loads(row["refs"])) == ("We chose Qdrant for the meaning lane", "decision",
@@ -97,7 +99,7 @@ def test_memories_are_their_owners_alone(b):
     with pytest.raises(board.BoardError, match="at most 4000"):
         memory.create(conn, i["scene"], i["ws"], "x" * 4001)
     # refs: posts the member can see
-    dm = board.dm(conn, [i["james"], i["editor"]])
+    dm = board.open_dm(conn, i["ws"], [i["james"], i["editor"]])
     private = board.post(conn, dm, i["james"], "between us")
     with pytest.raises(board.BoardError, match=f"no post {private} that you can see"):
         memory.create(conn, i["scene"], i["ws"], "a secret", refs=[private])
@@ -117,10 +119,11 @@ def test_memories_are_their_owners_alone(b):
 
 def test_recall_fuses_words_over_posts_and_memories(b):
     conn, i = b
-    root = board.post(conn, i["eng"], i["james"], "where should vectors live?", title="Qdrant on core")
-    before = board.post(conn, i["eng"], i["editor"], "core has 4 GB", thread_id=root)
-    answer = board.post(conn, i["eng"], i["scene"], "Qdrant runs beside Postgres", thread_id=root)
-    after = board.post(conn, i["eng"], i["james"], "good, ship it", thread_id=root)
+    q = board.create_channel(conn, i["ws"], "Qdrant on core", i["james"])
+    board.post(conn, q, i["james"], "where should vectors live?")
+    before = board.post(conn, q, i["editor"], "core has 4 GB")
+    answer = board.post(conn, q, i["scene"], "Qdrant runs beside Postgres")
+    after = board.post(conn, q, i["james"], "good, ship it")
     board.post(conn, i["spark"], i["editor"], "the loft lights are blue")
     mine = memory.create(conn, i["scene"], i["ws"], "Qdrant on core: decided by James", "decision")
     theirs = memory.create(conn, i["editor"], i["ws"], "Qdrant is the editor's private note")
@@ -154,9 +157,10 @@ def test_recall_fuses_words_over_posts_and_memories(b):
 
 def test_filters_and_kinds(b):
     conn, i = b
-    a = board.post(conn, i["eng"], i["scene"], "the router is off", title="Router")
+    router = board.create_channel(conn, i["ws"], "Router", i["scene"])
+    a = board.post(conn, router, i["scene"], "the router is off")
     s = board.post(conn, i["spark"], i["editor"], "the router lights")
-    d = board.post(conn, i["eng"], i["james"], "Keep the router?", thread_id=a)
+    d = board.post(conn, router, i["james"], "Keep the router?")
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps({"decision": {"options": ["a", "b"]}}), d))
     fact = memory.create(conn, i["scene"], i["ws"], "the router used 1.9 GB", "fact")
     dec = memory.create(conn, i["scene"], i["ws"], "the router stays off", "decision")
@@ -197,7 +201,7 @@ def test_meaning_lanes_are_checked_again(b):
     conn, i = b
     words = board.post(conn, i["eng"], i["scene"], "the upload stalled on HTTP/2")
     meaning = board.post(conn, i["eng"], i["editor"], "pasted screenshots hung before sending")
-    dm = board.dm(conn, [i["scene"], i["editor"]])
+    dm = board.open_dm(conn, i["ws"], [i["scene"], i["editor"]])
     private = board.post(conn, dm, i["scene"], "a private note about uploads")
     mine = memory.create(conn, i["scene"], i["ws"], "big pastes freeze the iPhone app")
     theirs = memory.create(conn, i["editor"], i["ws"], "the editor's own note")
@@ -216,7 +220,7 @@ def test_meaning_lanes_are_checked_again(b):
     found = memory.recall(conn, i["scene"], "why did uploads hang", config=no_recency(), service=svc,
                           workspace_id=i["ws"])
     assert ("memory", mine) in keys(found) and ("memory", theirs) not in keys(found)
-    assert f"[{private}] @scene in a DM › " in memory.render(found)
+    assert f"[{private}] @scene in a DM (channel {dm}) · " in memory.render(found)
     assert next(h for h in found.hits if h["type"] == "memory")["lanes"] == {"memory_meaning": 0}
     # the service down: what words find, and it says so
     down = memory.recall(conn, i["james"], "upload", config=no_recency(), service=FakeService(fail=True),
@@ -227,10 +231,11 @@ def test_meaning_lanes_are_checked_again(b):
 
 def test_a_memory_lifts_the_posts_it_cites(b):
     conn, i = b
-    root = board.post(conn, i["eng"], i["james"], "where do the vectors go?", title="Hosting")
-    answer = board.post(conn, i["eng"], i["editor"], "Qdrant beside Postgres, capped at 512 MB", thread_id=root)
-    other = board.post(conn, i["eng"], i["editor"], "decided: the cx23 stays", thread_id=root)
-    dm = board.dm(conn, [i["james"], i["editor"]])
+    hosting = board.create_channel(conn, i["ws"], "Hosting", i["james"])
+    board.post(conn, hosting, i["james"], "where do the vectors go?")
+    answer = board.post(conn, hosting, i["editor"], "Qdrant beside Postgres, capped at 512 MB")
+    other = board.post(conn, hosting, i["editor"], "decided: the cx23 stays")
+    dm = board.open_dm(conn, i["ws"], [i["james"], i["editor"]])
     hidden = board.post(conn, dm, i["editor"], "between us: the box is small")
     note = memory.create(conn, i["editor"], i["ws"], "decided: Qdrant on core", "decision", [answer, hidden])
     plain = memory.create(conn, i["scene"], i["ws"], "prefers short posts about Qdrant", "preference")
@@ -323,7 +328,7 @@ def test_mcp_tools(env):
     assert not err, text
     hit = text.split("\n\n")[0]
     assert line(hit, "id") == post and line(hit, "author").startswith("@scene (") and \
-        line(hit, "channel").startswith("#general (") and line(hit, "thread").startswith("“Memory” (")
+        line(hit, "channel").startswith("“Memory” (ch_") and "thread:" not in hit, hit
     assert f"  memories:\n    - id: {mid}\n" in hit, hit
     text, _ = call(c, editor, "recall_memories", query="qdrant", scope="mine")
     assert text == "None."
@@ -346,7 +351,8 @@ def test_v1_routes(env):
     m = r.json()["memory"]
     mid = m["id"]
     assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"id": post}
-    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]["id"]] == ["Memory"]
+    source = m["sources"][0]["channel"]["id"]
+    assert [x["name"] for x in r.json()["linked"]["channels"] if x["id"] == source] == ["Memory"]
     assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 400
     # yours alone
     none = c.get(f"{ws}/memories", headers=editor).json()

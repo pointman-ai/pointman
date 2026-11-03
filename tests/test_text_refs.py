@@ -4,9 +4,31 @@ as UTF-16 spans, and sent with the post as TextRefs beside it (PostActivity.refs
 import json
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_replies import ok, say, start
 
 W = "/v1/workspaces/ws_1"
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def start(c, who, name, text) -> dict:
+    """A new channel (CreateChannel's) whose first post is `text`."""
+    return ok(c.post(f"{W}/channels", headers=who, json={"name": name, "blocks": [{"text": {"markdown": text}}]}),
+              201)["channel"]
+
+
+def first(ch) -> int:
+    """A channel's first post, from start's answer (its newest post then)."""
+    return int(ch["lastPost"]["id"].split("_")[1])
+
+
+def say(c, who, where, text, **more) -> dict:
+    """A post (CreatePost's) in channel `where` (ch_N), or with a post (post_N) a reply in its thread."""
+    at = {"inThread": {"id": where}} if where.startswith("post_") else {"channel": {"id": where}}
+    return ok(c.post(f"{W}/posts", headers=who, json={**at, "blocks": [{"text": {"markdown": text}}], **more}),
+              201)["post"]
 
 
 def project(c, who) -> dict:
@@ -86,7 +108,7 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
     t = start(c, scene, "Old", f"see {a['ref']}")
     conn = db.connect(env["data"] / "board.db")
     try:
-        pid = int(t["id"][4:])
+        pid = first(t)
         conn.execute("DELETE FROM text_refs WHERE owner = 'post' AND owner_id = ?", (pid,))
         conn.execute("DELETE FROM text_refs_done WHERE owner = 'post' AND owner_id = ?", (pid,))
         assert text_refs.backfill(conn) >= 1
@@ -150,8 +172,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     a, b, d = (task(c, james, t) for t in ("Voice picker", "Sign-in", "Docs"))
     t = start(c, scene, "Work", "start")
     words = f"{b['ref']} needs {a['ref']} first, then {b['ref']} again"
-    p = ok(c.post(f"{W}/posts", headers=scene, json={"thread": {"id": t["id"]}, "blocks": [{"text": {"markdown": words}}],
-                                                     "task": {"name": d["ref"]}}), 201)["post"]
+    p = say(c, scene, t["id"], words, task={"name": d["ref"]})
 
     def post() -> dict:
         return read(c, james, p)["post"]
@@ -173,7 +194,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
     # a DM's post names it, but the task's card is the workspace's: not listed, not counted
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
-    start(c, james, "Aside", f"about {b['ref']}", channel=dm)
+    say(c, james, dm, f"about {b['ref']}")
     assert (listed(b), count(b)) == ([], 0)
 
 
@@ -183,7 +204,7 @@ on = true
 kind = "webhook"
 [[step]]
 id = "say"
-post = { channel = "#general", text = "hello" }
+post = { channel = "ch_9102", text = "hello" }
 '''
 
 
@@ -195,6 +216,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     from messageboard.server import db, workflow_runs
     from messageboard.server import workflows as wf
     from tests.test_typed_workflows import CI, FLOWS, save
+    from tests.test_workflows import made_channels
 
     c, james, scene = env["client"], env["james"], env["scene"]
     hello = ok(save(c, james, "say", SAY))["workflow"]["id"]
@@ -202,6 +224,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
+            made_channels(conn, conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
             done = wf.saw(conn, wf.get(conn, 1, "say"), {})
             waiting = wf.saw(conn, wf.get(conn, 1, "ci"), {"status": "failed", "branch": "main"})
         workflow_runs.run_ready(conn)
