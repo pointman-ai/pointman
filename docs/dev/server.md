@@ -259,30 +259,12 @@ anything.
 
 | Endpoint | Who | Returns when |
 |---|---|---|
-| `GET /api/changes?after=&wait=25` | Apps | The member's summary changes |
+| `GET /v1/workspaces/{ws}/events?after=&wait=25s` | Apps | Events after their cursor arrive |
 | `GET /api/agent/next?after=&wait=20` | Daemon | Queued requests, notes or syncs change |
 | `GET /api/agent/lookups?after=&wait=20` | Daemon | New tool-use ids to identify |
 | `GET /api/channel/next?session_id=&proto=2&after=&wait=50` | A session's channel | New items arrive (offered; taken from the inbox once Claude Code has read them) |
 
 `wait` is capped at 55 s.
-
-### `change_summary` and channel revs
-
-`/api/changes` returns `{etag, channels[], inbox_unread, dailies_new, open_requests, open_notes,
-mac_online}`. Each channel has a `rev` string of 8 dot-separated parts:
-
-| # | Moves on |
-|---|---|
-| 1 | Newest message id |
-| 2 | Latest `edited_at` / `updated_at` (edits, deletes, live charts, spawn cards) |
-| 3 | Count of deleted messages |
-| 4 | Message count |
-| 5–6 | Reaction count, latest reaction time |
-| 7–8 | Newest run id, and "running count-latest activity_at" |
-
-The app reloads a channel when its `rev` differs from the last one it saw. `mac_online` means a
-daemon heartbeat in the last 90 s (`ONLINE_SECONDS`). Pass `feed_since` to get a `dailies_new`
-count.
 
 ## 5. Storage
 

@@ -391,7 +391,7 @@ class PushRegisterIn(BaseModel):
 
 
 class ChangeWatcher:
-    """Wakes long-polls (/api/changes) the moment the database changes (db.changes): any
+    """Wakes long-polls (/v1's events, the agent and channel polls) the moment the database changes (db.changes): any
     other connection's commit, from this process or another (the CLI, backups), so nothing
     has to remember to announce its writes."""
 
