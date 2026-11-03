@@ -636,8 +636,8 @@ fn shown(v: &toml::Value) -> String {
 }
 
 /// What node.toml says: every key at its default with no file, why when it can't be read or a value is wrong. The
-/// old `keep_awake = true` is refused with the words of its new form: the node moves it once, as it starts
-/// ([`move_old`]).
+/// old `keep_awake = true` is refused with the words of its new form (`[keep_awake] mode = "always"`): MB-781's
+/// one-time move ran on every machine and went in MB-790, so no alias stays.
 pub fn read(file: &Path) -> Result<NodeToml, String> {
     read_bytes(file).1
 }
@@ -949,31 +949,6 @@ pub fn put(file: &Path, name: &str, value: Option<&str>) -> Result<NodeToml, Str
     Ok(t)
 }
 
-/// The old `keep_awake = true` (MB-577) moved to `[keep_awake] mode = "always"`, and `keep_awake = false`
-/// dropped (off is the default), once, as the node starts (MB-781). What it did, or None when there was nothing to
-/// move. A file that can't be read is left as it is: reading it says why.
-pub fn move_old(file: &Path) -> Result<Option<String>, String> {
-    let Ok(text) = std::fs::read_to_string(file) else { return Ok(None) };
-    let Ok(mut table) = toml::from_str::<toml::Table>(&text) else { return Ok(None) };
-    let Some(toml::Value::Boolean(on)) = table.get("keep_awake").cloned() else { return Ok(None) };
-    if on {
-        let mut ka = toml::Table::new();
-        ka.insert("mode".into(), toml::Value::String("always".into()));
-        table.insert("keep_awake".into(), toml::Value::Table(ka));
-    } else {
-        table.remove("keep_awake");
-    }
-    let t: NodeToml =
-        table.clone().try_into().map_err(|e: toml::de::Error| format!("{}: {}", tilde(file), e.message()))?;
-    check(&table).map_err(|e| format!("{}: {e}", tilde(file)))?;
-    write(file, &t)?;
-    Ok(Some(if on {
-        format!("{}: keep_awake = true is now [keep_awake] mode = \"always\"", tilde(file))
-    } else {
-        format!("{}: keep_awake = false is gone (off is the default)", tilde(file))
-    }))
-}
-
 fn tilde(p: &Path) -> String {
     crate::health::common::tilde(p, &crate::config::home())
 }
@@ -1141,7 +1116,7 @@ mod tests {
         assert!(read(&f).unwrap_err().ends_with(NO_AWAKE), "{:?}", read(&f));
     }
 
-    /// A bare bool is the old form, refused with the words of the new one; the node moves it once, as it starts.
+    /// A bare bool is the old form, refused with the words of the new one. No move or alias is left (MB-790).
     #[test]
     fn the_old_bool_is_refused_with_its_new_form() {
         let f = scratch("bool");
@@ -1226,113 +1201,6 @@ mod tests {
             let s = toml::Value::String(v.into());
             assert_eq!((from.check(&s).is_ok(), to.check(&s).is_ok()), (f, t), "{v}");
         }
-    }
-
-    /// node.toml as the node wrote it before its keys were NodeSettings's (origin/main's hand-written KEYS, MB-780).
-    const BEFORE: &str = r#"# This machine's node settings: `pointman config set node.<key>` changes one, `unset` puts it back. The
-# node looks at this file every 2 s, and the disk's lines at each reading of it (every minute).
-
-# Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so
-# its jobs don't wait for it to wake. The display still sleeps; closing the lid still does. Only a Mac.
-#   takes:   true or false
-#   default: false
-keep_awake = true
-
-# Under this much room left on home's disk, a Needs you card for this machine's person, which names
-# the folders that grew most (node health's `disk`). It clears 2 GB over it.
-#   takes:   GB, 0 or more
-#   default: 50
-# disk_warn_gb = 50
-
-# Under this much room left on home's disk, node health's `disk` part fails.
-#   takes:   GB, 0 or more
-#   default: 20
-# disk_fail_gb = 20
-"#;
-
-    /// The same, after the node moved it (MB-781): written by this code, byte for byte.
-    const AFTER: &str = r#"# This machine's node settings: `pointman config set node.<key>` changes one, `unset` puts it back. The
-# node looks at this file every 2 s, and the disk's lines at each reading of it (every minute).
-
-# Under this much room left on home's disk, a Needs you card for this machine's person, which names
-# the folders that grew most (node health's `disk`). It clears 2 GB over it.
-#   takes:   GB, 0 or more
-#   default: 50
-# disk_warn_gb = 50
-
-# Under this much room left on home's disk, node health's `disk` part fails.
-#   takes:   GB, 0 or more
-#   default: 20
-# disk_fail_gb = 20
-
-# Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's
-# `node/awake` says what it does now, and why.
-[keep_awake]
-
-# When to keep this machine awake: off (the system decides), working (while an agent run, an extension
-# job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or
-# output), always (while the node runs), or schedule (within `windows`).
-#   takes:   off, working, always or schedule
-#   default: off
-mode = "always"
-
-# How long working mode keeps it awake after the last work here ends.
-#   takes:   a time: 90s, 10m, 1h30m
-#   default: 10m
-# linger = "10m"
-
-# Let the mode keep it awake on battery too (a session does anyway). Even then it stops below
-# `stop_below_percent` and in Low Power Mode.
-#   takes:   true or false
-#   default: false
-# on_battery = false
-
-# On battery, stop under this much charge left (a session started under it carries on).
-#   takes:   percent, from 0 to 100
-#   default: 20
-# stop_below_percent = 20
-
-# Keep the display awake too, not only the machine.
-#   takes:   true or false
-#   default: false
-# display = false
-
-# When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in this machine's own time:
-# `days = ["mon", "tue"]`, `from = "08:00"`, `to = "23:00"` (one that ends before it starts goes on
-# past midnight).
-#   takes:   keep_awake.windows tables, each with days, from and to
-#   default: none
-
-# For a while, whatever the mode says: `[keep_awake.session]`. The node removes it when it ends.
-# [keep_awake.session]
-#   default: none
-"#;
-
-    /// The Air's node.toml as it is on 1 Nov 2026 (airlane, 28894 [30432]: 856 bytes), moved once at the node's
-    /// first start, then left alone.
-    #[test]
-    fn the_air_s_node_toml_moves_to_always_once() {
-        assert_eq!(BEFORE.len(), 856, "the Air's file, as airlane pasted it");
-        let f = scratch("before");
-        std::fs::write(&f, BEFORE).unwrap();
-        assert!(read(&f).unwrap_err().contains("the old form"), "refused until it's moved");
-        let said = move_old(&f).unwrap().unwrap();
-        assert!(said.ends_with("keep_awake = true is now [keep_awake] mode = \"always\""), "{said}");
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), AFTER, "written whole, byte for byte");
-        assert_eq!(read(&f), Ok(NodeToml { keep_awake: ka(Mode::Always), ..Default::default() }));
-        assert_eq!(move_old(&f), Ok(None), "once: nothing to move after");
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), AFTER);
-        // off was the default: the line goes, the rest stays
-        std::fs::write(&f, BEFORE.replace("keep_awake = true", "keep_awake = false")).unwrap();
-        assert!(move_old(&f).unwrap().unwrap().ends_with("keep_awake = false is gone (off is the default)"));
-        assert_eq!(read(&f), Ok(NodeToml::default()));
-        // nothing there, or a file that isn't TOML: nothing moved, nothing written
-        let g = scratch("none");
-        assert_eq!(move_old(&g), Ok(None));
-        assert!(!g.exists());
-        std::fs::write(&g, "keep_awake = \n").unwrap();
-        assert_eq!(move_old(&g), Ok(None));
-        assert_eq!(std::fs::read_to_string(&g).unwrap(), "keep_awake = \n");
     }
 
     #[test]

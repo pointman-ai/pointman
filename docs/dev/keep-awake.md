@@ -163,8 +163,9 @@ message KeepAwakeStatus {
 }
 ```
 
-`keep_awake = true` moves once, at the node's first start after step 1, to `[keep_awake] mode = "always"`, with no
-alias kept.
+`keep_awake = true` moved once, at the node's first start after step 1, to `[keep_awake] mode = "always"`. Once
+mac-m4, the Air and nixos had all run it, the move itself went (MB-790): a bare bool is now refused with the words of
+its new form, and no alias is kept.
 
 ### Menu bar
 
