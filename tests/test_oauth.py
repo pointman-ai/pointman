@@ -5,6 +5,7 @@ opens. Core's routes, with tests/fake_vault_node.py making the node's calls and 
 extension against tests/oauth_upstream.py; the session's bridge is the Rust node's."""
 
 import logging
+import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -58,13 +59,24 @@ def two(node):
         yield {**node, "laptop": laptop, "pump": pump, "app": app_token(node["data"], "james", "iPhone")}
 
 
-def follow_sign_in(up: Upstream, c: TestClient, url: str) -> str:
-    """The person opens the link: the server sends their browser to core's callback."""
+def follow_sign_in(up: Upstream, c: TestClient, url: str, app: dict) -> dict:
+    """The person opens the link: the server sends their browser to core's callback, whose page hands the Pointman app
+    on that device a one-time token (MB-820), and their app (`app`) finishes it. The sign-in, as FinishSignIn says."""
     r = httpx.get(url, follow_redirects=False)
     back = urlparse(r.headers["location"])
     assert back.path == "/oauth/callback"
-    page = c.get("/oauth/callback", params=parse_qs(back.query))
-    return page.text
+    done = finish(c, app, finish_token(c.get("/oauth/callback", params=parse_qs(back.query))))
+    assert done.status_code == 200, done.text
+    return done.json()["signIn"]
+
+
+def finish_token(page) -> str:
+    assert page.status_code == 200 and "Finish in Pointman" in page.text, page.text
+    return re.search(r"pointman://finish-sign-in#([A-Za-z0-9_-]+)", page.text).group(1)
+
+
+def finish(c: TestClient, app: dict, token: str):
+    return c.post(f"{WS}/signIns:finish", json={"token": token}, headers=app)        # FinishSignIn
 
 
 def everything_stored(data: Path) -> str:
@@ -87,8 +99,7 @@ def test_a_session_signs_in_through_its_node_and_never_sees_a_token(node):
     assert sheep.load(studio, "james") is None                    # not signed in yet: the node gives a link
     url = sheep.start(studio, "james", started_by="scene")
 
-    page = follow_sign_in(up, c, url)
-    assert "Signed in to Sheep" in page and "@james" in page
+    assert follow_sign_in(up, c, url, app_token(node["data"], "james", "iPhone"))["state"] == "STATE_DONE"
     # the node opens James's tokens from its seal, to call upstream with
     assert sheep.load(studio, "james")["access_token"] in up.access
 
@@ -112,7 +123,7 @@ def test_the_app_starts_a_sign_in_for_a_person(node):
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["status"] == "done" and got["url"].startswith(f"{up.base}/oauth/authorize?")
-    assert "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
+    assert follow_sign_in(up, c, got["url"], app_token(node["data"], "james", "iPhone"))["state"] == "STATE_DONE"
     item = c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()
     assert item["access"] == ["james"]
     # agents can't start one for someone
@@ -130,7 +141,7 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     got = r.json()["signIn"]
     assert got["state"] == "STATE_OPEN" and "id" not in got and got["job"]["id"].startswith("job_")
     assert got["url"].startswith(f"{up.base}/oauth/authorize?")
-    assert "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
+    assert follow_sign_in(up, c, got["url"], app)["state"] == "STATE_DONE"
     assert c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()["access"] == ["james"]
     conn = db.connect(node["data"] / "board.db")
     try:
@@ -150,7 +161,7 @@ def test_with_no_nodes_core_picks_one_running_it(node):
     r = start(c, app, "sheep")
     assert r.status_code == 201, r.text
     got = r.json()["signIn"]
-    assert got["state"] == "STATE_OPEN" and "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
+    assert got["state"] == "STATE_OPEN" and follow_sign_in(up, c, got["url"], app)["state"] == "STATE_DONE"
 
 
 def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
@@ -161,9 +172,12 @@ def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
     c, mac = node["c"], node["mac"]
     node["pump"].__exit__(None, None, None)                          # leave the code for this test to take
     monkeypatch.setattr(oauth, "CALLBACK_WAIT", 0.5)
-    page = c.get("/oauth/callback", params={"state": "s" * 20, "code": "the-code"})
-    assert page.status_code == 200 and "Finishing on studio" in page.text
-    assert "the-code" not in everything_stored(node["data"])
+    token = finish_token(c.get("/oauth/callback", params={"state": "s" * 20, "code": "the-code"}))
+    # nothing goes to the machine until James's app finishes it (MB-820)
+    assert not [r for r in c.get("/api/requests", headers=node["james"]).json() if r["kind"] == "oauth_code"]
+    got = finish(c, app_token(node["data"], "james", "iPhone"), token)
+    assert got.status_code == 200 and got.json()["signIn"]["state"] == "STATE_STORING", got.text
+    assert "the-code" not in everything_stored(node["data"]) and token not in everything_stored(node["data"])
     # the request it queued doesn't show its state to an app listing requests
     listed = next(r for r in c.get("/api/requests", headers=node["james"]).json() if r["kind"] == "oauth_code")
     assert "state" not in listed["params"] and listed["params"]["extension"] == "sheep"
@@ -179,6 +193,29 @@ def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
                                                          "error_description": "denied"}).text
 
 
+def test_only_the_person_whose_sign_in_it_is_finishes_it(node, monkeypatch):
+    # MB-820 (shipwright, thread 32338 [32494]): login CSRF. Whose browser comes back to the callback isn't known, so a
+    # link sent to someone else would finish with their account, into James's tokens. Only James's own app finishes it.
+    conn = db.connect(node["data"] / "board.db")
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    oauth.register(conn, state="m" * 20, extension="sheep", machine="studio", person_id=james, started_by=None)
+    conn.close()
+    c, mac = node["c"], node["mac"]
+    node["pump"].__exit__(None, None, None)
+    monkeypatch.setattr(oauth, "CALLBACK_WAIT", 0.5)
+    make_token(node["data"], "ana", "member", "human")
+    ana = app_token(node["data"], "ana", "iPad")
+    token = finish_token(c.get("/oauth/callback", params={"state": "m" * 20, "code": "anas-code"}))
+    r = finish(c, ana, token)
+    assert r.status_code == 403 and "@james's" in r.text
+    # nothing went to the machine, the code is gone, and so is the token and the state
+    assert not [r for r in c.get("/api/requests", headers=node["james"]).json() if r["kind"] == "oauth_code"]
+    assert c.post("/api/agent/oauth/code", headers=mac, json={"state": "m" * 20, "machine": "studio"}).status_code == 404
+    assert finish(c, app_token(node["data"], "james", "iPhone"), token).status_code == 404
+    assert c.get("/oauth/callback", params={"state": "m" * 20, "code": "x"}).status_code == 400
+    assert "anas-code" not in everything_stored(node["data"])
+
+
 def test_only_a_node_asks_whose_a_session_is(node):
     c = node["c"]
     assert c.post("/api/agent/oauth/person", headers=node["mac"],
@@ -191,7 +228,7 @@ def test_only_a_node_asks_whose_a_session_is(node):
 def test_another_persons_session_doesnt_ride_your_sign_in(node):
     c, up, studio = node["c"], node["up"], node["studio"]
     r = c.post("/api/integrations/sheep/sign-in", headers=node["james"], json={"machine": "studio", "wait": 15})
-    follow_sign_in(up, c, r.json()["url"])
+    follow_sign_in(up, c, r.json()["url"], app_token(node["data"], "james", "iPhone"))
     ana = make_token(node["data"], "ana", "member", "human")
     conn = db.connect(node["data"] / "board.db")
     conn.execute("UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'ana') "
@@ -241,7 +278,7 @@ def sign_in(t, nodes=()) -> str:
     r = start(t["c"], t["app"], "sheep", nodes)
     assert r.status_code == 201 and r.json()["signIn"]["state"] == "STATE_OPEN", r.text
     got = r.json()["signIn"]
-    assert "Signed in to Sheep" in follow_sign_in(t["up"], t["c"], got["url"])
+    assert follow_sign_in(t["up"], t["c"], got["url"], t["app"])["state"] == "STATE_DONE"
     return t["conn"].execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE id = ?", (int(got["job"]["id"][4:]),)).fetchone()[0]
 
 
@@ -318,7 +355,8 @@ def test_a_sign_in_moves_the_refresher_to_its_machine(two, conn):
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     with db.transaction(conn):
         oauth.register(conn, state="l" * 20, extension="sheep", machine="laptop", person_id=james, started_by=None)
-        oauth.callback(conn, "l" * 20, "the-code")
+        oauth.came_back(conn, "l" * 20, "the-code")
+        oauth.finish(conn, "l" * 20, "the-code", None, james)
     assert save(laptop, "l" * 20).status_code == 409                  # not taken yet
     took = studio.call("POST", "/v1/node/agent/oauth/code", json={"state": "l" * 20, "machine": "studio"})
     assert took.status_code == 404                                    # laptop's code, not studio's

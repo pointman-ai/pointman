@@ -5,18 +5,20 @@ made, and opens to the same value; neither it nor the code is in any job."""
 
 import json
 import logging
+import re
 import threading
 import time
 from html import unescape
 
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, names, sign_ins
+from messageboard.server import db, names, oauth, sign_ins
 from tests import sealing
 from tests.fake_vault_node import Node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_oauth import everything_stored
-from tests.test_sign_ins import answer, claim, finish, setup, sign_in, start
+from tests.test_server import make_token
+from tests.test_sign_ins import BASE, answer, claim, finish, setup, sign_in, start
 from tests.test_v1 import app_token
 
 URL = "https://claude.com/cai/oauth/authorize?x"
@@ -129,6 +131,16 @@ GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&code_challeng
 CODE = "4/0Ab-g00gle-c0de"
 
 
+def finish_token(page) -> str:
+    """The one-time token the callback page hands the Pointman app on that device (MB-820)."""
+    assert page.status_code == 200 and "Finish in Pointman" in page.text, page.text
+    return re.search(r"pointman://finish-sign-in#([A-Za-z0-9_-]+)", page.text).group(1)
+
+
+def finish_in_app(c, who, token: str):
+    return c.post(f"{BASE}/signIns:finish", json={"token": token}, headers=who)       # FinishSignIn
+
+
 def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog):  # noqa: F811
     # MB-816 (James, #extensions thread 32338): Google's Gmail and Calendar scopes need the authorization-code flow,
     # whose page shows no code. The extension's link comes back to core's /oauth/callback with its state and a code,
@@ -165,8 +177,16 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
     assert wrong.status_code == 400 and "didn't finish" in unescape(wrong.text)
     assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
 
-    # Google sends the person back: core queues credential.code, and the node takes the code once, its extension
-    # exchanges it, and the node seals the value and stores it, while the page waits to say how it went
+    # Google sends the person back: core holds the code and gives that browser a token for the Pointman app there
+    # (MB-820). Nothing goes to the node yet.
+    page = c.get("/oauth/callback", params={"state": STATE, "code": CODE, "scope": "openid email",
+                                            "authuser": "0", "prompt": "consent"})
+    token = finish_token(page)
+    assert node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"}) is None
+    assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
+
+    # James's app finishes it: core queues credential.code, and the node takes the code once, its extension exchanges
+    # it, and the node seals the value and stores it, while the finish waits to say how it went
     problems, phone = [], TestClient(env["app"])      # (the app's own client, from the node's thread)
 
     def the_node():
@@ -193,11 +213,11 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
 
     t = threading.Thread(target=the_node, daemon=True)
     t.start()
-    page = c.get("/oauth/callback", params={"state": STATE, "code": CODE, "scope": "openid email",
-                                            "authuser": "0", "prompt": "consent"})
+    done = finish_in_app(c, app, token)
     t.join(30)
     assert not problems, problems
-    assert page.status_code == 200 and "Signed in to Google" in page.text and "google.work is in the vault" in page.text
+    assert done.status_code == 200 and done.json()["signIn"]["state"] == "STATE_DONE", done.text
+    assert finish_in_app(c, app, token).status_code == 404                 # a token finishes once
     got = sign_in(c, app, sid)
     assert (got["state"], got["secret"]["name"], got["version"]) == ("STATE_DONE", "google.work", 1)
     row = conn.execute("""SELECT x.sealed, s.id FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
@@ -210,10 +230,10 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
     # neither the code nor the state is in the database (but in the link the extension made, as an MCP sign-in's
     # is) or a log line
     stored = everything_stored(env["data"]).replace(GOOGLE, "")
-    assert CODE not in stored and STATE not in stored and refresh not in stored
+    assert CODE not in stored and STATE not in stored and refresh not in stored and token not in stored
     logged = "\n".join(r.getMessage() for r in caplog.records          # (but the test client's own request lines)
                        if not r.name.startswith(("httpx", "httpcore"))).replace(GOOGLE, "")
-    assert CODE not in logged and STATE not in logged
+    assert CODE not in logged and STATE not in logged and token not in logged
 
 
 def test_a_redirect_with_an_error_a_bad_state_or_a_core_restart_fails_the_sign_in(env, monkeypatch):  # noqa: F811
@@ -259,3 +279,45 @@ def test_a_redirect_with_an_error_a_bad_state_or_a_core_restart_fails_the_sign_i
         got = sign_in(c, app, sid)
         assert got["state"] == "STATE_FAILED" and "URL-safe" in got["error"], (label, got)
     assert "s" * 15 not in str(conn.execute("SELECT result FROM requests").fetchall())
+
+
+def test_only_the_sign_ins_own_person_finishes_it(env, monkeypatch):  # noqa: F811
+    # MB-820 (shipwright, thread 32338 [32494]): login CSRF. Whose browser comes back to the callback isn't known, so a
+    # link sent to someone else would finish with their account, into James's vault item. The callback finishes
+    # nothing; only James's own app does, with the one-time token that browser was given.
+    c, mac = env["client"], env["mac"]
+    conn, app = setup(env)
+    monkeypatch.setattr(oauth, "CALLBACK_WAIT", 0.5)                 # FinishSignIn's wait for the node
+    make_token(env["data"], "ana", "member", "human")
+    ana = app_token(env["data"], "ana", "ana-iphone")
+
+    def came_back(label: str, state: str) -> tuple[str, str]:
+        sid = start(c, app, "google", ["studio"], form="account", label=label).json()["signIn"]["id"]
+        finish(c, mac, claim(c, mac, "credential.sign_in"),
+               {"url": "https://accounts.google.com/o/oauth2/v2/auth", "item": f"google.{label}", "state": state})
+        return sid, finish_token(c.get("/oauth/callback", params={"state": state, "code": "c0de-" + label}))
+
+    # James started it; Ana's browser came back with it (he sent her the link, say) and her app tries: refused, and
+    # nothing goes to the node. James's sign-in ends, saying who tried, and the token is used up all the same.
+    sid, token = came_back("work", "a" * 32)
+    r = finish_in_app(c, ana, token)
+    assert r.status_code == 403 and "@james's" in r.text
+    got = sign_in(c, app, sid)
+    assert got["state"] == "STATE_FAILED" and "@ana tried to finish it" in got["error"]
+    assert c.post("/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"},
+                  headers=mac).json() is None
+    assert c.get(f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"}, headers=mac).status_code == 404
+    assert finish_in_app(c, app, token).status_code == 404
+
+    # an agent can't finish one, nor can a made-up token; James's own app does, and the code goes to his node
+    sid, token = came_back("home", "b" * 32)
+    assert finish_in_app(c, env["scene"], token).status_code in (401, 403)
+    assert finish_in_app(c, app, "x" * 32).status_code == 404
+    r = finish_in_app(c, app, token)
+    assert r.status_code == 200 and r.json()["signIn"]["state"] == "STATE_STORING", r.text
+    job = claim(c, mac, "credential.code")
+    assert job["params"]["sign_in"] == sid
+    assert c.get(f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"}, headers=mac).json() == {
+        "code": "c0de-home"}
+    stored = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])
+    assert "c0de-" not in stored and token not in stored

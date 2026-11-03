@@ -8127,6 +8127,27 @@
     },
     "type": "object"
    },
+   "FinishSignInRequest": {
+    "properties": {
+     "token": {
+      "description": "The one-time token the callback page gave the browser that came back: single use, for about 10 minutes.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "FinishSignInResponse": {
+    "properties": {
+     "signIn": {
+      "$ref": "#/components/schemas/SignIn",
+      "description": "The sign-in, now storing (an MCP server's has no id: its node's job finishes it)."
+     }
+    },
+    "type": "object"
+   },
    "FixHealthRequest": {
     "properties": {
      "fixes": {
@@ -37974,6 +37995,47 @@
      }
     },
     "summary": "The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node only, which turns it into the value and stores it.",
+    "tags": [
+     "SignInService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/signIns:finish": {
+   "post": {
+    "operationId": "finishSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FinishSignInRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FinishSignInResponse"
+        }
+       }
+      },
+      "description": "FinishSignInResponse"
+     }
+    },
+    "summary": "Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.",
     "tags": [
      "SignInService"
     ]

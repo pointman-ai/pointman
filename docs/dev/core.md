@@ -566,14 +566,25 @@ patchbay's shape, thread 2255 [3156], with core's checks [3158] (`server/sign_in
 | app | `GET …/sign-ins/{id}` | `{state: starting \| code \| waiting \| storing \| done \| failed, url, prompt, code, waits, item, version, error}`; only who started it |
 | app | `POST …/sign-ins/{id}/code {code}` | in `code` state only: the code is kept in memory 5 min and `credential.code` is queued |
 | node | `PATCH /v1/node/requests/{id}` of `credential.sign_in` | a result with `state` comes back by redirect (MB-816): core takes the state out before keeping the result (which says `redirects` instead) and holds it in memory until the sign-in ends; the sign-in is `waiting`, with its `url` and no code. One that isn't 16–128 URL-safe characters fails the job |
-| browser | `GET /oauth/callback?state=…&code=…` | a sign-in's state first (else an MCP server's, `oauth.py`): taken once, then as a pasted code: in memory 5 min, `credential.code` queued, and the page waits for it to say "Signed in" or why not. An unknown, used or expired state gets the "didn't finish" page; `error` ends the sign-in with the provider's words |
+| browser | `GET /oauth/callback?state=…&code=…` | a sign-in's state first (else an MCP server's, `oauth.py`): taken once, and the code held in memory under a one-time token for that browser (MB-820): the page opens `pointman://finish-sign-in#<token>` for the Pointman app on that device. Nothing is queued or stored. An unknown, used or expired state gets the "didn't finish" page; `error` ends the sign-in with the provider's words |
+| app | `POST /v1/workspaces/{ws}/signIns:finish {token}` (FinishSignIn) | the token, once, within 10 min, from an app signed in as the sign-in's own person (an MCP sign-in's: `oauth_states.person_id`): then as a pasted code, in memory 5 min and `credential.code` (or `oauth_code`) queued; it waits up to 25 s for the node and answers the sign-in. Anyone else gets 403 naming whose it is, the code is dropped, and an account sign-in ends saying who tried |
 | node | `GET /v1/node/sign-ins/{id}/code?machine=` | the code, once, to the sign-in's own machine's node |
 | node | `POST /v1/node/secrets {sign_in, name}` | one new version, only of the item the start's result named, while the code job runs, within 5 min of the code: the person's (access, stored by), sealed to every approved machine |
 | node | `PUT /v1/node/secrets/{id}/seals` | the sealed copies; the version goes live |
 
 The state comes from the two jobs (a failed one fails the sign-in) and fails by itself after 10
 minutes (15 for one that waits or comes back by redirect). A redirect's state is never in the database or a log line,
-as a code isn't; a core restart forgets it, and the sign-in has failed then. The audit records `secret.store` as the
+as a code isn't; a core restart forgets it, and the sign-in has failed then.
+
+**Finished by its person (MB-820; shipwright and boardsmith, thread 32338 [32494]–[32499]):** whoever's browser comes
+back to `/oauth/callback` isn't known to be the sign-in's person, and a link sent to someone else would finish with
+their account (login CSRF), into the starter's vault item or tokens. So the callback finishes nothing: it holds the code
+under a fresh one-time token (`finishes.py`: 192 random bits, single use, 10 minutes, kept as its hash, never stored
+or logged) that only that browser sees, in the `pointman://` link's fragment. The app on that device redeems it as its
+signed-in person. If someone else started the sign-in, their own app can't finish it, since only the consenting
+browser has the token; the consenting person's app can't either, since they aren't the starter. A person with no
+Pointman app on the device they signed in on starts again on one that has it. The node takes no part, so old nodes
+work as before; core and the apps ship together. The audit records `secret.store` as the
 person, `via: node <machine>`, with the sign-in.
 
 ## Admin commands in the apps (MB-224)

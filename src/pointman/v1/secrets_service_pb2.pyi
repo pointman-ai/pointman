@@ -202,6 +202,20 @@ class AnswerSignInResponse(_message.Message):
     sign_in: _secrets_pb2.SignIn
     def __init__(self, sign_in: _Optional[_Union[_secrets_pb2.SignIn, _Mapping]] = ...) -> None: ...
 
+class FinishSignInRequest(_message.Message):
+    __slots__ = ("workspace", "token")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    token: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., token: _Optional[str] = ...) -> None: ...
+
+class FinishSignInResponse(_message.Message):
+    __slots__ = ("sign_in",)
+    SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+    sign_in: _secrets_pb2.SignIn
+    def __init__(self, sign_in: _Optional[_Union[_secrets_pb2.SignIn, _Mapping]] = ...) -> None: ...
+
 class ShareSecretRequest(_message.Message):
     __slots__ = ("workspace", "path", "to", "keys", "thread", "channel", "title", "text", "expires_in", "wait")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]

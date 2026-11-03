@@ -14816,6 +14816,48 @@ extension Components {
                 case width
             }
         }
+        /// - Remark: Generated from `#/components/schemas/FinishSignInRequest`.
+        internal struct FinishSignInRequest: Codable, Hashable, Sendable {
+            /// The one-time token the callback page gave the browser that came back: single use, for about 10 minutes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FinishSignInRequest/token`.
+            internal var token: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FinishSignInRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `FinishSignInRequest`.
+            ///
+            /// - Parameters:
+            ///   - token: The one-time token the callback page gave the browser that came back: single use, for about 10 minutes.
+            ///   - workspace:
+            internal init(
+                token: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.token = token
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case token
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FinishSignInResponse`.
+        internal struct FinishSignInResponse: Codable, Hashable, Sendable {
+            /// The sign-in, now storing (an MCP server's has no id: its node's job finishes it).
+            ///
+            /// - Remark: Generated from `#/components/schemas/FinishSignInResponse/signIn`.
+            internal var signIn: Components.Schemas.SignIn?
+            /// Creates a new `FinishSignInResponse`.
+            ///
+            /// - Parameters:
+            ///   - signIn: The sign-in, now storing (an MCP server's has no id: its node's job finishes it).
+            internal init(signIn: Components.Schemas.SignIn? = nil) {
+                self.signIn = signIn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signIn
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/FixHealthRequest`.
         internal struct FixHealthRequest: Codable, Hashable, Sendable {
             /// What to fix: a part of a machine's node, and how.

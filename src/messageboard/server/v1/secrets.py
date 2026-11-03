@@ -23,8 +23,8 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (audit, board, devices, ext_commands, ext_vault, names, node_binding, secret_access, secret_requests, sessions,
-                sign_ins, terminals, vault)
+from .. import (audit, board, devices, ext_commands, ext_vault, finishes, names, node_binding, oauth, secret_access,
+                secret_requests, sessions, sign_ins, terminals, vault)
 from .. import db as core_db
 from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
@@ -584,6 +584,44 @@ def sign_in_code(sign_in: str, body: ExtensionSignInCode, w: Workspace = Depends
     except sign_ins.SignInError as e:
         raise sign_in_error(e) from None
     return sign_in_out(c, sign_ins.row(c, s["id"]))
+
+
+def finish_sign_in(token: str, w: Workspace, p, c: sqlite3.Connection) -> tuple[int, int | None]:
+    """A sign-in that came back by redirect, finished by its person in their app (MB-820): the token the callback page
+    gave that browser, once. (the node's job that finishes it, the account sign-in's number or None for an MCP
+    server's). Anyone but the sign-in's person is refused, and the code is dropped either way."""
+    if p.token_kind != "app" or p.kind != "human":
+        raise ApiError(403, "forbidden", "a person finishes a sign-in in the Pointman app")
+    held = finishes.take(token)
+    if held is None:
+        raise ApiError(404, "not_found", "that finish link was used already, is out of time or isn't one of ours: "
+                                         "start the sign-in again")
+    refused = None
+    with core_db.transaction(c):
+        if held.kind == finishes.ACCOUNT:
+            s = sign_ins.row(c, held.key)
+            if s is None or s["workspace_id"] != w.id:
+                raise not_found("sign-in")
+            rid, refused = sign_ins.finish(c, s, held.code, p.member_id)
+            sid = s["id"]
+        else:
+            try:
+                rid, sid = oauth.finish(c, held.key, held.code, held.iss, p.member_id)["request_id"], None
+            except oauth.OAuthError as e:
+                refused = str(e)
+    if refused:
+        raise ApiError(403, "forbidden", refused)
+    return rid, sid
+
+
+def finished_sign_in(c: sqlite3.Connection, rid: int, sid: int | None) -> ExtensionSignInOut:
+    """Where a finished sign-in is: an account's from its jobs; an MCP server's from its node's job alone."""
+    if sid is not None:
+        return sign_in_out(c, sign_ins.row(c, sid))
+    r = c.execute("SELECT status, message FROM requests WHERE id = ?", (rid,)).fetchone()
+    word = {"done": "done", "failed": "failed", "cancelled": "failed"}.get(r["status"], "storing")
+    return ExtensionSignInOut(state=word, job=encode("job", rid),
+                              error=(r["message"] or r["status"])[:300] if word == "failed" else None)
 
 
 def _node_sign_in(c: sqlite3.Connection, p, sign_in: str, machine: str | None = None):

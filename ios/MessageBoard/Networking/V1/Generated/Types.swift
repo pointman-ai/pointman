@@ -1491,6 +1491,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns/{sign_in.id}:answer`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns/{sign_in.id}:answer/post(answerSignIn)`.
     func answerSignIn(_ input: Operations.AnswerSignIn.Input) async throws -> Operations.AnswerSignIn.Output
+    /// Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns:finish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:finish/post(finishSignIn)`.
+    func finishSignIn(_ input: Operations.FinishSignIn.Input) async throws -> Operations.FinishSignIn.Output
     /// The workspace's sprints, earliest first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/sprints`.
@@ -6209,6 +6214,21 @@ extension APIProtocol {
         body: Operations.AnswerSignIn.Input.Body
     ) async throws -> Operations.AnswerSignIn.Output {
         try await answerSignIn(Operations.AnswerSignIn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns:finish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:finish/post(finishSignIn)`.
+    internal func finishSignIn(
+        path: Operations.FinishSignIn.Input.Path,
+        headers: Operations.FinishSignIn.Input.Headers = .init(),
+        body: Operations.FinishSignIn.Input.Body
+    ) async throws -> Operations.FinishSignIn.Output {
+        try await finishSignIn(Operations.FinishSignIn.Input(
             path: path,
             headers: headers,
             body: body

@@ -21201,6 +21201,77 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns:finish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:finish/post(finishSignIn)`.
+    internal func finishSignIn(_ input: Operations.FinishSignIn.Input) async throws -> Operations.FinishSignIn.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.FinishSignIn.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/signIns:finish",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.FinishSignIn.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.FinishSignInResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// The workspace's sprints, earliest first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/sprints`.

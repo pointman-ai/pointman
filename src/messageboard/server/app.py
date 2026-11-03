@@ -2742,8 +2742,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
         """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
-        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py). The
-        code goes to the machine that started it, from memory; this page then says how it went."""
+        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py).
+        Whose browser this is isn't known, so it finishes nothing (MB-820, login CSRF): the code is held in memory under
+        a one-time token, and this page hands that token to the Pointman app on this device, which finishes it as its
+        signed-in person (FinishSignIn), only if they're the sign-in's."""
         said = error_description or error
 
         def hand_over():
@@ -2753,7 +2755,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     back = sign_ins.came_back(c, state, code, said)
                     if back is not None or said:
                         return back
-                    return oauth.callback(c, state, code, iss)
+                    return oauth.came_back(c, state, code, iss)
             finally:
                 c.close()
 
@@ -2763,26 +2765,26 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
         if out is None or out.get("error"):         # the provider's words (or no code came back)
             return _sign_in_page("Sign-in didn't finish", out["error"] if out else said, ok=False)
-        req = await _request_when_done(out["request_id"], oauth.CALLBACK_WAIT)
         name = out["extension"].capitalize()
-        if req["status"] == "done":
-            usable = f"{out['item']} is in the vault now" if out.get("item") else \
-                f"@{out['person']}'s agents on {out['machine']} can use it now"
-            return _sign_in_page(f"Signed in to {name}", f"{usable}. You can close this.")
-        if req["status"] == "failed":
-            return _sign_in_page("Sign-in didn't finish", req["message"] or "the machine couldn't finish it", ok=False)
-        return _sign_in_page(f"Finishing on {out['machine']}…",
-                             f"{out['machine']} hasn't finished signing in yet (is it on?). You can close this.")
+        return _sign_in_page("Finish in Pointman", f"Open Pointman on this device to finish signing in to {name}. "
+                             "It finishes only for the person who started it. No Pointman here? Start the sign-in "
+                             "again on a device that has it.",
+                             link=("Open Pointman", f"pointman://finish-sign-in#{out['token']}"))
 
-    def _sign_in_page(title: str, text: str, ok: bool = True) -> HTMLResponse:
+    def _sign_in_page(title: str, text: str, ok: bool = True, link: tuple[str, str] | None = None) -> HTMLResponse:
+        """A sign-in's page; `link` (words, address): a button the page also follows by itself."""
         from html import escape
 
         mark = "✓" if ok else "!"
+        button = "" if link is None else (
+            f'<p><a class="b" href="{escape(link[1])}">{escape(link[0])}</a></p>'
+            f"<script>location.replace({json.dumps(link[1])})</script>")
         return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport"
 content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:16px/1.5 -apple-system,
 system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#1d1d1f}}@media(prefers-color-scheme:
-dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div class="m">{mark}</div>
-<h1>{escape(title)}</h1><p>{escape(text)}</p>""", status_code=200 if ok else 400,
+dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}.b{{display:inline-block;padding:.6rem 1.1rem;
+border-radius:.6rem;background:#0071e3;color:#fff;text-decoration:none}}</style><div class="m">{mark}</div>
+<h1>{escape(title)}</h1><p>{escape(text)}</p>{button}""", status_code=200 if ok else 400,
                             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     # the vault, for people (the apps): names, access, versions and every use, never a value

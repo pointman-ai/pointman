@@ -2532,6 +2532,7 @@ impl Extensions {
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
         let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        let redirect_uri = self.redirect_or_refuse()?;
         let person = Some(p.person.name.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
@@ -2539,7 +2540,7 @@ impl Extensions {
             person: person.into(),
             session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
             // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816)
-            redirect_uri: self.redirect_uri(),
+            redirect_uri,
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
@@ -4383,6 +4384,10 @@ for line in sys.stdin:
         assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
         let waited = CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: None, ..Default::default() };
         assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
+        // a sign-in is refused while the node doesn't know core's address, rather than sent an empty redirect_uri (MB-820)
+        assert!(x.redirect_or_refuse().unwrap_err().contains("doesn't know the board's address"));
+        x.set_core_url("https://core.example/");
+        assert_eq!(x.redirect_or_refuse().unwrap(), "https://core.example/oauth/callback");
         // one that comes back by redirect (MB-816): its state goes up as `state`, which core takes out before keeping it
         let state = "St-8_x.y~".repeat(4);
         let redirected = CredentialSignInResult { url: "https://accounts.google.com/o/oauth2/v2/auth".into(), prompt: "Sign in".into(), state: Some(state.clone()), ..Default::default() };

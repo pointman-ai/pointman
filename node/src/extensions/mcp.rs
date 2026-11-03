@@ -188,9 +188,12 @@ impl Extensions {
     }
 
     /// Core's `/oauth/callback`: an account's sign-in link that comes back by redirect sends the browser there too
-    /// (`credentials.sign_in`, MB-816). Empty before core's address is known.
-    pub(super) fn redirect_uri(&self) -> String {
-        self.mcp.redirect_uri.get().cloned().unwrap_or_default()
+    /// (`credentials.sign_in`, MB-816). A sign-in is refused before core's address is known, rather than sent an empty
+    /// one (MB-820).
+    pub(super) fn redirect_or_refuse(&self) -> Result<String, String> {
+        self.mcp.redirect_uri.get().cloned().ok_or_else(|| {
+            format!("{} doesn't know the board's address yet: try again in a minute", self.opts.machine)
+        })
     }
 
     /// An extension with `[mcp]` this node runs, by id (starting or running).

@@ -3,9 +3,11 @@ docs/dev/extensions.md, "MCP servers through the node").
 
 - **Starting:** the node's extension makes the authorization link, and PKCE's verifier stays in
   the extension. The node registers the link's `state` here: which machine, extension and person.
-- **Coming back:** the provider sends the person's browser to /oauth/callback with a code. Core
-  keeps the code in memory only, for a few minutes, and queues `oauth_code` (the state, never the
-  code) for that machine. The node takes the code once (`take_code`) and hands it to the extension.
+- **Coming back:** the provider sends the person's browser to /oauth/callback with a code (`came_back`). Core
+  can't tell whose browser that is, so it holds the code under a one-time token for that browser
+  (finishes.py, MB-820: login CSRF), and finishes only when the sign-in's own person redeems it in their app
+  (`finish`). Then it keeps the code in memory only, for a few minutes, and queues `oauth_code` (the state, never
+  the code) for that machine. The node takes the code once (`take_code`) and hands it to the extension.
   The code is never stored or logged; alone, without the verifier, it's useless anyway.
 - **Tokens:** the node seals them in the vault, one item per person and extension
   (`oauth.<extension>.<handle>`), on that person's access list only, and noted as theirs. Every
@@ -30,13 +32,13 @@ import re
 import threading
 
 from ..typed import jobparams
-from . import board, db, ext_scope, mcp_servers, names, vault
+from . import board, db, ext_scope, finishes, mcp_servers, names, vault
 
 log = logging.getLogger("messageboard.oauth")
 
 STATE_SECONDS = 900
 CODE_SECONDS = 300
-CALLBACK_WAIT = 25          # the callback page waits this long to say how it went
+CALLBACK_WAIT = 25          # FinishSignIn waits this long for the node, to say how it went
 AWAY_SECONDS = 900          # a refresher away this long hands refreshing on; a sign-in's save comes this soon after
 # an extension's id, or a workspace MCP server's name (mcp_servers.NAME): its node signs in to one as to an
 # `[mcp]` extension of that name
@@ -110,11 +112,10 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
                   started_by, t, t + STATE_SECONDS))
 
 
-def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
-    """The provider sent the person back: queue the code for the machine that started it, in
-    memory. Returns what the page says (the extension, machine, person and the request to watch)."""
-    row = conn.execute("""SELECT o.*, mc.name AS machine FROM oauth_states o JOIN machines mc ON mc.id = o.machine_id
-                          WHERE o.state_hash = ?""", (_hash(state or ""),)).fetchone()
+def came_back(conn, state: str, code: str, iss: str | None = None) -> dict:
+    """The provider sent a browser back: the state is used once, and its code is held for the sign-in's person to
+    finish (finishes.py). Returns what the page says: the extension, machine, person and the token for that browser."""
+    row = _row(conn, state)
     if row is None:
         raise OAuthError("this sign-in link isn't one of ours, or it was already used")
     if row["used_at"] is not None:
@@ -123,20 +124,39 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
         raise OAuthError("this sign-in link expired: start again")
     if not code:
         raise OAuthError("the sign-in came back without a code")
-    t = db.now()
+    conn.execute("UPDATE oauth_states SET used_at = ? WHERE state_hash = ?", (db.now(), row["state_hash"]))
+    return {"extension": row["extension"], "machine": row["machine"],
+            "person": board.member(conn, row["person_id"])["handle"],
+            "token": finishes.hold(finishes.MCP, state, code, iss)}
+
+
+def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict:
+    """The person's app redeemed the callback's token: queue the code for the machine that started the sign-in, in
+    memory, if `member_id` is its person (OAuthError otherwise). Returns {extension, machine, person, request_id}."""
+    row = _row(conn, state)
+    if row is None or row["used_at"] is None or row["request_id"] is not None:
+        raise OAuthError("this sign-in isn't waiting to finish: start again")
     person = board.member(conn, row["person_id"])
+    if row["person_id"] != member_id:
+        raise OAuthError(f"this sign-in is @{person['handle']}'s: only they can finish it")
+    t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                           VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("oauth_code", {"extension": row["extension"], "state": state,
                                                           "person": person["handle"]})),
                         person["handle"], person["id"], names.known_machine(conn, row["machine"]), t, t)).fetchone()[0]
-    conn.execute("UPDATE oauth_states SET used_at = ?, request_id = ? WHERE state_hash = ?", (t, rid, row["state_hash"]))
+    conn.execute("UPDATE oauth_states SET request_id = ? WHERE state_hash = ?", (rid, row["state_hash"]))
     with _lock:
         for k, v in list(_codes.items()):
             if v[2] < t:
                 _codes.pop(k, None)
         _codes[row["state_hash"]] = (code, iss, t + CODE_SECONDS)
     return {"extension": row["extension"], "machine": row["machine"], "person": person["handle"], "request_id": rid}
+
+
+def _row(conn, state: str):
+    return conn.execute("""SELECT o.*, mc.name AS machine FROM oauth_states o JOIN machines mc ON mc.id = o.machine_id
+                           WHERE o.state_hash = ?""", (_hash(state or ""),)).fetchone()
 
 
 def take_code(conn, state: str, machine: str) -> tuple[str, str | None]:
