@@ -806,7 +806,7 @@ struct ProjectSettingsView: View {
     @ViewBuilder private var form: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: Space.s) {
-            toggle.toggleStyle(.switch).tint(Tone.new).help("Auto mode (Space)")     // in the accent (AccentToggle, MB-803)
+            toggle.toggleStyle(.switch).inAccent(Tone.new).help("Auto mode (Space)")     // in the accent (AccentToggle, MB-803)
             if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
         }
         #else

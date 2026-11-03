@@ -289,7 +289,7 @@ struct AnswerBar: View {
             if let alsoInThread {
                 Toggle("Also post in the thread", isOn: alsoInThread)
                     #if os(macOS)
-                    .toggleStyle(.checkbox).tint(Tone.new)     // its white tick on the accent (AccentToggle, MB-803)
+                    .toggleStyle(.checkbox).inAccent(Tone.new)     // its white tick on the accent (AccentToggle, MB-803)
                     #else
                     .toggleStyle(CheckToggle())
                     #endif
