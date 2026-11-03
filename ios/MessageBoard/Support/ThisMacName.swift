@@ -13,24 +13,16 @@ enum ThisMacName {
         return name?.isEmpty == false ? name : nil
     }
 
-    /// The host name before its first dot, the way the node takes it (node/src/config.rs): the local host name
-    /// (what `.local` is made of), else `gethostname`.
-    static func host(localHostName: () -> String? = ThisMacName.systemLocalHostName,
-                     gethostname: () -> String? = ThisMacName.systemHostName) -> String? {
-        func short(_ name: String?) -> String? {
-            guard let first = name?.split(separator: ".").first else { return nil }
-            let trimmed = first.trimmingCharacters(in: .whitespaces)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        return short(localHostName()) ?? short(gethostname())
+    /// The host name before its first dot, the way the node takes it (node/src/config.rs): `gethostname` alone, so
+    /// this Mac's name agrees with the node's whatever LocalHostName says.
+    static func host(gethostname: () -> String? = ThisMacName.systemHostName) -> String? {
+        guard let first = gethostname()?.split(separator: ".").first else { return nil }
+        let trimmed = first.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     static func systemComputerName() -> String? {
         SCDynamicStoreCopyComputerName(nil, nil).map { $0 as NSString as String }
-    }
-
-    static func systemLocalHostName() -> String? {
-        SCDynamicStoreCopyLocalHostName(nil).map { $0 as NSString as String }
     }
 
     static func systemHostName() -> String? {

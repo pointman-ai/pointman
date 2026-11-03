@@ -9,9 +9,9 @@ final class ThisMacNameTests: XCTestCase {
         XCTAssertEqual(ThisMacName.shown(computerName: { " James's MacBook Air " }), "James's MacBook Air")
         XCTAssertNil(ThisMacName.shown(computerName: { " " }))
         XCTAssertNil(ThisMacName.shown(computerName: { nil }))
-        XCTAssertEqual(ThisMacName.host(localHostName: { "Jamess-MacBook-Air" }, gethostname: { "other.local" }), "Jamess-MacBook-Air")
-        XCTAssertEqual(ThisMacName.host(localHostName: { nil }, gethostname: { "studio.local" }), "studio")
-        XCTAssertNil(ThisMacName.host(localHostName: { "" }, gethostname: { nil }))
+        XCTAssertEqual(ThisMacName.host(gethostname: { "other.local" }), "other")
+        XCTAssertEqual(ThisMacName.host(gethostname: { "studio.local" }), "studio")
+        XCTAssertNil(ThisMacName.host(gethostname: { nil }))
         XCTAssertFalse((ThisMacName.systemHostName() ?? "").isEmpty, "this machine's own hostname")
 
         // the three places and the helper never name a call that looks the Mac up
