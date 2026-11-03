@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 log = logging.getLogger("messageboard.flatten")
@@ -367,9 +368,9 @@ def _rows(x, moved: dict) -> None:
         x(f"ALTER TABLE {tbl} ADD CONSTRAINT {tbl}_{col}_fkey FOREIGN KEY ({col}) REFERENCES channels(id)")
     x("ALTER TABLE post_pins RENAME COLUMN side TO with_thread")
     # a visit to a thread is a visit to its channel
-    for tbl in ("engagement", "nav_counters", "nav_votes"):
+    for tbl in ("engagement", "nav_counters", "nav_votes", "search_impressions"):
         x(f"""DELETE FROM {tbl} t USING messages m WHERE t.subject_kind = 'thread' AND m.id = t.subject_id
-              AND m.channel_id <> t.subject_id""" if tbl != "engagement" else
+              AND m.channel_id <> t.subject_id""" if tbl in ("nav_counters", "nav_votes") else
           f"""UPDATE {tbl} t SET subject_id = m.channel_id FROM messages m
               WHERE t.subject_kind = 'thread' AND m.id = t.subject_id AND m.channel_id <> t.subject_id""")
         x(f"UPDATE {tbl} SET subject_kind = 'channel' WHERE subject_kind = 'thread'")
@@ -410,6 +411,7 @@ def _groups(x, moved: dict) -> None:
     newest post first. Agents get none."""
     from .projects import between
 
+    folded = _folded_old_channels(x)
     rows = x("""SELECT cm.member_id, oc.workspace_id, oc.id, oc.name, c.id
                 FROM channel_members cm JOIN members a ON a.id = cm.member_id AND a.kind = 'human'
                 JOIN channels c ON c.id = cm.channel_id AND c.kind = 'channel'
@@ -428,7 +430,7 @@ def _groups(x, moved: dict) -> None:
         if (member, old) != seen:
             seen, rank, crank = (member, old), between(rank, None), None
             group = x("""INSERT INTO groups (workspace_id, member_id, name, rank, folded) VALUES (%s, %s, %s, %s, %s)
-                         RETURNING id""", (ws, member, name or "", rank, _folded(x, member, old))).fetchone()[0]
+                         RETURNING id""", (ws, member, name or "", rank, (member, old) in folded)).fetchone()[0]
             groups += 1
         crank = between(crank, None)
         x("INSERT INTO group_channels (member_id, channel_id, group_id, rank) VALUES (%s, %s, %s, %s)",
@@ -436,16 +438,41 @@ def _groups(x, moved: dict) -> None:
     moved["groups"] = groups
 
 
-def _folded(x, member: int, old: int) -> bool:
-    return False
+def _sidebar_groups(x) -> dict[int, list[tuple[dict, str | None]]]:
+    """Each person's app.sidebar.groups (groups of old channels' ids), in their settings and each of its layers:
+    member → [(the layer's dict, its key in layers or None)]."""
+    out: dict[int, list] = {}
+    for member, config, layers in x("SELECT member_id, config, layers FROM person_config").fetchall():
+        found = [(json.loads(config or "{}"), None)]
+        found += [(v, k) for k, v in json.loads(layers or "{}").items() if isinstance(v, dict)]
+        out[member] = found
+    return out
+
+
+def _folded_old_channels(x) -> set[tuple[int, int]]:
+    """(person, old channel) for each old channel in one of their folded sidebar groups: its group stays folded."""
+    folded = set()
+    for member, layers in _sidebar_groups(x).items():
+        for layer, _ in layers:
+            for g in layer.get("app.sidebar.groups") or []:
+                if isinstance(g, dict) and g.get("folded"):
+                    for ch in g.get("channels") or []:
+                        if isinstance(ch, (int, float)) and float(ch).is_integer():
+                            folded.add((member, int(ch)))
+    return folded
 
 
 # stored text a link may be in (docs/dev/flatter-board.md "Links and refs"): (table, key, column, JSON), each rewritten
 # once by board_links.rewrite_board_links (fbwords; not idempotent, so inside this transaction only)
-TEXTS = (("messages", "id", "body", False), ("post_blocks", "id", "body", True), ("items", "id", "body", False),
-         ("items", "id", "why", False), ("items", "id", "done_when", False), ("notes", "id", "body", False),
-         ("memories", "id", "body", False), ("memories", "id", "about", False), ("channel_pins", "id", "url", False),
-         ("channel_pins", "id", "title", False))
+TEXTS = (("messages", "id", "body", False), ("messages", "id", "meta", True), ("post_blocks", "id", "body", True),
+         ("items", "id", "body", False), ("items", "id", "why", False), ("items", "id", "done_when", False),
+         ("notes", "id", "body", False), ("memories", "id", "body", False), ("memories", "id", "about", False),
+         ("channel_pins", "id", "url", False), ("channel_pins", "id", "title", False),
+         ("needs_records", "ctid", "action", True), ("todos", "id", "link", False), ("item_links", "id", "url", False),
+         ("pane_snapshots", "ctid", "content", True), ("workflows", "id", "text", False),
+         ("workflow_revisions", "ctid", "text", False))
+# a block's typed thread (a waterfall view's, a traces row's) is its channel now (waterfall.proto, traces.proto)
+TYPED_THREAD = re.compile(r'"thread"(\s*):(\s*)\{(\s*)"id"(\s*):(\s*)"thr_')
 LINKY = r"(pointman|messageboard)://(thread|channel)/|\mthr_[0-9]"
 
 
@@ -463,12 +490,13 @@ def _links(x, moved: dict) -> None:
     changed: dict[str, int] = {}
     for tbl, key, col, is_json in TEXTS:
         for rid, text in x(f"SELECT {key}, {col} FROM {tbl} WHERE {col} ~ %s", (LINKY,)).fetchall():
-            new = rewrite_board_links(text, **maps)
+            new = rewrite_board_links(TYPED_THREAD.sub(r'"channel"\1:\2{\3"id"\4:\5"thr_', text) if is_json else text,
+                                      **maps)
             if new == text:
                 continue
             if is_json:
                 json.loads(new)              # still JSON, or the move stops here (a rewrite must never break a block)
-            x(f"UPDATE {tbl} SET {col} = %s WHERE {key} = %s", (new, rid))
+            x(f"UPDATE {tbl} SET {col} = %s WHERE {key} = %s{'::tid' if key == 'ctid' else ''}", (new, rid))
             changed[f"{tbl}.{col}"] = changed.get(f"{tbl}.{col}", 0) + 1
             if tbl in ("messages", "items"):
                 owner = "post" if tbl == "messages" else "item"
@@ -481,7 +509,125 @@ def _links(x, moved: dict) -> None:
 
 
 def _settings(x, moved: dict) -> None:
-    pass
+    """What's stored under the old names: app.sidebar.groups goes (groups are rows now), a pane or timing named
+    thread is named channel, a workflow's trigger on thread.created is on channel.created, a reminder's meta names
+    its channel and thread, and a writer's batch in flight is let go (its spans name threads)."""
+    merged = dict(x("SELECT thread, dm FROM flat_merged").fetchall())
+    # settings: app.sidebar.groups, in app.toml's layer and each other layer
+    n = 0
+    for member, config, layers in x("SELECT member_id, config, layers FROM person_config").fetchall():
+        c, ls = json.loads(config or "{}"), json.loads(layers or "{}")
+        had = c.pop("app.sidebar.groups", None) is not None
+        for v in ls.values():
+            if isinstance(v, dict) and v.pop("app.sidebar.groups", None) is not None:
+                had = True
+        if had:
+            x("""UPDATE person_config SET config = %s, layers = %s, version = version + 1 WHERE member_id = %s""",
+              (json.dumps(c), json.dumps(ls), member))
+            n += 1
+    moved["sidebar_groups_settings_dropped"] = n
+
+    # layouts: a thread pane is a channel pane, with its side thread's first post as the thread open beside it
+    def pane(v):
+        if isinstance(v, list):
+            return [pane(i) for i in v]
+        if not isinstance(v, dict):
+            return v
+        out = {}
+        for k, i in v.items():
+            if k == "kind" and i == "thread":
+                out[k] = "channel"
+            elif k == "thread" and isinstance(i, str) and i.startswith("thr_") and i[4:].isdigit():
+                out["channel"] = f"ch_{merged.get(int(i[4:]), int(i[4:]))}"
+            elif k == "thread" and isinstance(i, int):
+                out["channel"] = merged.get(i, i)
+            elif k == "root" and v.get("kind") == "thread":
+                out["thread"] = i
+            else:
+                out[k] = pane(i)
+        return out
+    n = 0
+    for member, ws, layout in x("SELECT member_id, workspace_id, layout FROM layouts").fetchall():
+        new = json.dumps(pane(json.loads(layout)), separators=(",", ":"), sort_keys=True)
+        if new != layout:
+            x("UPDATE layouts SET layout = %s, version = version + 1 WHERE member_id = %s AND workspace_id = %s",
+              (new, member, ws))
+            n += 1
+    moved["layouts_rewritten"] = n
+    # timings: the old channel's screen is gone; a thread's opening is a channel's
+    x("DELETE FROM app_timings WHERE name = 'channel'")
+    x("UPDATE app_timings SET name = 'channel' WHERE name = 'thread'")
+
+    # workflows: triggers and where-conditions in the new kinds and names (links and thr_N went in _links)
+    for tbl, key in (("workflows", "id"), ("workflow_revisions", "ctid")):
+        for rid, text in x(f"SELECT {key}, text FROM {tbl} WHERE text LIKE %s OR text LIKE %s",
+                           ("%thread.created%", "%event.thread%")).fetchall():
+            new = text.replace('"thread.created"', '"channel.created"').replace('"event.thread"', '"event.channel"')
+            x(f"UPDATE {tbl} SET text = %s WHERE {key} = %s{'::tid' if key == 'ctid' else ''}", (new, rid))
+    # a post step that names an old channel and a thread's title posts in that channel now; one that names an old
+    # channel alone (a new thread each run) has nothing to post in: listed for the switchover to settle by hand
+    moved["workflows_to_check"] = _workflow_posts(x)
+
+    # @board's wake-timer reminders (thread_status.remind): {channel, post, in_thread}
+    for rid, meta in x("SELECT id, meta FROM messages WHERE meta LIKE %s", ('%"reminder"%',)).fetchall():
+        m = json.loads(meta)
+        r = m.get("reminder")
+        if not isinstance(r, dict) or "thread" not in r:
+            continue
+        thread = r.pop("thread")
+        side_of = r.pop("side_of", None)
+        channel = merged.get(thread, thread)
+        r["channel"] = channel
+        r["in_thread"] = side_of if side_of is not None else (thread if channel != thread else None)
+        x("UPDATE messages SET meta = %s WHERE id = %s", (json.dumps(m), rid))
+    # the notes writer's batch in flight names its spans by thread: let go, its spans are noted again
+    x("""UPDATE note_batches SET ended_at = extract(epoch FROM clock_timestamp()), result = 'flatter board move'
+         WHERE ended_at IS NULL""")
+
+
+POST_STEP = re.compile(r'^\[\[node\]\]', re.M)
+
+
+def _workflow_posts(x) -> list[str]:
+    """Each workflow's post steps that name an old channel by '#name': with a thread's title, the channel that
+    was that thread (its name maybe suffixed); else listed to check by hand."""
+    import tomllib
+
+    check = []
+    for wid, name, text in x("SELECT id, name, text FROM workflows").fetchall():
+        try:
+            graph = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            continue
+        parts = POST_STEP.split(text)
+        nodes = graph.get("node") or []
+        if len(parts) - 1 != len(nodes):
+            continue
+        changed = False
+        for i, node in enumerate(nodes):
+            w = node.get("with") or {}
+            ch = w.get("channel")
+            if node.get("kind") != "post" or not isinstance(ch, str) or not ch.startswith("#"):
+                continue
+            title = w.get("thread")
+            found = None
+            if isinstance(title, str) and not title.startswith("post_"):
+                found = x("""SELECT c.id FROM channels c JOIN flat_old_channel f ON f.thread = c.id
+                             JOIN old_channels oc ON oc.id = f.old
+                             WHERE c.kind = 'channel' AND oc.name = %s AND (c.name = %s OR c.name = %s)
+                             ORDER BY c.archived_at IS NULL DESC, c.id DESC LIMIT 1""",
+                          (ch[1:], title, title + SUFFIX + ch[1:])).fetchone()
+            if not found:
+                check.append(f"{name} (flow_{wid}): step {node.get('id', i)} posts in {ch}")
+                continue
+            body = parts[i + 1]
+            body = re.sub(r'^(\s*)channel\s*=\s*"#[^"]*"', rf'\1channel = "ch_{found[0]}"', body, count=1, flags=re.M)
+            body = re.sub(r'^\s*thread\s*=\s*"[^"]*"\s*\n', "", body, count=1, flags=re.M)
+            parts[i + 1] = body
+            changed = True
+        if changed:
+            x("UPDATE workflows SET text = %s WHERE id = %s", ("[[node]]".join(parts), wid))
+    return check
 
 
 def counts(raw) -> dict:

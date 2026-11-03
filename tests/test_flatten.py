@@ -76,6 +76,36 @@ INSERT INTO syncs (id, path, channel_id, thread_id, created_at) VALUES (1, '/tmp
 INSERT INTO post_pins (member_id, post_id, workspace_id, side, pinned_at) VALUES (1, 101, 1, true, 1);
 INSERT INTO engagement (workspace_id, member_id, subject_kind, subject_id, source, opened_at)
     VALUES (1, 2, 'thread', 100, 'sidebar', {NOW - DAY});
+UPDATE messages SET body = 'see pointman://thread/140?post=141 and pointman://channel/5' WHERE id = 103;
+UPDATE messages SET meta = '{{"reminder": {{"thread": 100, "post": 101, "side_of": null}}}}' WHERE id = 102;
+INSERT INTO person_config (member_id, version, config, updated_at)
+    VALUES (1, 1, '{{"app.sidebar.groups": [{{"name": "Eng", "channels": [5], "folded": true}}], "app.x": 1}}', 1);
+INSERT INTO layouts (member_id, workspace_id, version, layout, updated_at)
+    VALUES (1, 1, 1, '{{"root":{{"kind":"thread","root":"post_131","thread":"thr_140"}}}}', 1);
+INSERT INTO app_timings (workspace_id, member_id, device, app, build, name, ms, detail, at)
+    VALUES (1, 1, 'mac', 'mac', '1', 'thread', 50, 'thread 100', 1), (1, 1, 'mac', 'mac', '1', 'channel', 9, '3 threads', 1);
+INSERT INTO workflows (id, workspace_id, name, text, revision, created_at, updated_at) VALUES (1, 1, 'canary', '
+[[node]]
+id = "t"
+kind = "trigger.event"
+[node.with]
+event = "thread.created"
+
+[[node]]
+id = "p"
+kind = "post"
+[node.with]
+channel = "#pm-wake"
+thread = "Planning"
+text = "hi"
+
+[[node]]
+id = "q"
+kind = "post"
+[node.with]
+channel = "#board-eng"
+text = "a new thread each run"
+', 1, 1, 1);
 """
 
 
@@ -177,9 +207,27 @@ def test_rows_keyed_by_threads_follow_their_channels(moved):
 
 def test_people_get_a_group_per_old_channel_and_agents_none(moved):
     c, _ = moved
-    got = rows(c, "SELECT g.member_id, g.name, gc.channel_id FROM groups g JOIN group_channels gc ON gc.group_id = g.id "
-                  "ORDER BY g.member_id, g.rank, gc.rank")
-    assert got == [(1, "board-eng", 100), (2, "board-eng", 100)]
+    got = rows(c, "SELECT g.member_id, g.name, g.folded, gc.channel_id FROM groups g "
+                  "JOIN group_channels gc ON gc.group_id = g.id ORDER BY g.member_id, g.rank, gc.rank")
+    # James's #board-eng was in a folded sidebar group: his group for it stays folded
+    assert got == [(1, "board-eng", True, 100), (2, "board-eng", False, 100)]
+    # and the setting goes, its other keys kept
+    assert rows(c, "SELECT config, version FROM person_config") == [('{"app.x": 1}', 2)]
+
+
+def test_stored_names_links_and_settings_move_to_the_new_shape(moved):
+    c, out = moved
+    body = rows(c, "SELECT body FROM messages WHERE id = 103")[0][0]
+    assert "pointman://thread/" not in body and "pointman://channel/130" in body and "#board-eng" in body
+    assert rows(c, "SELECT meta FROM messages WHERE id = 102")[0][0] == \
+        '{"reminder": {"post": 101, "channel": 100, "in_thread": null}}'
+    assert rows(c, "SELECT layout FROM layouts") == \
+        [('{"root":{"channel":"ch_130","kind":"channel","thread":"post_131"}}',)]
+    assert rows(c, "SELECT name, detail FROM app_timings") == [("channel", "thread 100")]
+    text = rows(c, "SELECT text FROM workflows")[0][0]
+    assert 'event = "channel.created"' in text and 'channel = "ch_110"' in text and 'thread = "Planning"' not in text
+    assert out["after"]["channels"] == 4
+    assert rows(c, "SELECT count(*) FROM workflows")[0][0] == 1
 
 
 def test_the_move_runs_once_and_leaves_the_schema_a_new_board_has(moved, tmp_path):
