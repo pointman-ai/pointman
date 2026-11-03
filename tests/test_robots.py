@@ -168,6 +168,6 @@ def test_members_come_out_as_robots_apart_from_agents(core):  # noqa: F811
     author = {m["id"]: m for m in got["linked"]["members"]}[got["post"]["author"]["id"]]
     assert author["handle"] == "mac" and author["kind"] == "KIND_ROBOT"
     # at work lists agents' runs: scene's (the fixture's), never one a robot was given
-    open_run(core["data"], "mac", core["n"])
+    open_run(core["data"], "mac", core["post"])
     at_work = {a["agent"]["id"] for a in ok(c.get(f"{WS}/at-work", headers=james))["atWork"]}
     assert by["scene"]["id"] in at_work and by["mac"]["id"] not in at_work
