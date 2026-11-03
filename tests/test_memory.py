@@ -127,9 +127,10 @@ def test_recall_fuses_words_over_posts_and_memories(b):
     found = memory.recall(conn, i["scene"], "qdrant", config=no_recency(), workspace_id=i["ws"])
     assert ("memory", mine) in keys(found) and ("post", answer) in keys(found) and ("memory", theirs) not in keys(found)
     hits = found.hits
-    # a post comes with its thread and the posts around it
+    # a post comes with its channel and the posts around it there
     post = next(h for h in hits if h["id"] == answer and h["type"] == "post")
-    assert post["thread_title"] == "Qdrant on core" and post["channel"] == "board-eng" and post["author"] == "scene"
+    assert post["channel"] == "Qdrant on core" and post["in_thread"] is None and post["author"] == "scene"
+    assert f"[{answer}] @scene in “Qdrant on core” (channel {post['channel_id']}) · " in memory.render(found)
     assert [p["id"] for p in post["before"]] == [before] and [p["id"] for p in post["after"]] == [after]
     assert post["lanes"] == {"post_words": post["lanes"]["post_words"]}
     mem = next(h for h in hits if h["type"] == "memory")

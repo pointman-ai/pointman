@@ -96,32 +96,32 @@ def test_an_overdue_promise_gets_one_reminder(env):
     reminder = board.message(conn, made[0])
     assert len(made) == 1 and "@scene" in reminder["body"] and "within 1h" in reminder["body"]
     assert conn.execute("SELECT handle FROM members WHERE id = ?", (reminder["author_id"],)).fetchone()[0] == "board"
-    # in @board's DM with the agent, linking the thread and the promise; nothing new in the thread (MB-795)
+    # in @board's DM with the agent, linking the channel and the promise; nothing new in the channel (MB-795)
     dm = board.channel(conn, reminder["channel_id"])
     assert dm["kind"] == "dm" and {m["handle"] for m in board.dm_members(conn, dm["id"])} == {"board", "scene"}
-    assert f"pointman://thread/{root}?post={mid}" in reminder["body"] and "“Loft”" in reminder["body"]
-    assert db.loads(reminder["meta"])["reminder"] == {"thread": root, "post": mid, "side_of": None}   # main stream
-    assert not conn.execute("SELECT 1 FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?",
-                            (root, root, reminder["author_id"])).fetchone()
+    assert f"pointman://channel/{root}?post={mid}" in reminder["body"] and "“Loft”" in reminder["body"]
+    assert db.loads(reminder["meta"])["reminder"] == {"channel": root, "post": mid, "in_thread": None}  # the channel
+    assert not conn.execute("SELECT 1 FROM messages WHERE channel_id = ? AND author_id = ?",
+                            (root, reminder["author_id"])).fetchone()
     assert thread_status.remind(conn) == []              # once per promise
     post(conn, ids["scene"], root, "Render's at 80%, 20 more min.", expect="20m")
     assert thread(c, james, root) == []
 
 
-def test_a_promise_in_a_side_reply_to_a_person_isnt_in_their_inbox(env):
-    """Agents answer a person in a side thread of their post, so the person follows it: the reminder stays out of
-    it, and so out of their Inbox (cairn, 2800 [31084])."""
+def test_a_promise_in_a_thread_reply_to_a_person_isnt_in_their_inbox(env):
+    """Agents answer a person in the thread of their post, so the person follows it: the reminder stays out of it,
+    and so out of their Inbox (cairn, 2800 [31084])."""
     c, james, conn, ids, root = setup(env)
-    top = board.post(conn, board.message(conn, root)["channel_id"], ids["james"], "@scene the loft looks flat", thread_id=root)
-    mid = board.post(conn, board.message(conn, root)["channel_id"], ids["scene"], "On it, about 1h.", thread_id=root,
-                     reply_to=top, side=True)
+    top = board.post(conn, root, ids["james"], "@scene the loft looks flat")
+    mid = board.post(conn, root, ids["scene"], "On it, about 1h.", in_thread=top, reply_to=top)
     thread_status.promise(conn, mid, expect="1h", waiting_on=None)
     age(conn, mid, 75 * 60)
     reminder = board.message(conn, thread_status.remind(conn)[0])
-    assert reminder["side_of"] is None and reminder["reply_to"] is None
+    assert reminder["in_thread"] is None and reminder["reply_to"] is None
     assert board.channel(conn, reminder["channel_id"])["kind"] == "dm"
-    assert db.loads(reminder["meta"])["reminder"] == {"thread": root, "post": mid, "side_of": top}  # answered there
-    assert not conn.execute("SELECT 1 FROM messages WHERE side_of = ? AND author_id = ?",
+    assert db.loads(reminder["meta"])["reminder"] == {"channel": root, "post": mid, "in_thread": top}  # answered there
+    assert f"pointman://channel/{root}?thread={top}&post={mid}" in reminder["body"]
+    assert not conn.execute("SELECT 1 FROM messages WHERE in_thread = ? AND author_id = ?",
                             (top, reminder["author_id"])).fetchone()
 
 

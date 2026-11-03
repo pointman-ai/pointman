@@ -378,7 +378,7 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     bind(env)
     blocked = {"id": "studio/sessions/scene/permission", "state": "blocked", "kind": "permission", "app": "claude-code",
                "title": "Bash: rm -rf build", "for": ["james"],
-               "action": {"label": "Open", "open": "pointman://thread/40?post=1170"}}
+               "action": {"label": "Open", "open": "pointman://channel/40?thread=1100&post=1170"}}
     assert report(env, blocked).json()["refused"] == []
     got = mine(env)[0]
     conn = db.connect(env["data"] / "board.db")
@@ -386,12 +386,18 @@ def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
         scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
     finally:
         conn.close()
-    assert (got["agent"], got["node"], got["thread"], got["post"]) == \
-        ({"id": f"mem_{scene}", "name": "scene"}, machine_ref(env), {"id": "thr_40"}, {"id": "post_1170"})
-    none = {"agent": None, "node": None, "thread": None, "post": None}
+    assert (got["agent"], got["node"], got["channel"], got["post"]) == \
+        ({"id": f"mem_{scene}", "name": "scene"}, machine_ref(env), {"id": "ch_40"}, {"id": "post_1170"})
+    none = {"agent": None, "node": None, "channel": None, "post": None}
     assert about({"id": "studio/health/fseventsd", "source": "node:studio"}, None) == {**none, "node": "studio"}
-    mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://thread/7"})
-    assert mine_ == {**none, "agent": "refposts", "thread": "thr_7"}
+    mine_ = about({"id": "agents/refposts/review", "source": "agent:refposts"}, {"open": "pointman://channel/7"})
+    assert mine_ == {**none, "agent": "refposts", "channel": "ch_7"}
+    # a post's thread opens at that post; an old thread link names nothing
+    assert about({"id": "agents/refposts/review", "source": "agent:refposts"},
+                 {"open": "pointman://channel/7?thread=9"}) == {**none, "agent": "refposts", "channel": "ch_7",
+                                                                 "post": "post_9"}
+    assert about({"id": "agents/refposts/review", "source": "agent:refposts"},
+                 {"open": "pointman://thread/7"}) == {**none, "agent": "refposts"}
     # a family of records core doesn't know yet names no node (loupe, thread 2141 [18771])
     assert about({"id": "ext/trace/stuck", "source": "core"}, None) == none
     assert about({"id": "core/relays/bytes", "source": "core"}, {"open": "https://example.com/thread/4"}) == none

@@ -68,6 +68,39 @@ def test_links_say_what_they_are():
     assert lab["url"] == "pointman://project/MB?label=needs%20design" and lab["id"] == "MB/needs design"
 
 
+def test_channels_posts_and_replies_are_refs_with_the_new_links(env):  # noqa: F811
+    """docs/dev/flatter-board.md, "Links and refs": a channel's Ref is its name as stored and channel/N, a DM's
+    "a DM"; a post's opens it in its channel, and a reply's in its thread (board_links.py)."""
+    c, james = env["client"], env["james"]
+    ch = ok(c.post(f"{W}/channels", json={"name": "Planning · board-eng"}, headers=james), 201)["channel"]["id"]
+    top = ok(c.post(f"{W}/posts", json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": "the plan"}}]},
+                    headers=james), 201)["post"]["id"]
+    reply = ok(c.post(f"{W}/posts", json={"inThread": {"id": top}, "blocks": [{"text": {"markdown": "ok"}}]},
+                      headers=james), 201)["post"]["id"]
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
+    cid, tid, rid, did = (int(x.split("_")[1]) for x in (ch, top, reply, dm))
+    [(me, )] = sql(env, "SELECT id FROM members WHERE handle = 'james'")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        r = refs.Refs(conn, 1, me)
+        for x in (cid, did):
+            r.want_channel(x)
+        for x in (tid, rid):
+            r.want_post(x)
+        r.resolve()
+        assert r.channel(cid) == {"kind": "channel", "id": ch, "label": "Planning · board-eng",
+                                  "url": f"pointman://channel/{cid}", "state": "open", "image": None}
+        assert (r.channel(did)["label"], r.channel(did)["url"]) == ("a DM", f"pointman://channel/{did}")
+        assert (r.post(tid)["label"], r.post(tid)["url"]) == \
+            (f"[{tid}] in Planning · board-eng", f"pointman://channel/{cid}?post={tid}")
+        assert r.post(rid)["url"] == f"pointman://channel/{cid}?thread={tid}&post={rid}"
+        assert r.named("channel", str(cid), "x")["url"] == f"pointman://channel/{cid}"
+    finally:
+        conn.close()
+    assert refs.link(f"pointman://channel/{cid}?post={tid}")["kind"] == "channel"
+    assert refs.link("pointman://thread/5")["kind"] == "link"           # no thread/ address: an outside link
+
+
 def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F811
     """EXT-70 (loupe, thread 17979 [19193]): the trace navigator filters by project, so core lists a project's
     threads as Refs: its channel's and each of its items' own, the latest activity first, only those the reader can

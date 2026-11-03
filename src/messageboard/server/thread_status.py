@@ -251,18 +251,18 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the thread and
-    the post that promised: no reply in the thread itself, in its main stream or a side thread, where people read and
-    a side thread's followers would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these
-    update messages?"; cairn [31084]). A despawned agent gets none: nothing would wake. One out of usage is left
-    be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once).
-    Returns the posts made."""
-    from . import unheard
+    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the channel and
+    the post that promised: no reply in the channel itself or a thread, where people read and a thread's followers
+    would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these update messages?"; cairn
+    [31084]). A despawned agent gets none: nothing would wake. Nor does one in an archived channel, which takes no
+    posts. One out of usage is left be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke
+    runs that failed at once). Returns the posts made."""
+    from . import board_links, unheard
 
     made = []
     held = None
-    for tid in _live_threads(conn):
-        for line in status(conn, tid):
+    for cid in _live_channels(conn):
+        for line in status(conn, cid):
             if line["state"] != "overdue":
                 continue
             if held is None:
@@ -271,29 +271,31 @@ def remind(conn) -> list[int]:
                 continue
             if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
                 continue            # despawned: nothing would wake
-            post = conn.execute("""SELECT id, side_of, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
-                                   AND deleted = 0 ORDER BY id DESC LIMIT 1""",
-                                (tid, tid, line["member_id"])).fetchone()
+            # its newest post there, replies in the channel's threads included (the post that set `expect`)
+            post = conn.execute("""SELECT id, in_thread, meta FROM messages WHERE channel_id = ? AND author_id = ?
+                                   AND deleted = 0 ORDER BY id DESC LIMIT 1""", (cid, line["member_id"])).fetchone()
+            if post is None:
+                continue
             meta = db.loads(post["meta"], {}) or {}
             if meta.get("reminded_at"):
                 continue
-            root = board.message(conn, tid)
-            if board.channel(conn, root["channel_id"])["deleted_at"] is not None:
-                continue            # a deleted channel's thread: nobody's there to ask
+            ch = board.channel(conn, cid)
+            if ch["archived_at"] is not None:
+                continue            # read-only: nobody can post the update there
             with db.transaction(conn):
                 me = board_member(conn)
                 if me is None:
                     return made
                 late = max(1, round((db.now() - line["expect_by"]) / 60))
                 said = meta.get("expect") or "a time"
-                title = (root["title"] or "").strip() or f"thread {tid}"
+                where = "a DM" if ch["kind"] == "dm" else f"“{(ch['name'] or '').strip() or f'channel {cid}'}”"
                 mid = board.post(conn, board.dm(conn, [me, line["member_id"]]), me,
-                                 f"⏰ @{line['handle']} you said you'd report in “{title}” within {said}, and that was "
-                                 f"{late} min ago: pointman://thread/{tid}?post={post['id']}. Post an update there "
-                                 f"(with a new `expect` if it needs longer), or say there if it's stuck.",
-                                 # where the promise is, so the update goes there too: its side thread, or the
-                                 # main stream (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
-                                 meta={"reminder": {"thread": tid, "post": post["id"], "side_of": post["side_of"]}})
+                                 f"⏰ @{line['handle']} you said you'd report in {where} within {said}, and that was "
+                                 f"{late} min ago: {board_links.post_link(cid, post['id'], post['in_thread'])}. Post an "
+                                 f"update there (with a new `expect` if it needs longer), or say there if it's stuck.",
+                                 # where the promise is, so the update goes there too: its thread, or the channel
+                                 # itself (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
+                                 meta={"reminder": {"channel": cid, "post": post["id"], "in_thread": post["in_thread"]}})
                 meta["reminded_at"] = db.now()
                 conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post["id"]))
             made.append(mid)

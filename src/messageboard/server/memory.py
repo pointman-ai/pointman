@@ -450,9 +450,8 @@ def _leading_notes(conn, member_id: int, text: str, lanes: dict, rows: dict, rea
         if out and spent + len(r["body"]) > budget:
             break
         cites = readable[key[1]]
-        root = r["thread_id"]
         out.append({"type": "note", "id": r["id"], "kind": r["kind"], "about": r["about"], "text": r["body"],
-                    "updated_at": r["updated_at"], "thread_id": root, "thread_title": _title(conn, root) if root else "",
+                    "updated_at": r["updated_at"], **_channel(conn, r["channel_id"]),
                     "posts": [p["id"] for p in cites], "score": round(score[key], 6),
                     "lanes": {lane: got[key] for lane, got in ranks.items() if key in got}})
         spent += len(r["body"])
@@ -483,22 +482,27 @@ def _cited(conn, member_id: int, memories: list, workspace_id: int | None) -> di
     return {mid: [seen[p] for p in ps if p in seen] for mid, ps in refs.items() if any(p in seen for p in ps)}
 
 
-def _title(conn, root: int) -> str:
-    return conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0] or ""
+def _channel(conn, channel_id: int | None) -> dict:
+    """A channel as a hit names it: its id, its name (none for a DM: `dm`)."""
+    row = conn.execute("SELECT kind, name FROM channels WHERE id = ?", (channel_id,)).fetchone() if channel_id else None
+    return {"channel_id": channel_id, "channel": (row["name"] or "") if row else "",
+            "dm": bool(row) and row["kind"] == "dm"}
 
 
 def post_hit(conn, r, around: int) -> dict:
-    root = r["thread_id"] or r["id"]
+    """A post that matched, with the posts around it where it is: its thread's, or its channel's own."""
+    if r["in_thread"]:
+        where, at = "(m.id = ? OR m.in_thread = ?)", (r["in_thread"], r["in_thread"])
+    else:
+        where, at = "m.channel_id = ? AND m.in_thread IS NULL", (r["channel_id"],)
     near = lambda op, order: [dict(p) for p in conn.execute(
         f"""SELECT m.id, a.handle AS author, m.created_at, m.body AS text FROM messages m
             JOIN members a ON a.id = m.author_id
-            WHERE (m.id = ? OR m.thread_id = ?) AND m.deleted = 0 AND m.id {op} ? ORDER BY m.id {order} LIMIT ?""",
-        (root, root, r["id"], around))] if around else []
-    head = conn.execute("""SELECT a.handle, c.name FROM members a, channels c WHERE a.id = ? AND c.id = ?""",
-                        (r["author_id"], r["channel_id"])).fetchone()
-    return {"type": "post", "id": r["id"], "thread_id": root, "thread_title": _title(conn, root),
-            "channel_id": r["channel_id"], "channel": head["name"], "author": head["handle"],
-            "created_at": r["created_at"], "text": r["body"],
+            WHERE {where} AND m.deleted = 0 AND m.id {op} ? ORDER BY m.id {order} LIMIT ?""",
+        (*at, r["id"], around))] if around else []
+    author = conn.execute("SELECT handle FROM members WHERE id = ?", (r["author_id"],)).fetchone()["handle"]
+    return {"type": "post", "id": r["id"], **_channel(conn, r["channel_id"]), "in_thread": r["in_thread"],
+            "author": author, "created_at": r["created_at"], "text": r["body"],
             "before": near("<", "DESC")[::-1], "after": near(">", "ASC")}
 
 
@@ -506,12 +510,11 @@ def memory_hit(conn, member_id: int, r) -> dict:
     refs = db.loads(r["refs"], []) or []
     cond, args = board.search_where(member_id, {})
     seen = {x["id"]: x for x in conn.execute(
-        f"""SELECT m.id, COALESCE(m.thread_id, m.id) AS root FROM messages m JOIN channels c ON c.id = m.channel_id
+        f"""SELECT m.id, m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id
             WHERE m.id IN ({','.join('?' * len(refs))}) AND {cond}""", (*refs, *args))} if refs else {}
     return {"type": "memory", "id": r["id"], "kind": r["kind"], "text": r["body"], "created_at": r["created_at"],
             "updated_at": r["updated_at"],
-            "refs": [{"id": i, "thread_id": seen[i]["root"], "thread_title": _title(conn, seen[i]["root"])}
-                     for i in refs if i in seen]}
+            "refs": [{"id": i, **_channel(conn, seen[i]["channel_id"])} for i in refs if i in seen]}
 
 
 _SPACE = re.compile(r"\s+")
@@ -526,9 +529,15 @@ def _when(t: float) -> str:
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
+def _where(h: dict) -> str:
+    """A hit's channel as wake headings name it (wake_prompts.where): `“Planning” (channel 2800)`, `a DM (channel 9)`."""
+    name = "a DM" if h.get("dm") else f"“{_SPACE.sub(' ', h.get('channel') or '').strip()}”"
+    return f"{name} (channel {h['channel_id']})"
+
+
 def render(found: Recall, chars: int = 600) -> str:
     """recall's results as text for a model: any lane that didn't answer; the board's notes to lead with, each with
-    its thread and the posts it cites; then each memory, and each post with its thread and the posts around it,
+    its channel and the posts it cites; then each memory, and each post with where it is and the posts around it,
     best first."""
     lines = [f"(Search by meaning didn't answer, so this is by words alone: {', '.join(found.unanswered)}.)"
              ] if found.unanswered else []
@@ -537,18 +546,18 @@ def render(found: Recall, chars: int = 600) -> str:
         for n in found.notes:
             about = f" · {n['about']}" if n["about"] else ""
             lines.append(f"  note {n['id']} · {n['kind']}{about} · {_when(n['updated_at'])}: {_cut(n['text'], chars)}\n"
-                         f"    from {', '.join(f'[{p}]' for p in n['posts'])} in “{n['thread_title']}” "
-                         f"(thread {n['thread_id']})")
+                         f"    from {', '.join(f'[{p}]' for p in n['posts'])}"
+                         + (f" in {_where(n)}" if n["channel_id"] else ""))
         lines.append("Posts and memories:")
     for h in found.hits:
         if h["type"] == "memory":
-            refs = ", ".join(f"[{r['id']}] in “{r['thread_title']}” (thread {r['thread_id']})" for r in h["refs"])
+            refs = ", ".join(f"[{r['id']}] in {_where(r)}" for r in h["refs"])
             lines.append(f"memory {h['id']} · {h['kind']} · {_when(h['updated_at'])}: {_cut(h['text'], chars)}"
                          + (f"\n  from {refs}" if refs else ""))
         else:
-            where = f"#{h['channel']}" if h["channel"] else "a DM"          # a DM has no name
-            lines.append(f"[{h['id']}] @{h['author']} in {where} › “{h['thread_title']}” (thread "
-                         f"{h['thread_id']}) · {_when(h['created_at'])}\n  {_cut(h['text'], chars)}")
+            thread = f" › thread of [{h['in_thread']}]" if h["in_thread"] else ""
+            lines.append(f"[{h['id']}] @{h['author']} in {_where(h)}{thread} · {_when(h['created_at'])}\n"
+                         f"  {_cut(h['text'], chars)}")
             lines += [f"  · cited by memory {m['id']} · {m['kind']}: {_cut(m['text'], 200)}" for m in h.get("memories", ())]
             lines += [f"  · before: [{p['id']}] @{p['author']}: {_cut(p['text'], 200)}" for p in h["before"]]
             lines += [f"  · after: [{p['id']}] @{p['author']}: {_cut(p['text'], 200)}" for p in h["after"]]

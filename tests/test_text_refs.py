@@ -40,8 +40,9 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     voice = task(c, james, "Voice picker")
     ref = voice["ref"]
     t = start(c, scene, "Refs", "start")
-    n = t["id"][4:]
-    post_at = f"pointman://thread/{n}?post={n}"
+    n = t["id"].split("_")[1]
+    m = say(c, scene, t["id"], "the plan")["id"].split("_")[1]
+    post_at = f"pointman://channel/{n}?post={m}"
     text = (f"🎙 @scene {ref} needs {post_at}, see [the plan](pointman://item/{ref}) and "
             f"https://github.com/pointman-ai/pointman/pull/42. Not `MB-99` or {ref[:-1]}999 or @nobody, "
             f"and [{n}] is a list's citation: three digits at least make a post number.")
@@ -58,7 +59,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
     assert refs[1]["object"] == {"task": {"id": voice["id"], "name": voice["ref"]}}
     assert [(x["ref"], x["title"]) for x in got["linked"]["tasks"]] == [(ref, "Voice picker")]   # its pill's words
-    assert refs[2]["object"] == {"post": {"id": f"post_{n}"}}
+    assert refs[2]["object"] == {"post": {"id": f"post_{m}"}}
     assert refs[4]["object"] == {"url": "https://github.com/pointman-ai/pointman/pull/42"}
     assert refs[4]["label"] == "pointman-ai/pointman#42"                 # its pill's words, where Linked has none
     # an edit finds them again
@@ -98,33 +99,46 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
 
 
 def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  # noqa: F811
-    """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM's post, thread or a deleted channel
-    gives someone outside it only what was written: no object, no summary."""
+    """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM, or to a post in it, gives someone
+    outside it only what was written: no object, no summary. A #name is only words, since names repeat."""
     c, james, editor = env["client"], env["james"], env["editor"]
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
-    secret = start(c, james, "Salary talk", "between us", channel=dm)
-    gone = ok(c.post(f"{W}/channels", json={"name": "old-room"}, headers=james), 201)["channel"]["id"]
-    assert ok(c.delete(f"{W}/channels/{gone}", headers=james)) == {}
-    tid = secret["id"][4:]
-    text = f"as I said in pointman://thread/{tid}?post={tid} and pointman://thread/{tid}, ask in #old-room"
+    secret = say(c, james, dm, "between us")
+    d, pid = dm.split("_")[1], secret["id"].split("_")[1]
+    text = f"as I said in pointman://channel/{d}?post={pid} and pointman://channel/{d}, ask in #general"
     t = start(c, james, "Pay", text)
 
     def read_as(who) -> tuple[list[dict], dict]:
-        body = ok(c.get(f"{W}/posts", params={"thread": t["id"]}, headers=who))
+        body = ok(c.get(f"{W}/posts", params={"channel": t["id"]}, headers=who))
         return body["activity"][0]["refs"], body
 
     outside, body = read_as(editor)
-    assert [(r["written"], r["state"]) for r in outside][:2] == [
-        (f"pointman://thread/{tid}?post={tid}", "STATE_NO_ACCESS"), (f"pointman://thread/{tid}", "STATE_NO_ACCESS")]
-    assert all("object" not in r for r in outside[:2]), outside
-    assert "Salary" not in json.dumps(body) and "between us" not in json.dumps(body)
+    assert [(r["written"], r["state"]) for r in outside] == [
+        (f"pointman://channel/{d}?post={pid}", "STATE_NO_ACCESS"), (f"pointman://channel/{d}", "STATE_NO_ACCESS")]
+    assert all("object" not in r for r in outside), outside
+    assert "between us" not in json.dumps(body)
     inside, body = read_as(james)
-    assert [(kind(r), r["state"]) for r in inside[:2]] == [("post", "STATE_OPEN"), ("thread", "STATE_OPEN")]
-    assert inside[1]["object"] == {"thread": {"id": secret["id"]}}
-    assert "Salary talk" in {x["title"] for x in body["linked"]["threads"]}
+    assert [(kind(r), r["state"]) for r in inside] == [("post", "STATE_OPEN"), ("channel", "STATE_OPEN")]
+    assert inside[1]["object"] == {"channel": {"id": dm}}
     assert "between us" in {x["preview"] for x in body["linked"]["posts"]}
-    # a deleted channel's name still matches its old name only while it's there: a ref to it isn't open
-    assert all(r["state"] != "STATE_OPEN" for r in inside if kind(r) == "channel")
+
+
+def test_old_thread_links_and_names_name_nothing(env):  # noqa: F811
+    """docs/dev/flatter-board.md: the parsers know only the new forms, so an old `thread/` link the move missed names
+    nothing rather than something else; a channel link's `thread=` names the post whose thread it opens."""
+    from messageboard.server import db, text_refs
+
+    c, scene = env["client"], env["scene"]
+    t = start(c, scene, "Links", "start")
+    n = t["id"].split("_")[1]
+    m = say(c, scene, t["id"], "the plan")["id"].split("_")[1]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        found = text_refs.find(conn, 1, f"pointman://thread/{n} pointman://channel/{n}?thread={m} #general ch_{n}")
+    finally:
+        conn.close()
+    assert [(f["written"], f["kind"], f["target"]) for f in found] == [
+        (f"pointman://channel/{n}?thread={m}", "post", m)]
 
 
 def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
