@@ -33,7 +33,7 @@ def test_mention_starts_a_run_and_replies_resume_the_session(world):
 
     node.finish(p["run_id"])
     done = runs(http, james)[0]
-    assert done["status"] == "done" and done["cost_usd"] == 0.02 and done["summary"] == "Replied in the thread."
+    assert done["status"] == "done" and done["cost_usd"] == 0.02 and done["summary"] == "Replied in the channel."
     node.quiet()                       # the same post doesn't wake it again
 
     # a reply in the thread resumes the same session
@@ -206,21 +206,21 @@ def test_a_fresh_session_is_told_where_what_it_knew_is():
     assert "fresh session" not in prompt_v4("scene", [item])
 
 
-def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
-    """A person's reply in a thread an agent is in wakes it; another agent's post there doesn't
-    (that agent @mentions it to ask for something)."""
+def test_another_agents_post_in_a_channel_doesnt_wake_the_agents_in_it(world):
+    """A person's post in a channel an agent is in wakes it; another agent's post there doesn't (that agent
+    @mentions it to ask for something). (A reply in a thread it follows wakes it, whoever writes it:
+    docs/dev/flatter-board.md, "Wake rules".)"""
     http, james, node, data = world["http"], world["james"], world["node"], world["data"]
     editor = make_token(data, "editor", "member", "agent")
     ch = general(http, james)
-    msg = post(http, james, ch, "@scene relight the loft please")
+    post(http, james, ch, "@scene relight the loft please")
     node.finish(node.take("agent.wake")["params"]["run_id"])
-    # scene is in the thread now (it replied); an update from another agent doesn't wake it
-    there = f"post_{msg['id']}"
-    assert not call(http, world["scene"], "create_post", in_thread=there, blocks=["Relit, 4200K."])[1]
-    assert not call(http, editor, "create_post", in_thread=there, blocks=["FYI the cut uses this shot."])[1]
+    # scene is in the channel now (it posted there); an update there from another agent doesn't wake it
+    assert not call(http, world["scene"], "create_post", channel=f"ch_{ch}", blocks=["Relit, 4200K."])[1]
+    assert not call(http, editor, "create_post", channel=f"ch_{ch}", blocks=["FYI the cut uses this shot."])[1]
     node.quiet()
-    # James answering in the thread does
-    post(http, james, ch, "Can you make it a bit warmer?", in_thread=msg["id"])
+    # James posting in the channel does
+    post(http, james, ch, "Can you make it a bit warmer?")
     assert "a bit warmer" in node.take("agent.wake")["params"]["prompt"]
 
 
