@@ -1,5 +1,5 @@
 """GitHub's webhooks into core (server/github.py): signed deliveries from a followed repo post into
-the channel following it, a thread per PR and issue."""
+the channel following it, a thread per PR and issue: a post that starts with its title, its life the replies."""
 
 import hashlib
 import hmac
@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from messageboard.server import github
+from messageboard.server import db, github
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
 
@@ -36,19 +36,27 @@ def gh(env, monkeypatch):  # noqa: F811
             "X-GitHub-Event": event, "X-Hub-Signature-256": sig, "Content-Type": "application/json",
             "X-GitHub-Delivery": delivery or f"d-{next(deliveries)}"})
 
-    def threads():
-        return c.get(f"/api/channels/{ch}/messages", headers=env["james"]).json()
-
-    return {"send": send, "client": c, "james": james, "channel": ch, "env": env, "threads": threads}
+    return {"send": send, "client": c, "james": james, "channel": ch, "env": env}
 
 
-def thread(gh, title_start: str) -> dict:
-    c, env = gh["client"], gh["env"]
-    msgs = gh["threads"]()
-    items = msgs["messages"] if isinstance(msgs, dict) else msgs
-    root = next(m for m in items if (m.get("title") or "").startswith(title_start))
-    posts = c.get(f"/api/threads/{root['id']}", headers=env["james"]).json()["posts"]
-    return {"root": posts[0], "replies": posts[1:]}
+def thread(gh, title: str) -> dict:
+    """The thread in the following channel whose first post's first line is `title`: that post (its words after the
+    title) and its replies, each {body, author, mentions}."""
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    try:
+        def post(m) -> dict:
+            mentions = [r[0] for r in conn.execute("""SELECT p.handle FROM mentions x JOIN members p ON p.id = x.member_id
+                                                      WHERE x.message_id = ?""", (m["id"],))]
+            return {"body": m["body"], "author": m["handle"], "mentions": mentions}
+        first = next(m for m in conn.execute("""SELECT m.*, a.handle FROM messages m JOIN members a ON a.id = m.author_id
+                                                WHERE m.channel_id = ? AND m.in_thread IS NULL ORDER BY m.id""",
+                                             (gh["channel"],)) if m["body"].split("\n", 1)[0] == title)
+        replies = conn.execute("""SELECT m.*, a.handle FROM messages m JOIN members a ON a.id = m.author_id
+                                  WHERE m.in_thread = ? ORDER BY m.id""", (first["id"],)).fetchall()
+        root = post(first)
+        return {"root": {**root, "body": root["body"].split("\n\n", 1)[1]}, "replies": [post(r) for r in replies]}
+    finally:
+        conn.close()
 
 
 def test_a_pr_gets_its_thread_and_its_life_goes_there(gh):
@@ -71,7 +79,7 @@ def test_a_pr_gets_its_thread_and_its_life_goes_there(gh):
     t = thread(gh, "#42 Extensions run")
     root = t["root"]
     assert root["body"].startswith("**PR opened** by jamescalam: https://github.com/jamescalam/message-board/pull/42")
-    assert root["author"]["handle"] == "github"
+    assert root["author"] == "github"
     assert root["mentions"] == []          # "cc @shipwright" in the PR doesn't wake shipwright
     replies = [m["body"].split("\n")[0] for m in t["replies"]]
     assert replies[0].startswith("**Changes requested** by reviewer")
