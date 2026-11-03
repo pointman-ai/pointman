@@ -55,7 +55,6 @@ struct SplitView: View {
     }
 
     @Environment(TouchTiles.self) private var tiles
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// the middle column's width, as it usually is: what's left of the window is the tiles'
     static let list: CGFloat = 360
