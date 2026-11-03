@@ -243,12 +243,10 @@ class DeleteNoteResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class ShareFileRequest(_message.Message):
-    __slots__ = ("workspace", "path", "thread", "channel", "title", "text", "as_is", "link", "to_agent", "to_machine", "into", "wait")
+    __slots__ = ("workspace", "path", "channel", "text", "as_is", "link", "to_agent", "to_machine", "into", "wait", "in_thread")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    TITLE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     AS_IS_FIELD_NUMBER: _ClassVar[int]
     LINK_FIELD_NUMBER: _ClassVar[int]
@@ -256,11 +254,10 @@ class ShareFileRequest(_message.Message):
     TO_MACHINE_FIELD_NUMBER: _ClassVar[int]
     INTO_FIELD_NUMBER: _ClassVar[int]
     WAIT_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     path: str
-    thread: _refs_pb2.ThreadRef
     channel: _refs_pb2.ChannelRef
-    title: str
     text: str
     as_is: bool
     link: str
@@ -268,7 +265,8 @@ class ShareFileRequest(_message.Message):
     to_machine: _refs_pb2.MachineRef
     into: str
     wait: _duration_pb2.Duration
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., as_is: _Optional[bool] = ..., link: _Optional[str] = ..., to_agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., to_machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., into: _Optional[str] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    in_thread: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., text: _Optional[str] = ..., as_is: _Optional[bool] = ..., link: _Optional[str] = ..., to_agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., to_machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., into: _Optional[str] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class ShareFileResponse(_message.Message):
     __slots__ = ("post", "job", "delivered_to", "via", "online", "linked")

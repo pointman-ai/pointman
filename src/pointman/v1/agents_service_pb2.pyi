@@ -273,16 +273,14 @@ class GetAtWorkResponse(_message.Message):
     def __init__(self, at_work: _Optional[_Union[_agents_pb2.AtWork, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ListAvailableRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "channel", "page")
+    __slots__ = ("workspace", "channel", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
     channel: _refs_pb2.ChannelRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAvailableResponse(_message.Message):
     __slots__ = ("available", "linked", "page")

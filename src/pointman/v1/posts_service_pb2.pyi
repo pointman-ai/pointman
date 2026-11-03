@@ -17,15 +17,13 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class CreatePostRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "blocks", "reply_to", "task", "side_of", "side", "also_in_thread", "request_id", "needs", "expect", "waiting_on", "tasks", "as_extension", "links")
+    __slots__ = ("workspace", "channel", "in_thread", "blocks", "reply_to", "task", "request_id", "needs", "expect", "waiting_on", "tasks", "as_extension", "links", "also_in_channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
     REPLY_TO_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
-    SIDE_OF_FIELD_NUMBER: _ClassVar[int]
-    SIDE_FIELD_NUMBER: _ClassVar[int]
-    ALSO_IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     NEEDS_FIELD_NUMBER: _ClassVar[int]
     EXPECT_FIELD_NUMBER: _ClassVar[int]
@@ -33,14 +31,13 @@ class CreatePostRequest(_message.Message):
     TASKS_FIELD_NUMBER: _ClassVar[int]
     AS_EXTENSION_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
+    ALSO_IN_CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
+    in_thread: _refs_pb2.PostRef
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
     reply_to: _refs_pb2.PostRef
     task: _refs_pb2.TaskRef
-    side_of: _refs_pb2.PostRef
-    side: bool
-    also_in_thread: bool
     request_id: str
     needs: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     expect: _duration_pb2.Duration
@@ -48,10 +45,11 @@ class CreatePostRequest(_message.Message):
     tasks: _containers.RepeatedCompositeFieldContainer[_refs_pb2.TaskRef]
     as_extension: _refs_pb2.ExtensionRef
     links: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., as_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
+    also_in_channel: bool
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., as_extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., links: _Optional[_Iterable[str]] = ..., also_in_channel: _Optional[bool] = ...) -> None: ...
 
 class ListPostsRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "task", "page", "order", "side_of", "elsewhere")
+    __slots__ = ("workspace", "channel", "in_thread", "task", "page", "order", "elsewhere")
     class Order(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         ORDER_UNSPECIFIED: _ClassVar[ListPostsRequest.Order]
@@ -61,20 +59,20 @@ class ListPostsRequest(_message.Message):
     ORDER_OLDEST: ListPostsRequest.Order
     ORDER_NEWEST: ListPostsRequest.Order
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     ORDER_FIELD_NUMBER: _ClassVar[int]
-    SIDE_OF_FIELD_NUMBER: _ClassVar[int]
     ELSEWHERE_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
+    in_thread: _refs_pb2.PostRef
     task: _refs_pb2.TaskRef
     page: _common_pb2.PageRequest
     order: ListPostsRequest.Order
-    side_of: _refs_pb2.PostRef
     elsewhere: bool
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., order: _Optional[_Union[ListPostsRequest.Order, str]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., elsewhere: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., order: _Optional[_Union[ListPostsRequest.Order, str]] = ..., elsewhere: _Optional[bool] = ...) -> None: ...
 
 class ListPostsResponse(_message.Message):
     __slots__ = ("posts", "activity", "linked", "page")
@@ -99,40 +97,42 @@ class UpdatePostRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ...) -> None: ...
 
 class SearchPostsRequest(_message.Message):
-    __slots__ = ("workspace", "query", "limit")
+    __slots__ = ("workspace", "query", "limit", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     QUERY_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     query: str
     limit: int
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., query: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., query: _Optional[str] = ..., limit: _Optional[int] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class SearchPostsResponse(_message.Message):
-    __slots__ = ("posts", "activity", "threads", "files", "items", "linked")
+    __slots__ = ("posts", "activity", "channels", "files", "items", "linked")
     POSTS_FIELD_NUMBER: _ClassVar[int]
     ACTIVITY_FIELD_NUMBER: _ClassVar[int]
-    THREADS_FIELD_NUMBER: _ClassVar[int]
+    CHANNELS_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     LINKED_FIELD_NUMBER: _ClassVar[int]
     posts: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Post]
     activity: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostActivity]
-    threads: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Thread]
+    channels: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.Channel]
     files: _containers.RepeatedCompositeFieldContainer[_refs_pb2.FileRef]
     items: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ItemRef]
     linked: _common_pb2.Linked
-    def __init__(self, posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_conversations_pb2.Thread, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[_refs_pb2.FileRef, _Mapping]]] = ..., items: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+    def __init__(self, posts: _Optional[_Iterable[_Union[_conversations_pb2.Post, _Mapping]]] = ..., activity: _Optional[_Iterable[_Union[_conversations_pb2.PostActivity, _Mapping]]] = ..., channels: _Optional[_Iterable[_Union[_conversations_pb2.Channel, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[_refs_pb2.FileRef, _Mapping]]] = ..., items: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class PinPostRequest(_message.Message):
-    __slots__ = ("workspace", "post", "side")
+    __slots__ = ("workspace", "post", "with_thread")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
-    SIDE_FIELD_NUMBER: _ClassVar[int]
+    WITH_THREAD_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     post: _refs_pb2.PostRef
-    side: bool
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., side: _Optional[bool] = ...) -> None: ...
+    with_thread: bool
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., with_thread: _Optional[bool] = ...) -> None: ...
 
 class PinPostResponse(_message.Message):
     __slots__ = ("pin", "linked")

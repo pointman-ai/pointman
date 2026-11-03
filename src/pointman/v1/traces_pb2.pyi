@@ -94,9 +94,8 @@ class RunLog(_message.Message):
 class TracesView(_message.Message):
     __slots__ = ("days", "more", "loading", "items")
     class Row(_message.Message):
-        __slots__ = ("id", "thread", "title", "state", "start", "end", "agents", "machines", "totals")
+        __slots__ = ("id", "title", "state", "start", "end", "agents", "machines", "totals", "channel")
         ID_FIELD_NUMBER: _ClassVar[int]
-        THREAD_FIELD_NUMBER: _ClassVar[int]
         TITLE_FIELD_NUMBER: _ClassVar[int]
         STATE_FIELD_NUMBER: _ClassVar[int]
         START_FIELD_NUMBER: _ClassVar[int]
@@ -104,8 +103,8 @@ class TracesView(_message.Message):
         AGENTS_FIELD_NUMBER: _ClassVar[int]
         MACHINES_FIELD_NUMBER: _ClassVar[int]
         TOTALS_FIELD_NUMBER: _ClassVar[int]
+        CHANNEL_FIELD_NUMBER: _ClassVar[int]
         id: str
-        thread: _refs_pb2.ThreadRef
         title: str
         state: _waterfall_pb2.WaterfallView.State
         start: _timestamp_pb2.Timestamp
@@ -113,7 +112,8 @@ class TracesView(_message.Message):
         agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
         machines: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
         totals: _waterfall_pb2.WaterfallView.Totals
-        def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[_waterfall_pb2.WaterfallView.State, str]] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., machines: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., totals: _Optional[_Union[_waterfall_pb2.WaterfallView.Totals, _Mapping]] = ...) -> None: ...
+        channel: _refs_pb2.ChannelRef
+        def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[_waterfall_pb2.WaterfallView.State, str]] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., machines: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., totals: _Optional[_Union[_waterfall_pb2.WaterfallView.Totals, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
     DAYS_FIELD_NUMBER: _ClassVar[int]
     MORE_FIELD_NUMBER: _ClassVar[int]
     LOADING_FIELD_NUMBER: _ClassVar[int]

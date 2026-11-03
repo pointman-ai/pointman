@@ -16,7 +16,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Call(_message.Message):
-    __slots__ = ("id", "thread", "machine", "state", "started_by", "started_at", "ended_at", "end_reason", "ended_by", "members", "joined", "agents", "post", "shares", "waiting")
+    __slots__ = ("id", "machine", "state", "started_by", "started_at", "ended_at", "end_reason", "ended_by", "members", "joined", "agents", "post", "shares", "waiting", "channel")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[Call.State]
@@ -40,7 +40,6 @@ class Call(_message.Message):
     END_REASON_ERROR: Call.EndReason
     END_REASON_SHUTDOWN: Call.EndReason
     ID_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     STARTED_BY_FIELD_NUMBER: _ClassVar[int]
@@ -54,8 +53,8 @@ class Call(_message.Message):
     POST_FIELD_NUMBER: _ClassVar[int]
     SHARES_FIELD_NUMBER: _ClassVar[int]
     WAITING_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     id: str
-    thread: _refs_pb2.ThreadRef
     machine: _refs_pb2.MachineRef
     state: Call.State
     started_by: _refs_pb2.MemberRef
@@ -69,25 +68,26 @@ class Call(_message.Message):
     post: _refs_pb2.PostRef
     shares: _containers.RepeatedCompositeFieldContainer[CallShare]
     waiting: _containers.RepeatedCompositeFieldContainer[CallWait]
-    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., state: _Optional[_Union[Call.State, str]] = ..., started_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end_reason: _Optional[_Union[Call.EndReason, str]] = ..., ended_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., members: _Optional[_Iterable[_Union[CallMember, _Mapping]]] = ..., joined: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., shares: _Optional[_Iterable[_Union[CallShare, _Mapping]]] = ..., waiting: _Optional[_Iterable[_Union[CallWait, _Mapping]]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, id: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., state: _Optional[_Union[Call.State, str]] = ..., started_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end_reason: _Optional[_Union[Call.EndReason, str]] = ..., ended_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., members: _Optional[_Iterable[_Union[CallMember, _Mapping]]] = ..., joined: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., shares: _Optional[_Iterable[_Union[CallShare, _Mapping]]] = ..., waiting: _Optional[_Iterable[_Union[CallWait, _Mapping]]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class CallSummary(_message.Message):
-    __slots__ = ("id", "thread", "state", "end_reason", "members", "started_at", "ended_at")
+    __slots__ = ("id", "state", "end_reason", "members", "started_at", "ended_at", "channel")
     ID_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     END_REASON_FIELD_NUMBER: _ClassVar[int]
     MEMBERS_FIELD_NUMBER: _ClassVar[int]
     STARTED_AT_FIELD_NUMBER: _ClassVar[int]
     ENDED_AT_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     id: str
-    thread: _refs_pb2.ThreadRef
     state: Call.State
     end_reason: Call.EndReason
     members: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     started_at: _timestamp_pb2.Timestamp
     ended_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., state: _Optional[_Union[Call.State, str]] = ..., end_reason: _Optional[_Union[Call.EndReason, str]] = ..., members: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[Call.State, str]] = ..., end_reason: _Optional[_Union[Call.EndReason, str]] = ..., members: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class CallMember(_message.Message):
     __slots__ = ("member", "agent", "joined_at", "muted", "hand")
@@ -104,16 +104,16 @@ class CallMember(_message.Message):
     def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., agent: _Optional[bool] = ..., joined_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., muted: _Optional[bool] = ..., hand: _Optional[bool] = ...) -> None: ...
 
 class CallWait(_message.Message):
-    __slots__ = ("agent", "run", "thread", "since")
+    __slots__ = ("agent", "run", "since", "channel")
     AGENT_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
     run: _refs_pb2.RunRef
-    thread: _refs_pb2.ThreadRef
     since: _timestamp_pb2.Timestamp
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class CallShare(_message.Message):
     __slots__ = ("id", "no", "member", "kind", "title", "pane", "started_at", "live_at", "ended_at", "end_reason")

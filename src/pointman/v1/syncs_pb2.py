@@ -29,7 +29,7 @@ from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__
 from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17pointman/v1/syncs.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xe4\x03\n\x04Sync\x12,\n\x02id\x18\x01 \x01(\tB \xe2\x41\x01\x08\xbaH\x19r\x14\x32\x12^sync_[1-9][0-9]*$\xd8\x01\x01\x12\x16\n\x04path\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xe8\x07\x12.\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x17.pointman.v1.ChannelRefB\x04\xe2\x41\x01\x03\x12,\n\x06thread\x18\x04 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x04\xe2\x41\x01\x03\x12\x35\n\ncreated_by\x18\x05 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x34\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x18\n\x10include_existing\x18\x07 \x01(\x08\x12\x14\n\x06paused\x18\x08 \x01(\x08\x42\x04\xe2\x41\x01\x03\x12=\n\x0elast_synced_at\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01::\xea\x41\x37\n\x10pointman.ai/Sync\x12#workspaces/{workspace}/syncs/{sync}B\r\n\x0b_created_byB\x11\n\x0f_last_synced_at\"\xd5\x03\n\x06\x46older\x12\x11\n\x04root\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x0c\n\x04path\x18\x02 \x01(\t\x12\x33\n\nupdated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12*\n\x07\x65ntries\x18\x04 \x03(\x0b\x32\x19.pointman.v1.Folder.Entry\x1a\xf0\x01\n\x05\x45ntry\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0c\n\x04path\x18\x02 \x01(\t\x12\x0b\n\x03\x64ir\x18\x03 \x01(\x08\x12\x0c\n\x04size\x18\x04 \x01(\x03\x12\x34\n\x0bmodified_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x12\n\x05\x63ount\x18\x06 \x01(\x05H\x01\x88\x01\x01\x12\x11\n\x04kind\x18\x07 \x01(\tH\x02\x88\x01\x01\x12\'\n\x04\x66ile\x18\x08 \x01(\x0b\x32\x14.pointman.v1.FileRefH\x03\x88\x01\x01\x42\x0e\n\x0c_modified_atB\x08\n\x06_countB\x07\n\x05_kindB\x07\n\x05_file:>\xea\x41;\n\x12pointman.ai/Folder\x12\x1dworkspaces/{workspace}/folder2\x06\x66olderB\x07\n\x05_rootB\r\n\x0b_updated_atb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17pointman/v1/syncs.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xc4\x03\n\x04Sync\x12,\n\x02id\x18\x01 \x01(\tB \xe2\x41\x01\x08\xbaH\x19r\x14\x32\x12^sync_[1-9][0-9]*$\xd8\x01\x01\x12\x16\n\x04path\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xe8\x07\x12.\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x17.pointman.v1.ChannelRefB\x04\xe2\x41\x01\x03\x12\x35\n\ncreated_by\x18\x05 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12\x34\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x18\n\x10include_existing\x18\x07 \x01(\x08\x12\x14\n\x06paused\x18\x08 \x01(\x08\x42\x04\xe2\x41\x01\x03\x12=\n\x0elast_synced_at\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01::\xea\x41\x37\n\x10pointman.ai/Sync\x12#workspaces/{workspace}/syncs/{sync}B\r\n\x0b_created_byB\x11\n\x0f_last_synced_atJ\x04\x08\x04\x10\x05R\x06thread\"\xd5\x03\n\x06\x46older\x12\x11\n\x04root\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x0c\n\x04path\x18\x02 \x01(\t\x12\x33\n\nupdated_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12*\n\x07\x65ntries\x18\x04 \x03(\x0b\x32\x19.pointman.v1.Folder.Entry\x1a\xf0\x01\n\x05\x45ntry\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0c\n\x04path\x18\x02 \x01(\t\x12\x0b\n\x03\x64ir\x18\x03 \x01(\x08\x12\x0c\n\x04size\x18\x04 \x01(\x03\x12\x34\n\x0bmodified_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x12\n\x05\x63ount\x18\x06 \x01(\x05H\x01\x88\x01\x01\x12\x11\n\x04kind\x18\x07 \x01(\tH\x02\x88\x01\x01\x12\'\n\x04\x66ile\x18\x08 \x01(\x0b\x32\x14.pointman.v1.FileRefH\x03\x88\x01\x01\x42\x0e\n\x0c_modified_atB\x08\n\x06_countB\x07\n\x05_kindB\x07\n\x05_file:>\xea\x41;\n\x12pointman.ai/Folder\x12\x1dworkspaces/{workspace}/folder2\x06\x66olderB\x07\n\x05_rootB\r\n\x0b_updated_atb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -42,8 +42,6 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SYNC'].fields_by_name['path']._serialized_options = b'\272H\005r\003\030\350\007'
   _globals['_SYNC'].fields_by_name['channel']._loaded_options = None
   _globals['_SYNC'].fields_by_name['channel']._serialized_options = b'\342A\001\003'
-  _globals['_SYNC'].fields_by_name['thread']._loaded_options = None
-  _globals['_SYNC'].fields_by_name['thread']._serialized_options = b'\342A\001\003'
   _globals['_SYNC'].fields_by_name['created_by']._loaded_options = None
   _globals['_SYNC'].fields_by_name['created_by']._serialized_options = b'\342A\001\003'
   _globals['_SYNC'].fields_by_name['created_at']._loaded_options = None
@@ -57,9 +55,9 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_FOLDER']._loaded_options = None
   _globals['_FOLDER']._serialized_options = b'\352A;\n\022pointman.ai/Folder\022\035workspaces/{workspace}/folder2\006folder'
   _globals['_SYNC']._serialized_start=187
-  _globals['_SYNC']._serialized_end=671
-  _globals['_FOLDER']._serialized_start=674
-  _globals['_FOLDER']._serialized_end=1143
-  _globals['_FOLDER_ENTRY']._serialized_start=815
-  _globals['_FOLDER_ENTRY']._serialized_end=1055
+  _globals['_SYNC']._serialized_end=639
+  _globals['_FOLDER']._serialized_start=642
+  _globals['_FOLDER']._serialized_end=1111
+  _globals['_FOLDER_ENTRY']._serialized_start=783
+  _globals['_FOLDER_ENTRY']._serialized_end=1023
 # @@protoc_insertion_point(module_scope)

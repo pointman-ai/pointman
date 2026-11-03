@@ -63,14 +63,6 @@ class ItemRef(_message.Message):
     name: str
     def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
 
-class ChannelRef(_message.Message):
-    __slots__ = ("id", "name")
-    ID_FIELD_NUMBER: _ClassVar[int]
-    NAME_FIELD_NUMBER: _ClassVar[int]
-    id: str
-    name: str
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
-
 class WorkflowRef(_message.Message):
     __slots__ = ("id", "name")
     ID_FIELD_NUMBER: _ClassVar[int]
@@ -103,13 +95,19 @@ class DeviceRef(_message.Message):
     name: str
     def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
 
-class ThreadRef(_message.Message):
+class ChannelRef(_message.Message):
     __slots__ = ("id",)
     ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     def __init__(self, id: _Optional[str] = ...) -> None: ...
 
 class PostRef(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class GroupRef(_message.Message):
     __slots__ = ("id",)
     ID_FIELD_NUMBER: _ClassVar[int]
     id: str
@@ -338,10 +336,9 @@ class NeedRecordRef(_message.Message):
     def __init__(self, id: _Optional[str] = ...) -> None: ...
 
 class ObjectRef(_message.Message):
-    __slots__ = ("workspace", "channel", "thread", "post", "member", "file", "initiative", "project", "epic", "task", "milestone", "sprint", "machine", "run", "workflow", "workflow_run", "extension", "pane", "call", "job", "approval", "need_record", "terminal", "secret", "item", "block", "device", "file_version", "move", "url", "app", "node", "event", "note", "sync", "memory", "sign_in", "timing", "question", "permission", "todo", "engagement", "pin", "github_follow", "github_installation", "github_watch", "workflow_event", "upload", "theme", "secret_version", "call_share", "command")
+    __slots__ = ("workspace", "channel", "post", "member", "file", "initiative", "project", "epic", "task", "milestone", "sprint", "machine", "run", "workflow", "workflow_run", "extension", "pane", "call", "job", "approval", "need_record", "terminal", "secret", "item", "block", "device", "file_version", "move", "url", "app", "node", "event", "note", "sync", "memory", "sign_in", "timing", "question", "permission", "todo", "engagement", "pin", "github_follow", "github_installation", "github_watch", "workflow_event", "upload", "theme", "secret_version", "call_share", "command", "group")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
@@ -391,9 +388,9 @@ class ObjectRef(_message.Message):
     SECRET_VERSION_FIELD_NUMBER: _ClassVar[int]
     CALL_SHARE_FIELD_NUMBER: _ClassVar[int]
     COMMAND_FIELD_NUMBER: _ClassVar[int]
+    GROUP_FIELD_NUMBER: _ClassVar[int]
     workspace: WorkspaceRef
     channel: ChannelRef
-    thread: ThreadRef
     post: PostRef
     member: MemberRef
     file: FileRef
@@ -443,4 +440,5 @@ class ObjectRef(_message.Message):
     secret_version: SecretVersionRef
     call_share: CallShareRef
     command: CommandRef
-    def __init__(self, workspace: _Optional[_Union[WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[ThreadRef, _Mapping]] = ..., post: _Optional[_Union[PostRef, _Mapping]] = ..., member: _Optional[_Union[MemberRef, _Mapping]] = ..., file: _Optional[_Union[FileRef, _Mapping]] = ..., initiative: _Optional[_Union[InitiativeRef, _Mapping]] = ..., project: _Optional[_Union[ProjectRef, _Mapping]] = ..., epic: _Optional[_Union[EpicRef, _Mapping]] = ..., task: _Optional[_Union[TaskRef, _Mapping]] = ..., milestone: _Optional[_Union[MilestoneRef, _Mapping]] = ..., sprint: _Optional[_Union[SprintRef, _Mapping]] = ..., machine: _Optional[_Union[MachineRef, _Mapping]] = ..., run: _Optional[_Union[RunRef, _Mapping]] = ..., workflow: _Optional[_Union[WorkflowRef, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunRef, _Mapping]] = ..., extension: _Optional[_Union[ExtensionRef, _Mapping]] = ..., pane: _Optional[_Union[PaneRef, _Mapping]] = ..., call: _Optional[_Union[CallRef, _Mapping]] = ..., job: _Optional[_Union[JobRef, _Mapping]] = ..., approval: _Optional[_Union[ApprovalRef, _Mapping]] = ..., need_record: _Optional[_Union[NeedRecordRef, _Mapping]] = ..., terminal: _Optional[_Union[TerminalRef, _Mapping]] = ..., secret: _Optional[_Union[SecretRef, _Mapping]] = ..., item: _Optional[_Union[ItemRef, _Mapping]] = ..., block: _Optional[_Union[BlockRef, _Mapping]] = ..., device: _Optional[_Union[DeviceRef, _Mapping]] = ..., file_version: _Optional[_Union[FileVersionRef, _Mapping]] = ..., move: _Optional[_Union[MoveRef, _Mapping]] = ..., url: _Optional[str] = ..., app: _Optional[_Union[AppRef, _Mapping]] = ..., node: _Optional[_Union[NodeRef, _Mapping]] = ..., event: _Optional[_Union[EventRef, _Mapping]] = ..., note: _Optional[_Union[NoteRef, _Mapping]] = ..., sync: _Optional[_Union[SyncRef, _Mapping]] = ..., memory: _Optional[_Union[MemoryRef, _Mapping]] = ..., sign_in: _Optional[_Union[SignInRef, _Mapping]] = ..., timing: _Optional[_Union[TimingRef, _Mapping]] = ..., question: _Optional[_Union[QuestionRef, _Mapping]] = ..., permission: _Optional[_Union[PermissionRef, _Mapping]] = ..., todo: _Optional[_Union[TodoRef, _Mapping]] = ..., engagement: _Optional[_Union[EngagementRef, _Mapping]] = ..., pin: _Optional[_Union[PinRef, _Mapping]] = ..., github_follow: _Optional[_Union[GithubFollowRef, _Mapping]] = ..., github_installation: _Optional[_Union[GithubInstallationRef, _Mapping]] = ..., github_watch: _Optional[_Union[GithubWatchRef, _Mapping]] = ..., workflow_event: _Optional[_Union[WorkflowEventRef, _Mapping]] = ..., upload: _Optional[_Union[UploadRef, _Mapping]] = ..., theme: _Optional[_Union[ThemeRef, _Mapping]] = ..., secret_version: _Optional[_Union[SecretVersionRef, _Mapping]] = ..., call_share: _Optional[_Union[CallShareRef, _Mapping]] = ..., command: _Optional[_Union[CommandRef, _Mapping]] = ...) -> None: ...
+    group: GroupRef
+    def __init__(self, workspace: _Optional[_Union[WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[ChannelRef, _Mapping]] = ..., post: _Optional[_Union[PostRef, _Mapping]] = ..., member: _Optional[_Union[MemberRef, _Mapping]] = ..., file: _Optional[_Union[FileRef, _Mapping]] = ..., initiative: _Optional[_Union[InitiativeRef, _Mapping]] = ..., project: _Optional[_Union[ProjectRef, _Mapping]] = ..., epic: _Optional[_Union[EpicRef, _Mapping]] = ..., task: _Optional[_Union[TaskRef, _Mapping]] = ..., milestone: _Optional[_Union[MilestoneRef, _Mapping]] = ..., sprint: _Optional[_Union[SprintRef, _Mapping]] = ..., machine: _Optional[_Union[MachineRef, _Mapping]] = ..., run: _Optional[_Union[RunRef, _Mapping]] = ..., workflow: _Optional[_Union[WorkflowRef, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunRef, _Mapping]] = ..., extension: _Optional[_Union[ExtensionRef, _Mapping]] = ..., pane: _Optional[_Union[PaneRef, _Mapping]] = ..., call: _Optional[_Union[CallRef, _Mapping]] = ..., job: _Optional[_Union[JobRef, _Mapping]] = ..., approval: _Optional[_Union[ApprovalRef, _Mapping]] = ..., need_record: _Optional[_Union[NeedRecordRef, _Mapping]] = ..., terminal: _Optional[_Union[TerminalRef, _Mapping]] = ..., secret: _Optional[_Union[SecretRef, _Mapping]] = ..., item: _Optional[_Union[ItemRef, _Mapping]] = ..., block: _Optional[_Union[BlockRef, _Mapping]] = ..., device: _Optional[_Union[DeviceRef, _Mapping]] = ..., file_version: _Optional[_Union[FileVersionRef, _Mapping]] = ..., move: _Optional[_Union[MoveRef, _Mapping]] = ..., url: _Optional[str] = ..., app: _Optional[_Union[AppRef, _Mapping]] = ..., node: _Optional[_Union[NodeRef, _Mapping]] = ..., event: _Optional[_Union[EventRef, _Mapping]] = ..., note: _Optional[_Union[NoteRef, _Mapping]] = ..., sync: _Optional[_Union[SyncRef, _Mapping]] = ..., memory: _Optional[_Union[MemoryRef, _Mapping]] = ..., sign_in: _Optional[_Union[SignInRef, _Mapping]] = ..., timing: _Optional[_Union[TimingRef, _Mapping]] = ..., question: _Optional[_Union[QuestionRef, _Mapping]] = ..., permission: _Optional[_Union[PermissionRef, _Mapping]] = ..., todo: _Optional[_Union[TodoRef, _Mapping]] = ..., engagement: _Optional[_Union[EngagementRef, _Mapping]] = ..., pin: _Optional[_Union[PinRef, _Mapping]] = ..., github_follow: _Optional[_Union[GithubFollowRef, _Mapping]] = ..., github_installation: _Optional[_Union[GithubInstallationRef, _Mapping]] = ..., github_watch: _Optional[_Union[GithubWatchRef, _Mapping]] = ..., workflow_event: _Optional[_Union[WorkflowEventRef, _Mapping]] = ..., upload: _Optional[_Union[UploadRef, _Mapping]] = ..., theme: _Optional[_Union[ThemeRef, _Mapping]] = ..., secret_version: _Optional[_Union[SecretVersionRef, _Mapping]] = ..., call_share: _Optional[_Union[CallShareRef, _Mapping]] = ..., command: _Optional[_Union[CommandRef, _Mapping]] = ..., group: _Optional[_Union[GroupRef, _Mapping]] = ...) -> None: ...

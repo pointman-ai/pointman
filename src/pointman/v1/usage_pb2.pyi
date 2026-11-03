@@ -227,7 +227,7 @@ class TelemetryLayout(_message.Message):
     def __init__(self, panels: _Optional[_Iterable[_Union[PanelPlace, _Mapping]]] = ...) -> None: ...
 
 class TelemetryEvent(_message.Message):
-    __slots__ = ("at", "what", "agent", "by", "how", "machine", "folder", "thread", "old")
+    __slots__ = ("at", "what", "agent", "by", "how", "machine", "folder", "old", "channel")
     class What(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         WHAT_UNSPECIFIED: _ClassVar[TelemetryEvent.What]
@@ -247,8 +247,8 @@ class TelemetryEvent(_message.Message):
     HOW_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     OLD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     at: _timestamp_pb2.Timestamp
     what: TelemetryEvent.What
     agent: str
@@ -256,9 +256,9 @@ class TelemetryEvent(_message.Message):
     how: str
     machine: _refs_pb2.MachineRef
     folder: str
-    thread: _refs_pb2.ThreadRef
     old: str
-    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., what: _Optional[_Union[TelemetryEvent.What, str]] = ..., agent: _Optional[str] = ..., by: _Optional[str] = ..., how: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., old: _Optional[str] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., what: _Optional[_Union[TelemetryEvent.What, str]] = ..., agent: _Optional[str] = ..., by: _Optional[str] = ..., how: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., old: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class Timing(_message.Message):
     __slots__ = ("id", "name", "took", "origin", "detail", "at", "device", "app", "build", "member")
