@@ -3,6 +3,7 @@ the calls the Rust node makes (node/src/extensions/mod.rs: `credential.sign_in`,
 value the extension gives back reaches the vault sealed to the machine's key, bound to the version core
 made, and opens to the same value; neither it nor the code is in any job."""
 
+import hashlib
 import json
 import logging
 import re
@@ -127,6 +128,8 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
 
 STATE = "St8-" + "k" * 28          # the stand-in extension's state (URL-safe, 16 to 128 characters)
 GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&code_challenge=x&state=" + STATE
+GO_PATH = "/oauth/go/" + hashlib.sha256(STATE.encode()).hexdigest()     # core's go link for it, as the node makes it
+GO = "https://board.example" + GO_PATH
 CODE = "4/0Ab-g00gle-c0de"
 
 
@@ -148,17 +151,23 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
     app = app_token(env["data"], "james", "iphone")
     refresh = "1//0g-refresh-" + "r" * 40
 
-    # the node's start gives the link and its state: core keeps the state in memory, and the result without it
+    # the node's start gives core's go link, and the provider's link and its state beside it: core keeps those two in
+    # memory, and the result without them (MB-820: the provider's link is never kept or shown)
     sid = start(c, app, "google", ["studio"], form="account", label="work").json()["signIn"]["id"]
     req = node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.sign_in"], "machine": "studio"})
     node.ask("PATCH", f"/v1/node/requests/{req['id']}", json={
         "status": "done", "message": "Open the link and sign in for google.work",
-        "result": {"url": GOOGLE, "prompt": "Sign in with Google", "item": "google.work", "state": STATE}})
+        "result": {"url": GO, "provider_url": GOOGLE, "prompt": "Sign in with Google", "item": "google.work",
+                   "state": STATE}})
     kept = db.loads(conn.execute("SELECT result FROM requests WHERE id = ?", (req["id"],)).fetchone()[0])
-    assert kept == {"url": GOOGLE, "prompt": "Sign in with Google", "item": "google.work", "redirects": True}
+    assert kept == {"url": GO, "prompt": "Sign in with Google", "item": "google.work", "redirects": True}
     got = sign_in(c, app, sid)
-    assert (got["state"], got["url"], got["waits"], got["secret"]) == ("STATE_WAITING", GOOGLE, True,
+    assert (got["state"], got["url"], got["waits"], got["secret"]) == ("STATE_WAITING", GO, True,
                                                                       {"name": "google.work"})
+    # the go link, which the app opens in its sign-in window, goes on to the provider's page while it waits
+    to = c.get(GO_PATH, follow_redirects=False)
+    assert (to.status_code, to.headers["location"]) == (302, GOOGLE)
+    assert "used or has expired" in came_back_with(c.get("/oauth/go/" + "0" * 64, follow_redirects=False))
     assert not got.get("code")                                          # nothing to show
     sent = answer(c, app, sid, "pasted")                                # and nothing to paste
     assert sent.status_code == 409 and "finishes by itself" in sent.text
@@ -216,13 +225,14 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
 
     # its state was taken once: coming back again doesn't finish
     assert "already used" in came_back_with(callback(c, state=STATE, code=CODE))
-    # neither the code nor the state is in the database (but in the link the extension made, as an MCP sign-in's
-    # is) or a log line
-    stored = everything_stored(env["data"]).replace(GOOGLE, "")
+    # and its go link opens nothing now
+    assert "used or has expired" in came_back_with(c.get(GO_PATH, follow_redirects=False))
+    # neither the code, the state, the provider's link nor the token is in the database or a log line
+    stored = everything_stored(env["data"])
     assert CODE not in stored and STATE not in stored and refresh not in stored and token not in stored
     logged = "\n".join(r.getMessage() for r in caplog.records          # (but the test client's own request lines)
-                       if not r.name.startswith(("httpx", "httpcore"))).replace(GOOGLE, "")
-    assert CODE not in logged and STATE not in logged and token not in logged
+                       if not r.name.startswith(("httpx", "httpcore")))
+    assert CODE not in logged and STATE not in logged and token not in logged and GOOGLE not in logged
 
 
 def test_a_redirect_with_an_error_a_bad_state_or_a_core_restart_fails_the_sign_in(env, monkeypatch):  # noqa: F811

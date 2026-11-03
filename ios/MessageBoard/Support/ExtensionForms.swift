@@ -234,19 +234,21 @@ enum FinishSignInLink {
     static let notFromPointman = "This sign-in link didn't come from Pointman. Start the sign-in from Pointman."
 }
 
-/// A sign-in page that comes back to this board's /oauth/callback (MB-820; boardsmith, thread 32338 [32573]) opens in the
-/// system's sign-in window, never a browser tab or a panel: core's callback sends that window back to
-/// `pointman://finish-sign-in#<token>`, and the token reaches only the sign-in this app started. So a link that leaked
-/// and was opened by someone else finishes nothing, since their token comes back in their own browser. The app then
-/// finishes it at once as you (FinishSignIn), and core refuses anyone but the person who started it.
+/// A sign-in that comes back by redirect (MB-820; boardsmith and shipwright, thread 32338 [32573]–[32640]) is given out
+/// as this board's go link, `<board>/oauth/go/<hash>`, and only that opens in the system's sign-in window, never a
+/// browser tab or a panel. Core 302s it to the provider's page it holds, the provider sends the window back to core's
+/// callback, and core sends it back to `pointman://finish-sign-in#<token>`, so the token reaches only the sign-in this
+/// app started. A link that leaked finishes nothing for whoever opens it (their token comes back in their own browser),
+/// and no other page, a provider's link or an attacker's page that redirects to pointman://, is ever opened in the window.
+/// The app then finishes it at once as you (FinishSignIn), and core refuses anyone but the person who started it.
 @MainActor
 enum SignInWindow {
-    /// Whether `url` is such a page: its `redirect_uri` is `<this board>/oauth/callback`.
+    /// Whether `url` is this board's go link (`https://<board>/oauth/go/<64 hex>`), the only page the window opens.
     static func isSignIn(_ url: URL, board: URL?) -> Bool {
-        guard let board, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let back = items.first(where: { $0.name == "redirect_uri" })?.value.flatMap(URL.init(string:))
-        else { return false }
-        return back.path == "/oauth/callback" && back.host?.lowercased() == board.host?.lowercased()
+        guard let board, let host = url.host?.lowercased(), host == board.host?.lowercased(),
+              url.scheme?.lowercased() == board.scheme?.lowercased(), url.port == board.port,
+              url.query == nil, url.fragment == nil else { return false }
+        return url.path.range(of: "^/oauth/go/[0-9a-f]{64}$", options: .regularExpression) != nil
     }
 
     struct Refused: LocalizedError {

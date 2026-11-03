@@ -5305,6 +5305,10 @@
      "prompt": {
       "type": "string"
      },
+     "providerUrl": {
+      "description": "The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.",
+      "type": "string"
+     },
      "redirects": {
       "description": "It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).",
       "type": "boolean"

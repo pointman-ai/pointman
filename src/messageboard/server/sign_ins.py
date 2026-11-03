@@ -49,7 +49,8 @@ STATE = re.compile(r"[A-Za-z0-9._~-]{16,128}")   # a redirect's state: URL-safe,
 STOPPED = "This sign-in has already finished or was stopped. Start it again from Pointman."
 
 _codes: dict[int, tuple[str, float]] = {}       # sign-in -> (code, until): memory only, never the database
-_states: dict[str, tuple[int, float, bool]] = {}    # a redirect's state, hashed -> (its sign-in, until, taken): memory
+# a redirect's state, hashed -> (its sign-in, until, taken, the provider's link its go link 302s to): memory only
+_states: dict[str, tuple[int, float, bool, str | None]] = {}
 _lock = threading.Lock()
 
 
@@ -161,6 +162,7 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
     it's never stored. Once the start is done, core holds it in memory for the sign-in, and the result says
     `redirects`."""
     said = result.pop("state", None) if isinstance(result, dict) else None
+    page = result.pop("provider_url", None) if isinstance(result, dict) else None     # never kept either (MB-820)
     if said is None or not done:
         return
     if not isinstance(said, str) or not STATE.fullmatch(said):
@@ -173,8 +175,22 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
         for k, v in list(_states.items()):
             if v[1] < t:
                 _states.pop(k, None)
-        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False)
+        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False,
+                                page if isinstance(page, str) and page.startswith("https://") else None)
     result["redirects"] = True
+
+
+def page(conn, h: str) -> str | None:
+    """The provider's page a go link (`/oauth/go/<h>`, h the state's hash) opens, while its sign-in waits for it
+    (MB-820): None once it came back, ended or ran out of time, after a restart, or for a hash that isn't a sign-in's."""
+    with _lock:
+        got = _states.get(h)
+    if got is None or got[2] or got[3] is None or got[1] < db.now():
+        return None
+    s = row(conn, got[0])
+    if s is None or s["code_request"] is not None or not redirects(conn, s) or state(conn, s)["state"] != "waiting":
+        return None
+    return got[3]
 
 
 def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | None:
@@ -187,7 +203,7 @@ def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | 
         got = _states.get(h)
         if got is None or got[2]:
             return None
-        _states[h] = (got[0], got[1], True)      # (kept, taken, till it's old: the sign-in isn't "restarted" meanwhile)
+        _states[h] = (got[0], got[1], True, None)    # (kept, taken, till it's old: it isn't "restarted" meanwhile)
     s = row(conn, got[0])
     if s is None or s["code_request"] is not None or not redirects(conn, s):
         raise SignInError(409, STOPPED)

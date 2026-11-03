@@ -390,13 +390,16 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     assert_eq!(scene.call("tools/list", json!({})).await["result"]["signed_in"], false);
     let link = scene.call("sign_in", json!({})).await;
     let url = link["result"]["url"].as_str().unwrap_or_else(|| panic!("{link}"));
-    assert!(
-        url.contains("state=st-james") && url.contains(&format!("redirect_uri={}/oauth/callback", core.url())),
-        "{url}"
-    );
+    // the session gets core's go link; the provider's link goes to core with the state, to keep in memory (MB-820)
+    let server = core.url().trim_end_matches('/').to_string();
+    assert_eq!(url, format!("{server}/oauth/go/253b1730802f809c8d93cd9477b0625a22ffbe393496e00b5cae62a2429a4776"));
+    let told = oauth.lock().unwrap().states.last().cloned().unwrap();
+    let page = told["url"].as_str().unwrap_or_default().to_string();
+    assert!(page.contains("state=st-james") && page.contains(&format!("redirect_uri={}/oauth/callback", core.url())), "{told}");
     assert_eq!(
-        oauth.lock().unwrap().states.last().cloned().unwrap(),
-        json!({"state": "st-james", "extension": "spacesheep", "person": "james", "machine": "studio", "started_by": "scene"})
+        told,
+        json!({"state": "st-james", "extension": "spacesheep", "person": "james", "machine": "studio", "started_by": "scene",
+               "url": page})
     );
 
     // the provider sent the browser back to core: oauth_code brings the code, once, and the tokens are
@@ -471,7 +474,10 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     )
     .await;
     assert_eq!(done["message"], "Open the link to sign in to Sheep");
-    assert!(done["result"]["url"].as_str().unwrap().contains("state=st-mia"), "{done}");
+    assert!(
+        done["result"]["url"].as_str().unwrap().ends_with("/oauth/go/f4417650458ba4c1518462c3355baed4213bcdffe73fe1daeb7c221437b5131e"),
+        "{done}"
+    );
     assert_eq!(oauth.lock().unwrap().states.last().unwrap()["started_by"], "james");
     let done = job(&mut core, &ctl, &node, 605, "oauth_start", json!({"extension": "nope", "person": "james"})).await;
     assert_eq!(

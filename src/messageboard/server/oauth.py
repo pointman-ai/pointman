@@ -46,6 +46,8 @@ EXTENSION = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 # state hash -> (code, iss, expires): in memory only, so it's never written anywhere
 _codes: dict[str, tuple[str, str | None, float]] = {}
+# state hash -> (the provider's link, expires): what a sign-in's go link 302s to (MB-820), in memory only, as its state
+_pages: dict[str, tuple[str, float]] = {}
 _lock = threading.Lock()
 
 # since when a machine's node has been off the stream (app.py sets it to Streams.off_since): None while one is on
@@ -95,11 +97,19 @@ def check_extension(extension: str) -> str:
 # ---------------------------------------------------------------- the flow
 
 
-def register(conn, *, state: str, extension: str, machine: str, person_id: int, started_by: int | None) -> None:
-    """A node's extension made a sign-in link with this state: remember where it goes back to."""
+def register(conn, *, state: str, extension: str, machine: str, person_id: int, started_by: int | None,
+             url: str | None = None) -> None:
+    """A node's extension made a sign-in link with this state: remember where it goes back to, and the link itself
+    (`url`, in memory only), which people reach by core's go link (`page`, MB-820)."""
     if len(state or "") < 16:
         raise OAuthError("a state must be at least 16 characters")
     t = db.now()
+    if url and url.startswith("https://"):
+        with _lock:
+            for k, v in list(_pages.items()):
+                if v[1] < t:
+                    _pages.pop(k, None)
+            _pages[_hash(state)] = (url, t + STATE_SECONDS)
     conn.execute("DELETE FROM oauth_states WHERE expires_at < ?", (t - 86400,))
     conn.execute("""INSERT INTO oauth_states (state_hash, extension, machine_id, person_id, started_by, created_at,
                                              expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -110,6 +120,17 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
                         used_at = NULL""",
                  (_hash(state), check_extension(extension), names.machine_number(conn, machine, make=True), person_id,
                   started_by, t, t + STATE_SECONDS))
+
+
+def page(conn, h: str) -> str | None:
+    """The provider's page an MCP sign-in's go link (`/oauth/go/<h>`, h its state's hash) opens, while it waits: None
+    once it came back or ran out of time, after a restart, or for a hash that isn't one."""
+    with _lock:
+        got = _pages.get(h)
+    if got is None or got[1] < db.now():
+        return None
+    r = conn.execute("SELECT used_at, expires_at FROM oauth_states WHERE state_hash = ?", (h,)).fetchone()
+    return got[0] if r is not None and r["used_at"] is None and r["expires_at"] >= db.now() else None
 
 
 def came_back(conn, state: str, code: str, iss: str | None = None) -> dict:

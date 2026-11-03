@@ -9666,6 +9666,10 @@ extension Components {
             internal var code: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
             internal var prompt: Swift.String?
+            /// The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/providerUrl`.
+            internal var providerUrl: Swift.String?
             /// It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
             ///
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/redirects`.
@@ -9687,6 +9691,7 @@ extension Components {
             /// - Parameters:
             ///   - code: A code to show while it waits.
             ///   - prompt:
+            ///   - providerUrl: The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
             ///   - redirects: It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
             ///   - secret: The vault item it fills.
             ///   - state: The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
@@ -9695,6 +9700,7 @@ extension Components {
             internal init(
                 code: Swift.String? = nil,
                 prompt: Swift.String? = nil,
+                providerUrl: Swift.String? = nil,
                 redirects: Swift.Bool? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 state: Swift.String? = nil,
@@ -9703,6 +9709,7 @@ extension Components {
             ) {
                 self.code = code
                 self.prompt = prompt
+                self.providerUrl = providerUrl
                 self.redirects = redirects
                 self.secret = secret
                 self.state = state
@@ -9712,6 +9719,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case code
                 case prompt
+                case providerUrl
                 case redirects
                 case secret
                 case state

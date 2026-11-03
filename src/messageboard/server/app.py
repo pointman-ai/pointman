@@ -238,6 +238,7 @@ class OAuthStateIn(BaseModel):
     person: str
     machine: str
     started_by: str | None = None
+    url: str | None = None      # the provider's link, which core's go link 302s to (MB-820): memory only
 
 
 class OAuthCodeIn(BaseModel):
@@ -267,7 +268,9 @@ class _NoOAuthCodes(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) > 2:
             path = str(args[2]).split("?", 1)[0]
-            if path in self.PATHS:
+            if path.startswith("/oauth/go/"):          # a sign-in's go link opens its provider page: not written down
+                path = "/oauth/go/…"
+            if path in self.PATHS or path == "/oauth/go/…":
                 record.args = (*args[:2], path, *args[3:])
         return True
 
@@ -2637,7 +2640,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 oauth.register(conn, state=body.state, extension=body.extension, machine=body.machine,
-                               person_id=person_row["id"], started_by=started["id"] if started else None)
+                               person_id=person_row["id"], started_by=started["id"] if started else None,
+                               url=body.url)
                 audit.by(conn, p, "oauth.sign_in", f"{body.extension}@{body.machine}",
                          {"person": person_row["handle"], "started_by": started["handle"] if started else None})
         except oauth.OAuthError as e:
@@ -2767,6 +2771,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if out is None or out.get("error"):         # the provider's words (or no code came back)
             return _back_to_app(error=out["error"] if out else said)
         return _back_to_app(token=out["token"])
+
+    @app.get("/oauth/go/{h}", include_in_schema=False)
+    def oauth_go(h: str, conn=Depends(get_db)):
+        """A sign-in's go link (MB-820): `<board>/oauth/go/<sha256 of its state>`, the only link the apps open in their
+        sign-in window. It 302s to the provider's page, which core holds in memory only, while the sign-in waits; else
+        back to the app with why not."""
+        page = sign_ins.page(conn, h) or oauth.page(conn, h)
+        if page is None:
+            return _back_to_app(error="This sign-in link has been used or has expired. Start the sign-in again "
+                                      "from Pointman.")
+        return RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
+                                                                "Referrer-Policy": "no-referrer"})
 
     def _back_to_app(token: str | None = None, error: str | None = None) -> RedirectResponse:
         """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log

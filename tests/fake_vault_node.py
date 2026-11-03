@@ -199,12 +199,15 @@ class McpSignIn:
         state, verifier = tokens.token_urlsafe(24), tokens.token_urlsafe(48)
         self.verifiers[state] = verifier
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        node.ask("POST", "/v1/node/agent/oauth/states", json={"state": state, "extension": self.extension,
-                                                              "person": person, "machine": node.machine,
-                                                              "started_by": started_by})
-        return f"{self.up.base}/oauth/authorize?" + urlencode({
+        page = f"{self.up.base}/oauth/authorize?" + urlencode({
             "response_type": "code", "client_id": self.client_id, "redirect_uri": self.redirect, "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256"})
+        # as the Rust node does (MB-820): core keeps the provider's link in memory, and people get core's go link
+        node.ask("POST", "/v1/node/agent/oauth/states", json={"state": state, "extension": self.extension,
+                                                              "person": person, "machine": node.machine,
+                                                              "started_by": started_by, "url": page})
+        server = self.redirect.removesuffix("/oauth/callback")
+        return f"{server}/oauth/go/{hashlib.sha256(state.encode()).hexdigest()}"
 
     def save(self, node: Node, person: str, data: dict, state: str | None = None) -> None:
         """oauth.save: a new version of the person's tokens, sealed to this machine's key. A sign-in's carries its

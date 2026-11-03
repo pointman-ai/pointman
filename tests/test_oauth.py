@@ -60,9 +60,14 @@ def two(node):
 
 
 def follow_sign_in(up: Upstream, c: TestClient, url: str, app: dict) -> dict:
-    """The person opens the link: the server sends their browser to core's callback, whose page hands the Pointman app
-    on that device a one-time token (MB-820), and their app (`app`) finishes it. The sign-in, as FinishSignIn says."""
-    r = httpx.get(url, follow_redirects=False)
+    """The person opens the link, core's go link, in their app's sign-in window (MB-820): core sends it on to the
+    provider's page, the provider sends it back to core's callback, which sends the window back to the app with a
+    one-time token, and their app (`app`) finishes it. The sign-in, as FinishSignIn says."""
+    go = urlparse(url)
+    assert go.path.startswith("/oauth/go/"), url
+    to = c.get(go.path, follow_redirects=False)
+    assert to.status_code == 302 and to.headers["location"].startswith(f"{up.base}/oauth/authorize?"), to.headers
+    r = httpx.get(to.headers["location"], follow_redirects=False)
     back = urlparse(r.headers["location"])
     assert back.path == "/oauth/callback"
     done = finish(c, app, finish_token(c.get("/oauth/callback", params=parse_qs(back.query), follow_redirects=False)))
@@ -139,7 +144,7 @@ def test_the_app_starts_a_sign_in_for_a_person(node):
     r = c.post("/api/integrations/sheep/sign-in", headers=node["james"], json={"machine": "studio", "wait": 15})
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["status"] == "done" and got["url"].startswith(f"{up.base}/oauth/authorize?")
+    assert got["status"] == "done" and got["url"].startswith("http://test/oauth/go/")           # core's go link
     assert follow_sign_in(up, c, got["url"], app_token(node["data"], "james", "iPhone"))["state"] == "STATE_DONE"
     item = c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()
     assert item["access"] == ["james"]
@@ -157,8 +162,11 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     assert r.status_code == 201, r.text
     got = r.json()["signIn"]
     assert got["state"] == "STATE_OPEN" and "id" not in got and got["job"]["id"].startswith("job_")
-    assert got["url"].startswith(f"{up.base}/oauth/authorize?")
+    assert got["url"].startswith("http://test/oauth/go/")                    # core's go link, never the provider's
+    assert f"{up.base}/oauth/authorize" not in everything_stored(node["data"])   # (nor is the provider's kept)
     assert follow_sign_in(up, c, got["url"], app)["state"] == "STATE_DONE"
+    # once it's back, its go link opens nothing
+    assert "used or has expired" in came_back_with(c.get(urlparse(got["url"]).path, follow_redirects=False))
     assert c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()["access"] == ["james"]
     conn = db.connect(node["data"] / "board.db")
     try:
