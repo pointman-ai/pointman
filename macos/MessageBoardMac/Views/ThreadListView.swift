@@ -676,6 +676,12 @@ struct MachinesListView: View {
                         .font(.callout)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .contextMenu {
+                        Button("Keep Awake Settings…") {                // MB-782: its page in Settings › Machines
+                            MachineSettingsNav.shared.open(m.machine)
+                            SettingsNav.shared.open(.machines, item: SettingsItem.machines.id)
+                        }
+                    }
                     .id("machine-\(MachineNames.shared.name(m.machine))")
                 }
             }

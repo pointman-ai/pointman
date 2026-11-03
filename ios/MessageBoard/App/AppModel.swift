@@ -344,6 +344,8 @@ final class AppModel {
     /// the runs and machine keys the machines' health was last worked out from: run events move the runs
     @ObservationIgnored private var healthRuns: [AgentRun] = []
     @ObservationIgnored private var healthKeys: [MachineKey] = []
+    /// who approved each machine's key, by machine (MB-782: who may change its settings)
+    var machineApprovers: [String: String] = [:]
     /// core sends Needs you itself (needs_you.changed, and its count with each post's): it isn't asked for
     @ObservationIgnored private(set) var needsYouInEvents = false
 
@@ -353,6 +355,9 @@ final class AppModel {
     var sideRoots: [Int: String] = [:]
     /// the newest agent.updated's agent, as core has it now: an open profile takes it (its voice picked on another device)
     var agentUpdated: BoardV1.Agent?
+    /// the last `job.updated` (a count with it, so the same job twice still shows): a Keep awake page waiting on its change reads that job
+    struct JobTick: Equatable { var id: Int; var count: Int }
+    var jobTick: JobTick?
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
@@ -1295,6 +1300,9 @@ final class AppModel {
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true
             keepNeedsYou(list)
+        case "job.updated":
+            if let id = e.job?.id { jobTick = JobTick(id: id, count: (jobTick?.count ?? 0) + 1) }
+            return false
         case "run.updated":                                 // the runs behind the machines' health, then on as before
             if let run = e.run {
                 healthRuns.removeAll { $0.id == run.id }
@@ -1844,6 +1852,7 @@ final class AppModel {
             lastStatusAt = Date()
             healthRuns = await runs ?? []
             healthKeys = await keys ?? []
+            machineApprovers = Dictionary(healthKeys.compactMap { k in k.approvedBy.map { (k.machine, $0) } }, uniquingKeysWith: { a, _ in a })
             checkMachines()
         } catch {
             statusError = LoadFailure(error)

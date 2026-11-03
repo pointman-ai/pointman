@@ -73,7 +73,7 @@ def browse(request: Request, path: str = Query("", max_length=1000), w: Workspac
            p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """A folder of the machine's watched tree (from the file list its node last sent): folders first,
     then files, newest first, to pick one to sync."""
-    out = request.app.state.ctx.browse_files(c, path)
+    out = request.app.state.ctx.browse_files(c, p, [w.id], path)
     return FolderOut(root=out["root"], path=out["path"], updated_at=iso(out["updated_at"]),
                      entries=[FolderEntryOut(name=e["name"], path=e["path"], dir=bool(e.get("dir")),
                                              size=e.get("size") or 0, mtime=e.get("mtime") or 0, count=e.get("count"),

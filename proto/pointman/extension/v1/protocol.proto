@@ -570,6 +570,8 @@ message CredentialsSignInRequest {
   // Who's signing in.
   optional pointman.v1.MemberRef person = 3;
   pointman.v1.SignInRef session = 4;
+  // Core's /oauth/callback, always sent: a link that comes back by redirect sends the browser there (MB-816).
+  string redirect_uri = 5;
 }
 
 message CredentialsSignInResponse {
@@ -579,12 +581,15 @@ message CredentialsSignInResponse {
   // It finishes by itself (CredentialsWait), and `code` is what the person enters on the page.
   bool waits = 3;
   optional string code = 4 [(buf.validate.field).string.max_len = 64];
+  // The link comes back by redirect, to `redirect_uri` with this state and a code (MB-816): nothing to paste, and the
+  // code goes to CredentialsCode. Opaque and URL-safe; core keeps it in memory only, until the sign-in ends.
+  optional string state = 5 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._~-]{16,128}$"];
 }
 
 message CredentialsCodeRequest {
   string form = 1 [(buf.validate.field).string.min_len = 1];
   pointman.v1.SignInRef session = 2;
-  // What the person pasted.
+  // What the person pasted, or what the redirect brought back (exchange it with the same `redirect_uri`).
   string code = 3 [(buf.validate.field).string.min_len = 1];
 }
 

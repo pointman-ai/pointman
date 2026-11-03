@@ -13,10 +13,8 @@ own private one). This experiment measures what that costs before anyone ports a
   keeps SQLite's `data_version` as a sequence that every table's trigger bumps (and `NOTIFY`s).
 - **`pgplugin.py`:** `pytest -p pgplugin` runs the real test suite against Postgres through it, a
   fresh database per test.
-- **`bench.py`, `explain.py`:** the hot paths on a production snapshot, SQLite against Postgres, and
-  where Postgres spends its time.
-- **`pipeline.py`:** the changes summary's statements through the shim, on plain psycopg, and in one
-  pipeline.
+- **`bench.py`:** the hot paths on a production snapshot, SQLite against Postgres. (`explain.py` and
+  `pipeline.py` timed `/api/changes`' summary statement by statement; they went with that route, MB-829.)
 
 ```bash
 uv pip install pgserver "psycopg[binary]"        # pgserver bundles Postgres 16: nothing system-wide

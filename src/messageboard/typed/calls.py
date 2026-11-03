@@ -350,7 +350,8 @@ def transcript_file(c, ctx, row, lines) -> tuple[int, int] | None:
     starter = c.execute("SELECT id AS member_id, handle FROM members WHERE id = ?", (row["started_by"],)).fetchone()
     p = SimpleNamespace(member_id=starter["member_id"], handle=starter["handle"])
     asset_id, version_id, _, _ = add_version(
-        c, uploads_project(c, SimpleNamespace(id=ws["id"], slug=ws["slug"])), f"calls/call-{row['id']}/transcript.txt",
+        c, ws["id"], uploads_project(c, SimpleNamespace(id=ws["id"], slug=ws["slug"])),
+        f"calls/call-{row['id']}/transcript.txt",
         name, "document", [{"role": "document", "sha256": sha, "name": name, "mime": "text/plain", "size": len(data)}], p)
     return asset_id, version_id
 

@@ -905,7 +905,8 @@ CREATE TABLE IF NOT EXISTS uploads (
     created_at double precision NOT NULL,
     s3_upload_id text,
     part_size bigint,
-    workspace_id bigint
+    workspace_id bigint,
+    member_id bigint
 );
 CREATE TABLE IF NOT EXISTS channel_members (
     channel_id bigint NOT NULL REFERENCES channels(id),
@@ -1530,6 +1531,8 @@ CREATE INDEX IF NOT EXISTS iroh_endpoints_device ON iroh_endpoints(workspace_id,
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
+-- who started an old /api upload (MB-819): only they resume or finish it, so knowing a sha256 can't take theirs over
+ALTER TABLE uploads ADD COLUMN IF NOT EXISTS member_id bigint;
 -- where a blob's bytes are when the board hasn't got them (deliveries.py: a file sent node to node), [{machine, path}],
 -- newest first; NULL once they're stored (an upload of the same bytes clears it)
 ALTER TABLE blobs ADD COLUMN IF NOT EXISTS held_on jsonb;

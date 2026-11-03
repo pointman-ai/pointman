@@ -5,7 +5,7 @@ An agent asks with an Ask block's choice, `create_post(..., blocks=["…", {"ask
 meta["decision"] = {options, pick, for, asker, status: "open"}: up to 4 short labels (the post's
 text says why), numbered from 1, and `for` is who decides (the people it @mentions; else the people
 in the thread; else the board's owner). One of them answers with a tap, or in their own words
-("Other…"), through POST /api/messages/{id}/answer. The answer is posted in the thread as their
+("Other…"), through AnswerDecision (POST /v1/…/decisions/{post}:answer). The answer is posted in the thread as their
 reply, "@asker Option 2: FLUX on this Mac", which wakes the agent that asked and no one else, and
 the decision records {choice (null for their own words), text, by, at, message_id}.
 
@@ -388,7 +388,3 @@ def mark_done(conn, member_id: int, message_id: int, *, by_person: bool = False,
                        ON CONFLICT DO NOTHING""", (member_id, message_id, db.now(), reason)).rowcount and by_person:
         from . import engage
         engage.on_done(conn, member_id, message_id)
-
-
-def count(conn, member_id: int) -> int:
-    return len(needs_you(conn, member_id, limit=99))

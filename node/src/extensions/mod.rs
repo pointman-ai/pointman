@@ -132,6 +132,12 @@ const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code", "crede
 /// How long a sign-in that waits gives its extension: under core's 15 minutes for it (sign_ins.GIVE_UP_WAITING).
 const SIGN_IN_WAIT: Duration = Duration::from_secs(14 * 60);
 
+/// A sign-in link's state that comes back by redirect (MB-816): URL-safe, and too long to guess (core's
+/// sign_ins.STATE).
+fn redirect_state(s: &str) -> bool {
+    (16..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
+}
+
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
 const BARE_KINDS: &[&str] = &["publish", "rescan"];
@@ -2590,19 +2596,32 @@ impl Extensions {
             label: p.label.as_deref().unwrap_or("").to_lowercase(),
             person: person.into(),
             session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
+            // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816)
+            redirect_uri: self.redirect_uri(),
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
+        let name = &host.manifest.extension.name;
         let url = Some(got.url.as_str()).filter(|u| u.starts_with("https://"));
-        let url = url.ok_or_else(|| format!("{} didn't give a sign-in link", host.manifest.extension.name))?;
-        let prompt: String = got
-            .prompt
-            .as_deref()
-            .unwrap_or("Sign in, then paste the code the page shows.")
-            .chars()
-            .take(200)
-            .collect();
-        let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), ..Default::default() };
+        let url = url.ok_or_else(|| format!("{name} didn't give a sign-in link"))?;
+        // one that comes back by redirect (MB-816): its state goes up in the result, which core takes out and keeps
+        // in memory, so the code the redirect brings finds this sign-in. Nothing to paste.
+        let state = got.state.as_deref().filter(|s| !s.is_empty());
+        if let Some(s) = state {
+            if got.waits {
+                return Err(format!("{name} said its sign-in both waits and comes back by redirect"));
+            }
+            if !redirect_state(s) {
+                return Err(format!("{name} gave a state that isn't 16 to 128 URL-safe characters"));
+            }
+        }
+        let said = if state.is_some() {
+            "Sign in on the page that opens: it finishes by itself."
+        } else {
+            "Sign in, then paste the code the page shows."
+        };
+        let prompt: String = got.prompt.as_deref().unwrap_or(said).chars().take(200).collect();
+        let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), state: state.map(str::to_string), ..Default::default() };
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
         if got.waits {
             let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
@@ -4422,6 +4441,14 @@ for line in sys.stdin:
         assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
         let waited = CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: None, ..Default::default() };
         assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
+        // one that comes back by redirect (MB-816): its state goes up as `state`, which core takes out before keeping it
+        let state = "St-8_x.y~".repeat(4);
+        let redirected = CredentialSignInResult { url: "https://accounts.google.com/o/oauth2/v2/auth".into(), prompt: "Sign in".into(), state: Some(state.clone()), ..Default::default() };
+        assert_eq!(jobparams::value(&redirected)["state"], json!(state));
+        assert!(redirect_state(&state) && redirect_state(&"a".repeat(16)) && redirect_state(&"a".repeat(128)));
+        for bad in ["a".repeat(15), "a".repeat(129), "abcdefgh ijklmnop".into(), "abcdefgh/ijklmnop".into(), "abcdefgh+ijklmnop=".into()] {
+            assert!(!redirect_state(&bad), "{bad}");
+        }
 
         for kind in BARE_KINDS {
             let fixture = job_fixture(kind);

@@ -417,6 +417,8 @@ struct SettingsView: View {
             return .handled
         }
         if press.key == .escape {
+            // a row with keys of its own (Keep awake's date row) takes Esc before the page's back
+            if side == .page, order.press(press, current: $stop, back: back) == .handled { return .handled }
             if side == .page { back() } else { (window ?? NSApp.keyWindow)?.performClose(nil) }
             return .handled
         }

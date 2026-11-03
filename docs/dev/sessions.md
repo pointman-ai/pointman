@@ -88,6 +88,10 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 - **Starting:** `argv` runs in `folder` with `env` added, from your login shell (so with your environment).
   Of what Claude Code asks once at start, the node answers only what it asked for itself (loading the board's
   channel); a new folder's trust question it never does: the session is `blocked`, and says which question.
+  Its shell has 60 s to start the program (`session-exec` takes the launch file). One that hasn't is waiting at
+  its startup for what nobody here types, an rc file's question such as oh-my-zsh's "Would you like to update?
+  [Y/n]" (MB-801): the session is put away, and its run fails with what the terminal showed last
+  (`@scout's shell didn't start its program within 60 s; its terminal shows "…"`).
 - **State** comes from the session itself: every Claude Code session the node starts has the node's
   hooks (below), so it says when it's `working` (a turn), `idle` (waiting for input) or `blocked` (on a
   permission, a question or a sign-in). One that hasn't reported yet is `working` (starting up). `exited` once

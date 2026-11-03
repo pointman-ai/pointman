@@ -1125,18 +1125,22 @@ class CredentialSignInParams(_message.Message):
     def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
 
 class CredentialSignInResult(_message.Message):
-    __slots__ = ("url", "prompt", "secret", "code", "waits")
+    __slots__ = ("url", "prompt", "secret", "code", "waits", "redirects", "state")
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     WAITS_FIELD_NUMBER: _ClassVar[int]
+    REDIRECTS_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     secret: _refs_pb2.SecretRef
     code: str
     waits: bool
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ...) -> None: ...
+    redirects: bool
+    state: str
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., redirects: _Optional[bool] = ..., state: _Optional[str] = ...) -> None: ...
 
 class CredentialCodeParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")

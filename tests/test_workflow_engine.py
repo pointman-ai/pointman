@@ -71,7 +71,7 @@ def waits(env, rid: int) -> list[dict]:
 
 def answer(env, rid: int, choice: int, node: str | None = None):
     ask = next(w["ask"] for w in waits(env, rid) if node is None or w["node"] == node)
-    r = env["c"].post(f"/api/messages/{ask}/answer", json={"choice": choice}, headers=env["james"])
+    r = env["c"].post(f"/v1/workspaces/ws_1/decisions/post_{ask}:answer", json={"choice": choice}, headers=env["james"])
     assert r.status_code == 200, r.text
     workflow_runs.run_ready(env["conn"])
 

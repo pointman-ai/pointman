@@ -8,6 +8,7 @@ import pytest
 from messageboard.server import board, charts, db
 from messageboard.typed import blockrows
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_events import cursor, of, since
 from tests.test_typed_mcp import line
 
 
@@ -18,6 +19,11 @@ def loss_spec(rows=None):
             "encoding": {"x": {"field": "step", "type": "quantitative"},
                          "y": {"field": "loss", "type": "quantitative"},
                          "series": {"field": "run", "type": "nominal"}}}
+
+
+def edited(c, who, after) -> list[str]:
+    """The posts edited since `after` (post.edited: an open app reloads each)."""
+    return [e["postEdited"]["post"]["id"] for e in of(since(c, who, after), "postEdited")]
 
 
 def test_spec_validation():
@@ -96,7 +102,6 @@ def drawn(env, mid: int) -> tuple[str, dict]:
 
 def test_chart_posts_and_live_updates(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = channel_id(c, james, "general")
     # a chart block in a new thread's first post, beside a line saying what it shows
     text, err = call(c, scene, "create_thread", channel="#general", title="Loss by step",
                      blocks=["Loss so far", loss_chart()])
@@ -120,13 +125,11 @@ def test_chart_posts_and_live_updates(env):
     text, err = call(c, scene, "create_post", thread=thread, blocks=["Loss", loss_chart(title="Loss #f00")])
     assert err and "CHART_LITERAL_COLOR" in text and "title" in text, text
 
-    rev = lambda: next(ch["rev"] for ch in c.get("/api/changes", params={"wait": 0}, headers=james)
-                       .json()["channels"] if ch["id"] == general)
-    before = rev()
+    before = cursor(c, james)
     rows = loss_spec()["data"]["rows"] + [[200, 1.52, "a"]]
     text, err = call(c, scene, "update_block", post=post, block_id=block, block=loss_chart(rows))
     assert not err and '[200,1.52,"a"]' in text, text
-    assert rev() != before                                          # open apps reload the thread
+    assert post in edited(c, james, before)                         # open apps reload it
 
     with db.connect(env["data"] / "board.db") as conn:
         m = board.message(conn, mid)
@@ -173,12 +176,10 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
         as_scene(lambda conn, who: board.chart_post(conn, general, who, {**loss_spec(), "title": "Loss #f00"},
                                                     thread_id=mid))
 
-    rev = lambda: next(ch["rev"] for ch in c.get("/api/changes", params={"wait": 0}, headers=james)
-                       .json()["channels"] if ch["id"] == general)
-    before = rev()
+    before = cursor(c, james)
     chart, _ = as_scene(lambda conn, who: board.redraw_chart(conn, mid, who, append_rows=[[200, 1.52, "a"]]))
     assert len(chart["data"]["rows"]) == 4
-    assert rev() != before                                          # open apps reload the thread
+    assert f"post_{mid}" in edited(c, james, before)                # open apps reload it
 
     with db.connect(env["data"] / "board.db") as conn:
         m = board.message(conn, mid)

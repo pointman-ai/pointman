@@ -48,7 +48,7 @@ router = APIRouter()
 MiB = 1 << 20
 THROUGH_CORE = 16 * MiB        # bigger than this, with bucket storage: straight to the bucket
 PART_URL_TTL = 12 * 3600
-UPLOADS = "board/uploads/"     # where uploads live in a workspace's "board" project (as /api/attachments)
+UPLOADS = "board/uploads/"     # where uploads live in a workspace's "board" project (CreateFile's, uploads_project)
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
 KIND_OF_ROLE = {"image": "image", "video": "video", "audio": "audio", "document": "document"}
 
@@ -262,7 +262,7 @@ def new_file(body: NewFile, request: Request, idempotency_key: str | None = Head
     path = f"{UPLOADS}{p.handle}/{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:6]}-{name}"
 
     def make():
-        asset_id, _, _, _ = ctx.add_version(c, uploads_project(c, w), path, name, kind, files, p, body.caption)
+        asset_id, _, _, _ = ctx.add_version(c, w.id, uploads_project(c, w), path, name, kind, files, p, body.caption)
         return one_file(c, ctx, c.execute(ctx.asset_select + " WHERE a.id = ?", (asset_id,)).fetchone()).model_dump()
     out = once(c, p, idempotency_key, make)
     warm(ctx, files)
@@ -281,7 +281,7 @@ def new_version(file: str, body: NewVersion, request: Request, idempotency_key: 
     files = renditions_in(c, w, body)
 
     def make():
-        ctx.add_version(c, a["project_slug"], a["path"], a["title"], a["kind"], files, p, body.caption)
+        ctx.add_version(c, w.id, a["project_slug"], a["path"], a["title"], a["kind"], files, p, body.caption)
         return one_file(c, ctx, c.execute(ctx.asset_select + " WHERE a.id = ?", (a["id"],)).fetchone()).model_dump()
     out = once(c, p, idempotency_key, make)
     warm(ctx, files)

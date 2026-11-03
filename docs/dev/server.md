@@ -259,30 +259,12 @@ anything.
 
 | Endpoint | Who | Returns when |
 |---|---|---|
-| `GET /api/changes?after=&wait=25` | Apps | The member's summary changes |
+| `GET /v1/workspaces/{ws}/events?after=&wait=25s` | Apps | Events after their cursor arrive |
 | `GET /api/agent/next?after=&wait=20` | Daemon | Queued requests, notes or syncs change |
 | `GET /api/agent/lookups?after=&wait=20` | Daemon | New tool-use ids to identify |
 | `GET /api/channel/next?session_id=&proto=2&after=&wait=50` | A session's channel | New items arrive (offered; taken from the inbox once Claude Code has read them) |
 
 `wait` is capped at 55 s.
-
-### `change_summary` and channel revs
-
-`/api/changes` returns `{etag, channels[], inbox_unread, dailies_new, open_requests, open_notes,
-mac_online}`. Each channel has a `rev` string of 8 dot-separated parts:
-
-| # | Moves on |
-|---|---|
-| 1 | Newest message id |
-| 2 | Latest `edited_at` / `updated_at` (edits, deletes, live charts, spawn cards) |
-| 3 | Count of deleted messages |
-| 4 | Message count |
-| 5–6 | Reaction count, latest reaction time |
-| 7–8 | Newest run id, and "running count-latest activity_at" |
-
-The app reloads a channel when its `rev` differs from the last one it saw. `mac_online` means a
-daemon heartbeat in the last 90 s (`ONLINE_SECONDS`). Pass `feed_since` to get a `dailies_new`
-count.
 
 ## 5. Storage
 
@@ -369,8 +351,10 @@ hidden from `files[]`), `file`.
 
 ### Publish (`POST /api/publish`, daemon)
 
-1. **`insert_version`** (in a transaction). Every file's blob must already exist, or `400 upload
-   these blobs first`. Make the project and the asset if they're new.
+1. **`insert_version`** (in a transaction), in the node's own workspace. Every file's bytes must be
+   that workspace's (`has_bytes`: one of its members uploaded them, or one of its files has them), or
+   `400 upload these blobs first`. Make the project (in that workspace) and the asset if they're
+   new. Project slugs are core-wide, so another workspace's project is a `409`.
 2. **Dedupe.** The fingerprint is a SHA-1 of the sorted `(role, path, sha256)` triples. If it
    matches the latest version, nothing new is made (`deduped: true`), unless
    `force_new_version`.
@@ -386,10 +370,13 @@ hidden from `files[]`), `file`.
 | A `resolve_render` request | The project channel's "Resolve previews" series thread |
 | Nothing | Stored only. It's on the board once someone shares it. |
 
+A target in another workspace (its job, sync, channel or thread) is dropped, as an unknown one is:
+the file is stored, and posted nowhere.
+
 5. If it isn't deduped: pre-make image renditions, and send a push "`<project>: <title>`".
 
-`POST /api/attachments` is the same for an upload from the app (or an agent): the asset goes in
-the `board` project at `board/uploads/<handle>/<timestamp>-<name>`, and a message attaches it.
+An upload from the apps is /v1's `POST /v1/workspaces/{ws}/files`: the asset goes in the
+workspace's `board` project at `board/uploads/<handle>/<timestamp>-<name>`, and a post attaches it.
 
 ### Notes
 

@@ -479,7 +479,8 @@ def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tu
 
 def channels_for(conn, member_id: int) -> list[dict]:
     """Categories (channels and DMs) as the forum shows them: unread = threads with new
-    posts from someone else, mentioned = unread posts that @mention you."""
+    posts from someone else, mentioned = unread posts that @mention you. Only the workspaces the member
+    is in (MB-819)."""
     rows = conn.execute(f"""
         WITH {MENTIONED_IN}
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read,
@@ -493,6 +494,7 @@ def channels_for(conn, member_id: int) -> list[dict]:
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
         LEFT JOIN mentioned_in mi ON mi.channel_id = c.id
         WHERE c.archived = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel' OR cm.member_id IS NOT NULL)
+            AND c.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = :me)
         ORDER BY COALESCE(c.last_message_at, c.created_at) DESC""", {"me": member_id}).fetchall()
     return [dict(r) for r in rows]
 
@@ -549,36 +551,6 @@ def derive_title(body: str | None, attachment_names: list[str] | None = None) ->
     if names:
         return names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
     return "Untitled"
-
-
-def change_summary(conn, member_id: int, *, feed_since: float | None, online_seconds: float) -> dict:
-    """Everything the app shows as a badge or has open, in a few KB: when this changes,
-    something visible to this member changed. `rev` per channel moves with new messages,
-    thread replies, edits, in-place updates (live charts), deletions, reactions and agent runs."""
-    revs: dict[int, list] = {}
-    for r in conn.execute(f"""SELECT channel_id, MAX(id),
-                                     MAX({db.greatest("COALESCE(edited_at, 0)", "COALESCE(updated_at, 0)")}),
-                                     SUM(deleted), COUNT(*)
-                              FROM messages GROUP BY channel_id"""):
-        revs[r[0]] = [r[1], r[2], r[3], r[4], 0, 0, 0, 0]
-    for r in conn.execute("""SELECT m.channel_id, COUNT(*), MAX(x.created_at) FROM reactions x
-                             JOIN messages m ON m.id = x.message_id GROUP BY m.channel_id"""):
-        revs.setdefault(r[0], [0] * 8)[4:6] = [r[1], r[2]]
-    for r in conn.execute("""SELECT channel_id, MAX(id), SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END),
-                                    MAX(COALESCE(activity_at, 0))
-                             FROM agent_runs WHERE channel_id IS NOT NULL GROUP BY channel_id"""):
-        revs.setdefault(r[0], [0] * 8)[6:8] = [r[1], f"{r[2]}-{r[3]}"]     # runs, and what they're doing
-    channels = [{"id": c["id"], "unread": c["unread"], "mentions": c["mentioned"],
-                 "last_message_id": c["last_message_id"], "rev": ".".join(str(x) for x in revs.get(c["id"], []))}
-                for c in channels_for(conn, member_id)]
-    counts = conn.execute("""SELECT (SELECT COUNT(*) FROM requests WHERE status IN ('queued', 'running')) requests,
-                                    (SELECT COUNT(*) FROM notes WHERE deleted = 0 AND resolved = 0) notes,
-                                    (SELECT MAX(last_seen) FROM agents) mac_seen""").fetchone()
-    dailies = (conn.execute("SELECT COUNT(*) FROM versions WHERE created_at > ?", (feed_since,)).fetchone()[0]
-               if feed_since else None)
-    return {"channels": channels, "inbox_unread": unread_inbox(conn, member_id), "dailies_new": dailies,
-            "open_requests": counts["requests"], "open_notes": counts["notes"],
-            "mac_online": bool(counts["mac_seen"] and db.now() - counts["mac_seen"] < online_seconds)}
 
 
 def mark_read(conn, channel_id: int, member_id: int, message_id: int) -> None:

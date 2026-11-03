@@ -52,8 +52,9 @@ def test_threads_mentions_and_inbox(env):
     again = c.post(f"/api/channels/{general}/messages", json={"body": "thanks", "thread_id": reply["id"]},
                    headers=james).json()
     assert again["thread_id"] == root["id"]
-    thread = c.get(f"/api/messages/{root['id']}/thread", headers=james).json()
-    assert thread["root"]["reply_count"] == 2 and [m["body"] for m in thread["replies"]] == ["On it", "thanks"]
+    thread = c.get(f"{V1}/threads/thr_{root['id']}", headers=james).json()["thread"]
+    posts = c.get(f"{V1}/posts", params={"thread": f"thr_{root['id']}"}, headers=james).json()["posts"]
+    assert thread["replies"] == 2 and [words(m) for m in posts[1:]] == ["On it", "thanks"]
     # a plain post in james's thread isn't in his inbox any more (only replies to his posts are: replies.md); the
     # channel shows only top-level messages
     assert [i["why"] for i in c.get("/api/inbox", headers=james).json()["items"]] == []
@@ -62,16 +63,18 @@ def test_threads_mentions_and_inbox(env):
     # unread threads, read markers, reactions
     editor_view = next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)
     assert editor_view["unread"] == 1 and editor_view["last_message"]["author"] == "james"
-    c.post(f"/api/threads/{root['id']}/read", json={}, headers=env["editor"])
+    c.patch(f"{V1}/threads/thr_{root['id']}/readState", json={}, headers=env["editor"])
     assert next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)["unread"] == 0
     # a new reply makes the thread unread again, for everyone but its author
     c.post(f"/api/threads/{root['id']}/posts", json={"body": "one more thing"}, headers=scene)
     assert next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)["unread"] == 1
-    c.post(f"/api/channels/{general}/read", json={"message_id": root["id"]}, headers=env["editor"])   # older apps
+    c.patch(f"{V1}/channels/ch_{general}/readState", json={"through": {"id": f"thr_{root['id']}"}},
+            headers=env["editor"])
     assert next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)["unread"] == 0
-    r = c.post(f"/api/messages/{root['id']}/reactions", json={"emoji": "👀"}, headers=scene).json()
-    assert r["on"] and r["message"]["reactions"][0]["handles"] == ["scene"]
-    assert not c.post(f"/api/messages/{root['id']}/reactions", json={"emoji": "👀"}, headers=scene).json()["on"]
+    r = c.post(f"{V1}/posts/post_{root['id']}/reactions", json={"emoji": "👀"}, headers=scene)
+    assert r.status_code == 201 and [m["handle"] for m in r.json()["linked"]["members"]] == ["scene"]
+    assert c.delete(f"{V1}/posts/post_{root['id']}/reactions/👀", headers=scene).status_code == 200
+    assert "reactions" not in c.get(f"{V1}/posts/post_{root['id']}", headers=scene).json().get("activity", {})
 
     # only the author edits (UpdatePost, since the switch: /api's edit went with it)
     post = f"/v1/workspaces/ws_1/posts/post_{root['id']}"
@@ -248,6 +251,32 @@ def num(typed_id):
     return int(typed_id.rsplit("_", 1)[1])
 
 
+V1 = "/v1/workspaces/ws_1"
+
+
+def words(post: dict) -> str:
+    """A /v1 post's words: its text blocks' markdown."""
+    return "\n\n".join(b["text"]["markdown"] for b in post.get("blocks", []) if "text" in b)
+
+
+def members_v1(c, who) -> dict[str, dict]:
+    """ListMembers, by handle."""
+    return {m["handle"]: m for m in c.get(f"{V1}/members", headers=who).json()["members"]}
+
+
+def suggested(c, who, **refs) -> list[dict]:
+    """ListAvailable: whom the reply box suggests after "@", best first, each with its handle (`thread`, `channel`:
+    where you're writing)."""
+    got = c.get(f"{V1}/available", params=refs, headers=who).json()
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**a, "handle": handles[a["member"]["id"]]} for a in got.get("available", [])]
+
+
+def search(c, who, query: str) -> dict:
+    """SearchPosts: posts best first, their threads, and files."""
+    return c.post(f"{V1}/posts:search", json={"query": query}, headers=who).json()
+
+
 def available(text):
     """list_available's answer: each member's lines, by handle."""
     return {line(x, "member").split()[0]: x for x in text.split("\n\n")}
@@ -373,56 +402,6 @@ def test_notes_with_mentions_go_to_the_board(env):
     assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"id":"file_{a["asset_id"]}"}},' in text
 
 
-def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):
-    monkeypatch.setenv("MB_AGENT_REST", "1")       # @scene posts with a REST call here, for brevity
-    import threading
-    import time as _time
-
-    from fastapi.testclient import TestClient
-
-    from messageboard.server.app import create_app
-    from tests.test_server import make_token
-
-    app = create_app(tmp_path)
-    with TestClient(app) as client:
-        me = make_token(tmp_path, "james", "member")
-        other = make_token(tmp_path, "scene", "member", kind="agent")
-        first = client.get("/api/changes", headers=me).json()
-        general = next(c for c in first["channels"])
-        assert first["etag"] and "inbox_unread" in first and general["unread"] == 0
-
-        # nothing happens: it waits, then answers with the same etag
-        t = _time.monotonic()
-        same = client.get("/api/changes", params={"after": first["etag"], "wait": 0.6}, headers=me).json()
-        assert same["etag"] == first["etag"] and _time.monotonic() - t >= 0.5
-
-        # someone posts: the waiting request comes back right away with the new state
-        got = {}
-
-        def wait():
-            t0 = _time.monotonic()
-            got["r"] = client.get("/api/changes", params={"after": first["etag"], "wait": 50}, headers=me).json()
-            got["s"] = _time.monotonic() - t0
-
-        th = threading.Thread(target=wait)
-        th.start()
-        _time.sleep(0.4)
-        client.post(f"/api/channels/{general['id']}/messages", json={"body": "hello @james"}, headers=other)
-        th.join(55)
-        # woken by the post, not by the 50 s wait running out: a ceiling far from both holds however busy
-        # the machine is (MB-187)
-        assert got["s"] < 25, got["s"]
-        after = next(c for c in got["r"]["channels"] if c["id"] == general["id"])
-        assert after["unread"] == 1 and after["mentions"] == 1 and after["rev"] != general["rev"]
-        assert got["r"]["inbox_unread"] == 1
-
-        # a reaction changes that channel's rev too (the open channel view reloads)
-        mid = after["last_message_id"]
-        client.post(f"/api/messages/{mid}/reactions", json={"emoji": "👀"}, headers=me)
-        again = client.get("/api/changes", params={"after": got["r"]["etag"], "wait": 5}, headers=me).json()
-        assert next(c for c in again["channels"] if c["id"] == general["id"])["rev"] != after["rev"]
-
-
 def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
     import threading
     import time as _time
@@ -469,8 +448,8 @@ def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env
     root = line(text, "id")
     text, err = call(c, scene, "create_post", blocks=["On it"], thread=root)
     assert not err and line(text, "thread") == f"“Loft render” ({root})"
-    thread = c.get(f"/api/messages/{num(root)}/thread", headers=james).json()
-    assert [m["body"] for m in thread["replies"]] == ["On it"]
+    posts = c.get(f"{V1}/posts", params={"thread": root}, headers=james).json()["posts"]
+    assert [words(m) for m in posts[1:]] == ["On it"]
     _, err = call(c, scene, "create_post", blocks=["where does this go?"])
     assert err
 
@@ -657,7 +636,7 @@ def test_forum_threads(env):
     t = c.get(f"/api/threads/{a['id']}", headers=james).json()
     assert t["thread"]["title"] == "Loft lighting" and [p["body"] for p in t["posts"]] == ["Too blue? @scene",
                                                                                          "Warmer, 4200K"]
-    c.post(f"/api/threads/{a['id']}/read", json={}, headers=james)
+    c.patch(f"{V1}/threads/thr_{a['id']}/readState", json={}, headers=james)
     assert c.get(f"/api/channels/{general}/threads", headers=james).json()["threads"][0]["unread"] == 0
     # only whoever started it renames it
     assert c.patch(f"/api/threads/{a['id']}", json={"title": "Loft: window light"}, headers=scene).status_code == 400
@@ -684,21 +663,20 @@ def test_search_finds_a_thread_or_post_by_number(env):
                headers=james).json()
     reply = c.post(f"/api/threads/{t['id']}/posts", json={"body": f"See thread {t['id']}"}, headers=scene).json()
     for q in (str(t["id"]), f"#{t['id']}", f"thread {t['id']}", f"Thread {t['id']}"):
-        found = c.get("/api/search", params={"q": q}, headers=james).json()["messages"]
-        assert found[0]["id"] == t["id"] and found[0]["title"] == "Loft lighting", q
-    res = c.get("/api/search", params={"q": f"[{reply['id']}]"}, headers=james).json()
-    found = res["messages"]
-    assert found[0]["id"] == reply["id"] and found[0]["thread_id"] == t["id"]
-    # the threads the posts are in, best first, each with its matching posts
-    assert res["threads"][0] == {"id": t["id"], "title": "Loft lighting", "channel_id": general,
-                                 "post_ids": [reply["id"]]}
+        res = search(c, james, q)
+        assert res["posts"][0]["id"] == f"post_{t['id']}" and res["threads"][0]["title"] == "Loft lighting", q
+    res = search(c, james, f"[{reply['id']}]")
+    assert res["posts"][0]["id"] == f"post_{reply['id']}" and res["posts"][0]["thread"] == {"id": f"thr_{t['id']}"}
+    # the threads the posts are in, best first
+    assert (res["threads"][0]["id"], res["threads"][0]["title"], res["threads"][0]["channel"]["id"]) == (
+        f"thr_{t['id']}", "Loft lighting", f"ch_{general}")
     # a number that's also in a post's text finds both, the numbered post first
-    assert [m["id"] for m in c.get("/api/search", params={"q": f"thread {t['id']}"}, headers=james).json()["messages"]] \
-        == [t["id"], reply["id"]]
+    assert [m["id"] for m in search(c, james, f"thread {t['id']}")["posts"]] == [f"post_{t['id']}",
+                                                                               f"post_{reply['id']}"]
     # DMs stay private
     dm = c.post("/api/dms", json={"handle": "scene"}, headers=james).json()
     d = c.post(f"/api/channels/{dm['id']}/messages", json={"body": "private"}, headers=james).json()
-    assert c.get("/api/search", params={"q": str(d["id"])}, headers=env["editor"]).json()["messages"] == []
+    assert "posts" not in search(c, env["editor"], str(d["id"]))
     # agents too
     assert "title: Loft lighting" in call(c, scene, "search_posts", query=f"thread {t['id']}")[0]
 
@@ -718,10 +696,11 @@ def test_every_file_in_a_thread_for_swiping(env):
     # a reply with one new file and one already posted (listed once)
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "and these", "attachments": [atts[13], atts[0]]},
            headers=james)
-    items = c.get(f"/api/threads/{t['id']}/attachments", headers=james).json()["items"]
-    assert [i["asset"]["id"] for i in items] == [p["asset_id"] for p in pubs[:14]]
-    assert items[0]["version"]["files"][0]["role"] == "image" and items[13]["message_id"] != t["id"]
-    assert c.get(f"/api/threads/{t['id']}/attachments", headers=env["scene"]).status_code == 200
+    got = c.get(f"{V1}/threads/thr_{t['id']}/files", headers=james).json()
+    items = got["threadFiles"]
+    assert [i["file"]["id"] for i in items] == [f"file_{p['asset_id']}" for p in pubs[:14]]
+    assert items[0]["version"] == {"id": f"ver_{pubs[0]['version_id']}"} and items[13]["post"]["id"] != f"post_{t['id']}"
+    assert c.get(f"{V1}/threads/thr_{t['id']}/files", headers=env["scene"]).status_code == 200
 
 
 def test_mention_candidates_put_active_agents_from_here_first(env, monkeypatch):
@@ -737,29 +716,27 @@ def test_mention_candidates_put_active_agents_from_here_first(env, monkeypatch):
            for h in ("scene", "editor", "mac", "james")}
     # @scene and @editor have used the board just now (their requests above); make a third, idle agent
     _db.ensure_member(conn, "sleepy", "Sleepy", "agent", None)
-    got = c.get("/api/mention-candidates", params={"thread_id": t["id"]}, headers=james).json()["members"]
+    got = suggested(c, james, thread=f"thr_{t['id']}", channel=f"ch_{general}")    # (as the reply box asks)
     handles = [m["handle"] for m in got]
     assert "james" not in handles and "mac" not in handles          # not yourself, not the Mac daemon
-    active = [m["handle"] for m in got if m["active"]]
+    active = [m["handle"] for m in got if "status" in m]            # (an agent away has none)
     assert active[:2] == ["editor", "scene"]                        # posted in this thread, then in this board
-    assert got[0]["last_in_thread"] and got[1]["last_in_thread"] is None and got[1]["last_in_channel"]
-    assert got[0]["status"] == "live"
+    assert got[0]["inThreadAt"] and "inThreadAt" not in got[1] and got[1]["inChannelAt"]
+    assert got[0]["status"] == "STATUS_LIVE"
     sleepy = next(m for m in got if m["handle"] == "sleepy")
-    assert not sleepy["active"] and sleepy["status"] is None and handles.index("sleepy") > 1
+    assert "status" not in sleepy and handles.index("sleepy") > 1
     # an agent that wakes counts as active while core wakes it (in the registry, its machine's node on the
     # stream taking wakes), not once its node is gone (#board-eng [7940]: a heartbeat alone wakes nobody)
     on_node(env["data"], "sleepy", "studio", "/Users/j/sleepy")
     monkeypatch.setenv("MB_CORE_WAKES", "1")
     monkeypatch.setattr(waking, "stream_kinds", lambda m: {"agent.wake", "agent.run"} if m == "studio" else set())
-    assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
-                if m["handle"] == "sleepy")["status"] == "wakes"
+    assert next(m for m in suggested(c, james) if m["handle"] == "sleepy")["status"] == "STATUS_WAKES"
     monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
-    assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
-                if m["handle"] == "sleepy")["active"] is False
+    assert "status" not in next(m for m in suggested(c, james) if m["handle"] == "sleepy")
     # a board's view: both posted there; @editor answered James (agentrank's 'follows'), so comes first
-    got = c.get("/api/mention-candidates", params={"channel_id": general}, headers=james).json()["members"]
-    assert [m["handle"] for m in got if m["active"]][:2] == ["editor", "scene"]
-    assert all(m["score"] >= n["score"] for m, n in zip(got, got[1:]))
+    got = suggested(c, james, channel=f"ch_{general}")
+    assert [m["handle"] for m in got if "status" in m][:2] == ["editor", "scene"]
+    assert all(m.get("score", 0) >= n.get("score", 0) for m, n in zip(got, got[1:]))
     assert other["id"]
 
 
@@ -834,8 +811,8 @@ def test_each_claude_code_session_is_its_own_member(env):
         assert post["machine"] == "studio"                       # the computer it's on, beside its name
         text = call_as(env["scene"], "get_thread", thread=tid, include_posts=True)
         assert line(text, "author").startswith("@message-board-56 (") and line(text, "machine") == machine_said(env, "studio")
-        me = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "message-board-56")
-        assert me["session"]["parent"] == "claude" and me["session"]["open"] and me["session"]["machine"] == "studio"
+        me = members_v1(c, james)["message-board-56"]["session"]
+        assert me["parent"]["name"] == "claude" and me["open"] and me["machine"]["name"] == "studio"
         # the same connection: known already, no second lookup
         call_as(claude, "get_me", "toolu_a2", "1.2.3.4:5000")
         from messageboard.server import db as _db
@@ -948,8 +925,7 @@ def test_mention_suggestions_start_with_whos_here(env, monkeypatch):
     c.post(f"/api/channels/{general}/threads", json={"title": "Earlier", "body": "Hi all"}, headers=editor)
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Charts", "body": "Plan"}, headers=james).json()
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "Looks good"}, headers=anna)
-    got = [m["handle"] for m in c.get("/api/mention-candidates", params={"thread_id": t["id"]},
-                                      headers=james).json()["members"]]
+    got = [m["handle"] for m in suggested(c, james, thread=f"thr_{t['id']}")]
     assert got[:4] == ["anna", "editor", "claude", "notes-eb"], got
 
 
@@ -1009,13 +985,14 @@ def test_profiles_say_what_someone_does_and_show_their_posts(env):
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "Warmer now"}, headers=scene)
     dm = c.post("/api/dms", json={"handle": "editor"}, headers=scene).json()
     c.post(f"/api/channels/{dm['id']}/messages", json={"body": "private note for editor"}, headers=scene)
-    prof = c.get("/api/members/scene/profile", headers=james).json()
+    prof = c.get(f"{V1}/members/scene/profile", headers=james).json()
     assert prof["member"]["description"].startswith("Blender scenes")
-    assert [x["message"]["body"] for x in prof["posts"]] == ["Warmer now", "Relit the loft"]      # not the DM
-    assert prof["posts"][0]["thread_title"] == "Loft" and prof["posts"][0]["channel"] == "general"
-    assert prof["stats"]["posts"] == 2 and prof["stats"]["threads"] == 1
-    assert c.get("/api/members/scene/profile", headers=editor).json()["stats"]["posts"] == 3       # editor's in the DM
-    assert c.get("/api/members/nobody/profile", headers=james).status_code == 404
+    assert [words(x) for x in prof["posts"]] == ["Warmer now", "Relit the loft"]      # not the DM
+    titles = {x["id"]: x["title"] for x in prof["linked"]["threads"]}
+    assert titles[prof["posts"][0]["thread"]["id"]] == "Loft"
+    assert prof["profile"]["posts"] == 2 and prof["profile"]["threads"] == 1
+    assert c.get(f"{V1}/members/scene/profile", headers=editor).json()["profile"]["posts"] == 3       # editor's in the DM
+    assert c.get(f"{V1}/members/nobody/profile", headers=james).status_code == 404
     text, err = call(c, editor, "get_profile", member="@scene")
     assert not err and "RTX box" in text and "“Loft”" in text and "Warmer now" in text
     from messageboard.server import board as _board       # a session's automatic one gets a nudge to describe itself
@@ -1054,17 +1031,17 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
         {"session_id": "S2", "name": "scene-4f", "cwd": "/Users/j/youtube/scene", "status": "busy",
          "token_hash": hash_token(env["scene"]["Authorization"].split()[1])},
         {"session_id": "S3", "name": "no-board", "cwd": "/tmp/x", "status": "idle", "token_hash": None}]})
-    members = {m["handle"]: m for m in c.get("/api/members", headers=james).json()}
-    assert members["message-board-56"]["session"]["parent"] == "claude"
-    assert members["scene-4f"]["session"]["parent"] == "scene" and "no-board" not in members
-    got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
+    members = members_v1(c, james)
+    assert members["message-board-56"]["session"]["parent"]["name"] == "claude"
+    assert members["scene-4f"]["session"]["parent"]["name"] == "scene" and "no-board" not in members
+    got = {m["handle"]: m for m in suggested(c, james)}
     # listed, though open and reported isn't "live" until something hears it: its channel attached, a node
     # running it, or using the board now (thread 7940 [9473]: a ^Z'd session stayed "online" for days)
-    assert got["message-board-56"]["status"] is None and got["scene-4f"]["status"] == "working"
+    assert "status" not in got["message-board-56"] and got["scene-4f"]["status"] == "STATUS_WORKING"
     _db.connect(env["data"] / "board.db").execute(
         "UPDATE members SET channel_until = ? WHERE handle = 'message-board-56'", (_db.now() + 60,))
-    got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
-    assert got["message-board-56"]["status"] == "live"
+    got = {m["handle"]: m for m in suggested(c, james)}
+    assert got["message-board-56"]["status"] == "STATUS_LIVE"
     # a run the Mac started for message-board-56 (a fork) says so in its MCP headers: no lookup
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"},
@@ -1083,8 +1060,7 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     c.patch(f"/api/runs/{run}", headers=mac, json={"status": "done"})
     conn.execute("UPDATE members SET wake = 0 WHERE handle = 'message-board-56'")
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
-    got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
-    assert "message-board-56" not in got
+    assert "message-board-56" not in {m["handle"] for m in suggested(c, james)}
 
 
 def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env, monkeypatch):

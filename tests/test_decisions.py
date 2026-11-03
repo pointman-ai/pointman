@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import board, db, decisions
 from messageboard.server.app import create_app
-from tests.test_board import call, channel_id
+from tests.test_board import call, channel_id, num
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
 
@@ -31,6 +31,23 @@ def env(tmp_path, monkeypatch):
     yield {"c": c, "james": james, "sam": sam, "scene": scene, "editor": editor, "conn": conn, "tid": tid}
     conn.close()
     c.__exit__(None, None, None)
+
+
+V1 = "/v1/workspaces/ws_1"
+
+
+def answer(env, mid: int, who="james", **body):
+    """AnswerDecision: a tap (`choice`, from 1) or your own words (`text`)."""
+    return env["c"].post(f"{V1}/decisions/post_{mid}:answer", json=body, headers=env[who])
+
+
+def words(post: dict) -> str:
+    """A post's words: its text blocks' markdown."""
+    return "\n\n".join(b["text"]["markdown"] for b in post.get("blocks", []) if "text" in b)
+
+
+def needs_you(env, who="james") -> list[dict]:
+    return env["c"].get(f"{V1}/needsYou", headers=env[who]).json().get("items", [])
 
 
 def choice(options, pick=None) -> dict:
@@ -73,17 +90,18 @@ def test_ask_answer_and_only_the_asker_wakes(env):
     card = asked(text)
     assert card["state"] == "STATE_OPEN" and card["choice"] == {"options": ["SDXL on nixos", "FLUX on this Mac"], "pick": 2}
 
-    r = c.post(f"/api/messages/{mid}/answer", json={"choice": 2}, headers=env["james"])
+    r = answer(env, mid, choice=2)
     assert r.status_code == 200, r.text
-    assert r.json()["reply"]["body"] == "@scene Option 2: FLUX on this Mac"
-    assert r.json()["decision"]["status"] == "answered" and r.json()["decision"]["answer"]["text"] == "FLUX on this Mac"
+    assert words(r.json()["reply"]) == "@scene Option 2: FLUX on this Mac"
+    assert r.json()["ask"]["state"] == "STATE_ANSWERED" and r.json()["ask"]["answer"]["text"] == "FLUX on this Mac"
     # it wakes scene (mentioned) and not editor, though editor posted in the thread
+    reply = num(r.json()["reply"]["id"])
     pending = {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
-    assert any(i["id"] == r.json()["reply"]["id"] for i in pending["scene"])
-    assert not any(i["id"] == r.json()["reply"]["id"] for i in pending["editor"])   # (only core's skip marker)
+    assert any(i["id"] == reply for i in pending["scene"])
+    assert not any(i["id"] == reply for i in pending["editor"])   # (only core's skip marker)
     # once only
-    again = c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["james"])
-    assert again.status_code == 400 and "already answered" in again.json()["detail"]
+    again = answer(env, mid, choice=1)
+    assert again.status_code == 400 and "already answered" in again.text
 
 
 def test_a_card_is_answered_where_it_sits(env):
@@ -91,28 +109,27 @@ def test_a_card_is_answered_where_it_sits(env):
     the card either way (James, thread 1018 [18209]; MB-601)."""
     c, conn, james = env["c"], env["conn"], env["james"]
     main, _ = ask(env)
-    r = c.post(f"/api/messages/{main}/answer", json={"choice": 1}, headers=james).json()["reply"]
-    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
+    r = num(answer(env, main, choice=1).json()["reply"]["id"])
+    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r,)).fetchone()
     assert (row["reply_to"], row["side_of"]) == (main, None)
 
     root, _ = say(env, "editor", "Two cuts are ready.")
     side, said = ask(env, reply_to=root, side=True)
     assert conn.execute("SELECT side_of FROM messages WHERE id = ?", (side,)).fetchone()[0] == root, said
-    r = c.post(f"/api/messages/{side}/answer", json={"choice": 2}, headers=james).json()["reply"]
-    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
+    r = num(answer(env, side, choice=2).json()["reply"]["id"])
+    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r,)).fetchone()
     assert (row["reply_to"], row["side_of"]) == (side, root)
     pending = {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
-    assert any(i["id"] == r["id"] for i in pending["scene"])   # the asker still wakes for it (cairn, [18236])
+    assert any(i["id"] == r for i in pending["scene"])   # the asker still wakes for it (cairn, [18236])
 
 
 def test_answer_in_your_own_words_and_only_if_its_for_you(env):
-    c = env["c"]
     mid, _ = ask(env)
-    assert c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["sam"]).status_code == 400   # for james
-    r = c.post(f"/api/messages/{mid}/answer", json={"text": "Neither: keep the current light"}, headers=env["james"])
-    assert r.json()["reply"]["body"] == "@scene Neither: keep the current light"
-    assert r.json()["decision"]["answer"]["choice"] is None
-    assert c.post(f"/api/messages/{mid}/answer", json={}, headers=env["james"]).status_code == 400
+    assert answer(env, mid, "sam", choice=1).status_code == 400   # for james
+    r = answer(env, mid, text="Neither: keep the current light")
+    assert words(r.json()["reply"]) == "@scene Neither: keep the current light"
+    assert "choice" not in r.json()["ask"]["answer"]
+    assert answer(env, mid).status_code == 422                   # neither
 
 
 def test_options_are_checked(env):
@@ -124,25 +141,24 @@ def test_options_are_checked(env):
 
 
 def test_needs_you_lists_decisions_and_real_questions(env):
-    c, james = env["c"], env["james"]
     mid, _ = ask(env)
     q_id, _ = say(env, "editor", "@james should the cut end on the wide shot?")
     say(env, "editor", "@james done: https://example.com/render?frame=12 and `x ? y : z`")          # no real question
-    items = c.get("/api/needs-you", headers=james).json()["items"]
-    assert [(i["kind"], i["message"]["id"]) for i in items] == [("question", q_id), ("decision", mid)]
-    assert items[0]["thread"]["title"] == "Loft" and items[0]["channel"]["name"] == "general"
-    assert c.get("/api/changes", params={"wait": 0}, headers=james).json()["needs_you"] == 2
+    items = needs_you(env)
+    assert [(i["kind"], i["post"]["id"]) for i in items] == [("KIND_QUESTION", f"post_{q_id}"),
+                                                              ("KIND_DECISION", f"post_{mid}")]
+    assert items[0]["post"]["thread"] == {"id": f"thr_{env['tid']}"}
     # answering the decision and replying in the thread clear both
-    c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=james)
-    assert [i["kind"] for i in c.get("/api/needs-you", headers=james).json()["items"]] == []   # his reply came after q too
+    answer(env, mid, choice=1)
+    assert needs_you(env) == []   # his reply came after q too
 
 
 def test_done_takes_an_item_off(env):
     c, james = env["c"], env["james"]
     q_id, _ = say(env, "editor", "@james ship it tonight?")
-    assert len(c.get("/api/needs-you", headers=james).json()["items"]) == 1
-    assert c.post(f"/api/needs-you/{q_id}/done", headers=james).json() == {"ok": True}
-    assert c.get("/api/needs-you", headers=james).json()["items"] == []
+    assert len(needs_you(env)) == 1
+    assert c.post(f"{V1}/needsYou:clear", json={"post": {"id": f"post_{q_id}"}}, headers=james).status_code == 200
+    assert needs_you(env) == []
 
 
 def test_is_question():
@@ -178,7 +194,7 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     assert mid not in [i["id"] for i in decisions.needs_you(conn, conn.execute(
         "SELECT id FROM members WHERE handle = 'james'").fetchone()[0])]
     # a tap afterwards says it's been settled, and by whom
-    r = c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["james"])
+    r = answer(env, mid, choice=1)
     assert r.status_code == 400 and "settled" in r.text and "@scene" in r.text
     text, _ = call(c, env["scene"], "get_thread", thread=env["tid"], include_posts=True)
     card = asked(text)

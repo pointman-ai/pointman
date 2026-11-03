@@ -283,7 +283,7 @@ It has three tabs:
 - **Mac:** status, Resolve renders and stills, requests, and the Mac's files.
 
 **Live and fast from far away:**
-- The app holds one long poll open (`/api/changes`). New messages, reactions,
+- The app holds one long poll open (/v1's `…/events`). New messages, reactions,
   agent runs and badges show up in about a second, with no polling.
 - Thumbnails, posters and images come from the board's own cache over the
   connection it already has.
