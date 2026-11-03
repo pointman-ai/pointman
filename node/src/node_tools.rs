@@ -273,7 +273,7 @@ fn described(d: &Field) -> String {
             match d.typ.as_str() {
                 "duration" => "a duration: 90s, 45m or 1h30m",
                 "time" => "a time, RFC 3339: 2026-10-24T09:00:00Z",
-                "channel id" => "channel id, or its #name, or @handle for your DM with them",
+                "channel id" => "ch_N, or @handle for your DM with them",
                 other => other,
             }
             .to_string(),

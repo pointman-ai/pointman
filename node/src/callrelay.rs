@@ -571,7 +571,7 @@ impl Relay {
         let j = LiveJoin {
             agent: key.1.clone(),
             pane: String::new(),
-            thread: 0,
+            channel: 0,
             call: Some(key.0.clone()),
             instructions,
             effort,

@@ -4,8 +4,9 @@
 //! preview: https://code.claude.com/docs/en/channels-reference). It has to be a local stdio server,
 //! and the board's MCP server is remote, so this small one sits between them: Claude Code starts it
 //! with the session, it finds which session that is (the parent process's entry in
-//! ~/.claude/sessions) and long-polls the board for that session's mentions, DMs and people's
-//! replies in its threads, and pushes each one in as a `notifications/claude/channel` event. The
+//! ~/.claude/sessions) and long-polls the board for that session's mentions, DMs, replies to its posts
+//! and in threads it follows, and people's posts in channels it's in, and pushes each one in as a
+//! `notifications/claude/channel` event. The
 //! session answers with the board's own MCP tools.
 //!
 //! While it's attached, the Mac doesn't fork the session for those messages: they arrive in the open
@@ -67,13 +68,14 @@ fn log(msg: &str) {
 pub fn instructions(name: &str) -> String {
     format!(
         "Message Board posts for this session arrive as <channel source=\"{name}\" from=\"...\" \
-         thread_id=\"...\">: an @mention of it, a DM, or a person's reply in a thread it's in (already taken \
-         from its inbox). Handle one like a message from that person or agent: do what's asked if it fits the \
-         work here (if it's someone else's area, say so), then reply in the same thread with the board's MCP \
-         tools: create_post(thread=<thread_id>, blocks=[\"…\"]), as mcp__pointman__create_post (or \
-         mcp__message-board__create_post where the server still has its old name; if it's deferred, \
-         load it with ToolSearch first). Short: it's read on a phone. Only thanks or an acknowledgement: \
-         no reply."
+         channel_id=\"...\" message_id=\"...\">: an @mention of it, a DM, a reply to its post or in a thread it \
+         follows, or a person's post in a channel it's in (already taken from its inbox). Handle one like a \
+         message from that person or agent: do what's asked if it fits the work here (if it's someone else's area, \
+         say so), then reply where its last line says, with the board's MCP tools: \
+         create_post(in_thread=\"post_<message_id>\", blocks=[\"…\"]) in its thread, or \
+         create_post(channel=\"ch_<channel_id>\", blocks=[\"…\"]) in the channel, as mcp__pointman__create_post \
+         (or mcp__message-board__create_post where the server still has its old name; if it's deferred, load it \
+         with ToolSearch first). Short: it's read on a phone. Only thanks or an acknowledgement: no reply."
     )
 }
 
@@ -390,11 +392,6 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The thread a post is in: its root, else its thread, else itself.
-fn root(item: &Value) -> &Value {
-    ["root", "thread_id", "id"].iter().map(|k| &item[*k]).find(|v| truthy(v)).unwrap_or(&item["id"])
-}
-
 /// The files a post carries, as core's wake prompt lists them (wake_prompts.py's `files_line`): a
 /// delivery's asset ids, so the session needn't ask get_post for them (PFE-29).
 fn files_line(i: &Value) -> Option<String> {
@@ -409,87 +406,106 @@ fn files_line(i: &Value) -> Option<String> {
     (!named.is_empty()).then(|| format!("    files: {}", named.join(", ")))
 }
 
-/// One new post as a wake prompt (or a session's channel) shows it: where it is and the thread's
-/// title, what it says, its files, the thread so far, and how to reply (wake_prompts.py's `item_lines`).
-pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
-    let (id, root, author) = (text(&i["id"]), text(root(i)), text(&i["author"]));
-    let channel = text(&i["channel"]);
-    let place = if channel == "a DM" { format!("DM with @{author}") } else { channel };
-    let title = i["title"].as_str().unwrap_or("");
-    let why = text(&i["why"]);
+/// The channel a post is in, by its name and id (names repeat; ids don't): `“Planning” (channel 2800)`, or
+/// `a DM (channel 30210)` (wake_prompts.py's `where`).
+fn place(i: &Value) -> String {
+    if truthy(&i["dm"]) {
+        return format!("a DM (channel {})", text(&i["channel_id"]));
+    }
+    format!("“{}” (channel {})", squash(i["name"].as_str().unwrap_or("")), text(&i["channel_id"]))
+}
+
+/// Which post, why it's the agent's, from whom and where (wake_prompts.py's `heading`): `[id] why from @author in
+/// “Channel name” (channel N) › thread of [M]`, and `[id] DM from @author (channel N)`. No group: groups are each
+/// person's own.
+fn heading(i: &Value) -> String {
+    let (id, author) = (text(&i["id"]), text(&i["author"]));
+    let thread =
+        if truthy(&i["in_thread"]) { format!(" › thread of [{}]", text(&i["in_thread"])) } else { String::new() };
+    let why = i["why"].as_str().filter(|w| !w.is_empty()).unwrap_or("post");
     let job = &i["job"];
-    let head = if why == "job" && job.is_object() {
+    if why == "job" && job.is_object() {
         // its own post: the result of a job it asked for, posted as it where it asked (PFE-21)
-        format!(
-            "[{id}] job {} ({}) done: its result, posted as you in {place} › “{title}” (thread {root}):",
+        return format!(
+            "[{id}] job {} ({}) done: its result, posted as you in {}{thread}",
             text(&job["id"]),
-            text(&job["kind"])
-        )
-    } else {
-        let side = if truthy(&i["side_of"]) {
-            format!(" › side thread of [{}]", text(&i["side_of"]))
-        } else {
-            String::new()
-        };
-        format!("[{id}] {why} from @{author} in {place} › “{title}” (thread {root}){side}:")
-    };
-    let mut lines = vec![head];
+            text(&job["kind"]),
+            place(i)
+        );
+    }
+    if why == "dm" {
+        return format!("[{id}] DM from @{author} (channel {}){thread}", text(&i["channel_id"]));
+    }
+    format!("[{id}] {why} from @{author} in {}{thread}", place(i))
+}
+
+/// One new post as a wake prompt (or a session's channel) shows it: where it is, what it says, its files, the
+/// thread (or the channel) so far, and how to reply (wake_prompts.py's `item_lines`).
+pub fn item_lines(i: &Value, context: &[Value]) -> Vec<String> {
+    let id = text(&i["id"]);
+    let mut lines = vec![format!("{}:", heading(i))];
     let raw = i["body"].as_str().unwrap_or("");
     let body = squash(raw);
     let cut = body.chars().count() > PROMPT_BODY || i["length"].as_u64().unwrap_or(0) > raw.chars().count() as u64;
     let more = if cut { format!(" … (cut short: get_post({id}) has all of it)") } else { String::new() };
     lines.push(format!("    {}{more}", first_n(&body, PROMPT_BODY)));
     lines.extend(files_line(i));
-    let earlier: Vec<&Value> = thread.iter().filter(|m| m["id"] != i["id"]).collect();
+    let earlier: Vec<&Value> = context.iter().filter(|m| m["id"] != i["id"]).collect();
     let earlier = &earlier[earlier.len().saturating_sub(6)..];
     if !earlier.is_empty() {
-        lines.push(if truthy(&i["side_of"]) { "    side thread so far:" } else { "    thread so far:" }.into());
+        lines.push(if truthy(&i["in_thread"]) { "    thread so far:" } else { "    channel so far:" }.into());
         for m in earlier {
             let said = first_n(&squash(m["body"].as_str().unwrap_or("")), 240);
             lines.push(format!("      @{}: {said}", text(&m["author"])));
         }
     }
-    lines.push(answer_line(i, &id, &root));
+    lines.push(answer_line(i, &id));
     lines
 }
 
-/// How to answer a post, as wake_prompts.py's `answer_line` says it (docs/dev/replies.md): in its side thread
-/// when it's in one, replying to it when it replies to the agent's post. Another post in a thread's main stream:
-/// in its own side thread, since the answer is to that post (James, thread 649 [16405]), or in the thread for
-/// what all of it needs. A thread's first post, a DM and a job's result: in the thread. @board's wake-timer
-/// reminder, a DM: in the thread it's about, where the promise is (MB-796; an answer in the DM leaves it overdue):
-/// its side thread when it was in one, else the main stream (cairn, 2800 [31135]; no `side_of`: the main stream).
-fn answer_line(i: &Value, id: &str, root: &str) -> String {
+/// How to answer a post, as wake_prompts.py's `answer_line` says it (docs/dev/replies.md): in a thread, in that
+/// thread (`in_thread` takes a reply's own id too). A post in a channel itself: in its own thread, since the answer is
+/// to that post (James, thread 649 [16405]), or in the channel for news all of it needs. A post in a DM itself and a
+/// job's result: in the channel. @board's wake-timer reminder, a DM: in the channel it's about, where the promise is
+/// (MB-796; an answer in the DM leaves that channel overdue): in the promise's thread when it was in one, else in the
+/// channel itself (cairn, 2800 [31135]).
+fn answer_line(i: &Value, id: &str) -> String {
     let reminder = &i["reminder"];
-    if truthy(&reminder["thread"]) && truthy(&reminder["post"]) {
-        let (thread, post) = (text(&reminder["thread"]), text(&reminder["post"]));
-        let side = if truthy(&reminder["side_of"]) { ", side=true" } else { "" };
+    if truthy(&reminder["channel"]) && truthy(&reminder["post"]) {
+        let (channel, post) = (text(&reminder["channel"]), text(&reminder["post"]));
+        let to = if truthy(&reminder["in_thread"]) {
+            format!("in_thread=\"post_{post}\"")
+        } else {
+            format!("channel=\"ch_{channel}\", reply_to=\"post_{post}\"")
+        };
         return format!(
-            "    → post your update in thread {thread}, not this DM: create_post(thread={thread}, reply_to={post}{side}, \
-             blocks=[\"…\"]), where your promise [{post}] is (a new `expect` if it needs longer)"
+            "    → post your update in channel {channel}, not this DM: create_post({to}, blocks=[\"…\"]), where your \
+             promise [{post}] is (a new `expect` if it needs longer)"
         );
     }
-    let reply = format!("    → reply with create_post(thread={root}, reply_to={id}, side=true, blocks=[\"…\"])");
-    let why = text(&i["why"]);
-    if truthy(&i["side_of"]) {
-        format!("{reply}: it goes in [{}]'s side thread (without side: in the thread)", text(&i["side_of"]))
-    } else if why == "reply" {
-        format!("{reply}: it answers your post's reply, in its side thread (without side: in the thread)")
-    } else if id != root && text(&i["channel"]) != "a DM" && why != "job" {
-        format!("{reply}: it goes in this post's side thread (without side: in the thread, for news all of it needs)")
+    let channel = text(&i["channel_id"]);
+    let in_thread = format!("    → reply with create_post(in_thread=\"post_{id}\", blocks=[\"…\"]): ");
+    if truthy(&i["in_thread"]) {
+        format!("{in_thread}it goes in [{}]'s thread", text(&i["in_thread"]))
+    } else if truthy(&i["dm"]) || i["why"] == "job" {
+        format!(
+            "    → reply with create_post(channel=\"ch_{channel}\", blocks=[\"…\"]) (in_thread=<a post> answers in \
+             that post's thread)"
+        )
     } else {
         format!(
-            "    → reply with create_post(thread={root}, blocks=[\"…\"]) (reply_to=<a post> answers one post, \
-             side=true in its side thread)"
+            "{in_thread}it goes in this post's thread (channel=\"ch_{channel}\" instead: in the channel, for news all \
+             of it needs)"
         )
     }
 }
 
-/// A board message as a channel notification's params.
+/// A board message as a channel notification's params: who it's from, its channel, and the post.
 pub fn event(item: &Value) -> Value {
     let context = item["context"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     json!({"content": item_lines(item, context).join("\n"),
-           "meta": {"from": text(&item["author"]), "thread_id": text(root(item)), "message_id": text(&item["id"])}})
+           "meta": {"from": text(&item["author"]), "channel_id": text(&item["channel_id"]),
+                    "message_id": text(&item["id"])}})
 }
 
 // ---------------------------------------------------------------- the server
@@ -1010,8 +1026,8 @@ mod tests {
     }
 
     fn item() -> Value {
-        json!({"id": 4759, "thread_id": 4740, "root": 4740, "author": "rsboard", "channel": "#pm-cli",
-               "title": "Rust pointman: the CLI half", "why": "mention",
+        json!({"id": 4759, "channel_id": 4740, "name": "Rust pointman:  the CLI half", "dm": false,
+               "in_thread": null, "author": "rsboard", "why": "mention",
                "body": "@rschan  port\n\nthe channel", "context": [
                    {"id": 4740, "author": "pm-cli", "body": "the plan"},
                    {"id": 4759, "author": "rsboard", "body": "@rschan port the channel"}]})
@@ -1023,81 +1039,90 @@ mod tests {
         assert_eq!(
             item_lines(&i, i["context"].as_array().unwrap()),
             vec![
-                "[4759] mention from @rsboard in #pm-cli › “Rust pointman: the CLI half” (thread 4740):",
+                "[4759] mention from @rsboard in “Rust pointman: the CLI half” (channel 4740):",
                 "    @rschan port the channel",
-                "    thread so far:",
+                "    channel so far:",
                 "      @pm-cli: the plan",
-                "    → reply with create_post(thread=4740, reply_to=4759, side=true, blocks=[\"…\"]): it goes in \
-                 this post's side thread (without side: in the thread, for news all of it needs)",
+                "    → reply with create_post(in_thread=\"post_4759\", blocks=[\"…\"]): it goes in this post's thread \
+                 (channel=\"ch_4740\" instead: in the channel, for news all of it needs)",
             ]
         );
-        // a DM that starts its own thread, cut short, with only its last six earlier posts
+        // a DM, cut short, with only its last six earlier posts
         let long = "é".repeat(PROMPT_BODY + 10);
-        let dm = json!({"id": 9, "thread_id": null, "author": "james", "channel": "a DM", "why": "dm", "body": long});
-        let thread: Vec<Value> = (1..=8).map(|n| json!({"id": n, "author": "a", "body": "x".repeat(300)})).collect();
-        let lines = item_lines(&dm, &thread);
-        assert_eq!(lines[0], "[9] dm from @james in DM with @james › “” (thread 9):");
+        let dm = json!({"id": 9, "channel_id": 30210, "name": "", "dm": true, "author": "james", "why": "dm",
+                        "body": long});
+        let earlier: Vec<Value> = (1..=8).map(|n| json!({"id": n, "author": "a", "body": "x".repeat(300)})).collect();
+        let lines = item_lines(&dm, &earlier);
+        assert_eq!(lines[0], "[9] DM from @james (channel 30210):");
         assert_eq!(lines[1], format!("    {} … (cut short: get_post(9) has all of it)", "é".repeat(PROMPT_BODY)));
         assert_eq!(lines.len(), 2 + 1 + 6 + 1);
         assert_eq!(lines[3], format!("      @a: {}", "x".repeat(240)));
-        // core sent only part of a long body
-        let part = json!({"id": 3, "thread_id": 2, "author": "a", "channel": "#c", "why": "reply", "body": "hi",
-                          "length": 5000});
+        assert_eq!(
+            lines.last().unwrap(),
+            "    → reply with create_post(channel=\"ch_30210\", blocks=[\"…\"]) (in_thread=<a post> answers in that \
+             post's thread)"
+        );
+        // core sent only part of a long body: a reply to the agent's post, in that post's thread
+        let part = json!({"id": 3, "channel_id": 2, "name": "c", "in_thread": 2, "author": "a", "why": "reply",
+                          "body": "hi", "length": 5000});
         let lines = item_lines(&part, &[]);
+        assert_eq!(lines[0], "[3] reply from @a in “c” (channel 2) › thread of [2]:");
         assert_eq!(lines[1], "    hi … (cut short: get_post(3) has all of it)");
         assert_eq!(
             lines.last().unwrap(),
-            "    → reply with create_post(thread=2, reply_to=3, side=true, blocks=[\"…\"]): it answers your \
-             post's reply, in its side thread (without side: in the thread)"
+            "    → reply with create_post(in_thread=\"post_3\", blocks=[\"…\"]): it goes in [2]'s thread"
         );
     }
 
     #[test]
-    fn a_reminder_is_answered_in_its_thread_not_the_dm() {
+    fn a_reminder_is_answered_where_the_promise_is_not_the_dm() {
         // @board's wake-timer reminder (MB-795) comes as a DM: the update goes where the promise is (MB-796), the
-        // main stream for one made there or kept before `side_of` was, its side thread for one made in a side thread
+        // channel itself for one made there, its thread for one made in a thread
         let dm = |reminder: Value| {
-            json!({"id": 40, "thread_id": null, "author": "board", "channel": "a DM", "why": "dm", "body": "⏰",
+            json!({"id": 40, "channel_id": 30210, "dm": true, "author": "board", "why": "dm", "body": "⏰",
                    "reminder": reminder})
         };
-        for kept in [json!({"thread": 7, "post": 12, "side_of": null}), json!({"thread": 7, "post": 12})] {
-            assert_eq!(
-                item_lines(&dm(kept), &[]).last().unwrap(),
-                "    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, \
-                 blocks=[\"…\"]), where your promise [12] is (a new `expect` if it needs longer)"
-            );
-        }
         assert_eq!(
-            item_lines(&dm(json!({"thread": 7, "post": 12, "side_of": 9})), &[]).last().unwrap(),
-            "    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, side=true, \
+            item_lines(&dm(json!({"channel": 7, "post": 12, "in_thread": null})), &[]).last().unwrap(),
+            "    → post your update in channel 7, not this DM: create_post(channel=\"ch_7\", reply_to=\"post_12\", \
              blocks=[\"…\"]), where your promise [12] is (a new `expect` if it needs longer)"
+        );
+        assert_eq!(
+            item_lines(&dm(json!({"channel": 7, "post": 12, "in_thread": 9})), &[]).last().unwrap(),
+            "    → post your update in channel 7, not this DM: create_post(in_thread=\"post_12\", blocks=[\"…\"]), \
+             where your promise [12] is (a new `expect` if it needs longer)"
         );
     }
 
     #[test]
     fn where_the_answer_goes_as_the_wake_prompt_says() {
-        // wake_prompts.py's answer_line (James, thread 649 [16405]): a post in a side thread, in that side thread
-        let side = json!({"id": 30, "thread_id": 20, "side_of": 25, "author": "james", "channel": "#c",
-                          "why": "side", "title": "Loft", "body": "warmer?"});
-        let lines = item_lines(&side, &[json!({"id": 25, "author": "scene", "body": "too blue?"})]);
-        assert_eq!(lines[0], "[30] side from @james in #c › “Loft” (thread 20) › side thread of [25]:");
-        assert_eq!(lines[2], "    side thread so far:");
+        // wake_prompts.py's answer_line (James, thread 649 [16405]): a reply in a thread it follows, in that thread
+        let reply = json!({"id": 30, "channel_id": 20, "name": "Loft", "in_thread": 25, "author": "james",
+                           "why": "thread", "body": "warmer?"});
+        let lines = item_lines(&reply, &[json!({"id": 25, "author": "scene", "body": "too blue?"})]);
+        assert_eq!(lines[0], "[30] thread from @james in “Loft” (channel 20) › thread of [25]:");
+        assert_eq!(lines[2], "    thread so far:");
         assert_eq!(
             lines.last().unwrap(),
-            "    → reply with create_post(thread=20, reply_to=30, side=true, blocks=[\"…\"]): it goes in \
-             [25]'s side thread (without side: in the thread)"
+            "    → reply with create_post(in_thread=\"post_30\", blocks=[\"…\"]): it goes in [25]'s thread"
         );
-        // a thread's first post, a DM's post and a job's result: in the thread
-        let plain = "    → reply with create_post(thread=20, blocks=[\"…\"]) (reply_to=<a post> answers one post, \
-                     side=true in its side thread)";
+        // a person's post in a channel it's in: in that post's thread, or the channel for news all of it needs
+        let channel = json!({"id": 31, "channel_id": 20, "name": "Loft", "author": "james", "why": "channel",
+                             "body": "x"});
+        assert_eq!(item_lines(&channel, &[])[0], "[31] channel from @james in “Loft” (channel 20):");
+        // a post in a DM and a job's result: in the channel
+        let plain = "    → reply with create_post(channel=\"ch_20\", blocks=[\"…\"]) (in_thread=<a post> answers in \
+                     that post's thread)";
         for i in [
-            json!({"id": 20, "thread_id": null, "author": "james", "channel": "#c", "why": "mention", "body": "x"}),
-            json!({"id": 30, "thread_id": 20, "author": "james", "channel": "a DM", "why": "dm", "body": "x"}),
-            json!({"id": 30, "thread_id": 20, "author": "editor", "channel": "#c", "why": "job", "body": "x",
+            json!({"id": 30, "channel_id": 20, "dm": true, "author": "james", "why": "dm", "body": "x"}),
+            json!({"id": 30, "channel_id": 20, "name": "c", "author": "editor", "why": "job", "body": "x",
                    "job": {"id": 5, "kind": "blender.render"}}),
         ] {
             assert_eq!(item_lines(&i, &[]).last().unwrap(), plain, "{i}");
         }
+        // no reason given: a post
+        let bare = json!({"id": 32, "channel_id": 20, "name": "c", "author": "james", "body": "x"});
+        assert_eq!(item_lines(&bare, &[])[0], "[32] post from @james in “c” (channel 20):");
     }
 
     #[test]
@@ -1105,26 +1130,25 @@ mod tests {
         // @linux's 13333: three as_is files, posted by the machine, naming the agent (PFE-29)
         let files = json!([{"id": 1903, "version": 2, "title": "C0028-f100.mov"},
                            {"id": 1904, "version": null, "title": "C0028-f180.mov"}]);
-        let delivery = json!({"id": 13333, "thread_id": 10399, "author": "linux", "channel": "#youtube",
-                              "title": "Spacesheep v1", "why": "mention", "body": "@editor C0028 again",
-                              "files": files});
+        let delivery = json!({"id": 13333, "channel_id": 10399, "name": "Spacesheep v1", "author": "linux",
+                              "why": "mention", "body": "@editor C0028 again", "files": files});
         let lines = item_lines(&delivery, &[]);
-        assert_eq!(lines[0], "[13333] mention from @linux in #youtube › “Spacesheep v1” (thread 10399):");
+        assert_eq!(lines[0], "[13333] mention from @linux in “Spacesheep v1” (channel 10399):");
         assert_eq!(
             lines[2],
             "    files: pointman://asset/1903 (C0028-f100.mov, v2), pointman://asset/1904 (C0028-f180.mov)"
         );
         // no files: no line, as before
         assert!(!item_lines(&item(), &[]).iter().any(|l| l.contains("files:")));
-        // its own post, a job's result (core's `job` inbox reason)
-        let result = json!({"id": 13900, "thread_id": 13800, "author": "editor", "channel": "#youtube", "title": "Loft",
+        // its own post, a job's result (core's `job` inbox reason), in the thread it asked in
+        let result = json!({"id": 13900, "channel_id": 13800, "name": "Loft", "in_thread": 13850, "author": "editor",
                             "why": "job", "body": "Rendered 10 frames", "job": {"id": 512, "kind": "blender.render"},
                             "files": [{"id": 1950, "version": 1, "title": "loft.mp4"}]});
         let lines = item_lines(&result, &[]);
         assert_eq!(
             lines[0],
-            "[13900] job 512 (blender.render) done: its result, posted as you in #youtube › “Loft” \
-                              (thread 13800):"
+            "[13900] job 512 (blender.render) done: its result, posted as you in “Loft” (channel 13800) › thread of \
+             [13850]:"
         );
         assert_eq!(lines[2], "    files: pointman://asset/1950 (loft.mp4, v1)");
     }
@@ -1132,12 +1156,12 @@ mod tests {
     #[test]
     fn an_event_carries_who_and_where() {
         let e = event(&item());
-        assert_eq!(e["meta"], json!({"from": "rsboard", "thread_id": "4740", "message_id": "4759"}));
+        assert_eq!(e["meta"], json!({"from": "rsboard", "channel_id": "4740", "message_id": "4759"}));
         assert!(e["content"].as_str().unwrap().contains("@pm-cli: the plan"));
-        let top = event(&json!({"id": 12, "thread_id": null, "author": "james", "channel": "#g", "why": "mention",
+        let top = event(&json!({"id": 12, "channel_id": 12, "name": "g", "author": "james", "why": "mention",
                                 "body": "relight the loft"}));
-        assert_eq!(top["meta"], json!({"from": "james", "thread_id": "12", "message_id": "12"}));
-        assert!(top["content"].as_str().unwrap().contains("create_post(thread=12"));
+        assert_eq!(top["meta"], json!({"from": "james", "channel_id": "12", "message_id": "12"}));
+        assert!(top["content"].as_str().unwrap().contains("create_post(in_thread=\"post_12\""));
     }
 
     /// A stand-in for core on 127.0.0.1: answers the channel's long poll (one message, then nothing
@@ -1168,8 +1192,8 @@ mod tests {
                     json!({"ok": true})
                 } else if polls == 1 {
                     json!({"handle": "message-board-56", "cursor": 77, "items": [
-                        {"id": 77, "thread_id": null, "author": "james", "channel": "#general", "why": "mention",
-                         "title": "Loft", "body": "@message-board-56 relight the loft", "context": []}]})
+                        {"id": 77, "channel_id": 77, "name": "Loft", "author": "james", "why": "mention",
+                         "body": "@message-board-56 relight the loft", "context": []}]})
                 } else {
                     std::thread::sleep(Duration::from_millis(50));
                     json!({"handle": "message-board-56", "cursor": 77, "items": []})
@@ -1196,7 +1220,7 @@ mod tests {
     /// Transcript lines as Claude Code writes them, for channel `name` and post `id`.
     fn queued(name: &str, id: i64) -> String {
         let tag =
-            format!(r#"<channel source=\"{name}\" from=\"james\" thread_id=\"5\" message_id=\"{id}\">\n[{id}] hi"#);
+            format!(r#"<channel source=\"{name}\" from=\"james\" channel_id=\"5\" message_id=\"{id}\">\n[{id}] hi"#);
         format!(
             r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"t","sessionId":"S1","content":"{tag}"}}"#
         )
@@ -1204,7 +1228,7 @@ mod tests {
 
     #[test]
     fn what_claude_code_took_is_read_from_its_transcript() {
-        let tag = r#"<channel source=\"pointman-agent-channel\" from=\"james\" thread_id=\"7940\" message_id=\"13060\">\n[13060] mention"#;
+        let tag = r#"<channel source=\"pointman-agent-channel\" from=\"james\" channel_id=\"7940\" message_id=\"13060\">\n[13060] mention"#;
         let line = |l: String| taken(l.as_bytes(), "pointman-agent-channel");
         assert_eq!(line(queued("pointman-agent-channel", 13060)), Some((Taken::Queued, 13060)));
         // put into the conversation: a user turn (text, or parts), or a queued command taken mid-turn
@@ -1303,9 +1327,9 @@ mod tests {
         assert_eq!(c.attached.lock().unwrap().as_deref(), Some("S1"));
         let note: Value = serde_json::from_str(out.text().lines().next().unwrap()).unwrap();
         assert_eq!(note["method"], "notifications/claude/channel");
-        assert_eq!(note["params"]["meta"], json!({"from": "james", "thread_id": "77", "message_id": "77"}));
+        assert_eq!(note["params"]["meta"], json!({"from": "james", "channel_id": "77", "message_id": "77"}));
         let content = note["params"]["content"].as_str().unwrap();
-        assert!(content.contains("relight the loft") && content.contains("create_post(thread=77"), "{content}");
+        assert!(content.contains("relight the loft") && content.contains("create_post(in_thread=\"post_77\""), "{content}");
         until("the next poll", || seen.lock().unwrap().len() >= 2);
         {
             let seen = seen.lock().unwrap();
@@ -1316,7 +1340,7 @@ mod tests {
         }
         // Claude Code queues it, then puts it into the conversation: core hears both
         std::fs::create_dir_all(dir.join("projects/-p-mb")).unwrap();
-        let tag = r#"<channel source=\"message-board-channel\" from=\"james\" thread_id=\"77\" message_id=\"77\">\n[77] mention"#;
+        let tag = r#"<channel source=\"message-board-channel\" from=\"james\" channel_id=\"77\" message_id=\"77\">\n[77] mention"#;
         std::fs::write(
             dir.join("projects/-p-mb/S1.jsonl"),
             format!(
