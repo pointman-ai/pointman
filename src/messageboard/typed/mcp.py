@@ -75,17 +75,20 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
     return names
 
 
-# reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's
+# reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's (ListChannels:
+# the channels and DMs you're in; BrowseChannels shows only the workspace's open channels, anyone there may read them)
 YOURS = {"MeService.GetMe", "MeService.GetMyProgress", "InboxService.ListInbox", "InboxService.ListUnreadMentions",
          "NeedsYouService.ListNeedsYou", "FollowService.ListFollows", "GithubFollowService.ListGithubFollows",
-         "MemoryService.ListMemories"}
+         "MemoryService.ListMemories", "ChannelService.ListChannels"}
 
 
 def reading() -> set[str]:
-    """The tools that only read (their route is a GET) and aren't about the caller (YOURS): they speak for no one,
-    so a session on a shared token needn't wait to be named before them (mcp_tools.identify)."""
+    """The tools that only read (their route is a GET, or they browse: BrowseChannels' POST …:browse) and aren't about
+    the caller (YOURS): they speak for no one, so a session on a shared token needn't wait to be named before them
+    (mcp_tools.identify)."""
     return {m["mcp"] for s in doors(descriptors())["services"] for m in s["methods"]
-            if m["mcp"] and m["http"] == "GET" and f"{s['service']}.{m['method']}" not in YOURS}
+            if m["mcp"] and (m["http"] == "GET" or m["method"].startswith("Browse"))
+            and f"{s['service']}.{m['method']}" not in YOURS}
 
 
 def leaf(req_cls, at: list[str]):

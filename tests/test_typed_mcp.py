@@ -261,6 +261,36 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert err and "a node posts only for an extension it runs" in text, text
 
 
+def test_a_shared_tokens_unplaced_session_reads_only_what_speaks_for_no_one(env, monkeypatch):  # noqa: F811
+    """A Claude Code call on a shared token (@claude) the board can't place may read what's no one's: BrowseChannels,
+    the workspace's open channels. It never gets the token's member's own: ListChannels, the channels and DMs @claude
+    is in, is refused rather than answered as @claude (YOURS; fbcore and loupe, thread 2800 [33783] [33786])."""
+    from messageboard.server import db, sessions
+    from messageboard.typed import mcp as typed_mcp
+    from tests.test_server import make_token
+    monkeypatch.delenv("MB_NODE_SESSIONS_ONLY", raising=False)
+    c = env["client"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        parent = conn.execute("SELECT id FROM members WHERE handle = 'claude'").fetchone()[0]
+        sessions.create(conn, "S1", parent, "builder", "/Users/j/work", "studio", "idle")    # a token many share
+        conn.execute("UPDATE agents SET last_seen = 0")                   # and no machine online to say whose call
+    finally:
+        conn.close()
+
+    def as_claude_code(tool: str):
+        out = mcp(c, claude, "tools/call", {"name": tool, "arguments": {},
+                                            "_meta": {"claudecode/toolUseId": f"toolu_{tool}"}})["result"]
+        return "\n".join(x.get("text", "") for x in out["content"]), out.get("isError", False)
+
+    text, err = as_claude_code("list_channels")
+    assert err and "won't act as @claude" in text, text
+    text, err = as_claude_code("browse_channels")
+    assert not err, text
+    assert "browse_channels" in typed_mcp.reading() and "list_channels" not in typed_mcp.reading()
+
+
 def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
     """A read card's token (PT-3) is its person's, for reading: no tool writes with it (PT-11: /mcp's session refuses
     it whole; the typed tools refuse it anything but a GET, as /next does)."""
