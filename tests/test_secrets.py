@@ -21,6 +21,7 @@ from tests.fake_waker import channel, kept, open_run, posts_in
 from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
+from tests.test_v1 import text_of
 
 KEY = "sk-live-0123456789abcdef"
 ENV = f"OPENAI_API_KEY={KEY}\n"
@@ -180,8 +181,8 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     machines = {m["machine"]: m for m in c.get("/api/machines", headers=james).json()}
     assert machines["linux"]["status"] == "pending" and machines["linux"]["fingerprint"] == fp
     # James hears about it in a DM, with the fingerprint to compare
-    dm = c.get("/api/inbox", headers=james).json()["items"][0]
-    assert dm["why"] == "dm" and fp in dm["message"]["body"] and "linux" in dm["message"]["body"]
+    dm = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()["items"][0]
+    assert dm["why"] == "WHY_DM" and fp in text_of(dm["post"]) and "linux" in text_of(dm["post"])
     # nothing is sealed to it yet: a share for a session on linux says so
     c.post("/api/agent/sessions", headers=linux_token, json={"machine": "linux", "sessions": []})
     conn = db.connect(board["data"] / "board.db")

@@ -13,7 +13,7 @@ from tests.conftest import put_in_catalogue
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
 from tests.fake_waker import channel
-from tests.test_v1 import app_token, general_id, ok
+from tests.test_v1 import app_token, ok
 
 WS = "/v1/workspaces/ws_1"
 
@@ -245,8 +245,8 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
         return say(tally, ch, text)
 
     def mentioned() -> dict:
-        """James's unread mentions in general (ListUnreadMentions)."""
-        return ok(c.get(f"{WS}/channels/{general_id(c, james)}/mentions", headers=james))
+        """James's unread mentions in the channel the commands run in (ListUnreadMentions)."""
+        return ok(c.get(f"{WS}/channels/{ch}/mentions", headers=james))
 
     r = post("/tally bump 3")
     assert r.status_code == 201, r.text

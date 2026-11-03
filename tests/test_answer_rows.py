@@ -24,7 +24,7 @@ def have():
 
 def test_a_rolled_back_transaction_forgets_what_it_read_after_its_write(conn, have):
     james = db.ensure_member(conn, "james", "James", "human", None)
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, 1, "loft", james, topic="the loft")
     with pytest.raises(RuntimeError):
         with db.transaction(conn):
             conn.execute("UPDATE channels SET name = 'attic' WHERE id = ?", (ch,))
