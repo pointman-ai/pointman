@@ -359,7 +359,8 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
             "source": {"path": _sent(delivery), "size": size, "mtime": file.get("mtime"), "host": source},
             "meta": {"delivered": delivered}}
     try:
-        asset_id, version_id, _, _ = ctx.insert_version(conn, body, delivery.get("by") or job["created_by"])
+        asset_id, version_id, _, _ = ctx.insert_version(conn, body, delivery.get("by") or job["created_by"],
+                                                        job["workspace_id"])
     except HTTPException as e:
         return _fail(conn, job, delivery, f"core couldn't record it: {e.detail}")
     agent = _agent(delivery)

@@ -13,6 +13,8 @@ its thread, say) raises `Setup` and fails the test outright, so a broken test ca
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -171,13 +173,13 @@ def leaks(r) -> bool:
     return any(s in text for s in (SECRET, "alpha-plans", "alpha-film", "alpha-mac", "alpha_deploy"))
 
 
-def png() -> bytes:
+def png(colour=(200, 30, 30)) -> bytes:
     import io
 
     from PIL import Image
 
     out = io.BytesIO()
-    Image.new("RGB", (8, 8), (200, 30, 30)).save(out, "PNG")
+    Image.new("RGB", (8, 8), colour).save(out, "PNG")
     return out.getvalue()
 
 
@@ -1027,10 +1029,6 @@ def test_bs_api_calls_show_none_of_as(walls, a_thread):
     assert "apiCalls" not in got, got            # B has made no /api calls: any listed are A's
 
 
-@gap("reads", "GetFolder (GET /v1/workspaces/ws_2/folder) browses A's machine's files (the newest file list of any "
-     "node)",
-     "v1/syncs.py:70 → browse_files (app.py:2372: file_index has no workspace)", "a file list per node, read "
-     "only by its workspace")
 def test_bs_folders_show_none_of_as_files(walls):
     import gzip
     import json
@@ -1040,6 +1038,10 @@ def test_bs_folders_show_none_of_as_files(walls):
     made(walls["c"].put("/api/agent/index", headers=walls["anode"], content=index))
     got = made(walls["c"].get("/v1/workspaces/ws_2/folder", headers=walls["bea"]))
     assert not leaks_json(got), got
+    assert made(walls["c"].get("/api/files", headers=walls["bea"]))["entries"] == []     # /api's too (MB-819)
+    a_sees = made(walls["c"].get("/v1/workspaces/ws_1/folder", headers=walls["ada"]))   # A's own still see it
+    assert [e["name"] for e in a_sees["folder"]["entries"]] == ["zebracorp"], a_sees
+    assert [e["name"] for e in made(walls["c"].get("/api/files", headers=walls["ada"]))["entries"]] == ["zebracorp"]
 
 
 @gap("reads", "A memory B keeps can cite A's post, and its answer names that post's thread (its id; /v1's gave its "
@@ -1066,9 +1068,6 @@ def test_bs_github_rename_leaves_as_repos(walls, a_thread):
 # ---------------------------------------------------------------- files and media links
 
 
-@gap("reads", "POST /api/uploads answers exists: true for a file only A has, so B can test whether A holds a "
-     "given file (/v1's CreateUpload answers by workspace)", "app.py:1514 (storage.has(sha), core-wide); compare "
-     "v1/files.py:171 has_bytes", "answer by the caller's workspace's blobs (workspace_blobs), as /v1 does")
 def test_b_cant_tell_a_has_a_file_through_api(walls, a_media):
     r = made(walls["c"].post("/api/uploads", headers=walls["bea"], json={"sha256": a_media["sha"], "size": 70}))
     assert not r["exists"]
@@ -1080,11 +1079,91 @@ def test_b_cant_tell_a_has_a_file_through_v1(walls, a_media):
     assert not r["upload"].get("done"), r            # CreateUpload: done only when the workspace has the bytes
 
 
-@gap("reads", "GET /api/blobs/{sha} tells B the size and type of A's file by its hash", "app.py:1477",
-     "answer by the caller's workspace's blobs")
 def test_b_cant_look_up_as_blob(walls, a_media):
     r = walls["c"].get(f"/api/blobs/{a_media['sha']}", headers=walls["bea"])
     assert refused(r) or not r.json().get("exists", True), r.text
+
+
+def b_publishes(w, slug: str, path: str, sha: str, size: int, **extra):
+    """B's node's POST /api/publish of a picture at `path` in project `slug`: its answer, unchecked."""
+    files = [{"role": "image", "sha256": sha, "name": path.rsplit("/", 1)[-1], "mime": "image/png", "size": size}]
+    return w["c"].post("/api/publish", headers=w["bnode"], json={
+        "project": {"slug": slug, "name": slug}, "asset": {"path": path, "title": path.rsplit("/", 1)[-1],
+                                                           "kind": "image"}, "files": files, **extra})
+
+
+def test_bs_node_cant_publish_as_bytes_by_their_sha256(walls, a_media):
+    """Knowing a sha256 isn't having its bytes (MB-819): B's node can't make a file of A's bytes by naming their hash.
+    Once it sends the bytes themselves, they're B's too."""
+    from tests.test_server import upload
+
+    data = png()                                     # the same picture as A's: the same sha256
+    assert hashlib.sha256(data).hexdigest() == a_media["sha"]
+    r = b_publishes(walls, "bravo-film", "bravo-film/copy.png", a_media["sha"], len(data))
+    assert r.status_code == 400 and "upload these blobs first" in r.text, r.text
+    assert upload(walls["c"], walls["bnode"], data, "image/png") == a_media["sha"]
+    made(b_publishes(walls, "bravo-film", "bravo-film/copy.png", a_media["sha"], len(data)))
+    assert made(walls["c"].get(f"/api/blobs/{a_media['sha']}", headers=walls["bea"]))["size"] == len(data)
+
+
+def test_an_upload_through_api_is_its_starters_alone(walls):
+    """An upload through core is its starter's (MB-819): asking for the same bytes starts another, and B can't send
+    to A's or finish it, so B can't come by A's bytes by knowing their sha256 while A sends them."""
+    c, ada, bea = walls["c"], walls["ada"], walls["bea"]
+    data = b"zebracorp term sheet, page 1 " * 40
+    ask = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    mine, theirs = made(c.post("/api/uploads", headers=ada, json=ask)), made(c.post("/api/uploads", headers=bea, json=ask))
+    assert not mine["exists"] and not theirs["exists"] and mine["id"] != theirs["id"]
+    made(c.put(f"/api/uploads/{mine['id']}", params={"offset": 0}, content=data, headers=ada))
+    assert c.put(f"/api/uploads/{mine['id']}", params={"offset": len(data)}, content=b"x",
+                 headers=bea).status_code == 404
+    assert c.post(f"/api/uploads/{mine['id']}/complete", headers=bea).status_code == 404
+    made(c.post(f"/api/uploads/{mine['id']}/complete", headers=ada))
+    assert made(c.post("/api/uploads", headers=ada, json=ask))["exists"]
+    assert not made(c.post("/api/uploads", headers=bea, json=ask))["exists"]        # still only A's
+
+
+def test_bs_node_cant_publish_into_as_project_or_threads(walls, a_media, a_thread, a_job, b_channel):
+    """A's projects and A's threads are A's (MB-819): B's node gets a 409 for a version of A's file (project slugs are
+    core-wide), and a post target in A (a thread, a channel, a job, a sync) posts nothing there. B's own project is
+    made in B, and B's own channel gets its post."""
+    from tests.test_server import upload
+
+    c = walls["c"]
+    data = png((30, 30, 200))                       # B's own picture
+    sha = upload(c, walls["bnode"], data, "image/png")
+    r = b_publishes(walls, "alpha-film", "alpha-film/concept/zebracorp.png", sha, len(data), force_new_version=True)
+    assert r.status_code == 409 and "another workspace" in r.text, r.text
+    versions = made(c.get(f"/api/assets/{a_media['asset']}", headers=walls["ada"]))["versions"]
+    assert [v["id"] for v in versions] == [a_media["version"]]
+    sync = made(c.post("/api/syncs", headers=walls["ada"], json={"path": "zebracorp/deck", "thread_id": a_thread["n"]}))
+    before = posts_in(walls, a_thread["n"])
+    for post in ({"thread_id": a_thread["n"]}, {"channel_id": a_thread["channel"], "title": "bravo was here"},
+                 {"request_id": a_job}, {"sync_id": sync["id"]}):
+        out = made(b_publishes(walls, "bravo-film", "bravo-film/cut.png", sha, len(data), post=post,
+                               force_new_version=True))
+        assert out["message_id"] is None, (post, out)
+    assert posts_in(walls, a_thread["n"]) == before
+    assert not sql(walls, "SELECT 1 FROM messages WHERE title = 'bravo was here'")
+    assert sql(walls, "SELECT workspace_id FROM projects WHERE slug = 'bravo-film'") == [{"workspace_id": 2}]
+    out = made(b_publishes(walls, "bravo-film", "bravo-film/cut.png", sha, len(data), force_new_version=True,
+                           post={"channel_id": b_channel, "title": "bravo's cut"}))
+    assert sql(walls, "SELECT c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = ?",
+               (out["message_id"],)) == [{"workspace_id": 2}]
+
+
+def test_b_cant_see_or_change_as_syncs_through_api(walls, a_thread):
+    """A's syncs are A's (MB-819): B's person and B's node don't see them, and pausing or stopping one by its id is a
+    404, as an unknown one. A's node still sees it, to run it."""
+    c = walls["c"]
+    sync = made(c.post("/api/syncs", headers=walls["ada"], json={"path": "zebracorp/deck", "thread_id": a_thread["n"]}))
+    for who, base in (("bea", "/api"), ("bnode", "/v1/node")):
+        assert made(c.get(f"{base}/syncs", headers=walls[who])) == [], who
+        assert c.patch(f"{base}/syncs/{sync['id']}", headers=walls[who], json={"paused": True}).status_code == 404
+        assert c.delete(f"{base}/syncs/{sync['id']}", headers=walls[who]).status_code == 404
+    assert [s["id"] for s in made(c.get("/v1/node/syncs", headers=walls["anode"]))] == [sync["id"]]
+    assert [s["id"] for s in made(c.get("/api/syncs", headers=walls["ada"]))] == [sync["id"]]
+    assert sql(walls, "SELECT paused FROM syncs WHERE id = ?", (sync["id"],)) == [{"paused": 0}]
 
 
 def test_as_media_links_are_capabilities(walls, a_media):
