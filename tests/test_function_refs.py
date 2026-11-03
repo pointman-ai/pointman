@@ -49,6 +49,12 @@ def build(root: Path) -> None:
         "def recursive():\n"  # unreferenced: calling itself is not a reference from outside
         "    return recursive()\n"
         "\n"
+        "def shadowed(): ...\n"  # reached: a same-named METHOD calls it (its scope is another node)
+        "\n"
+        "class Voice:\n"
+        "    def shadowed(self):\n"
+        "        shadowed()\n"
+        "\n"
         "def entry(): ...\n"  # reached: a pyproject entry point names it
     )
     (root / "other.py").write_text(
@@ -93,6 +99,9 @@ def test_buckets(tmp_path):
         "lonely": "unreferenced",
         "recursive": "unreferenced",  # self-recursion is not an outside reference
         "entry": "reached",  # pyproject entry point
+        # a fixture name must not be a real def's name: the tool scans this repo too, and a
+        # matching string literal here would push that def into string/attr
+        "shadowed": "reached",  # a same-named method calling it counts: scopes key on nodes, not names
     }
     for name, bucket in expected.items():
         assert bucket_of(report, "pkg.mod", name) == bucket, name
@@ -109,3 +118,28 @@ def test_cli_json(tmp_path, capsys):
     assert by_name["pkg.mod", "lonely"]["bucket"] == "unreferenced"
     assert by_name["pkg.mod", "only_tests"]["bucket"] == "test-only"
     assert sum(data["counts"].values()) == len(data["defs"])
+
+
+def test_root_through_a_symlink(tmp_path, capsys):
+    """--root as a symlink (or `.`) must find the same tree the files resolve to: an unresolved
+    root used to skip every file, because relative_to raised ValueError and was swallowed."""
+    import os
+
+    real = tmp_path / "real"
+    real.mkdir()
+    build(real)
+    link = tmp_path / "link"
+    os.symlink(real, link)
+    rc = function_refs.main(["--root", str(link), "--json"])
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert any(d["module"] == "pkg.mod" for d in data["defs"])
+
+
+def test_root_with_no_files_fails_loudly(tmp_path, capsys):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    rc = function_refs.main(["--root", str(empty), "--json"])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "no hand-written Python files" in captured.err

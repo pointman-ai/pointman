@@ -87,6 +87,9 @@ class Def:
     shipped: bool = False  # its file is force-included into a wheel: outside-tree callers may use it
     refs: list[tuple[Path, str]] = field(default_factory=list)  # from non-test files
     test_refs: list[tuple[Path, str]] = field(default_factory=list)
+    node: ast.AST | None = (
+        None  # its FunctionDef: same-file scopes are keyed by node, not name
+    )
 
     @property
     def all_refs(self) -> list[tuple[Path, str]]:
@@ -112,9 +115,9 @@ class File:
     imported: set[str] = field(
         default_factory=set
     )  # names taken by `from x import name`
-    name_uses: dict[str, set[str]] = field(
+    name_uses: dict[str, set[object]] = field(
         default_factory=dict
-    )  # name → enclosing def names
+    )  # name → enclosing scopes: "<module>" or the def's own AST node
     strings: set[str] = field(default_factory=set)
     weak_attrs: set[str] = field(
         default_factory=set
@@ -131,7 +134,7 @@ def collect_file(path: Path, module: str, is_test: bool) -> File:
     def bind(local: str, target: str) -> None:
         f.binds.setdefault(local, set()).add(target)
 
-    def walk(node: ast.AST, scope: str, module_level: bool) -> None:
+    def walk(node: ast.AST, scope: object, module_level: bool) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if module_level:
@@ -141,8 +144,11 @@ def collect_file(path: Path, module: str, is_test: bool) -> File:
                         path,
                         child.lineno,
                         decorators=len(child.decorator_list),
+                        node=child,
                     )
-                walk(child, child.name, module_level=False)
+                # the scope of everything inside is this def's node, not its name: a same-named
+                # method or nested def is a different node, so its uses still count as references
+                walk(child, child, module_level=False)
             elif isinstance(child, ast.ClassDef):
                 walk(child, scope, module_level=False)
             elif isinstance(child, ast.Import):
@@ -212,15 +218,20 @@ def collect_file(path: Path, module: str, is_test: bool) -> File:
 
 
 def analyze(root: Path) -> Report:
+    root = root.resolve()  # `--root .` or a symlink (/tmp on macOS) must name the same tree the files resolve to
     files: list[File] = []
     for path in sorted(root.rglob("*.py")):
         if any(part in SKIP_DIRS for part in path.parts) or is_generated(path):
             continue
         try:
             file = collect_file(path, module_name(path, root), is_test(path))
-        except (SyntaxError, UnicodeDecodeError, ValueError):
+        except (SyntaxError, UnicodeDecodeError):
             continue  # unparseable: leave it out of the graph rather than guess
         files.append(file)
+    if not files:
+        raise ValueError(
+            f"no hand-written Python files under {root}: is --root pointing at the tree?"
+        )
     by_name: dict[str, list[File]] = defaultdict(list)
     for file in files:
         by_name[file.module].append(file)
@@ -304,8 +315,8 @@ def analyze(root: Path) -> Report:
             for d in visible.get(name, []):
                 if src.path == d.file:
                     if scopes - {
-                        d.name
-                    }:  # used outside its own body: module level or another scope
+                        d.node
+                    }:  # used outside its own body: another def's node, or module level
                         add_ref(d, src, "same-file")
                 else:
                     add_ref(d, src, "use")
@@ -405,7 +416,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
 
-    report = analyze(args.root)
+    try:
+        report = analyze(args.root)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
     if args.json:
         json.dump(
@@ -420,7 +435,10 @@ def main(argv: list[str] | None = None) -> int:
                         "bucket": report.bucket(d),
                         "note": note(report, d),
                         "refs": sorted(
-                            {(str(p.relative_to(args.root)), k) for p, k in d.all_refs}
+                            {
+                                (str(p.relative_to(args.root.resolve())), k)
+                                for p, k in d.all_refs
+                            }
                         ),
                     }
                     for d in report.defs
