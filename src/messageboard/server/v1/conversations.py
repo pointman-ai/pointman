@@ -655,7 +655,7 @@ def archive_channel(ch: str, *, archive: bool, w: Workspace, p, c: sqlite3.Conne
     """ArchiveChannel's and RestoreChannel's work (MB-638): a person's, anyone in the workspace but guests. Again on
     one that already is answers it as it is."""
     row = channel_row(c, w, p, ch)
-    if p.member_kind != "human":
+    if p.kind != "human":
         raise ApiError(403, "forbidden", "only a person archives or restores a channel")
     if w.role == "guest":
         raise ApiError(403, "forbidden", "a guest can't archive or restore a channel")
@@ -1241,7 +1241,7 @@ def follow_done(post: str, w: Workspace = Depends(workspace), p=Depends(actor), 
 
 
 def person(p) -> None:
-    if p.member_kind != "human":
+    if p.kind != "human":
         raise ApiError(403, "forbidden", "groups are people's own: an agent has none")
 
 

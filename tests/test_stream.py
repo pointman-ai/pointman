@@ -285,16 +285,6 @@ def test_a_machine_whose_node_is_on_the_stream_is_there_to_reseal(core):
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 
 
-def events(ws, n):
-    """The next n frames that aren't replies."""
-    out = []
-    while len(out) < n:
-        m = ws.receive_json()
-        if m["t"] != "reply":
-            out.append(m)
-    return out
-
-
 def said(e) -> str:
     """A post event's words: its post's first text block, in the typed payload (post_created)."""
     return e["event"]["postCreated"]["post"]["blocks"][0]["text"]["markdown"]
@@ -330,8 +320,8 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
         # live: someone posts, the app hears it with the post
         t = new_post(c, scene, "Too blue?")
-        e = events(ws, 1)[0]
-        assert e["t"] == "event" and e["type"] == "post.created" and said(e) == "Too blue?"
+        e = first(ws, "post.created")                         # (after scene's joining #general by posting there)
+        assert said(e) == "Too blue?"
         assert e["event"]["postCreated"]["post"]["id"] == t and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
@@ -365,14 +355,11 @@ def test_an_app_gets_events_live_and_makes_calls(core):
 def test_an_app_hears_only_what_its_person_may_see(core):
     c, james = core["c"], core["james"]
     editor = make_token(core["data"], "editor", "member", "human")
-    c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
-              if ch["kind"] == "KIND_DM")
+    dm = c.post("/v1/workspaces/ws_1/dms:open", json={"members": [{"name": "scene"}]}, headers=james).json()["channel"]
     with connect(c, editor, APP) as (ws, _):
         new_post(c, james, "just us", dm["id"])
         new_post(c, james, "everyone")
-        e = events(ws, 1)[0]
-        assert said(e) == "everyone"                          # the DM's never came
+        assert said(first(ws, "post.created")) == "everyone"  # the DM's never came
 
 
 def test_files_come_over_https_and_one_token_opens_at_most_eight_streams(core):
