@@ -819,6 +819,8 @@ message CredentialSignInResult {
   optional bool redirects = 6;
   // The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
   optional string state = 7;
+  // The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
+  optional string provider_url = 8;
 }
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.

@@ -13,7 +13,7 @@ import anyio
 
 from pointman.v1 import common_pb2, refs_pb2, secrets_pb2, secrets_service_pb2
 
-from ..server import board, db, names as core_names, secret_requests, vault
+from ..server import board, db, names as core_names, oauth, secret_requests, vault
 from ..server.v1 import secrets as v1_sec
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
@@ -210,6 +210,18 @@ def GetSignIn(req: secrets_service_pb2.GetSignInRequest, x: Call):
 def AnswerSignIn(req: secrets_service_pb2.AnswerSignInRequest, x: Call):
     q = v1_sec.sign_in_code(req.sign_in.id, checked(ExtensionSignInCode, code=req.code), w=x.w, p=x.p, c=x.c)
     return secrets_service_pb2.AnswerSignInResponse(sign_in=sign_in_pb(q))
+
+
+def CheckSignIn(req: secrets_service_pb2.CheckSignInRequest, x: Call):
+    v1_sec.check_sign_in(req.hash, w=x.w, p=x.p, c=x.c)
+    return secrets_service_pb2.CheckSignInResponse()
+
+
+async def FinishSignIn(req: secrets_service_pb2.FinishSignInRequest, x: Call):
+    """Its node's job, once it's done or for oauth.CALLBACK_WAIT seconds, as the callback page used to wait (MB-820)."""
+    rid, sid = v1_sec.finish_sign_in(req.token, w=x.w, p=x.p, c=x.c)
+    await finished(x, rid, oauth.CALLBACK_WAIT)
+    return secrets_service_pb2.FinishSignInResponse(sign_in=sign_in_pb(v1_sec.finished_sign_in(x.c, rid, sid)))
 
 
 # ---------------------------------------------------------------- on the caller's own machine (TYPES-14)
@@ -503,4 +515,4 @@ IMPLS = {**{f"SecretService.{fn.__name__}": fn
             for fn in (ListSecrets, GetSecret, UpdateSecret, RevokeSecret, RevealSecret, AskSecret, ShareSecret,
                        StoreSecret, SaveSecret, UseSecret)},
          **{f"SecretVersionService.{fn.__name__}": fn for fn in (CreateSecretVersion, SealSecretVersion)},
-         **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn)}}
+         **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn, FinishSignIn, CheckSignIn)}}

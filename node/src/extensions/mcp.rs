@@ -188,9 +188,21 @@ impl Extensions {
     }
 
     /// Core's `/oauth/callback`: an account's sign-in link that comes back by redirect sends the browser there too
-    /// (`credentials.sign_in`, MB-816). Empty before core's address is known.
-    pub(super) fn redirect_uri(&self) -> String {
-        self.mcp.redirect_uri.get().cloned().unwrap_or_default()
+    /// (`credentials.sign_in`, MB-816). A sign-in is refused before core's address is known, rather than sent an empty
+    /// one (MB-820).
+    pub(super) fn redirect_or_refuse(&self) -> Result<String, String> {
+        self.mcp.redirect_uri.get().cloned().ok_or_else(|| {
+            format!("{} doesn't know the board's address yet: try again in a minute", self.opts.machine)
+        })
+    }
+
+    /// The link people get for a sign-in that comes back by redirect (MB-820): core's `/oauth/go/<sha256 of state>`, on
+    /// the same address as its `/oauth/callback`. Core 302s it to the provider's link, which it holds in memory, and
+    /// the apps open only these in their sign-in window, so a finish token can't be slipped into one.
+    pub(super) fn go_link(&self, state: &str) -> Result<String, String> {
+        let back = self.redirect_or_refuse()?;
+        let server = back.strip_suffix("/oauth/callback").unwrap_or(&back);
+        Ok(format!("{server}/oauth/go/{:x}", Sha256::digest(state.as_bytes())))
     }
 
     /// An extension with `[mcp]` this node runs, by id (starting or running).
@@ -435,14 +447,18 @@ impl Extensions {
             redirect_uri: redirect.to_string(),
             ..Default::default()
         };
-        let out = host.call(&ask, Duration::from_secs(90), START_WAIT).await.map_err(|e| e.message)?;
-        if out.url.as_deref().is_some_and(|u| !u.is_empty()) {
-            let body = json!({"state": out.state, "extension": host.id, "person": person,
+        let mut out = host.call(&ask, Duration::from_secs(90), START_WAIT).await.map_err(|e| e.message)?;
+        if let Some(page) = out.url.clone().filter(|u| !u.is_empty()) {
+            let state = out.state.clone().filter(|s| !s.is_empty()).ok_or("the extension's sign-in link has no state")?;
+            // core keeps the provider's link (with its state) in memory, and everyone gets core's go link instead,
+            // which only the apps' sign-in window opens (MB-820)
+            let body = json!({"state": state, "extension": host.id, "person": person, "url": page,
                               "machine": self.opts.machine, "started_by": started_by});
             let (status, got) = self.core("POST", "/v1/node/agent/oauth/states", Map::new(), Some(body)).await?;
             if status >= 300 {
                 return Err(format!("core didn't take the sign-in ({status}): {}", detail(&got)));
             }
+            out.url = Some(self.go_link(&state)?);
         }
         Ok(out)
     }

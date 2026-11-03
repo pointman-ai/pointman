@@ -41919,6 +41919,280 @@ internal enum Operations {
             }
         }
     }
+    /// Whether a sign-in's go link (<board>/oauth/go/<hash>) is one of your own waiting sign-ins (MB-832), which the app asks before it opens one in its sign-in window. One 404 for any other: unknown, ended, or someone else's, which it never names.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns:check`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:check/post(checkSignIn)`.
+    internal enum CheckSignIn {
+        internal static let id: Swift.String = "checkSignIn"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.CheckSignIn.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CheckSignIn.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CheckSignIn.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.CheckSignIn.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.CheckSignInRequest)
+            }
+            internal var body: Operations.CheckSignIn.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.CheckSignIn.Input.Path,
+                headers: Operations.CheckSignIn.Input.Headers = .init(),
+                body: Operations.CheckSignIn.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:check/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.CheckSignInResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.CheckSignInResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.CheckSignIn.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.CheckSignIn.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// CheckSignInResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:check/post(checkSignIn)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.CheckSignIn.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.CheckSignIn.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/signIns:finish`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:finish/post(finishSignIn)`.
+    internal enum FinishSignIn {
+        internal static let id: Swift.String = "finishSignIn"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/path/workspace.id`.
+                internal var workspace_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace_id:
+                internal init(workspace_id: Swift.String) {
+                    self.workspace_id = workspace_id
+                }
+            }
+            internal var path: Operations.FinishSignIn.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.FinishSignIn.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.FinishSignIn.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.FinishSignIn.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.FinishSignInRequest)
+            }
+            internal var body: Operations.FinishSignIn.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.FinishSignIn.Input.Path,
+                headers: Operations.FinishSignIn.Input.Headers = .init(),
+                body: Operations.FinishSignIn.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace.id}/signIns:finish/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.FinishSignInResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.FinishSignInResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.FinishSignIn.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.FinishSignIn.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// FinishSignInResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/signIns:finish/post(finishSignIn)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.FinishSignIn.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.FinishSignIn.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// The workspace's sprints, earliest first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/sprints`.

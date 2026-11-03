@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SafariServices
 import SwiftUI
 
@@ -5,6 +6,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @State private var pairing: PairingRequest?
+    @Environment(\.webAuthenticationSession) private var webSession
     @State private var reading: ReadingLink?
     /// a link an extension's pane opens, in a sheet (Panes/LinkPanes.swift)
     @State private var linkPane: LinkPane?
@@ -25,10 +27,15 @@ struct RootView: View {
             if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
             if let link = Marketplace.Link(url) { openExtensions(link); return }    // pointman://extensions[/<publisher>/<id>]
             if PinnedLink.matches(url) { model.go(.pinned); return }                // pointman://pinned (MB-624)
+            if FinishSignInLink.matches(url) { model.signInRefusal = FinishSignInLink.notFromPointman; return }   // MB-820
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)
+        }
+        .alert(model.signInRefusal ?? "", isPresented: Binding(get: { model.signInRefusal != nil },
+                                                              set: { if !$0 { model.signInRefusal = nil } })) {
+            Button("Close", role: .cancel) {}
         }
         .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
         .onAppear {                                   // a call started or joined here: its tile, or the stack's pane
@@ -60,6 +67,14 @@ struct RootView: View {
         // links inside messages (messageboard://asset/…) open in the app, in the current tab; web links too
         // unless they open in your browser (app.links.open; James, thread 5404 [7152])
         .environment(\.openURL, OpenURLAction { url in
+            if SignInWindow.isSignIn(url, board: model.api?.baseURL) {   // a sign-in page: the system's sign-in window (MB-820)
+                Task { await SignInWindow.open(url, session: webSession, model: model) }
+                return .handled
+            }
+            if FinishSignInLink.matches(url) {            // one written in a post: not this app's sign-in
+                model.notice = FinishSignInLink.notFromPointman
+                return .handled
+            }
             let scheme = url.scheme?.lowercased()
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
             if AccountsConfig.browserOnly(url) { return .systemAction }  // the console: in Safari, where its sign-in is

@@ -20,8 +20,11 @@ shows, and the value goes into the vault without anyone seeing it. Core's part:
   /oauth/callback, and its start answers a `state` too. That state comes out of the job's result before it's kept
   (`took_state`): core holds it in memory only, until the sign-in ends, and the result keeps only `redirects`. Its state
   is `waiting`, with its link and no code. The provider sends the browser back with the state and a code
-  (`came_back`), which then go as a pasted code does: in memory 5 minutes, and `credential.code` for its node. A state
-  is taken once; a core restart forgets it, and the sign-in has failed then.
+  (`came_back`). A state is taken once; a core restart forgets it, and the sign-in has failed then.
+- **Finished by its person** (MB-820): the callback doesn't know whose browser came back, so it holds the code under a
+  one-time token for that browser (finishes.py), and the person's app redeems it (`finish`). Only the sign-in's own
+  person finishes it; then the code goes as a pasted one does, in memory 5 minutes and `credential.code` for its node.
+  Anyone else ends the sign-in, which says who tried.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import threading
 import time
 
 from ..typed import jobparams
-from . import audit, board, db, names, vault
+from . import audit, board, db, finishes, names, oauth, vault
 
 CODE_SECONDS = 300
 GIVE_UP = 600
@@ -43,9 +46,11 @@ LABEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 FORM = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 EXT = re.compile(r"[a-z][a-z0-9_]{1,31}")
 STATE = re.compile(r"[A-Za-z0-9._~-]{16,128}")   # a redirect's state: URL-safe, and too long to guess (as oauth.py's)
+STOPPED = "This sign-in has already finished or was stopped. Start it again from Pointman."
 
 _codes: dict[int, tuple[str, float]] = {}       # sign-in -> (code, until): memory only, never the database
-_states: dict[str, tuple[int, float, bool]] = {}    # a redirect's state, hashed -> (its sign-in, until, taken): memory
+# a redirect's state, hashed -> (its sign-in, until, taken, the provider's link its go link 302s to): memory only
+_states: dict[str, tuple[int, float, bool, str | None]] = {}
 _lock = threading.Lock()
 
 
@@ -157,6 +162,7 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
     it's never stored. Once the start is done, core holds it in memory for the sign-in, and the result says
     `redirects`."""
     said = result.pop("state", None) if isinstance(result, dict) else None
+    page = result.pop("provider_url", None) if isinstance(result, dict) else None     # never kept either (MB-820)
     if said is None or not done:
         return
     if not isinstance(said, str) or not STATE.fullmatch(said):
@@ -169,37 +175,84 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
         for k, v in list(_states.items()):
             if v[1] < t:
                 _states.pop(k, None)
-        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False)
+        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False,
+                                page if isinstance(page, str) and oauth.provider_link(page) else None)
     result["redirects"] = True
 
 
+def page(conn, h: str) -> str | None:
+    """The provider's page a go link (`/oauth/go/<h>`, h the state's hash) opens, while its sign-in waits for it
+    (MB-820): None once it came back, ended or ran out of time, after a restart, or for a hash that isn't a sign-in's."""
+    with _lock:
+        got = _states.get(h)
+    if got is None or got[2] or got[3] is None or got[1] < db.now():
+        return None
+    s = row(conn, got[0])
+    if s is None or s["code_request"] is not None or not redirects(conn, s) or state(conn, s)["state"] != "waiting":
+        return None
+    return got[3]
+
+
+def waiting_for(conn, h: str, member_id: int, workspace_id: int) -> bool:
+    """Whether a go link's hash is a sign-in of this person's, in this workspace, that waits for its page (MB-832):
+    its starter's."""
+    with _lock:
+        got = _states.get(h)
+    if got is None:
+        return False
+    s = row(conn, got[0])
+    return s is not None and s["member_id"] == member_id and s["workspace_id"] == workspace_id and \
+        page(conn, h) is not None
+
+
 def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | None:
-    """The provider sent the person back to /oauth/callback (inside the caller's transaction): None if the state isn't a
-    sign-in's (it may be an MCP server's, oauth.py). Else it's taken, once, and the code goes as a pasted one does:
-    {extension, machine, item, request_id, error}, the code's job to watch. The provider's error (or no code) ends the
-    sign-in with its words, in `error`."""
+    """The provider sent a browser back to /oauth/callback (inside the caller's transaction): None if the state isn't a
+    sign-in's (it may be an MCP server's, oauth.py). Else it's taken, once, and its code is held for the sign-in's
+    person to finish (finishes.py): {extension, machine, item, token, error}. The provider's error (or no code) ends
+    the sign-in with its words, in `error`, and holds nothing."""
     h = _hash(state_ or "")
     with _lock:
         got = _states.get(h)
         if got is None or got[2]:
             return None
-        _states[h] = (got[0], got[1], True)      # (kept, taken, till it's old: the sign-in isn't "restarted" meanwhile)
+        _states[h] = (got[0], got[1], True, None)    # (kept, taken, till it's old: it isn't "restarted" meanwhile)
     s = row(conn, got[0])
     if s is None or s["code_request"] is not None or not redirects(conn, s):
-        raise SignInError(409, "this sign-in isn't waiting to come back: start again")
+        raise SignInError(409, STOPPED)
     if got[1] < db.now() or db.now() - s["created_at"] > GIVE_UP_WAITING:
-        raise SignInError(409, "this sign-in link expired: start again")
-    rid = _code_job(conn, s)
+        raise SignInError(409, "This sign-in link has expired. Start it again from Pointman.")
     code = (code or "").strip()
     why = error or ("the sign-in came back without a code" if not code or len(code) > 4096 else None)
+    token = None
     if why:
-        conn.execute("UPDATE requests SET status = 'failed', message = ?, updated_at = ? WHERE id = ?",
-                     (why[:300], db.now(), rid))
+        _end(conn, s, why)
     else:
-        with _lock:
-            _codes[s["id"]] = (code, time.time() + CODE_SECONDS)
-    return {"extension": s["ext"], "machine": s["machine"], "item": _started(conn, s).get("item"), "request_id": rid,
+        token = finishes.hold(finishes.ACCOUNT, s["id"], code, extension=s["ext"], label=s["label"] or None,
+                              person=board.member(conn, s["member_id"])["handle"])
+    return {"extension": s["ext"], "machine": s["machine"], "item": _started(conn, s).get("item"), "token": token,
             "error": why}
+
+
+def finish(conn, s, code: str, member_id: int) -> tuple[int | None, str | None]:
+    """The person's app redeemed the callback's token (inside the caller's transaction): the code goes as a pasted one
+    does, if `member_id` is the sign-in's person (who started it: sign-ins are a person's). Anyone else ends it, saying
+    who tried. (the code job, or None) and why it was refused."""
+    if s["member_id"] != member_id:
+        whose, who = board.member(conn, s["member_id"])["handle"], board.member(conn, member_id)["handle"]
+        _end(conn, s, f"@{who} tried to finish this sign-in, but @{whose} started it. Start it again from Pointman.")
+        return None, f"@{whose} started this sign-in, so only they can finish it. Nothing was saved."
+    if state(conn, s)["state"] != "waiting" or s["code_request"] is not None or not redirects(conn, s):
+        return None, STOPPED
+    with _lock:
+        _codes[s["id"]] = (code, time.time() + CODE_SECONDS)
+    return _code_job(conn, s), None
+
+
+def _end(conn, s, why: str) -> None:
+    """It fails, saying why: its code job, ended before its node saw it."""
+    rid = _code_job(conn, s)
+    conn.execute("UPDATE requests SET status = 'failed', message = ?, updated_at = ? WHERE id = ?",
+                 (why[:300], db.now(), rid))
 
 
 def started(conn, request_id: int) -> None:
