@@ -150,7 +150,9 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     assert item["kind"] == "KIND_QUESTION" and item["post"]["blocks"][0]["text"]["markdown"].startswith("@james which")
     page = since(c, james, start)
     assert "scene" in {m["handle"] for m in page["linked"]["members"]}
-    assert ch["id"] in linked_ids(page, "channels") and root not in linked_ids(page, "posts")
+    # the channel comes whole in its channel.created, so it isn't summarised again, and the post is whole too
+    assert of(page, "channelCreated")[-1]["channelCreated"]["channel"]["id"] == ch["id"]
+    assert ch["id"] not in linked_ids(page, "channels") and root not in linked_ids(page, "posts")
 
     # a node's record for him, with what its button opens
     bind(env)
