@@ -126,8 +126,8 @@ fn is_countdown(line: &str) -> bool {
     let Some((before, clock)) = t.rsplit_once(' ') else { return false };
     let Some((m, s)) = clock.split_once(':') else { return false };
     let digits = |x: &str, n: usize| !x.is_empty() && x.len() <= n && x.chars().all(|c| c.is_ascii_digit());
-    before.to_lowercase().contains("will automatically") && before.ends_with(" in") && digits(m, 3) && s.len() == 2
-        && digits(s, 2)
+    let ticking = digits(m, 3) && s.len() == 2 && digits(s, 2);
+    ticking && before.ends_with(" in") && before.to_lowercase().contains("will automatically")
 }
 
 fn indent(line: &str) -> usize {
@@ -786,7 +786,8 @@ Which colour should the button be?
     #[test]
     fn the_countdown_is_no_part_of_the_question() {
         let tick = |left: &str| {
-            BASH.replace(" ❯ 1. Yes", &format!(" ⚠ Claude Code will automatically block this request in {left}\n ❯ 1. Yes"))
+            let line = format!(" ⚠ Claude Code will automatically block this request in {left}");
+            BASH.replace(" ❯ 1. Yes", &format!("{line}\n ❯ 1. Yes"))
         };
         let (a, b) = (read_question(&tick("0:33")), read_question(&tick("0:31")));
         assert!(a.same(&b), "one ask, whatever the countdown says");
