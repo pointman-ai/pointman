@@ -118,6 +118,18 @@ fn unboxed(line: &str) -> &str {
     }
 }
 
+/// Claude Code's countdown on an unattended ask ("⚠ Claude Code will automatically block this request in 0:33"). It
+/// changes every second, so it's no part of the question: kept in, each tick read as a new one and got its own card
+/// (MB-844, as MB-480).
+fn is_countdown(line: &str) -> bool {
+    let t = line.trim().trim_end_matches('.');
+    let Some((before, clock)) = t.rsplit_once(' ') else { return false };
+    let Some((m, s)) = clock.split_once(':') else { return false };
+    let digits = |x: &str, n: usize| !x.is_empty() && x.len() <= n && x.chars().all(|c| c.is_ascii_digit());
+    let ticking = digits(m, 3) && s.len() == 2 && digits(s, 2);
+    ticking && before.ends_with(" in") && before.to_lowercase().contains("will automatically")
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| c.is_whitespace()).count()
 }
@@ -194,7 +206,7 @@ fn as_text(lines: &[&str]) -> String {
 
 /// The question on a blocked session's screen.
 pub fn read_question(screen: &str) -> Asked {
-    let lines: Vec<&str> = screen.lines().map(unboxed).collect();
+    let lines: Vec<&str> = screen.lines().map(unboxed).filter(|l| !is_countdown(l)).collect();
     // no menu: the screen's last lines, as text
     let text_alone = || {
         let shown: Vec<&str> = lines.iter().rev().filter(|l| !l.trim().is_empty()).take(15).copied().collect();
@@ -767,6 +779,25 @@ Which colour should the button be?
         // and a label cut short on the card still counts in full
         let long = |end: &str| format!(" Q?\n ❯ 1. {}{end}\n   2. No\n", "y".repeat(300));
         assert!(!read_question(&long("a")).same(&read_question(&long("b"))));
+    }
+
+    /// Claude Code's countdown under an unattended ask is no part of the question: two ticks are one ask, with one
+    /// card, and the card doesn't show it (MB-844).
+    #[test]
+    fn the_countdown_is_no_part_of_the_question() {
+        let tick = |left: &str| {
+            let line = format!(" ⚠ Claude Code will automatically block this request in {left}");
+            BASH.replace(" ❯ 1. Yes", &format!("{line}\n ❯ 1. Yes"))
+        };
+        let (a, b) = (read_question(&tick("0:33")), read_question(&tick("0:31")));
+        assert!(a.same(&b), "one ask, whatever the countdown says");
+        assert!(a.same(&read_question(BASH)));
+        assert_eq!(a.text, read_question(BASH).text);
+        assert!(!a.text.contains("automatically"), "{}", a.text);
+        assert_eq!(a.options.len(), 3);
+        // a line that only mentions it isn't one
+        assert!(!is_countdown("It will automatically retry in a minute"));
+        assert!(is_countdown("  ⚠ Claude Code will automatically block this request in 1:05."));
     }
 
     /// The fixture's answer, through its message: its signature is checked as signed (no device is pinned here), and
