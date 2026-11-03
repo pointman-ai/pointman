@@ -265,5 +265,7 @@ every old `thread/` link in stored text rewritten, and no `channel_id` left poin
    Browse find the rest. (loupe, MB-827)
 2. **`github_follows`:** one new channel per followed repo, or one "GitHub" channel for all? My pick: one per repo.
    (patchbay, MB-826)
-3. **Status lines** (`thread_status`: waiting on, expect, needs) stay per channel. A post's thread has none of its
-   own; a status set from a reply belongs to its channel. Good enough? (boardsmith)
+3. ~~Status lines per channel?~~ **Settled (boardsmith, [33097]):** status lines (`thread_status`: waiting on,
+   expect, needs) stay per channel, as they are per thread today. The re-set rule stays word for word: every later
+   post by that member in the channel, replies in its threads included, re-sets their `expect` and `waiting_on`
+   there. A status per member per thread is MB-837, after the switchover, so the switchover stays a rename.
