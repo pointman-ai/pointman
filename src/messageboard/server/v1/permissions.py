@@ -1,4 +1,4 @@
-"""Permission rules on /v1 (permissions.py, docs/dev/permissions.md; MB-335): anyone in a thread asks for a
+"""Permission rules on /v1 (permissions.py, docs/dev/permissions.md; MB-335): anyone in a channel asks for a
 rule in a machine's ~/.claude/settings.json, as a card there; an owner approves it, signed by their
 device's key through a device's own app (as a terminal's open: B2), or declines it. The machine's node
 checks the signature again and adds the rule."""
@@ -59,22 +59,21 @@ def row(c: sqlite3.Connection, w: Workspace, p, perm: str):
 @router.post("/workspaces/{ws}/permissions", response_model=Permission, status_code=201, tags=["permissions"])
 def create_permission(body: NewPermission, response: Response, w: Workspace = Depends(workspace),
                       p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
+    """Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the channel,
     mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
     runs, unless it names one; a person names one, which core must know (404, "no machine called X"). The
     same rule asked again while it's open is that card (200)."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't ask for permission rules")
-    n = terminals.thread_number(body.thread)
-    root = terminals.root_in(c, w.id, n) if n is not None else None
-    if root is None:
-        raise not_found("thread")
-    visible(c, w, p, root["channel_id"])
+    n = terminals.channel_number(body.channel)
+    if n is None:
+        raise not_found("channel")
+    visible(c, w, p, n)
     me = board.member(c, p.member_id)
     machine = sessions.clean_machine(body.machine or (permissions.machine_of(me) if me["kind"] == "agent" else None))
     if not machine:
         raise ApiError(400, "invalid_request", "machine: whose ~/.claude/settings.json it goes in")
-    pid, new = permissions.request(c, workspace_id=w.id, asker_id=p.member_id, root=root, machine=machine,
+    pid, new = permissions.request(c, workspace_id=w.id, asker_id=p.member_id, channel_id=n, machine=machine,
                                    rule=body.rule, list_=body.list, why=body.why)
     response.status_code = 201 if new else 200
     return one(c, pid)
@@ -112,7 +111,7 @@ def approve_permission(perm: str, body: PermissionApproval, w: Workspace = Depen
 @router.post("/workspaces/{ws}/permissions/{perm}/decline", response_model=Permission, tags=["permissions"])
 def decline_permission(perm: str, w: Workspace = Depends(workspace), p=Depends(caller),
                        c: sqlite3.Connection = Depends(conn)):
-    """Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned;
+    """Not now: it's declined, and your reply in the channel tells whoever asked. Owners only, unsigned;
     audited. 409 once it isn't open."""
     if p.token_kind != "app" or w.role != "owner":
         raise ApiError(403, "forbidden", "only the workspace's owners decline permission rules, through an app")

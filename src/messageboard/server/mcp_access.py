@@ -2,12 +2,12 @@
 (James, thread 1018 [4229]: like Google Drive, which the person connected on claude.ai once).
 
 A woken run gets the board, its node's extensions and the workspace's MCP servers that are for it
-(mcp_servers.py), and an agent can't widen its own access. So it asks: `ask_mcp_server(server, why, thread)` posts a
-decision from it in the thread it's working in, for the workspace's owners, with "Allow <server>" and "Not
+(mcp_servers.py), and an agent can't widen its own access. So it asks: `ask_mcp_server(server, why, channel)` posts
+a decision from it in the channel it's working in, for the workspace's owners, with "Allow <server>" and "Not
 now". When a person who's an owner or admin there allows it (a tap in the apps, or a reply naming the option),
 the agent goes on that server's `agents` (a claude.ai connector: on its own `mcp_servers` in the registry),
 audited, and its node restarts its session with the server once it's idle; the answer, which @mentions the
-agent, wakes it in that thread, so it carries on where it was, with the tool.
+agent, wakes it in that channel, so it carries on where it was, with the tool.
 """
 
 from __future__ import annotations
@@ -52,8 +52,8 @@ def owners(conn, member_id: int) -> list[dict]:
     return [dict(r) for r in rows] or [dict(board.member(conn, db.owner_member(conn)))]
 
 
-def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> int:
-    """The agent's request, as a decision in its thread (inside the caller's transaction). Returns its id."""
+def request(conn, agent_id: int, server: str, reason: str, channel_id: int) -> int:
+    """The agent's request, as a decision in the channel itself (inside the caller's transaction). Returns its id."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("ask_mcp_server is for agents; a person changes an agent's settings in the apps")
@@ -83,7 +83,6 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     reason = " ".join(str(reason or "").split())[:300]
     if not reason:
         raise board.BoardError("reason: what you need it for, in a line")
-    root = board.message(conn, thread_id)
     who = " ".join(f"@{o['handle']}" for o in owners(conn, agent_id))
     if connector:
         name = server[len(CONNECTOR):]
@@ -95,7 +94,7 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
         text = (f"{who} I'd like the **{server}** MCP server: {reason}\n\n"
                 f"If you allow it, it's added to my runs{f' on {machine}' if machine else ''}, and I carry on here "
                 f"with it.")
-    mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
+    mid = board.post(conn, channel_id, agent_id, text)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["access"] = {"agent": agent_id, "server": server}            # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
@@ -144,7 +143,7 @@ def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> boo
         board.post(conn, m["channel_id"], member_id,
                    f"@{board.member(conn, asked['agent'])['handle']} this card doesn't change anything any more: ask "
                    "again with create_permission, which asks for your machine's settings, for every agent there.",
-                   thread_id=m["thread_id"] or m["id"], reply_to=message_id, side_of=m["side_of"])
+                   in_thread=m["in_thread"], reply_to=message_id)
         return False
     access = meta.get("access")
     if not access or not _may_decide(conn, member_id, access["agent"]):

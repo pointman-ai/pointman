@@ -2672,13 +2672,13 @@ class QuestionAnswer(BaseModel):
 
 
 class NewPermission(BaseModel):
-    """A permission rule for a machine's ~/.claude/settings.json: a card in the thread for its owners."""
+    """A permission rule for a machine's ~/.claude/settings.json: a card in the channel for its owners."""
     rule: str = Field(min_length=1, max_length=1000, examples=["Bash(gh pr merge:*)"],
                       description="a Claude Code permission rule; an autoMode list's in words")
     list: Literal["permissions.allow", "permissions.ask", "permissions.deny", "autoMode.allow",
                   "autoMode.environment"] = Field(description="which list in the settings file, by its full name")
     why: str = Field(min_length=1, max_length=2000, description="what it's for, in a line")
-    thread: int | str = Field(description="the thread the card goes in: its number, or thr_…")
+    channel: int | str = Field(description="the channel the card goes in: its number, or ch_…")
     machine: str | None = Field(None, max_length=64, description="whose settings: default, where the agent asking "
                                                                  "runs (a person names one)")
 

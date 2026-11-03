@@ -100,7 +100,7 @@ def one(c: sqlite3.Connection, qid: int) -> QuestionOut:
 @router.post("/node/questions", response_model=QuestionMade, include_in_schema=False)
 def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
     """A resident agent's pane is blocked on this: a card by the agent, for an owner to answer, in the
-    thread of its running run (else its latest: the session is the agent's, in no thread of its own).
+    channel of its running run (else its latest: the session is the agent's, in no channel of its own).
     The same question again from the same pane is the card already there."""
     machine = sessions.clean_machine(body.machine or request.headers.get("x-mb-machine")
                                      or node_binding.machine_of(c, p.token_id))
@@ -115,24 +115,24 @@ def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite
         raise not_found("agent")
     if not terminals.on_machine(c, agent, machine):
         raise ApiError(403, "forbidden", f"@{agent['handle']} doesn't run on {machine}")
-    root = terminals.run_thread(c, ws, agent)
-    if root is None:
-        raise ApiError(404, "not_found", f"@{agent['handle']} has had no run here, so no thread to ask in")
+    ch = terminals.run_channel(c, ws, agent)
+    if ch is None:
+        raise ApiError(404, "not_found", f"@{agent['handle']} has had no run here, so no channel to ask in")
     try:
         options = terminals.clean_options([o.model_dump() for o in body.options])
-        qid, new = terminals.ask(c, workspace_id=ws, machine=machine, agent=agent, root=root, pane=body.pane,
+        qid, new = terminals.ask(c, workspace_id=ws, machine=machine, agent=agent, channel=ch, pane=body.pane,
                                  kind=body.kind, text=terminals.clean_text(body.text), options=options)
     except terminals.Refused as e:
         raise refused(e) from None
     q = c.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
     if new:
-        # the words stay in the thread: a push goes through Apple, so it only says who's waiting
+        # the words stay in the channel: a push goes through Apple, so it only says who's waiting
         ctx = request.app.state.ctx
         title = f"@{agent['handle']} " + ("needs your permission" if body.kind == "permission" else "has a question")
         for member_id in terminals.owners(c, ws):
             ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=title,
-                                    body="Open the thread to answer", member_id=member_id,
-                                    data={"thread_id": root["id"], "message_id": q["message_id"]})
+                                    body="Open the channel to answer", member_id=member_id,
+                                    data={"channel_id": ch["id"], "message_id": q["message_id"]})
     return QuestionMade(id=encode("question", qid), post=encode("post", q["message_id"]), state=q["state"])
 
 
