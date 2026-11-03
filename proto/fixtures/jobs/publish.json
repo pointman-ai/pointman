@@ -3,9 +3,8 @@
   "params": {
     "path": "renders/cut-v2.mp4",
     "channel_id": 61,
-    "thread_id": null,
+    "in_thread": 19846,
     "text": "",
-    "title": "Cut v2",
     "as_is": true,
     "link": {
       "url": "https://spacesheep.dev/@james/cut",
@@ -18,8 +17,10 @@
       "channel": {
         "id": "ch_61"
       },
+      "inThread": {
+        "id": "post_19846"
+      },
       "text": "",
-      "title": "Cut v2",
       "asIs": true,
       "link": {
         "url": "https://spacesheep.dev/@james/cut",

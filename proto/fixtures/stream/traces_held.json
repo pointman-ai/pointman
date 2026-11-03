@@ -9,9 +9,9 @@
     "runs": [
      "run_8096"
     ],
-    "threads": [
-     "thr_23172",
-     "thr_649"
+    "channels": [
+     "ch_23172",
+     "ch_649"
     ]
    },
    "typed": {
@@ -21,12 +21,12 @@
        "id": "run_8096"
       }
      ],
-     "threads": [
+     "channels": [
       {
-       "id": "thr_23172"
+       "id": "ch_23172"
       },
       {
-       "id": "thr_649"
+       "id": "ch_649"
       }
      ]
     }
@@ -38,7 +38,7 @@
    "today": {
     "t": "traces_held",
     "runs": [],
-    "threads": []
+    "channels": []
    },
    "typed": {
     "tracesHeld": {}

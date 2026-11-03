@@ -2,7 +2,7 @@
   "kind": "call.start",
   "params": {
     "call": "call_12",
-    "thread": "thr_21420",
+    "channel": "ch_21420",
     "agents": [
       "cairn",
       "voicelab"
@@ -15,8 +15,8 @@
       "call": {
         "id": "call_12"
       },
-      "thread": {
-        "id": "thr_21420"
+      "channel": {
+        "id": "ch_21420"
       },
       "agents": [
         {
