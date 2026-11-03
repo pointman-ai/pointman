@@ -1,6 +1,6 @@
 """A job's board files (MB-817): the node running a job fetches each file its params name through
 GET /v1/node/requests/{id}/assets/{asset}, which answers only for a file the member who asked for the job can see, in
-the job's workspace (MB-818's sees_file), never with the node's own access. A job with no member (a panel's, an MCP
+the node's own workspace (MB-818's sees_file), never with the node's own access. A job with no member (a panel's, an MCP
 server's) fetches none; another node's job, or one that isn't running, is a 404, as an unknown one is."""
 
 from messageboard.server import db

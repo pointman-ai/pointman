@@ -834,12 +834,15 @@ itself; the node does, before the command starts, and the extension gets a path 
   `manifest write` turns into that. A top-level `file` counts as marked without it, as it always has.
 - **What the node does:** each `pointman://asset/<id>` in a marked place (`?v=` pins a version, by its id or number;
   the newest without one) is asked for through the job, `GET /v1/node/requests/{job}/assets/{id}`, so core answers
-  only for a file the member who asked for the job can see, in the job's workspace: an agent can hand an extension
-  only what it could open itself. A job with no member (a panel's, an MCP server's) gets none. The original is
+  only for a file the member who asked for the job can see, in the node's own workspace: an agent can hand an
+  extension only what it could open itself. A job with no member (a panel's, an MCP server's) gets none. The original is
   fetched (a PDF as itself, a video as itself; never a thumbnail), once per version, checked against its sha256,
   into the extension's `files/<sha256>/`, and the link is replaced by its path. A file already there is still asked
   for, so the check is never skipped. A string that isn't a board link (a path) is left as it is, as is an unmarked
   one.
+- **A path reaches the extension as written:** the node checks board links only, so a marked param can still name any
+  file on the machine. An extension that sends files off the machine (mail's attachments) must take only paths in its
+  own `files/` folder, where the node puts what it fetched, and refuse any other.
 - **When it can't:** a link core refuses (unknown, or one the job's member can't see), or too little room on the
   disk for what isn't fetched yet, fails the job before the extension runs, naming the link.
 - **A .zip** stays a .zip, except for Blender's commands (`blender.render`, `blender.preview`), where it's a .blend
