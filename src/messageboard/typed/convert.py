@@ -23,8 +23,8 @@ from ..server import answer
 from ..server.v1.common import encode
 
 # the kind a Ref names, for Linked's summaries: an item's of any level
-ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channel", "pointman.v1.ThreadRef": "thread",
-            "pointman.v1.PostRef": "post", "pointman.v1.FileRef": "file", "pointman.v1.TaskRef": "item",
+ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channel", "pointman.v1.PostRef": "post",
+            "pointman.v1.FileRef": "file", "pointman.v1.TaskRef": "item",
             "pointman.v1.EpicRef": "item", "pointman.v1.ProjectRef": "item", "pointman.v1.WorkflowRef": "workflow",
             "pointman.v1.WorkflowRunRef": "workflow_run", "pointman.v1.InitiativeRef": "item",
             "pointman.v1.ItemRef": "item", "pointman.v1.MilestoneRef": "milestone", "pointman.v1.SprintRef": "sprint",
@@ -34,7 +34,7 @@ ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channe
             "pointman.v1.TerminalRef": "terminal", "pointman.v1.SecretRef": "secret"}
 # summarised by name, as core keeps them today (TYPES-19 moves them to ids)
 BY_NAME = {"machine", "secret"}
-WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
+WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Channel": "channel",
          "pointman.v1.Member": "member", "pointman.v1.Workflow": "workflow", "pointman.v1.WorkflowRun": "workflow_run"}
 LEVELS = {"task": ("task", refs_pb2.TaskRef, "task"), "epic": ("epic", refs_pb2.EpicRef, "epic"),
           "project": ("project", refs_pb2.ProjectRef, "project"), "initiative": ("initiative", refs_pb2.InitiativeRef, "init")}
@@ -208,8 +208,8 @@ def status_pb(outs) -> list[conversations_pb2.StatusLine]:
 
 
 OBJECTS = {"person": ("member", refs_pb2.MemberRef), "agent": ("member", refs_pb2.MemberRef),
-           "channel": ("channel", refs_pb2.ChannelRef), "thread": ("thread", refs_pb2.ThreadRef),
-           "post": ("post", refs_pb2.PostRef), "file": ("file", refs_pb2.FileRef), "run": ("run", refs_pb2.RunRef),
+           "channel": ("channel", refs_pb2.ChannelRef), "post": ("post", refs_pb2.PostRef),
+           "file": ("file", refs_pb2.FileRef), "run": ("run", refs_pb2.RunRef),
            "sprint": ("sprint", refs_pb2.SprintRef), "machine": ("machine", refs_pb2.MachineRef),
            "workflow": ("workflow", refs_pb2.WorkflowRef), "workflow_run": ("workflow_run", refs_pb2.WorkflowRunRef),
            "call": ("call", refs_pb2.CallRef), "job": ("job", refs_pb2.JobRef), "approval": ("approval", refs_pb2.ApprovalRef),

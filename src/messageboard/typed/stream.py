@@ -51,7 +51,7 @@ FORMATS = {"blocks": panes_pb2.PANE_FORMAT_BLOCKS, "board": panes_pb2.PANE_FORMA
 FORMAT_WORDS = {v: k for k, v in FORMATS.items()}
 MODES = {"read": terminals_pb2.Terminal.DRIVER_MODE_READ, "type": terminals_pb2.Terminal.DRIVER_MODE_TYPE}
 MODE_WORDS = {v: k for k, v in MODES.items()}
-CONTEXT_IDS = {"thread": refs_pb2.ThreadRef, "post": refs_pb2.PostRef, "file": refs_pb2.FileRef}
+CONTEXT_IDS = {"channel": refs_pb2.ChannelRef, "post": refs_pb2.PostRef, "file": refs_pb2.FileRef}
 
 
 class Bad(Exception):

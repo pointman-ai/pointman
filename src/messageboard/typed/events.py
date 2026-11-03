@@ -25,17 +25,16 @@ Event = events_pb2.Event
 PAYLOADS = {f.name for f in Event.DESCRIPTOR.oneofs_by_name["payload"].fields}
 # /v1's kinds by their payload's name: the kind with its dot as an underscore (needs_you.changed: needs_you_changed)
 KINDS = {k.replace(".", "_"): k for k in (
-    "thread.created", "post.created", "post.edited", "post.deleted", "reaction.changed", "thread.read",
-    "thread.present", "thread.status", "question.updated", "permission.updated", "side.updated", "follow.updated",
-    "pin.added", "pin.removed", "channel.updated", "channel.deleted", "channel.restored", "member.created",
-    "member.updated", "run.updated", "agent.updated", "job.updated", "work.updated", "node.updated",
-    "extension.updated", "item.created", "item.updated", "item.moved", "project.updated", "project.archived",
-    "project.restored", "needs_you.changed", "today.updated", "approval.created", "approval.updated", "layout.updated",
-    "pane.controlled", "config.updated", "themes.updated", "device.updated", "thread.archived", "thread.restored",
-    "call.started", "call.updated", "call.ended", "run.events")}
+    "channel.created", "channel.updated", "channel.archived", "channel.restored", "channel.members", "channel.read",
+    "channel.present", "channel.status", "post.created", "post.edited", "post.deleted", "reaction.changed",
+    "thread.read", "thread.updated", "follow.updated", "group.updated", "question.updated", "permission.updated",
+    "pin.added", "pin.removed", "member.created", "member.updated", "run.updated", "agent.updated", "job.updated",
+    "work.updated", "node.updated", "extension.updated", "item.created", "item.updated", "item.moved",
+    "project.updated", "project.archived", "project.restored", "needs_you.changed", "today.updated",
+    "approval.created", "approval.updated", "layout.updated", "pane.controlled", "config.updated", "themes.updated",
+    "device.updated", "call.started", "call.updated", "call.ended", "run.events")}
 assert set(KINDS) == PAYLOADS, "every /v1 kind has its payload in events.proto, and no other"
-WITH_POST = ("thread_created", "post_created", "post_edited", "reaction_changed", "question_updated",
-             "permission_updated")
+WITH_POST = ("post_created", "post_edited", "reaction_changed", "question_updated", "permission_updated")
 ITEMS = ("item_created", "item_updated", "item_moved")
 PROJECTS = ("project_updated", "project_archived", "project_restored")
 

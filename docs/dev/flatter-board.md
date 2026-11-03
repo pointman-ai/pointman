@@ -241,10 +241,10 @@ its values**. Every column holding an old channel's id is dropped, after its row
 | `channels` (new) | `id` (thread id), `workspace_id`, `kind`, `name`, `topic`, `dm_key` (unique), `item_id`, `created_by/at`, `last_post_id/at`, `post_count`, `archived_at/by`. Filled from each root row and its old channel |
 | `channel_members` | rebuilt: `(channel_id, member_id, joined_at, left_at, last_read)`. Seeded as in Questions 1 (people: posted or read in the last 14 days; agents: ever posted), with `last_read` from `thread_reads` for everyone; DMs from the old DM members |
 | `channel_names` | dropped (old channels' rename history) |
-| `groups`, `group_channels` | new: `(id, member_id, name, rank, folded)` and `(group_id, channel_id, rank)`; seeded as under Groups |
+| `groups`, `group_channels` | new: `(id, workspace_id, member_id, name, rank, folded)` and `(member_id, channel_id, group_id, rank)`, keyed by member and channel so a channel is in at most one of your groups; ranks are fractional (`projects.between`); seeded as under Groups |
 | `messages` | `channel_id := coalesce(thread_id, id)`; `thread_id` dropped; `title`, `reply_count`, `last_reply_at`, `last_post_id`, `archived_*` move to `channels`; `side_of` → `in_thread`, `also_in_thread` → `also_in_channel`, `side_count/side_last_at/side_last_id` → `reply_count/last_reply_at/last_reply_id` |
 | `thread_reads` | into `channel_members.last_read`, then dropped |
-| `side_follows` | renamed `thread_follows`, values kept |
+| `side_follows` | renamed `thread_follows`, `root_id` → `post_id`, values kept |
 | `thread_presence`, `thread_pins`, `thread_status`, `note_threads` | renamed `channel_*`, `thread_id` → `channel_id` |
 | `syncs`, `agent_runs`, `secrets`, `calls`, `unheard`, `memories`, `run_events`, `items` | `thread_id` → `channel_id` with the same values; the old `channel_id` dropped. `items.thread_id` becomes the item's channel's `item_id` |
 | `github_watches` | `thread_id` → `channel_id`, plus `in_thread`: the post whose thread the watch was asked in. The CI result is a reply there, or a post in the channel when it was asked in the channel itself (patchbay, [33104]). Live watches end within 6 h, so none are moved |
@@ -260,6 +260,16 @@ the other threads are rewritten to `pointman://channel/<dm>?thread=<old thread i
 fresh id.
 
 Every row a merged thread's id keys (runs, syncs, pins, follows, secrets and the rest above) is re-pointed to the DM.
+
+**Deleted old channels.** A thread in a soft-deleted old channel becomes an archived channel, with `archived_at` and
+`archived_by` from the channel's delete, so a person can still restore it (shipwright, [33283]). Nobody is seeded into
+an archived channel. BrowseChannels lists open channels only; archived ones are reached by link, by search, and by
+ListChannels with `archived` true ([33284]).
+
+**Where it runs.** `flatten.move` runs inside `pg.create_schema`, in the schema's own transaction, the first time
+the new core starts on a board in the old shape (`messages.thread_id` is there). A failed move leaves the board as it
+was, and once moved the old shape is gone, so it can't run twice. `scripts/rehearse_flatter_board.py <copy's URL>`
+runs exactly that on a copy and prints the counts and checks; it refuses `MB_DATABASE_URL`.
 
 **Old channels' own ids.** After the switchover, `ch_5` means old thread 5's channel. Agents' memories, settings and
 workflows use `ch_5` for #board-eng. So that none of them quietly posts into a September thread, the migration
