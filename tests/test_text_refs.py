@@ -169,7 +169,7 @@ on = true
 kind = "webhook"
 [[step]]
 id = "say"
-post = { channel = "#general", text = "hello" }
+post = { channel = "ch_9102", text = "hello" }
 '''
 
 
@@ -181,6 +181,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     from messageboard.server import db, workflow_runs
     from messageboard.server import workflows as wf
     from tests.test_typed_workflows import CI, FLOWS, save
+    from tests.test_workflows import made_channels
 
     c, james, scene = env["client"], env["james"], env["scene"]
     hello = ok(save(c, james, "say", SAY))["workflow"]["id"]
@@ -188,6 +189,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
+            made_channels(conn, conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
             done = wf.saw(conn, wf.get(conn, 1, "say"), {})
             waiting = wf.saw(conn, wf.get(conn, 1, "ci"), {"status": "failed", "branch": "main"})
         workflow_runs.run_ready(conn)

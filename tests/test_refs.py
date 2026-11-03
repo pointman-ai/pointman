@@ -117,12 +117,14 @@ def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
     from messageboard.server import workflows as wf
     from tests.test_text_refs import SAY
     from tests.test_typed_workflows import save
+    from tests.test_workflows import made_channels
 
     c, james = env["client"], env["james"]
     flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"][5:])
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
+            made_channels(conn, conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
             run = wf.saw(conn, wf.get(conn, 1, "say"), {})
         r = refs.Refs(conn, 1)
         r.want("workflow", str(flow))
