@@ -119,7 +119,7 @@ def test_an_if_that_doesnt_hold_skips_its_step(env):
     save(env, "canary", CANARY)
     rid = fire(env, "canary", {"memo": "test token"})
     workflow_runs.run_ready(conn)
-    c.post(f"/api/messages/{wait_of(env, rid)['ask']}/answer", json={"choice": 2}, headers=env["james"])
+    c.post(f"/v1/workspaces/ws_1/decisions/post_{wait_of(env, rid)['ask']}:answer", json={"choice": 2}, headers=env["james"])
     workflow_runs.run_ready(conn)
     run = run_of(env, rid)
     assert run["state"] == "done" and run["log"][-1] == {**run["log"][-1], "id": "step4", "did": "skipped: not reached"}
@@ -367,10 +367,10 @@ def test_an_agent_asks_a_person_to_switch_its_draft_on_and_only_their_tap_does(e
     assert "scene drafted workflow **canary**" in card["body"] and "post in #security › Canary" in card["body"]
     assert board.mentioned_handles(card["body"]) == {"james"}
     # the agent can't answer or settle it: @board asked, and it's for james
-    assert c.post(f"/api/messages/{card['id']}/answer", json={"choice": 1}, headers=scene).status_code >= 400
+    assert c.post(f"/v1/workspaces/ws_1/decisions/post_{card['id']}:answer", json={"choice": 1}, headers=scene).status_code >= 400
     assert conn.execute("SELECT enabled FROM workflows WHERE name = 'canary'").fetchone()[0] == 0
     # james's tap switches that revision on, as him
-    assert c.post(f"/api/messages/{card['id']}/answer", json={"choice": 1}, headers=env["james"]).status_code == 200
+    assert c.post(f"/v1/workspaces/ws_1/decisions/post_{card['id']}:answer", json={"choice": 1}, headers=env["james"]).status_code == 200
     row = conn.execute("SELECT enabled, live_revision, enabled_by FROM workflows WHERE name = 'canary'").fetchone()
     assert (row[0], row[1], row[2]) == (1, 1, board.member_by_handle(conn, "james")["id"])
     said = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]

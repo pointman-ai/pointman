@@ -96,7 +96,7 @@ def test_a_run_as_a_robot_queues_its_job_posts_wakes_and_asks_as_the_robot(cve):
     d = json.loads(card["meta"])["decision"]
     assert card["author_id"] == bot and card["body"].startswith("@james Release it?")
     assert (d["asker"], d["for"]) == ("cve", [james])
-    r = cve["c"].post(f"/api/messages/{w['ask']}/answer", json={"choice": 1}, headers=cve["james"])
+    r = cve["c"].post(f"/v1/workspaces/ws_1/decisions/post_{w['ask']}:answer", json={"choice": 1}, headers=cve["james"])
     assert r.status_code == 200, r.text
     workflow_runs.run_ready(conn)
     run = run_of(cve, rid)
