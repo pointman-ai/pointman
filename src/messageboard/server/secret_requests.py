@@ -1,7 +1,7 @@
 """An agent asking for a secret it needs (MB-67; James, thread 2332 [2332], loupe [2333]).
 
-An agent never asks for a key in a post, where it would be pasted into the thread. It calls
-`ask_secret(secret, why, thread)`: a post in its thread, @mentioning the workspace's owners, with
+An agent never asks for a key in a post, where it would be pasted into the channel. It calls
+`ask_secret(secret, why, channel)`: a post in its channel, @mentioning the workspace's owners, with
 `secret_request` {name, why, by, status} that the apps draw as a card with "Add it", and in their Needs
 you until they reply. "Add it" opens the app's sheet, which stores the secret sealed on the device
 (POST …/secrets with `request`, MB-62). When that version goes live, the agent is given access, the
@@ -21,8 +21,8 @@ GIVE = "Let @{handle} use it"
 NOT_NOW = "Not now"
 
 
-def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
-    """The agent's request, as a post in its thread (inside the caller's transaction). Returns its id."""
+def request(conn, agent_id: int, name: str, why: str, channel_id: int) -> int:
+    """The agent's request, as a post in the channel itself (inside the caller's transaction). Returns its id."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("ask_secret is for agents; a person adds a secret with /secrets add in the apps")
@@ -38,15 +38,14 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     why = " ".join(str(why or "").split())[:300]
     if not why:
         raise board.BoardError("why: what you need it for, in a line")
-    root = board.message(conn, thread_id)
     stored = vault.item(conn, name)
     if stored is not None and stored["revoked_at"] is None and vault.current(conn, name) is not None:
-        return _ask_to_use(conn, agent, name, why, root)
+        return _ask_to_use(conn, agent, name, why, channel_id)
     owners = mcp_access.owners(conn, agent_id)
     who = " ".join(f"@{o['handle']}" for o in owners)
     text = (f"{who} I need **{name}**: {why}\n\nAdd it with the card here. It's sealed on your device, and I "
             "never see it.")
-    mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
+    mid = board.post(conn, channel_id, agent_id, text)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["secret_request"] = {"name": name, "why": why, "by": agent["handle"], "status": "open"}
     meta["needs"] = sorted(o["id"] for o in owners)        # in their Needs you until they reply here
@@ -56,14 +55,14 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     return mid
 
 
-def _ask_to_use(conn, agent, name: str, why: str, root) -> int:
+def _ask_to_use(conn, agent, name: str, why: str, channel_id: int) -> int:
     """A decision for whoever stored the item: let the agent use it, or not now."""
     by = board.member(conn, vault.item(conn, name)["created_by"])
     deciders = [dict(by)] if by["kind"] == "human" else mcp_access.owners(conn, agent["id"])
     who = " ".join(f"@{d['handle']}" for d in deciders)
     text = (f"{who} may I use **{name}**? {why}\n\nIt stays sealed: I'd use it on my machine with use_secret "
             "and never see it.")
-    mid = board.post(conn, root["channel_id"], agent["id"], text, thread_id=root["thread_id"] or root["id"])
+    mid = board.post(conn, channel_id, agent["id"], text)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["secret_access"] = {"agent": agent["id"], "name": name}       # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
@@ -128,7 +127,7 @@ def answered(conn, secret, by: int) -> int | None:
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post_id))
     return board.post(conn, m["channel_id"], by,
                       f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it "
-                      "by name.", thread_id=m["thread_id"] or m["id"])
+                      "by name.", in_thread=m["in_thread"])
 
 
 def out(meta: dict) -> dict | None:
