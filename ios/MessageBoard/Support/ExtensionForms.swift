@@ -203,6 +203,23 @@ enum ExtensionSignIn {
     static func code(_ code: String, for id: String, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) { try await BoardV1(api).answerSignIn(id, code: code, in: ws) }
     }
+
+    /// A sign-in that came back by redirect, finished by you (MB-820): the token from core's callback page.
+    static func finish(token: String, api: API, ws: String) async throws -> State {
+        try await VaultWrite.said(missing: missing) { try await BoardV1(api).finishSignIn(token: token, in: ws) }
+    }
+}
+
+/// The link core's /oauth/callback page opens once a sign-in comes back by redirect (MB-820):
+/// `pointman://finish-sign-in#<token>`. The browser that came back isn't known to be the sign-in's person, so core holds
+/// the code under a one-time token, and this app finishes it as whoever is signed in here; core refuses anyone but the
+/// person who started it. The token is in the fragment, so it stays out of logs.
+enum FinishSignInLink {
+    static func token(in url: URL) -> String? {
+        guard AppModel.schemes.contains(url.scheme ?? ""), url.host == "finish-sign-in", let token = url.fragment,
+              token.range(of: "^[A-Za-z0-9_-]{22,64}$", options: .regularExpression) != nil else { return nil }
+        return token
+    }
 }
 
 extension ExtensionSignIn.State {

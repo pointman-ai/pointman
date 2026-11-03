@@ -18,6 +18,17 @@ final class SecretsTests: XCTestCase {
         XCTAssertEqual(SecretCommand.ready("/secrets add K v")?.value, "v")
     }
 
+    /// The finish link core's callback page opens (MB-820): only its own scheme and host, and the token from the
+    /// fragment, never a query.
+    func testAFinishLinkGivesItsTokenOnly() {
+        let token = String(repeating: "Ab3_-", count: 6)
+        XCTAssertEqual(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in#\(token)")!), token)
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in?token=\(token)")!))
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "https://board.example/finish-sign-in#\(token)")!))
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://pinned#\(token)")!))
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in#short")!))
+    }
+
     /// Typing past a command's last argument doesn't crash the suggestions (it did for /secrets).
     func testTypingPastTheArguments() {
         XCTAssertNil(CommandInput.typing("/secrets add KEY value more", commands: [CommandSuggestions.secrets()]))

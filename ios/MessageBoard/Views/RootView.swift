@@ -5,6 +5,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @State private var pairing: PairingRequest?
+    @State private var finishing: FinishSignInToken?
     @State private var reading: ReadingLink?
     /// a link an extension's pane opens, in a sheet (Panes/LinkPanes.swift)
     @State private var linkPane: LinkPane?
@@ -25,11 +26,13 @@ struct RootView: View {
             if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
             if let link = Marketplace.Link(url) { openExtensions(link); return }    // pointman://extensions[/<publisher>/<id>]
             if PinnedLink.matches(url) { model.go(.pinned); return }                // pointman://pinned (MB-624)
+            if let token = FinishSignInLink.token(in: url) { finishing = FinishSignInToken(token: token); return }   // MB-820
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)
         }
+        .sheet(item: $finishing) { link in FinishSignInView(token: link.token) }
         .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
         .onAppear {                                   // a call started or joined here: its tile, or the stack's pane
             model.calls.opener = { [tiles] call in withAnimation(.snappy(duration: 0.2)) { tiles.openCall(call) } }

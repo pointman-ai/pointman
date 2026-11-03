@@ -29,6 +29,7 @@ private struct MainWindowContent: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @State private var pairing: PairingRequest?
+    @State private var finishing: FinishSignInToken?
 
     var body: some View {
         Group {
@@ -45,6 +46,8 @@ private struct MainWindowContent: View {
         .onOpenURL { url in
             if let link = AppModel.parsePairing(url.absoluteString) {
                 pairing = link
+            } else if let token = FinishSignInLink.token(in: url) {     // a sign-in to finish as you (MB-820)
+                finishing = FinishSignInToken(token: token)
             } else {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
@@ -56,6 +59,7 @@ private struct MainWindowContent: View {
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
+        .sheet(item: $finishing) { link in FinishSignInView(token: link.token) }
         .turnsOnTheNode()                                 // the download's node, on at launch (ThisMacSection)
         .offersUpdates()                                  // a newer download build, once it's quiet (MB-548)
         .switchesWorkspaceFromLinks()                     // pointman://workspace/<name>, once signed in
