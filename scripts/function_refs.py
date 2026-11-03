@@ -6,9 +6,11 @@ Every `def`/`async def` at a module's top level in hand-written Python (generate
 src/pointman, src/buf are skipped) lands in one bucket:
 
   reached       a decorator sits on it (route/registry registration), it is in its module's
-                `__all__`, a pyproject entry point names it, or a non-test module reaches it
-                through the import graph (`from m import f`, `from m import *`, `pkg.mod.f`
-                attribute chains, same-file use from outside its own body)
+                `__all__`, a pyproject entry point names it, its file is force-included into a
+                wheel (the SDK's shipped modules: outside-tree callers may import them), or a
+                non-test module reaches it through the import graph (`from m import f`,
+                `from m import *`, `pkg.mod.f` attribute chains, same-file use from outside its
+                own body)
   test-only     only tests reference it (tests/**, conftest, test_*, fake_*)
   string/attr   no resolved reference, but its name appears in a string literal or as an attribute
                 on a base the graph cannot resolve (getattr-style lookups): proves nothing
@@ -82,6 +84,7 @@ class Def:
     decorators: int = 0
     in_all: bool = False
     entry_point: bool = False
+    shipped: bool = False  # its file is force-included into a wheel: outside-tree callers may use it
     refs: list[tuple[Path, str]] = field(default_factory=list)  # from non-test files
     test_refs: list[tuple[Path, str]] = field(default_factory=list)
 
@@ -222,8 +225,11 @@ def analyze(root: Path) -> Report:
     for file in files:
         by_name[file.module].append(file)
 
-    # pyproject entry points ([project.scripts], [project.entry-points.*]): "module:func"
+    # pyproject entry points ([project.scripts], [project.entry-points.*]): "module:func"; and the
+    # files a wheel force-includes (the SDK's shipped modules: extension repos outside this tree
+    # import them, so their defs can never be proven dead from inside it)
     entry_points: set[tuple[str, str]] = set()
+    shipped: set[Path] = set()
     for pp in root.rglob("pyproject.toml"):
         if any(part in SKIP_DIRS for part in pp.parts):
             continue
@@ -244,6 +250,17 @@ def analyze(root: Path) -> Report:
                     entry_points.add(
                         (mod.strip(), func.strip().split("(")[0].split(".")[0])
                     )
+        force = (
+            data.get("tool", {})
+            .get("hatch", {})
+            .get("build", {})
+            .get("targets", {})
+            .get("wheel", {})
+            .get("force-include", {})
+        )
+        for src in force if isinstance(force, dict) else ():
+            if str(src).endswith(".py"):
+                shipped.add((pp.parent / src).resolve())
 
     strings: dict[str, int] = defaultdict(int)
     weak_attrs: dict[str, int] = defaultdict(int)
@@ -314,6 +331,8 @@ def analyze(root: Path) -> Report:
             # match covers files analyzed under src/messageboard/extensions/sdk
             if d.name == func and (mod == d.module or d.module.endswith("." + mod)):
                 d.entry_point = True
+        if d.file.resolve() in shipped:
+            d.shipped = True
 
     return Report(
         files=len(files), defs=defs, strings=dict(strings), weak_attrs=dict(weak_attrs)
@@ -328,7 +347,7 @@ class Report:
     weak_attrs: dict[str, int]
 
     def bucket(self, d: Def) -> str:
-        if d.decorators or d.in_all or d.entry_point or d.refs:
+        if d.decorators or d.in_all or d.entry_point or d.shipped or d.refs:
             return "reached"
         if d.test_refs:
             return "test-only"
@@ -351,6 +370,8 @@ class Report:
 
 def note(report: Report, d: Def) -> str:
     bits = []
+    if d.shipped:
+        bits.append("file shipped in a wheel (force-include)")
     if d.self_only():
         bits.append("self-contained: no reference anywhere")
     if report.weak_attrs.get(d.name):
@@ -424,6 +445,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("  in __all__")
             if d.entry_point:
                 print("  pyproject entry point")
+            if d.shipped:
+                print("  file shipped in a wheel (force-include)")
             for p, kind in sorted(set(d.all_refs)):
                 print(f"  {kind:<9} {p}")
             if (

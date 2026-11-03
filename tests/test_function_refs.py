@@ -64,7 +64,12 @@ def build(root: Path) -> None:
     (tests / "test_mod.py").write_text(
         "from pkg.mod import only_tests\n\nonly_tests()\n"
     )
-    (root / "pyproject.toml").write_text('[project.scripts]\nrun = "pkg.mod:entry"\n')
+    (root / "pyproject.toml").write_text(
+        '[project.scripts]\nrun = "pkg.mod:entry"\n\n[tool.hatch.build.targets.wheel.force-include]\n"pkg/sdk.py" = "sdk.py"\n'
+    )
+    (root / "pkg" / "sdk.py").write_text(
+        "def api_only(): ...\n"  # reached: the wheel ships this file; outside-tree code imports it
+    )
 
 
 def bucket_of(report, module: str, name: str) -> str:
@@ -91,6 +96,7 @@ def test_buckets(tmp_path):
     }
     for name, bucket in expected.items():
         assert bucket_of(report, "pkg.mod", name) == bucket, name
+    assert bucket_of(report, "pkg.sdk", "api_only") == "reached"  # wheel force-include
 
 
 def test_cli_json(tmp_path, capsys):
