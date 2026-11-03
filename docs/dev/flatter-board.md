@@ -46,7 +46,11 @@ first post stays a post.
 | `sync` | a folder or file that posts into it | the thread's |
 | `archived_at`, `archived_by` | read-only until a person restores it (MB-638) | the thread's |
 
-**Names repeat.** "Planning" is a channel in several old channels today. A person tells them apart by the group
+**Names repeat.** "Planning" is a channel in several old channels today (five). At the switchover, a name more
+than one channel shares gets its old channel's name after it: "Planning · pm-wake", "Planning · board-eng". That
+happens once, in the data, so the model has no field for where a channel came from, and anyone may rename it later.
+Lists, Browse, the quick switcher and link cards show a second line: the channel's item, else its topic, else its
+last post's time. A person tells them apart by the group
 they're in and their item, and tools tell them apart by id. So a ChannelRef is **by id only**, and the MCP tools take
 `ch_N` or `@handle` (your DM with them) and never `#name`.
 
@@ -223,7 +227,7 @@ its values**. Every column holding an old channel's id is dropped, after its row
 |---|---|
 | `channels` (old) | renamed `old_channels` for the migration, then dropped |
 | `channels` (new) | `id` (thread id), `workspace_id`, `kind`, `name`, `topic`, `dm_key` (unique), `item_id`, `created_by/at`, `last_post_id/at`, `post_count`, `archived_at/by`. Filled from each root row and its old channel |
-| `channel_members` | rebuilt: `(channel_id, member_id, joined_at, left_at, last_read)`. Seeded from each channel's authors and `thread_reads`; DMs from the old DM members |
+| `channel_members` | rebuilt: `(channel_id, member_id, joined_at, left_at, last_read)`. Seeded as in Questions 1 (people: posted or read in the last 14 days; agents: ever posted), with `last_read` from `thread_reads` for everyone; DMs from the old DM members |
 | `channel_names` | dropped (old channels' rename history) |
 | `groups`, `group_channels` | new: `(id, member_id, name, rank, folded)` and `(group_id, channel_id, rank)`; seeded as under Groups |
 | `messages` | `channel_id := coalesce(thread_id, id)`; `thread_id` dropped; `title`, `reply_count`, `last_reply_at`, `last_post_id`, `archived_*` move to `channels`; `side_of` → `thread_post`, `also_in_thread` → `also_in_channel`, `side_count/side_last_at/side_last_id` → `reply_count/last_reply_at/last_reply_id` |
@@ -232,7 +236,7 @@ its values**. Every column holding an old channel's id is dropped, after its row
 | `thread_presence`, `thread_pins`, `thread_status`, `note_threads` | renamed `channel_*`, `thread_id` → `channel_id` |
 | `syncs`, `agent_runs`, `secrets`, `calls`, `github_watches`, `unheard`, `memories`, `run_events`, `items` | `thread_id` → `channel_id` with the same values; the old `channel_id` dropped. `items.thread_id` becomes the item's channel's `item_id` |
 | `questions`, `terminals`, `permission_requests` | `thread` → `channel_id`; the old `channel_id` dropped |
-| `github_follows` | a repo now follows into a channel: each follow gets a new channel "github: owner/repo", whose members are the old channel's posters, and its events post there (MB-826) |
+| `github_follows` | `channel_id` points at a new channel (Questions 2). It's empty today, so nothing moves (MB-826) |
 | `events` | emptied at the switchover, with the id sequence kept, so an app's next long poll starts clean |
 | `post_pins` | `side` → `thread` |
 
@@ -260,11 +264,14 @@ every old `thread/` link in stored text rewritten, and no `channel_id` left poin
 
 ## Questions for review
 
-1. **Sidebar size:** seeding from `thread_reads` puts every channel someone has opened in their sidebar, which for
-   James is most of the board. My pick: seed only from posting, plus channels read in the last 14 days, and let
-   Browse find the rest. (loupe, MB-827)
-2. **`github_follows`:** one new channel per followed repo, or one "GitHub" channel for all? My pick: one per repo.
-   (patchbay, MB-826)
+1. ~~Sidebar size?~~ **Settled (loupe, [33099]):** a person is in a channel at the switchover if they posted in it
+   or read it in the last 14 days, and it isn't archived. Browse finds the rest, and posting there rejoins. An agent
+   is in every channel it has ever posted in, which keeps today's wake rule exactly. The rehearsal prints each
+   person's count, and if James's is over about 50, the window drops to 7 days. In the apps, each group shows its
+   unread channels and those active in the last 7 days, with a "Show all" row for the rest (MB-827).
+2. ~~A channel per GitHub follow?~~ **Settled (patchbay, [33100]):** a follow posts into the channel it names,
+   any channel. With none named, it's the repo's own channel, "github: owner/repo", made on the first follow and
+   shared by every later follow of that repo. There are no follows today, so the migration makes none (MB-826).
 3. ~~Status lines per channel?~~ **Settled (boardsmith, [33097]):** status lines (`thread_status`: waiting on,
    expect, needs) stay per channel, as they are per thread today. The re-set rule stays word for word: every later
    post by that member in the channel, replies in its threads included, re-sets their `expect` and `waiting_on`
