@@ -73,11 +73,15 @@ def test_only_the_node_running_the_job_gets_its_files(env):
     assert fetched(c, mac, queued, fid).status_code == 404, "a job nobody has taken"
 
 
-def test_a_job_gets_files_in_its_own_workspace_only(env):
+def test_a_job_gets_files_in_its_nodes_workspace_only(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     fid = project_file(c, mac)                    # workspace 1's, which james sees
     rid = a_job(c, james, mac)
     assert ok(fetched(c, mac, rid, fid))["id"] == fid
+    # the file's project moves to a workspace james is in too, and the node isn't
     sql(env, "INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'other', 'Other', 0)")
-    sql(env, "UPDATE requests SET workspace_id = 2 WHERE id = ?", (rid,))
-    assert fetched(c, mac, rid, fid).status_code == 404, "a job in another workspace"
+    sql(env, """INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
+                SELECT 2, id, 'member', 0 FROM members WHERE handle = 'james'""")
+    sql(env, "UPDATE projects SET workspace_id = 2 WHERE id = (SELECT project_id FROM assets WHERE id = ?)", (fid,))
+    assert ok(c.get(f"/api/assets/{fid}", headers=james))["id"] == fid, "james sees it, in workspace 2"
+    assert fetched(c, mac, rid, fid).status_code == 404, "a file outside the node's workspace"

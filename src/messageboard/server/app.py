@@ -1477,17 +1477,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/requests/{rid}/assets/{asset_id}")
     def job_file(rid: int, asset_id: int, p: Principal = Depends(node_only), conn=Depends(get_db)):
         """A board file a job's params name, as GET /api/assets/{id} gives it, for the node running the job: only if
-        the member who asked for the job may see it, in the job's workspace (MB-817), never with the node's own
-        access. A job with no member (a panel's, an MCP server's) fetches none. As /v1/node/requests/{id}/assets/{id}."""
-        r = conn.execute("SELECT member_id, claimed_by, status, workspace_id FROM requests WHERE id = ?",
-                         (rid,)).fetchone()
+        the member who asked for the job may see it (MB-817), never with the node's own access alone, and in the node's
+        own workspace. A job with no member (a panel's, an MCP server's) fetches none. As
+        /v1/node/requests/{id}/assets/{id}."""
+        r = conn.execute("SELECT member_id, claimed_by, status FROM requests WHERE id = ?", (rid,)).fetchone()
         if r is None or r["claimed_by"] != p.name or r["status"] != "running":
             raise HTTPException(404, "no such request running here")
         if r["member_id"] is None:
             raise HTTPException(403, "this job has no member who asked for it, so it can't use board files")
-        a = conn.execute(ASSET_SELECT + " WHERE a.id = ? AND p.workspace_id = ?",
-                         (asset_id, r["workspace_id"])).fetchone()
-        if a is None or not member_sees_file(conn, r["member_id"], asset_id):
+        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        if a is None or not sees_file(conn, p, asset_id) or not member_sees_file(conn, r["member_id"], asset_id):
             # the same answer for one they can't see as for an unknown id (MB-818)
             raise HTTPException(404, "no such asset that the job's member can see")
         return asset_whole(conn, a)
