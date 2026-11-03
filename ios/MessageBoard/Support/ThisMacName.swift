@@ -17,11 +17,12 @@ enum ThisMacName {
     /// (what `.local` is made of), else `gethostname`.
     static func host(localHostName: () -> String? = ThisMacName.systemLocalHostName,
                      gethostname: () -> String? = ThisMacName.systemHostName) -> String? {
-        for source in [localHostName, gethostname] {
-            if let short = source()?.split(separator: ".").first.map(String.init)?.trimmingCharacters(in: .whitespaces),
-               !short.isEmpty { return short }
+        func short(_ name: String?) -> String? {
+            guard let first = name?.split(separator: ".").first else { return nil }
+            let trimmed = first.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty ? nil : trimmed
         }
-        return nil
+        return short(localHostName()) ?? short(gethostname())
     }
 
     static func systemComputerName() -> String? {
