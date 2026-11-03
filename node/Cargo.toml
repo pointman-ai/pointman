@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.10"    # a session whose shell never starts its program fails its run saying why (MB-801); an extension's sign-in can come back by redirect to core (MB-816)
+version = "0.4.11"    # a sign-in that comes back by redirect hands people core's go link and finishes only in its person's app (MB-820, MB-832)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
