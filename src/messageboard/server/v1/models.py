@@ -1752,12 +1752,12 @@ class CommandResult(BaseModel):
 
 
 class SyncItemOut(BaseModel):
-    """A folder or file on a node that's published into a thread whenever it changes."""
+    """A folder or file on a node that's published into a channel (or a thread in it) whenever it changes."""
     id: str = Field(examples=["sync_4"])
     path: str
     channel: str
-    thread: str
-    thread_title: str | None = None
+    in_thread: str | None = Field(None, examples=["post_33052"], description="the thread it posts in, by its first "
+                                                                            "post; none: the channel itself")
     created_by: str | None = None
     created_at: str
     include_existing: bool = False
@@ -1767,9 +1767,9 @@ class SyncItemOut(BaseModel):
 
 class NewSync(BaseModel):
     path: str = Field(min_length=1, max_length=1000, description="relative to the machine's watched folder")
-    thread: str | None = Field(None, description="post into this thread (default: a new one in `channel`)")
-    channel: str | None = None
-    title: str | None = Field(None, max_length=200, description="a new thread's title")
+    channel: str = Field(examples=["ch_2800"], description="the channel it posts in (it makes none)")
+    in_thread: str | None = Field(None, examples=["post_33052"], description="a thread in that channel, by its "
+                                                                            "first post: it posts there as replies")
     include_existing: bool = Field(False, description="publish what's there now too, not only changes")
 
 
