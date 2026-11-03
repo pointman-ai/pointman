@@ -260,14 +260,16 @@ private struct InkButton: ViewModifier {
 /// A switch in the chrome's colour (MB-803; loupe, thread 31543 [31752]): on, its track is the chrome (Night and Day's
 /// highlight, white by night and black by day) and its knob the sky's colour, as Geist's own switch, since the system's
 /// white knob vanishes on a white track; off, as the system draws it. Never blue or green for on: both mean something.
-/// A theme without its own chrome keeps the system's switch, in its accent.
+/// A theme without its own chrome keeps the system's switch, in its accent. It comes with `lookPalette`, so a switch on
+/// iOS sets no toggle style of its own (`.switch` there would be the system's, white on white by night); one with its
+/// labels hidden is the track alone, for a list row.
 struct ChromeSwitch: ToggleStyle {
-    /// the theme sets its own chrome
-    let own: Bool
+    /// the theme's own chrome, or nil when it has none
+    let chrome: Color?
 
     func makeBody(configuration: Configuration) -> some View {
-        if own {
-            ChromeSwitchRow(configuration: configuration)
+        if let chrome {
+            ChromeSwitchRow(configuration: configuration, chrome: chrome)
         } else {
             Toggle(configuration).toggleStyle(.switch)
         }
@@ -276,16 +278,20 @@ struct ChromeSwitch: ToggleStyle {
 
 private struct ChromeSwitchRow: View {
     let configuration: ToggleStyleConfiguration
+    let chrome: Color
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.labelsVisibility) private var labels
 
     var body: some View {
         let on = configuration.isOn
         HStack {
-            configuration.label
-            Spacer(minLength: Space.s)
+            if labels != .hidden {
+                configuration.label
+                Spacer(minLength: Space.s)
+            }
             ZStack(alignment: on ? .trailing : .leading) {
-                Capsule().fill(on ? AnyShapeStyle(Tone.highlight) : AnyShapeStyle(Color.primary.opacity(0.16)))
+                Capsule().fill(on ? AnyShapeStyle(chrome) : AnyShapeStyle(Color.primary.opacity(0.16)))
                 Circle().fill(on ? AnyShapeStyle(SkyEdge.topEdge) : AnyShapeStyle(Color.white))
                     .shadow(color: .black.opacity(on ? 0 : 0.2), radius: 2, y: 1)
                     .padding(2)

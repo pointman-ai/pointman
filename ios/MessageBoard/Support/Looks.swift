@@ -287,7 +287,7 @@ extension View {
     func lookPalette(_ theme: Theme) -> some View {
         tint(theme.hues.chrome ?? theme.hues.accent).accentColor(theme.hues.chrome ?? theme.hues.accent)   // MB-803
             #if os(iOS)
-            .toggleStyle(ChromeSwitch(own: theme.hues.chrome != nil))     // a white switch keeps a knob you can see
+            .toggleStyle(ChromeSwitch(chrome: theme.hues.chrome))     // a white switch keeps a knob you can see
             #endif
             .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
             .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
@@ -330,7 +330,9 @@ struct Hues {
         return Hues(accent: a(light.accent, dark.accent), highlight: a(light.highlight, dark.highlight),
                     alert: a(light.alert, dark.alert), warm: a(light.warm, dark.warm), done: a(light.done, dark.done),
                     pinned: a(light.pinned, dark.pinned), ink: a(light.ink, dark.ink), alertInk: a(light.alertInk, dark.alertInk),
-                    chrome: a(light.chrome ?? light.accent, dark.chrome ?? dark.accent),
+                    // nil when neither says, so a nil chrome still means the theme has none of its own
+                    chrome: light.chrome == nil && dark.chrome == nil ? nil
+                        : a(light.chrome ?? light.accent, dark.chrome ?? dark.accent),
                     series: (0..<max(light.series.count, dark.series.count)).map {
                         a(light.series[$0 % light.series.count], dark.series[$0 % dark.series.count])
                     })
