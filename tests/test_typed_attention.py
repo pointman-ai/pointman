@@ -103,8 +103,8 @@ def test_unread_mentions_and_marking_threads_and_channels_read(env):  # noqa: F8
     # what they refuse
     assert c.get(f"{NEXT}/channels/{ch}/mentions", params={"limit": 0}, headers=scene).status_code == 422
     assert c.get(f"{NEXT}/channels/ch_999999/mentions", headers=scene).status_code == 404
-    assert c.patch(f"{NEXT}/channels/{ch}/readState", json={"through": {"id": "post_1"}},
-                   headers=scene).status_code == 400                           # (an old field: unknown)
+    assert c.patch(f"{NEXT}/channels/{ch}/readState", json={"read_through": {"id": "ch_1"}},
+                   headers=scene).status_code == 422                           # a post, not a channel
     assert c.patch(f"{NEXT}/threads/{first}/readState", json={}, headers=env["mac"]).status_code == 403   # writes: never
     # a node reads its machine's own member's mentions, as /v1 lets it (MB-549): none of scene's
     assert ok(c.get(f"{NEXT}/channels/{ch}/mentions", headers=env["mac"])) == {}
