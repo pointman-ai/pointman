@@ -835,10 +835,12 @@ def test_events_follow_what_happens(env):
     said = ("channelCreated", "postCreated", "reactionChanged", "postEdited", "postDeleted")
     happened = [e for e in page["events"] if kind_of(e) in said]
     assert [(kind_of(e), post_of(e).get("id")) for e in happened] == [
-        ("channelCreated", None), ("postCreated", root), ("postCreated", rid), ("reactionChanged", rid),
+        ("channelCreated", root), ("postCreated", root), ("postCreated", rid), ("reactionChanged", rid),
         ("postEdited", rid), ("postDeleted", rid)]
     made, first = happened[0], happened[1]
+    # a channel made with its first post carries it
     assert made["channel"]["id"] == cid and made["channelCreated"]["channel"]["name"] == "Loft"
+    assert text_of(made["channelCreated"]["post"]) == "Too blue?"
     assert text_of(first["postCreated"]["post"]) == "Too blue?" and first["channel"]["id"] == cid
     assert "inThread" not in first
     # each event carries the post as it is now: deleted, it's gone; its deletion names the thread it was in
