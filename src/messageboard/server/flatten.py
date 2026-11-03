@@ -217,6 +217,9 @@ def _items(x, moved: dict) -> None:
     project."""
     x("""UPDATE channels c SET item_id = r.item_id FROM messages r
          WHERE r.id = c.id AND r.item_id IS NOT NULL AND c.kind = 'channel'""")
+    # a project's old channel (items.channel_id, projects.thread_for's): its threads with no item of their own
+    x("""UPDATE channels c SET item_id = p.id FROM flat_old_channel f JOIN items p ON p.channel_id = f.old
+         WHERE f.thread = c.id AND p.level = 'project' AND c.item_id IS NULL AND c.kind = 'channel'""")
     x("ALTER TABLE items DROP COLUMN channel_id")
     x("ALTER TABLE items RENAME COLUMN thread_id TO channel_id")
     x("DROP INDEX IF EXISTS items_thread")
@@ -491,6 +494,8 @@ def counts(raw) -> dict:
         out["old_channels"] = x("SELECT count(*) FROM channels WHERE kind <> 'dm'").fetchone()[0]
         out["old_dms"] = x("SELECT count(*) FROM channels WHERE kind = 'dm'").fetchone()[0]
         out["side_replies"] = x("SELECT count(*) FROM messages WHERE side_of IS NOT NULL").fetchone()[0]
+        out["dm_threads"] = x("""SELECT count(*) FROM messages m JOIN channels c ON c.id = m.channel_id
+                                 WHERE m.thread_id IS NULL AND c.kind = 'dm'""").fetchone()[0]
         out["thread_reads"] = x("SELECT count(*) FROM thread_reads").fetchone()[0]
         out["side_follows"] = x("SELECT count(*) FROM side_follows").fetchone()[0]
         return out
@@ -506,4 +511,67 @@ def counts(raw) -> dict:
            JOIN channels c ON c.id = cm.channel_id
            WHERE a.kind = 'human' AND c.kind = 'channel' AND cm.left_at IS NULL
            GROUP BY a.handle ORDER BY count(*) DESC""").fetchall()}
+    return out
+
+
+# every column that names a channel once moved, the ones without a foreign key among them
+NAMED_BY_CHANNEL = ("messages", "channel_members", "group_channels", "syncs", "agent_runs", "secrets", "calls",
+                    "github_watches", "github_follows", "channel_presence", "channel_pins", "channel_status",
+                    "note_channels", "unheard", "memories", "run_events", "items", "questions", "terminals",
+                    "permission_requests")
+SIDEBAR_MAX = 50           # a person in more channels than this after the move: the window drops to 7 days (Q1)
+
+
+def checks(raw) -> dict:
+    """After the move: no old thread link left in stored text, and no row naming a channel that isn't there."""
+    x = raw.execute
+    left = {}
+    for tbl, _, col, _ in TEXTS:
+        n = x(f"SELECT count(*) FROM {tbl} WHERE {col} ~ %s", (r"(pointman|messageboard)://thread/",)).fetchone()[0]
+        if n:
+            left[f"{tbl}.{col}"] = n
+    orphans = {}
+    for tbl in NAMED_BY_CHANNEL:
+        n = x(f"""SELECT count(*) FROM {tbl} WHERE channel_id IS NOT NULL
+                  AND channel_id NOT IN (SELECT id FROM channels)""").fetchone()[0]
+        if n:
+            orphans[tbl] = n
+    return {"old_thread_links": left, "rows_without_a_channel": orphans}
+
+
+def rehearse(url: str, log=print) -> dict:
+    """The move on a copy of a board (MB-828: never the board itself): its counts before and after, and checks.
+    Refuses the database core runs on (MB_DATABASE_URL)."""
+    import psycopg
+
+    from . import db, pg
+
+    def where(u: str) -> tuple:
+        d = psycopg.conninfo.conninfo_to_dict(u)
+        return d.get("host"), d.get("port"), d.get("dbname")
+
+    live = db.env("DATABASE_URL")
+    if live and where(live) == where(url):
+        raise SystemExit("that's the board core runs on (MB_DATABASE_URL): rehearse on a copy")
+    conn = pg.connect(url)
+    raw = conn._pool.get()
+    try:
+        if not needed(raw):
+            raise SystemExit(f"{where(url)[2]} isn't in the old shape: nothing to rehearse")
+        before = counts(raw)
+    finally:
+        conn._pool.put(raw)
+    started = time.monotonic()
+    pg.create_schema(conn)
+    seconds = round(time.monotonic() - started, 1)
+    raw = conn._pool.get()
+    try:
+        after, found = counts(raw), checks(raw)
+    finally:
+        conn._pool.put(raw)
+    found["posts_kept"] = after["posts"] == before["posts"]
+    found["threads_are_channels"] = after["channels"] == before["threads"] - before["dm_threads"]
+    found["over_the_sidebar"] = {h: n for h, n in after["members_per_person"].items() if n > SIDEBAR_MAX}
+    out = {"before": before, "after": after, "checks": found, "seconds": seconds}
+    log(json.dumps(out, indent=2))
     return out

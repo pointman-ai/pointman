@@ -86,15 +86,9 @@ def moved(tmp_path):
         c.execute(OLD_SCHEMA.replace("EVENTS_LOCK", str(pg.EVENTS_LOCK)))
         c.execute(OLD_BOARD)
         c.execute("SELECT setval(pg_get_serial_sequence('messages', 'id'), 1000)")
-    conn = pg.connect(url)
-    raw = conn._pool.get()
-    try:
-        before = flatten.counts(raw)
-    finally:
-        conn._pool.put(raw)
-    pg.create_schema(conn)
+    out = flatten.rehearse(url, log=lambda _: None)        # core's first start on it, with the counts around it
     with psycopg.connect(url, autocommit=True) as c:
-        yield c, before
+        yield c, out
     _drop(url)
 
 
@@ -102,9 +96,24 @@ def rows(c, sql, *params):
     return c.execute(sql, params).fetchall()
 
 
+def test_the_rehearsal_counts_and_checks_the_move(moved):
+    _, out = moved
+    assert out["before"]["threads"] == 6 and out["before"]["dm_threads"] == 2 and out["before"]["old_dms"] == 2
+    assert out["after"]["channels"] == 4 and out["after"]["dms"] == 2 and out["after"]["posts"] == 12
+    assert out["after"]["members_per_person"] == {"james": 1, "ana": 1}
+    assert out["checks"] == {"old_thread_links": {}, "rows_without_a_channel": {}, "posts_kept": True,
+                             "threads_are_channels": True, "over_the_sidebar": {}}
+
+
+def test_a_rehearsal_refuses_the_board_core_runs_on(tmp_path, monkeypatch):
+    url = db.postgres_url(tmp_path / "live" / "board.db")
+    monkeypatch.setenv("MB_DATABASE_URL", url)
+    with pytest.raises(SystemExit, match="rehearse on a copy"):
+        flatten.rehearse(url, log=lambda _: None)
+
+
 def test_threads_become_channels_with_their_ids_and_titles(moved):
-    c, before = moved
-    assert before["threads"] == 6 and before["old_dms"] == 2
+    c, _ = moved
     got = {r[0]: r[1:] for r in rows(c, "SELECT id, kind, name, archived_at IS NOT NULL, post_count, last_post_id "
                                         "FROM channels ORDER BY id")}
     # repeated names carry their old channel's; the thread whose id was #pm-wake's is archived; #old's is archived
