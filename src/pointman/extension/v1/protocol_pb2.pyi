@@ -511,28 +511,32 @@ class HealthFixResponse(_message.Message):
     def __init__(self, message: _Optional[str] = ..., url: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInRequest(_message.Message):
-    __slots__ = ("form", "label", "person", "session")
+    __slots__ = ("form", "label", "person", "session", "redirect_uri")
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
     form: str
     label: str
     person: _refs_pb2.MemberRef
     session: _refs_pb2.SignInRef
-    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
+    redirect_uri: str
+    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInResponse(_message.Message):
-    __slots__ = ("url", "prompt", "waits", "code")
+    __slots__ = ("url", "prompt", "waits", "code", "state")
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     WAITS_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     waits: bool
     code: str
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ...) -> None: ...
+    state: str
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
 
 class CredentialsCodeRequest(_message.Message):
     __slots__ = ("form", "session", "code")

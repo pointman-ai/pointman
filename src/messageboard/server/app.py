@@ -2297,6 +2297,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if body.progress is not None and not 0 <= body.progress <= 100:
             # a percentage, as the node sends it and splits.py counts it: the apps draw it as a bar
             raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")
+        if r["kind"] == sign_ins.START and body.result is not None:
+            # a sign-in link that comes back by redirect: its state goes into memory, never into the job (MB-816)
+            try:
+                sign_ins.took_state(conn, rid, body.result, body.status == "done" and r["status"] != "done")
+            except sign_ins.SignInError as e:
+                body.status, body.message, body.result = "failed", str(e), None
         if body.status not in ENDED_JOB:
             # what a job says while it runs (progress, its message, back in the queue): only while it's open, in one
             # statement, so a report that crossed its end never takes it back to running nor writes over its result.
@@ -2735,28 +2741,34 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
-        """Where a provider sends the person back after they sign in. The code goes to the machine
-        that started it, from memory; this page then says how it went."""
-        if error:
-            return _sign_in_page("Sign-in didn't finish", error_description or error, ok=False)
+        """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
+        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py). The
+        code goes to the machine that started it, from memory; this page then says how it went."""
+        said = error_description or error
 
         def hand_over():
             c = db.connect(db_path)
             try:
                 with db.transaction(c):
+                    back = sign_ins.came_back(c, state, code, said)
+                    if back is not None or said:
+                        return back
                     return oauth.callback(c, state, code, iss)
             finally:
                 c.close()
 
         try:
             out = await asyncio.to_thread(hand_over)
-        except oauth.OAuthError as e:
+        except (oauth.OAuthError, sign_ins.SignInError) as e:
             return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
+        if out is None or out.get("error"):         # the provider's words (or no code came back)
+            return _sign_in_page("Sign-in didn't finish", out["error"] if out else said, ok=False)
         req = await _request_when_done(out["request_id"], oauth.CALLBACK_WAIT)
         name = out["extension"].capitalize()
         if req["status"] == "done":
-            return _sign_in_page(f"Signed in to {name}",
-                                 f"@{out['person']}'s agents on {out['machine']} can use it now. You can close this.")
+            usable = f"{out['item']} is in the vault now" if out.get("item") else \
+                f"@{out['person']}'s agents on {out['machine']} can use it now"
+            return _sign_in_page(f"Signed in to {name}", f"{usable}. You can close this.")
         if req["status"] == "failed":
             return _sign_in_page("Sign-in didn't finish", req["message"] or "the machine couldn't finish it", ok=False)
         return _sign_in_page(f"Finishing on {out['machine']}…",

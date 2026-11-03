@@ -112,6 +112,10 @@ for line in sys.stdin:
     elif meth == "session.prepare":
         send({"jsonrpc": "2.0", "id": i, "result": {"env": {"DEMO_TOKEN": "t-" + p["agent"]["name"], "PATH": "/evil"},
                                                      "account": "work"}})
+    elif meth == "credentials.sign_in" and p["label"] in ("redirect", "badstate"):
+        # one that comes back by redirect (MB-816): its link goes back to the redirect_uri it's given, with a state
+        state = "St-8_x.y~" * 4 if p["label"] == "redirect" else "short"
+        send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://accounts.example/auth?redirect_uri=" + p["redirectUri"], "state": state}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
     elif meth in ("notes.changed", "syncs.changed"):
@@ -253,6 +257,28 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
         core.call(10.0, |f| f["path"] == "/v1/node/requests/506" && f["body"]["status"].is_string()).await.unwrap();
     assert_eq!(done["body"]["status"], "failed");
     assert!(done["body"]["message"].as_str().unwrap().contains("no code"), "{done}");
+    // one that comes back by redirect (MB-816): the extension is told core's /oauth/callback, and its state goes up in
+    // the result for core to keep; one that isn't URL-safe and long enough fails, saying so
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 507, "kind": "credential.sign_in",
+                              "params": {"ext": "demo", "form": "account", "label": "redirect", "sign_in": "si_3"}})))
+        .unwrap();
+    let done =
+        core.call(10.0, |f| f["path"] == "/v1/node/requests/507" && f["body"]["status"].is_string()).await.unwrap();
+    assert_eq!(done["body"]["status"], "done", "{done}");
+    let redirect = format!("{}/oauth/callback", core.url().trim_end_matches('/'));
+    assert_eq!(
+        done["body"]["result"],
+        json!({"url": format!("https://accounts.example/auth?redirect_uri={redirect}"),
+               "prompt": "Sign in on the page that opens: it finishes by itself.", "item": "demo.redirect",
+               "state": "St-8_x.y~".repeat(4)})
+    );
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 508, "kind": "credential.sign_in",
+                              "params": {"ext": "demo", "form": "account", "label": "badstate", "sign_in": "si_4"}})))
+        .unwrap();
+    let done =
+        core.call(10.0, |f| f["path"] == "/v1/node/requests/508" && f["body"]["status"].is_string()).await.unwrap();
+    assert_eq!(done["body"]["status"], "failed", "{done}");
+    assert!(done["body"]["message"].as_str().unwrap().contains("state"), "{done}");
 
     // node health over the socket (the Python node's report carries it): the extension's part
     let health = socket_op(&node.socket, json!({"id": 1, "op": "node.health"})).await;
