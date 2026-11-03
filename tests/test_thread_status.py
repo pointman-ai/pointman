@@ -191,8 +191,7 @@ def test_an_items_channel_shows_its_people_at_work_elsewhere(env):
     with db.transaction(conn):
         project = projects.create(conn, 1, ids["james"], level="project", title="Board", key="MB")
         task = projects.create(conn, 1, ids["james"], level="task", title="Gantt view", parent_id=project)
-    conn.execute("UPDATE items SET owner_id = ? WHERE id = ?", (ids["scene"], task))
-    conn.execute("UPDATE channels SET item_id = ? WHERE id = ?", (task, root))
+    conn.execute("UPDATE items SET owner_id = ?, channel_id = ? WHERE id = ?", (ids["scene"], root, task))
     run(conn, ids["gantt"], elsewhere, activity="running the iPad UI tests")
     lines = {x["member"]: x for x in thread(c, james, root)}
     assert lines["scene"]["state"] == "STATE_WAITING" and lines["scene"]["waitingOn"] == ["gantt"]

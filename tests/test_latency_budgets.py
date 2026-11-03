@@ -8,7 +8,7 @@ times themselves are bench/latency.py's, against the real core."""
 import re
 
 from messageboard.server import board, db
-from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 W = "/v1/workspaces/ws_1"
 PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}    # MB-313's channel screen
@@ -94,14 +94,14 @@ def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(en
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-    general = int(channel_id(c, james, "general"))
 
     def asks(n: int) -> None:
         for _ in range(n):
-            root = board.post(conn, general, me, "a shot to grade")
-            board.post(conn, general, scene, "@james which grade should I use?", in_thread=root)
-            board.post(conn, general, me, "@scene the warm one", in_thread=root)      # answers it
-            board.post(conn, general, scene, "@james and the sky, keep it?", in_thread=root)   # still open
+            ch = board.create_channel(conn, 1, "a shot to grade", me)
+            board.post(conn, ch, me, "a shot to grade")
+            board.post(conn, ch, scene, "@james which grade should I use?")
+            board.post(conn, ch, me, "@scene the warm one")      # answers it
+            board.post(conn, ch, scene, "@james and the sky, keep it?")   # still open
 
     asks(2)
     few = c.get(f"{W}/needsYou", headers=james)

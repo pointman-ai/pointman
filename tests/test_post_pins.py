@@ -176,13 +176,14 @@ def test_events_to_the_pinner_alone(env):  # noqa: F811
     pin(c, james, first(t), with_thread=True)             # no change: no event
     unpin(c, james, first(t))
 
-    def pin_events(who, after) -> list[tuple[str, dict, dict]]:
-        return [(k, e[k], e["channel"]) for e in events(c, who, after) for k in ("pinAdded", "pinRemoved") if k in e]
+    def pin_events(who, after) -> list[tuple[str, dict, str | None]]:
+        return [(k, e[k], e.get("channel", {}).get("id")) for e in events(c, who, after)
+                for k in ("pinAdded", "pinRemoved") if k in e]
 
     got = pin_events(james, begin)
-    assert [(k, e["post"]["id"], ch["id"]) for k, e, ch in got] == [
-        ("pinAdded", first(t), t["id"]), ("pinAdded", first(t), t["id"]),
-        ("pinRemoved", first(t), t["id"])]
+    # pinAdded in the post's channel, so it reaches only one who can see it; pinRemoved in none, so it always does
+    assert [(k, e["post"]["id"], ch) for k, e, ch in got] == [
+        ("pinAdded", first(t), t["id"]), ("pinAdded", first(t), t["id"]), ("pinRemoved", first(t), None)]
     # each pinAdded carries the pin as it is when read: unpinned since, so none
     assert [e.get("pin") for _, e, _ in got] == [None, None, None]
     pin(c, james, first(t), with_thread=True)

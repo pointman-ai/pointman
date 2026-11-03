@@ -71,9 +71,10 @@ def test_renaming_a_channel(env):
     assert rename("ch_999999", "x").status_code == 404
     assert channels(c, james)[look]["name"] == "Look dev"
 
-    # everyone who sees it hears it: channelUpdated with the channel as their list has it
+    # everyone who sees it hears it: a channelUpdated for each change, with the channel as their list has it when
+    # they read it
     renamed = [e for e in events(c, scene, start) if "channelUpdated" in e and e["channel"]["id"] == look]
-    assert [e["channelUpdated"]["channel"]["name"] for e in renamed] == ["Look Dev", "general", "Look dev"]
+    assert [e["channelUpdated"]["channel"]["name"] for e in renamed] == ["Look dev"] * 3
 
     # agents name it by its id, never its name, so a rename changes nothing for them
     text, err = call(c, scene, "create_post", channel=look, blocks=["shot 12 is too blue"])
