@@ -3333,7 +3333,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels/{cid}/messages")
     def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_channel(conn, cid, p)    # (board.post lets core's own posts into a deleted one; its thread is cid's)
+        ch = board.channel(conn, cid)       # (board.post lets core's own posts into a deleted one, and says no to a
+        if ch["deleted_at"] is not None or ch["workspace_id"] not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such channel")     # DM the poster isn't in; another workspace's: MB-819)
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
                 (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
                 (mid := slash_github(conn, p, body.body, body.thread_id)) is None:

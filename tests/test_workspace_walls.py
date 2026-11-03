@@ -759,10 +759,8 @@ def test_bs_app_gets_none_of_as_events(walls, a_thread):
     assert not any(SECRET in str(m).lower() for m in got)
 
 
-@gap("reads", "Channels made through /api or MCP land in A, so A's apps get B's posts in them as events (and B's "
-     "own apps don't)", "board.create_channel (board.py:260) and channels.workspace_id DEFAULT 1; v1/events.py:72 "
-     "filters by the channel's workspace", "make channels in the caller's workspace; drop the DEFAULT 1")
 def test_as_app_gets_none_of_bs_events(walls):
+    """A channel B makes through /api is B's (MB-819), so A's apps get none of B's posts in it as events."""
     c = walls["c"]
     ch = made(c.post("/api/channels", headers=walls["bea"], json={"name": "bravo-ops"}))["id"]
     with opened(c, walls["ada"]) as ws:
