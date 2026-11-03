@@ -151,7 +151,7 @@ def get_question(question: str, w: Workspace = Depends(workspace), p=Depends(cal
                  c: sqlite3.Connection = Depends(conn)):
     """A question card as it is now (the same as its post's `question`)."""
     q = question_row(c, w.id, question)
-    if not c.execute("""SELECT 1 FROM channels WHERE id = ? AND deleted_at IS NULL AND (kind = 'channel'
+    if not c.execute("""SELECT 1 FROM channels WHERE id = ? AND (kind = 'channel'
                         OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                      (q["channel_id"], p.member_id)).fetchone():
         raise not_found("question")
