@@ -38,10 +38,9 @@ def test_a_rolled_back_transaction_forgets_what_it_read_after_its_write(conn, ha
 def test_a_kept_channel_counts_in_its_own_workspace_only(have):
     answer.channels([{"id": 5, "kind": "channel", "name": "loft", "workspace_id": 2},
                      {"id": 6, "kind": "channel", "name": "no workspace said"}])
-    answer.messages([{"id": 9, "thread_id": None, "channel_id": 5, "deleted": 0, "title": "Loft",
-                      "author_id": 3, "body": "hi", "created_at": 1.0}])
+    answer.messages([{"id": 9, "channel_id": 5, "deleted": 0, "author_id": 3, "body": "hi", "created_at": 1.0}])
     assert have.channel(5, 2) is not None and have.channel(5, 1) is None
     assert 6 not in have.channels       # (a read that doesn't say its workspace isn't kept)
-    assert have.thread(9, 2) is not None and have.post(9, 2) is not None
-    assert have.thread(9, 1) is None and have.post(9, 1) is None
+    assert have.post(9, 2) is not None
+    assert have.post(9, 1) is None
     assert have.authors(2) == {3} and have.authors(1) == set()

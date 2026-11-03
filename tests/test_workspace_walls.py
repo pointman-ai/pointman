@@ -227,7 +227,7 @@ def a_vault(walls, a_machine):
     cx = db.connect(walls["data"] / "board.db")
     try:
         vault.store(cx, name="alpha_deploy", member_id=ada, machine="alpha-mac", grant=[], hours=None,
-                    note="zebracorp deploys", channel_id=None, thread_id=None, title=None, text="")
+                    note="zebracorp deploys", channel_id=None, text="")
     finally:
         cx.close()
     return "alpha_deploy"

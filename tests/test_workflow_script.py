@@ -60,7 +60,7 @@ def store(env, granted: bool = True, machine: str = "studio") -> int:  # noqa: F
     with db.transaction(conn):
         bot = robots.extension_robot(conn, 1, "cve")
         sid = vault.store(conn, name=SECRET, member_id=james, machine=machine, grant=[], hours=None, note="",
-                          channel_id=None, thread_id=None, title=None, text="")
+                          channel_id=None, text="")
         vault.ready(conn, sid, {machine: VALUE}, {})
         if granted:
             vault.give(conn, SECRET, bot, james)

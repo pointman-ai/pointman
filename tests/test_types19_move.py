@@ -150,7 +150,7 @@ def test_no_new_name_is_shaped_like_an_id(conn):
         board.create_channel(conn, "general_2", None, james)
     with pytest.raises(board.BoardError, match="looks like an id"):
         vault.store(conn, name="secret_9", member_id=james, machine="mac-m4", grant=[], hours=None, note="",
-                    channel_id=None, thread_id=None, title=None, text="")
+                    channel_id=None, text="")
     assert sessions.handle_for(conn, "mem_5", "abcdef") == "mem-5"          # a session's own name is made safe
     # names that only look a little like ids are fine
     assert board.rename(conn, scene, "scene_v2") == ("scene", "scene_v2")

@@ -130,7 +130,7 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
             for i in range(start, start + n):
                 vault.store(conn, name=f"KEY_{i}", member_id=ids["james"], machine="studio",
                             grant=[ids["scene"]] if i % 2 else [], hours=None, note=f"key {i}", channel_id=general,
-                            thread_id=None, title=None, text="x")
+                            text="x")
 
     store(2, 0)
     for h in (james, scene):                         # each token's first call also notes it was seen
@@ -273,7 +273,7 @@ def test_nodes_name_their_forms_secrets_in_one_statement_when_some_arent_in_the_
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
     with db.transaction(conn):
         vault.store(conn, name="rota.key.work", member_id=me, machine="studio", grant=[], hours=None, note=None,
-                    channel_id=general, thread_id=None, title=None, text="x")
+                    channel_id=general, text="x")
 
     def heartbeat(n: int) -> None:
         forms = [{"id": f"f{i}", "title": f"Key {i}", "item": "rota.key.work" if i == 0 else f"rota.key.k{i}",

@@ -21,7 +21,7 @@ def stored(conn, name: str, by: int, seal: str = "sealed", hours=None) -> int:
 
     with db.transaction(conn):
         sid = vault.store(conn, name=name, member_id=by, machine="studio", grant=[], hours=hours, note="",
-                          channel_id=None, thread_id=None, title=None, text="")
+                          channel_id=None, text="")
         vault.ready(conn, sid, {"studio": f"{seal} {name}"}, {"kind": "token"})
     return sid
 
