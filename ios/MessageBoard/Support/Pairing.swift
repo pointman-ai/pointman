@@ -30,7 +30,7 @@ enum Pairing {
         #if os(iOS)
         UIDevice.current.name
         #else
-        Host.current().localizedName ?? "Mac"
+        ThisMacName.shown() ?? "Mac"
         #endif
     }
 

@@ -55,6 +55,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Throttled.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/ThisMacName.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Keychain.swift
       - path: ../ios/MessageBoard/Views/KeychainWait.swift
         group: Shared
