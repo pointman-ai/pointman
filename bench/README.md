@@ -76,7 +76,7 @@ side.
 
 ## Live updates
 
-- **App:** a long poll (`/api/changes`), woken by SQLite's `data_version`,
+- **App:** a long poll (`/api/changes` then, /v1's `…/events` now), woken by SQLite's `data_version`,
   replaced the 4–10 s polls. A message posted by someone else shows up in an
   open channel in about 1 s (UI test `testNewMessageAppearsLive`).
 - **Waker:** the same approach (`/api/wake/next`). A mention now starts its
