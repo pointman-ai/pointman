@@ -3516,12 +3516,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         every one in its workspace, since it runs them; anyone else's, those in channels they can read, as /v1's
         (v1/syncs.py's seen_syncs)."""
         node = hasattr(p, "token_kind") and node_binding.is_node(p)
+        reads = "" if node else """AND c.deleted_at IS NULL AND (c.kind = 'channel'
+                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))"""
         chans = {r[0]: r[1] for r in conn.execute(
-            """SELECT c.id, c.workspace_id FROM channels c
-               JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.member_id = ?
-               WHERE ? OR (c.deleted_at IS NULL AND (c.kind = 'channel'
-                     OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)))""",
-            (p.member_id, node, p.member_id))}
+            f"""SELECT c.id, c.workspace_id FROM channels c
+                JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.member_id = ?
+                WHERE true {reads}""", (p.member_id,) if node else (p.member_id, p.member_id))}
         return [s | {"workspace_id": chans[s["channel_id"]]} for s in board.syncs(conn) if s["channel_id"] in chans]
 
     def sync_seen(conn, sid: int, p: Principal) -> None:
