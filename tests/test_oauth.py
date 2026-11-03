@@ -88,6 +88,7 @@ def came_back_with(back) -> str:
     assert back.status_code == 302, back.text
     where = urlparse(back.headers["location"])
     assert (where.scheme, where.netloc, where.fragment) == ("pointman", "finish-sign-in", ""), where
+    assert "+" not in where.query, where                      # spaces as %20: the apps don't read + as one
     return parse_qs(where.query)["error"][0]
 
 

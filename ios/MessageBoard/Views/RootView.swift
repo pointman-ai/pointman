@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SafariServices
 import SwiftUI
 
@@ -5,7 +6,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     @State private var pairing: PairingRequest?
-    @State private var finishing: FinishSignInToken?
+    @State private var notOurs = false             // a finish link that didn't come back to this app's sign-in (MB-820)
+    @Environment(\.webAuthenticationSession) private var webSession
     @State private var reading: ReadingLink?
     /// a link an extension's pane opens, in a sheet (Panes/LinkPanes.swift)
     @State private var linkPane: LinkPane?
@@ -26,13 +28,13 @@ struct RootView: View {
             if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
             if let link = Marketplace.Link(url) { openExtensions(link); return }    // pointman://extensions[/<publisher>/<id>]
             if PinnedLink.matches(url) { model.go(.pinned); return }                // pointman://pinned (MB-624)
-            if let token = FinishSignInLink.token(in: url) { finishing = FinishSignInToken(token: token); return }   // MB-820
+            if FinishSignInLink.matches(url) { notOurs = true; return }    // from Messages, Mail, Safari: refused (MB-820)
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)
         }
-        .sheet(item: $finishing) { link in FinishSignInView(token: link.token) }
+        .alert(FinishSignInLink.notFromPointman, isPresented: $notOurs) { Button("Close", role: .cancel) {} }
         .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
         .onAppear {                                   // a call started or joined here: its tile, or the stack's pane
             model.calls.opener = { [tiles] call in withAnimation(.snappy(duration: 0.2)) { tiles.openCall(call) } }
@@ -63,6 +65,14 @@ struct RootView: View {
         // links inside messages (messageboard://asset/…) open in the app, in the current tab; web links too
         // unless they open in your browser (app.links.open; James, thread 5404 [7152])
         .environment(\.openURL, OpenURLAction { url in
+            if SignInWindow.isSignIn(url, board: model.api?.baseURL) {   // a sign-in page: the system's sign-in window (MB-820)
+                Task { if let said = await SignInWindow.notice(url, session: webSession, model: model) { model.notice = said } }
+                return .handled
+            }
+            if FinishSignInLink.matches(url) {            // one written in a post: not this app's sign-in
+                model.notice = FinishSignInLink.notFromPointman
+                return .handled
+            }
             let scheme = url.scheme?.lowercased()
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
             if AccountsConfig.browserOnly(url) { return .systemAction }  // the console: in Safari, where its sign-in is

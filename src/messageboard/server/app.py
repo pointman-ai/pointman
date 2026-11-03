@@ -2772,7 +2772,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log
         line or a referrer), or the words saying why not."""
         where = f"pointman://finish-sign-in#{token}" if token else \
-            "pointman://finish-sign-in?" + urlencode({"error": (error or "the sign-in didn't finish")[:300]})
+            "pointman://finish-sign-in?" + urlencode({"error": (error or "the sign-in didn't finish")[:300]},
+                                                     quote_via=quote)      # (spaces as %20: the apps read no +)
         return RedirectResponse(where, status_code=302, headers={"Cache-Control": "no-store",
                                                                  "Referrer-Policy": "no-referrer"})
 

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CryptoKit
 import Foundation
 import SwiftUI
@@ -560,7 +561,9 @@ struct SignInSection: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var opened: String?
+    @State private var finishing = false          // its page is in the sign-in window, or it's finishing (MB-820)
     @FocusState private var codeFocused: Bool
+    @Environment(\.webAuthenticationSession) private var webSession
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
     init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
@@ -609,7 +612,11 @@ struct SignInSection: View {
                         .accessibilityIdentifier("sign-in-open")
                 }
                 if let shown = now?.code { SignInCode(code: shown) }
-                Label { Text("Waiting for \(site)'s page…") } icon: { MarkLoader().controlSize(.small) }
+                if finishing {
+                    Label { Text("Signing in to \(site)…") } icon: { MarkLoader().controlSize(.small) }
+                } else {
+                    Label { Text("Waiting for \(site)'s page…") } icon: { MarkLoader().controlSize(.small) }
+                }
             case "storing", "done":
                 Label { Text("\(MachineNames.shared.name(form.machine)) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
             default:                                    // not started, or failed
@@ -711,73 +718,30 @@ struct SignInSection: View {
         }
     }
 
-    /// The sign-in's page, named for the extension it's for (SignInPages).
+    /// The sign-in's page, named for the extension it's for (SignInPages). One that comes back to core's /oauth/callback
+    /// opens in the system's sign-in window instead, and is finished here as you (SignInWindow, MB-820).
     private func openPage(_ url: URL) {
+        if SignInWindow.isSignIn(url, board: model.api?.baseURL) {
+            Task { await signInWindow(url) }
+            return
+        }
         SignInPages.opened(url, by: form.ext)
         openURL(url)
     }
-}
 
-/// Finishing a sign-in that came back by redirect (MB-820), from the link core's callback page opened on this device: one
-/// tap, as the person signed in here. Core finishes it only if they started it, and says whose it is otherwise.
-struct FinishSignInView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let token: String
-    @State private var busy = false
-    @State private var done: ExtensionSignIn.State?
-    @State private var problem: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(done?.state == "done" ? "Signed in" : "Finish signing in?").font(.title3.bold())
-            if let done, done.state == "done" {
-                Text(done.item.map { "\($0) is in the vault." } ?? "It's signed in.").foregroundStyle(.secondary)
-            } else if done == nil {
-                Text("You signed in on this device's browser. Finish it here, as you: it only finishes if you started it.")
-                    .foregroundStyle(.secondary)
-            }
-            if let trouble = problem ?? (done?.state == "failed" ? done?.error ?? "The sign-in didn't finish." : nil) {
-                Text(trouble).foregroundStyle(Tone.needsYou)
-            }
-            HStack {
-                Spacer()
-                if done == nil && problem == nil {
-                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button { Task { await finish() } } label: {
-                        if busy { MarkLoader().controlSize(.small) } else { Text("Finish") }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy)
-                    .accessibilityIdentifier("finish-sign-in")
-                } else {
-                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-                }
-            }
+    private func signInWindow(_ url: URL) async {
+        guard !finishing else { return }
+        finishing = true
+        problem = nil
+        defer { finishing = false }
+        do {
+            if let s = try await SignInWindow.run(url, session: webSession, model: model) { show(s) }   // closed: as it was
+        } catch let refused as SignInWindow.Refused {
+            problem = "\(site) didn't sign you in: \(refused.words)"          // the provider's words, or the callback's
+        } catch {
+            problem = LoadFailure(error).message                               // core's: whose it is, used or expired
         }
-        .padding(20)
-        #if os(iOS)
-        .presentationDetents([.medium])
-        #else
-        .frame(width: 440)
-        #endif
     }
-
-    private func finish() async {
-        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else {
-            problem = "This app isn't connected to a board."
-            return
-        }
-        busy = true
-        defer { busy = false }
-        do { done = try await ExtensionSignIn.finish(token: token, api: api, ws: ws) } catch { problem = LoadFailure(error).message }
-    }
-}
-
-/// A finish link's token, as a sheet's item.
-struct FinishSignInToken: Identifiable {
-    let token: String
-    var id: String { token }
 }
 
 /// A sign-in's code to enter on its page (EXT-69; James, thread 17421 [19057]: "the code to enter is very easy to miss - and

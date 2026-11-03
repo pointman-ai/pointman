@@ -27,6 +27,23 @@ final class SecretsTests: XCTestCase {
         XCTAssertNil(FinishSignInLink.token(in: URL(string: "https://board.example/finish-sign-in#\(token)")!))
         XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://pinned#\(token)")!))
         XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in#short")!))
+        // or the words core sent back instead
+        XCTAssertEqual(FinishSignInLink.error(in: URL(string: "pointman://finish-sign-in?error=The%20user%20denied%20it")!),
+                       "The user denied it")
+        XCTAssertNil(FinishSignInLink.error(in: URL(string: "pointman://finish-sign-in#\(token)")!))
+    }
+
+    /// Only a page that comes back to this board's /oauth/callback opens in the system's sign-in window (MB-820).
+    @MainActor func testOnlyThisBoardsSignInsOpenInTheSignInWindow() {
+        let board = URL(string: "https://james.pointman.network")!
+        let back = "https%3A%2F%2Fjames.pointman.network%2Foauth%2Fcallback"
+        let google = URL(string: "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&redirect_uri=\(back)&state=s")!
+        XCTAssertTrue(SignInWindow.isSignIn(google, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(google, board: URL(string: "https://other.example")!))
+        XCTAssertFalse(SignInWindow.isSignIn(google, board: nil))
+        let elsewhere = "https%3A%2F%2Fjames.pointman.network%2Felsewhere"
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://accounts.google.com/auth?redirect_uri=\(elsewhere)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://example.com/page")!, board: board))
     }
 
     /// Typing past a command's last argument doesn't crash the suggestions (it did for /secrets).
