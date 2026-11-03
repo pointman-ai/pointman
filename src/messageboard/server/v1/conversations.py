@@ -156,13 +156,22 @@ def channels_out(c: sqlite3.Connection, ctx, me: int, rows: list) -> list[Channe
         return []
     answer.channels(rows)
     ids = [r["id"] for r in rows]
-    counts = board.channel_counts(c, me, ids)
-    mine = {r["channel_id"]: r for r in c.execute(
-        f"SELECT channel_id, last_read, left_at FROM channel_members WHERE member_id = ? AND channel_id IN ({marks(ids)})",
-        (me, *ids))}
-    groups = {r[0]: r[1] for r in c.execute(
-        f"SELECT channel_id, group_id FROM group_channels WHERE member_id = ? AND channel_id IN ({marks(ids)})", (me, *ids))}
-    last_ids = [r["last_post_id"] for r in rows if r["last_post_id"]]
+    if all("member_row" in r.keys() for r in rows):     # board.channels_for's: the reader's counts, mark and group in them
+        counts = {r["id"]: (r["unread"], r["mentioned"]) for r in rows}
+        mine = {r["id"]: {"last_read": r["last_read"], "left_at": r["member_left_at"]}
+                for r in rows if r["member_row"] is not None}
+        groups = {r["id"]: r["group_id"] for r in rows if r["group_id"]}
+    else:
+        counts = board.channel_counts(c, me, ids)
+        mine = {r["channel_id"]: r for r in c.execute(
+            f"SELECT channel_id, last_read, left_at FROM channel_members WHERE member_id = ? "
+            f"AND channel_id IN ({marks(ids)})", (me, *ids))}
+        groups = {r[0]: r[1] for r in c.execute(
+            f"SELECT channel_id, group_id FROM group_channels WHERE member_id = ? AND channel_id IN ({marks(ids)})",
+            (me, *ids))}
+    # the newest posts, and the posts read through (Linked summarises both), in one read
+    last_ids = list({r["last_post_id"] for r in rows if r["last_post_id"]}
+                    | {m["last_read"] for m in mine.values() if m["last_read"]})
     # (the newest post as the answer read it already, a channel page's posts: VEL-9)
     have = answer.rows()
     lasts = {n: r for n in last_ids if have is not None and (r := have.messages.get(n)) is not None and LAST <= r.keys()}
@@ -1076,8 +1085,10 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
     more = len(items) > limit
     items = items[:limit]
     chans = list({r["channel_id"] for r, _ in items})
-    names_ = {r[0]: r[1] for r in c.execute(f"SELECT id, name FROM channels WHERE id IN ({marks(chans)})",
-                                            chans)} if chans else {}
+    seen_chans = c.execute(f"""SELECT c.id, c.kind, c.name, c.workspace_id FROM channels c WHERE c.id IN ({marks(chans)})
+                               AND {board.visible_sql("c", p.member_id)}""", chans).fetchall() if chans else []
+    answer.channels(seen_chans)                  # (Linked takes them as read)
+    names_ = {r["id"]: r["name"] for r in seen_chans}
     out = posts_out(c, x, p.member_id, [r for r, _ in items])
     return InboxPage(items=[InboxItem(post=o, why=why, unread=r["id"] > seen, alert=alerts.post(why),
                                       channel_name=names_.get(r["channel_id"]))

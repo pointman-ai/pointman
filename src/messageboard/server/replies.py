@@ -9,7 +9,7 @@ ones they follow.
 
 from __future__ import annotations
 
-from . import db
+from . import answer, db
 
 QUOTE = 140          # characters of the quoted post a reply carries
 PEOPLE = 5           # who replied, as a thread's line shows them
@@ -93,7 +93,9 @@ def quotes(conn, rows) -> dict[int, dict]:
     if not ids:
         return {}
     found = {r["id"]: r for r in conn.execute(
-        f"SELECT id, author_id, body, deleted FROM messages WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        f"SELECT id, in_thread, channel_id, author_id, body, deleted, created_at FROM messages "
+        f"WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    answer.messages(found.values())       # (an answer's Linked takes them as read: answer.py)
     out = {}
     for r in rows:
         q = found.get(r["reply_to"]) if r["reply_to"] else None

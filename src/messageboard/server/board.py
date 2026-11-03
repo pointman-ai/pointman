@@ -513,7 +513,8 @@ def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind:
     """Channels as a member's lists show them, newest post first: those they're in (joined), else every one they
     may see; a kind's (channel, dm), a group's of theirs, or an item's whole set (item_channels); archived ones only
     when asked. A DM with no posts isn't listed. Each row: the channel, its last_read, unread (posts from others they
-    haven't read), mentioned (unread posts that @mention them), joined, and its group of theirs."""
+    haven't read), mentioned (unread posts that @mention them), joined, its group of theirs, and their membership
+    row's member_row and member_left_at (null: never in it), so channels_out needn't read them again."""
     in_item = "TRUE"
     if item_id is not None:
         found = item_channels(conn, item_id)
@@ -521,7 +522,8 @@ def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind:
     rows = conn.execute(f"""
         WITH {MENTIONED_IN}
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read, (cm.member_id IS NOT NULL AND cm.left_at IS NULL) AS joined,
-            ({UNREAD_POSTS}) AS unread, COALESCE(mi.n, 0) AS mentioned, gc.group_id
+            ({UNREAD_POSTS}) AS unread, COALESCE(mi.n, 0) AS mentioned, gc.group_id,
+            cm.member_id AS member_row, cm.left_at AS member_left_at
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
         LEFT JOIN mentioned_in mi ON mi.channel_id = c.id
         LEFT JOIN group_channels gc ON gc.member_id = :me AND gc.channel_id = c.id
