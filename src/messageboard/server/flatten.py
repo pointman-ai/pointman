@@ -662,6 +662,16 @@ def counts(raw) -> dict:
                                  WHERE m.thread_id IS NULL AND c.kind = 'dm'""").fetchone()[0]
         out["thread_reads"] = x("SELECT count(*) FROM thread_reads").fetchone()[0]
         out["side_follows"] = x("SELECT count(*) FROM side_follows").fetchone()[0]
+        # what would stop the move (its foreign keys roll it all back): posts whose thread is a reply rather than a
+        # first post, posts in another channel than their thread's first post, side replies in another thread than
+        # their side thread's first post. All 0 on a board the code wrote (shipwright, [33417])
+        out["orphans"] = {
+            "in_a_reply": x("""SELECT count(*) FROM messages m JOIN messages r ON r.id = m.thread_id
+                               WHERE r.thread_id IS NOT NULL""").fetchone()[0],
+            "off_their_thread": x("""SELECT count(*) FROM messages m JOIN messages r ON r.id = m.thread_id
+                                     WHERE r.channel_id <> m.channel_id""").fetchone()[0],
+            "side_elsewhere": x("""SELECT count(*) FROM messages m JOIN messages s ON s.id = m.side_of
+                                   WHERE COALESCE(s.thread_id, s.id) <> COALESCE(m.thread_id, m.id)""").fetchone()[0]}
         return out
     out["channels"] = x("SELECT count(*) FROM channels WHERE kind = 'channel'").fetchone()[0]
     out["archived_channels"] = x("SELECT count(*) FROM channels WHERE kind = 'channel' AND archived_at IS NOT NULL").fetchone()[0]
@@ -725,6 +735,9 @@ def rehearse(url: str, log=print) -> dict:
         before = counts(raw)
     finally:
         conn._pool.put(raw)
+    if any(before["orphans"].values()):
+        log(json.dumps({"before": before}, indent=2))
+        raise SystemExit("the move would roll back on these rows (orphans): fix them on the board first")
     started = time.monotonic()
     pg.create_schema(conn)
     seconds = round(time.monotonic() - started, 1)

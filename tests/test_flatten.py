@@ -129,6 +129,7 @@ def rows(c, sql, *params):
 def test_the_rehearsal_counts_and_checks_the_move(moved):
     _, out = moved
     assert out["before"]["threads"] == 6 and out["before"]["dm_threads"] == 2 and out["before"]["old_dms"] == 2
+    assert out["before"]["orphans"] == {"in_a_reply": 0, "off_their_thread": 0, "side_elsewhere": 0}
     assert out["after"]["channels"] == 4 and out["after"]["dms"] == 2 and out["after"]["posts"] == 12
     assert out["after"]["members_per_person"] == {"james": 1, "ana": 1}
     assert out["checks"] == {"old_thread_links": {}, "rows_without_a_channel": {}, "posts_kept": True,
