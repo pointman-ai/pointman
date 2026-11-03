@@ -100,8 +100,8 @@ def test_a_board_from_before_moves_every_machine_to_its_number_once(conn):
             conn.execute(statement)
     conn.execute("UPDATE members SET machine = 'mac-m4', spawned_machine = 'mac-m4', wake_machine = 'nixos' "
                  "WHERE id = ?", (scene,))
-    post = conn.execute("""INSERT INTO messages (channel_id, author_id, body, created_at, machine)
-                           VALUES (?, ?, 'from the PC', 0, 'RTX box') RETURNING id""", (general, scene)).fetchone()[0]
+    conn.execute("""INSERT INTO messages (channel_id, author_id, body, created_at, machine)
+                    VALUES (?, ?, 'from the PC', 0, 'RTX box')""", (general, scene))
     conn.execute("INSERT INTO messages (channel_id, author_id, body, created_at) VALUES (?, ?, 'from the app', 0)",
                  (general, james))
     conn.executemany("INSERT INTO requests (kind, machine, created_at, updated_at) VALUES (?, ?, 0, 0)",
@@ -118,8 +118,8 @@ def test_a_board_from_before_moves_every_machine_to_its_number_once(conn):
                     VALUES (?, 1, 'nixos', '~/scene', 'core', 0)""", (scene,))
     conn.execute("""INSERT INTO panes (workspace_id, member_id, machine, extension, pane, target, key, opened_at)
                     VALUES (1, ?, 'studio', 'trace', 'live', '{}', 'k', 0)""", (james,))
-    conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, started_by, started_at, updated_at)
-                    VALUES (1, ?, ?, 'studio', ?, 0, 0)""", (post, general, james))
+    conn.execute("""INSERT INTO calls (workspace_id, channel_id, machine, started_by, started_at, updated_at)
+                    VALUES (1, ?, 'studio', ?, 0, 0)""", (general, james))
     conn.commit()
 
     pg.create_schema(conn)

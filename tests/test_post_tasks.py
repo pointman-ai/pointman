@@ -6,9 +6,8 @@ import httpx
 
 from messageboard.server import db, post_tasks
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
-from tests.test_typed_conversations import NEXT, new_post, new_thread, ok
 from tests.test_typed_events import cursor, of, since
-from tests.test_typed_projects import project
+from tests.test_typed_projects import NEXT, ok, project
 
 
 def task(c, who, title, key="PFE", state=None, body=None) -> dict:
@@ -18,6 +17,18 @@ def task(c, who, title, key="PFE", state=None, body=None) -> dict:
     if state:
         ok(c.post(f"{NEXT}/tasks/{made['ref']}:transition", headers=who, json={"to": state}))
     return made
+
+
+def new_channel(c, who, name, *words) -> str:
+    """A new channel, with a first post of `words` if given: its id (ch_N)."""
+    return ok(c.post(f"{NEXT}/channels", headers=who, json={
+        "name": name, "blocks": [{"text": {"markdown": w}} for w in words]}), 201)["channel"]["id"]
+
+
+def new_post(c, who, channel, *words, **more) -> dict:
+    """A post in a channel (ch_N)."""
+    return ok(c.post(f"{NEXT}/posts", headers=who, json={
+        "channel": {"id": channel}, "blocks": [{"text": {"markdown": w}} for w in words], **more}), 201)["post"]
 
 
 def link(c, who, post, ref, **more):
@@ -52,8 +63,8 @@ def test_a_post_is_given_tasks_and_has_them_taken_off(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james, key="PFE")
     a, b, d = (task(c, james, t) for t in ("Relay cost guards", "Inline video", "Spawn cards"))
-    tid = new_thread(c, james, "Notes", "egress is high on the Singapore relay")["id"]
-    post = new_post(c, james, tid, "and the cap?")["id"]
+    notes = new_channel(c, james, "Notes", "egress is high on the Singapore relay")
+    post = new_post(c, james, notes, "and the cap?")["id"]
     start = cursor(c, james)
 
     r = ok(link(c, scene, post, a["ref"]))
@@ -102,20 +113,20 @@ def test_a_post_is_given_tasks_and_has_them_taken_off(env):  # noqa: F811
 
 def test_what_linking_refuses(env):  # noqa: F811
     """A task its words name can't come off (409: edit the post); @board's alert posts can't change (409); an
-    archived thread's posts can't either; an unknown ref, another workspace's task and a post you can't see are 404s;
+    archived channel's posts can't either; an unknown ref, another workspace's task and a post you can't see are 404s;
     a moved task's old ref still finds it."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     project(c, james, key="PFE")
     project(c, james, key="GTM")
     a = task(c, james, "Relay cost guards")
-    tid = new_thread(c, james, "Notes", "Root")["id"]
-    named = new_post(c, james, tid, f"this is {a['ref']} again")
+    notes = new_channel(c, james, "Notes", "Root")
+    named = new_post(c, james, notes, f"this is {a['ref']} again")
     assert tasks_of(named) == (None, [a["ref"]])
     r = unlink(c, scene, named["id"], a["ref"])
     assert r.status_code == 409 and f"its words name {a['ref']}: edit the post to drop it" in r.text, r.text
     assert ok(link(c, scene, named["id"], a["ref"]))["post"].get("item") is None    # it has it: nothing changes
 
-    alert = new_post(c, james, tid, "PFE-1 is ready")["id"]
+    alert = new_post(c, james, notes, "PFE-1 is ready")["id"]
     conn = board_db(env)
     try:
         conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps({"ready": {"for": [1]}}), int(alert[5:])))
@@ -129,7 +140,7 @@ def test_what_linking_refuses(env):  # noqa: F811
     for r in (link(c, james, alert, a["ref"]), unlink(c, james, alert, a["ref"])):
         assert r.status_code == 409 and "@board's alert" in r.text, r.text
 
-    plain = new_post(c, james, tid, "nothing named")["id"]
+    plain = new_post(c, james, notes, "nothing named")["id"]
     for bad in ("PFE-999", "ZZ-1"):
         r = link(c, james, plain, bad)
         assert r.status_code == 404 and f"no task {bad}" in r.text, r.text
@@ -143,26 +154,25 @@ def test_what_linking_refuses(env):  # noqa: F811
 
     # a DM you're not in: 404 on all three, before the task is even looked at
     dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": "editor"}]}))
-    hidden = new_post(c, james, new_thread(c, james, "psst", "relay costs", channel=dm["channel"]["id"])["id"],
-                      "between us")["id"]
+    hidden = new_post(c, james, dm["channel"]["id"], "between us")["id"]
     for r in (link(c, scene, hidden, moved["ref"]), unlink(c, scene, hidden, moved["ref"]),
               c.post(f"{NEXT}/tasks:suggest", headers=scene, json={"post": {"id": hidden}})):
         assert r.status_code == 404 and r.json()["error"]["code"] == "not_found", r.text
     assert tasks_of(ok(link(c, editor, hidden, moved["ref"]))["post"])[0] == moved["ref"]
 
-    # an archived thread's posts don't change
-    ok(c.post(f"{NEXT}/threads/{tid}:archive", headers=james, json={}))
+    # an archived channel's posts don't change
+    ok(c.post(f"{NEXT}/channels/{notes}:archive", headers=james, json={}))
     r = link(c, james, plain, "GTM-1", own=True)
     assert r.status_code == 409, r.text
 
 
-def test_unlinked_stays_unlinked_in_its_tasks_own_thread(env):  # noqa: F811
-    """A post in a task's own thread is about it as it's written; taken off, it stays off (the thread's task is only a
-    new post's), and the next post there is about it as before."""
+def test_unlinked_stays_unlinked_in_its_tasks_own_channel(env):  # noqa: F811
+    """A post in a task's own channel is about it as it's written; taken off, it stays off (the channel's task is only
+    a new post's), and the next post there is about it as before."""
     c, james = env["client"], env["james"]
     project(c, james, key="PFE")
     a = task(c, james, "Relay cost guards")
-    own = ok(c.post(f"{NEXT}/tasks/{a['ref']}:discuss", headers=james, json={}))["task"]["work"]["thread"]["id"]
+    own = ok(c.post(f"{NEXT}/tasks/{a['ref']}:discuss", headers=james, json={}))["task"]["work"]["channel"]["id"]
     first = new_post(c, james, own, "egress numbers attached")
     assert tasks_of(first)[0] == a["ref"]
     assert tasks_of(ok(unlink(c, james, first["id"], a["ref"]))["post"]) == (None, [])
@@ -171,7 +181,7 @@ def test_unlinked_stays_unlinked_in_its_tasks_own_thread(env):  # noqa: F811
 
 
 def seeded(c, james, scene) -> dict:
-    """A project and a thread about several of its tasks in different ways."""
+    """A project and a channel about several of its tasks in different ways."""
     project(c, james, key="PFE")
     refs = {
         "relay": task(c, james, "Relay cost guards", body="Cap egress on the Singapore relay before it bills"),
@@ -182,29 +192,29 @@ def seeded(c, james, scene) -> dict:
         "panels": task(c, james, "Projects as panels"),
         "old": task(c, james, "Old panels layout", state="Done"),
     }
-    own = ok(c.post(f"{NEXT}/tasks/{refs['panels']['ref']}:discuss", headers=james, json={}))["task"]["work"]["thread"]["id"]
-    new_post(c, james, own, "first pass at the layout")                               # its thread's task
+    own = ok(c.post(f"{NEXT}/tasks/{refs['panels']['ref']}:discuss", headers=james, json={}))["task"]["work"]["channel"]["id"]
+    new_post(c, james, own, "first pass at the layout")                               # its channel's task
     new_post(c, scene, own, "the card work is next", task={"name": refs["spawn"]["ref"]})
     new_post(c, scene, own, "cards render now", task={"name": refs["spawn"]["ref"]})
     new_post(c, james, own, f"the colours wait on {refs['grade']['ref']}")
     target = new_post(c, james, own, "the singapore relay egress is too high, can we cap it?")
-    return {**{k: v["ref"] for k, v in refs.items()}, "ids": {k: v["id"] for k, v in refs.items()}, "thread": own,
+    return {**{k: v["ref"] for k, v in refs.items()}, "ids": {k: v["id"] for k, v in refs.items()}, "channel": own,
             "target": target["id"]}
 
 
-def test_suggestions_rank_what_the_thread_and_the_words_say(env):  # noqa: F811
-    """On a seeded thread: the thread's own task first, then the post's own words above what only the thread says
+def test_suggestions_rank_what_the_channel_and_the_words_say(env):  # noqa: F811
+    """On a seeded channel: the channel's own task first, then the post's own words above what only the channel says
     (tasks posts there have, refs it names, its words); a closed task on a weak match isn't suggested; the tasks the
     post has aren't either; each says why."""
     c, james, scene = env["client"], env["james"], env["scene"]
     s = seeded(c, james, scene)
-    ok(unlink(c, james, s["target"], s["panels"]))      # (its thread's)
+    ok(unlink(c, james, s["target"], s["panels"]))      # (its channel's)
     got = suggested(c, james, s["target"])
     why = {g["ref"]: g["why"] for g in got}
     order = [g["ref"] for g in got]
     assert order[:2] == [s["panels"], s["relay"]], got
     assert (why[s["panels"]], why[s["relay"]], why[s["spawn"]], why[s["grade"]]) == (
-        "this thread's task", "matches 'singapore'", "linked 2× in this thread", "named in this thread")
+        "this channel's task", "matches 'singapore'", "linked 2× in this channel", "named in this channel")
     assert s["registry"] not in why and s["old"] not in why      # closed, on a weak match
     assert got[0]["task"] == {"id": s["ids"]["panels"], "name": s["panels"]}
     assert all(0 < g["score"] <= 1 for g in got) and [g["score"] for g in got] == sorted(
@@ -216,30 +226,30 @@ def test_suggestions_rank_what_the_thread_and_the_words_say(env):  # noqa: F811
     # linked, its task isn't suggested to it; nor is one its words name
     ok(link(c, james, s["target"], s["relay"]))
     assert s["relay"] not in [g["ref"] for g in suggested(c, james, s["target"])]
-    named = new_post(c, james, s["thread"], f"{s['video']} first, then the relay")["id"]
+    named = new_post(c, james, s["channel"], f"{s['video']} first, then the relay")["id"]
     assert s["video"] not in [g["ref"] for g in suggested(c, james, named)]
 
 
 def test_open_tasks_first_and_closed_ones_only_on_a_strong_match(env):  # noqa: F811
-    """A closed task named in the thread is suggested, after the open ones, and so is one whose title the post has;
+    """A closed task named in the channel is suggested, after the open ones, and so is one whose title the post has;
     one that only shares a word isn't."""
     c, james, scene = env["client"], env["james"], env["scene"]
     s = seeded(c, james, scene)
-    new_post(c, james, s["thread"], f"is this {s['old']} again?")
-    post = new_post(c, james, s["thread"], "the relay too")["id"]
+    new_post(c, james, s["channel"], f"is this {s['old']} again?")
+    post = new_post(c, james, s["channel"], "the relay too")["id"]
     got = [(g["ref"], g["category"], g["why"]) for g in suggested(c, james, post, limit=20)]
-    assert got[-1] == (s["old"], "CATEGORY_DONE", "named in this thread"), got
+    assert got[-1] == (s["old"], "CATEGORY_DONE", "named in this channel"), got
     assert all(cat != "CATEGORY_DONE" for _, cat, _ in got[:-1])
     assert s["registry"] not in [r for r, _, _ in got]      # done, and only "relay" in common
-    post = new_post(c, james, s["thread"], "did the relay registry ever ship?")["id"]
+    post = new_post(c, james, s["channel"], "did the relay registry ever ship?")["id"]
     got = [(g["ref"], g["category"]) for g in suggested(c, james, post, limit=20)]
     assert (s["registry"], "CATEGORY_DONE") in got and got[-1][1] == "CATEGORY_DONE"
 
 
 def test_post_tasks_scores():
-    """The parts of a score, as post_tasks says them: named in the post beats this thread's task, which beats a
-    task posts in the thread have, which beats a ref in the thread."""
-    assert post_tasks.NAMED > post_tasks.OWN > post_tasks.LINKED > post_tasks.IN_THREAD
+    """The parts of a score, as post_tasks says them: named in the post beats this channel's task, which beats a
+    task posts in the channel have, which beats a ref in the channel."""
+    assert post_tasks.NAMED > post_tasks.OWN > post_tasks.LINKED > post_tasks.IN_CHANNEL
     assert post_tasks.LINKED + post_tasks.MORE_LINKS * 3 < post_tasks.OWN
     assert post_tasks.refs("see mb-12, MB-12 and PFE-3; not utf-8x or x-0") == ["MB-12", "PFE-3"]
 
@@ -252,7 +262,7 @@ def test_posts_link_unlink_and_tasks_suggest_as_slash_commands_and_tools(env):  
     post = s["target"]
 
     def run(group, args, who=james):
-        return c.post(f"{NEXT}/commands/{group}:run", headers=who, json={"args": args, "thread": {"id": s["thread"]}})
+        return c.post(f"{NEXT}/commands/{group}:run", headers=who, json={"args": args, "channel": {"id": s["channel"]}})
 
     r = run("posts", f"link {post} --task {s['relay']}", scene)
     assert r.status_code == 200, r.text
