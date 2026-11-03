@@ -18,6 +18,38 @@ final class SecretsTests: XCTestCase {
         XCTAssertEqual(SecretCommand.ready("/secrets add K v")?.value, "v")
     }
 
+    /// The finish link core's callback page opens (MB-820): only its own scheme and host, and the token from the
+    /// fragment, never a query.
+    func testAFinishLinkGivesItsTokenOnly() {
+        let token = String(repeating: "Ab3_-", count: 6)
+        XCTAssertEqual(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in#\(token)")!), token)
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in?token=\(token)")!))
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "https://board.example/finish-sign-in#\(token)")!))
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://pinned#\(token)")!))
+        XCTAssertNil(FinishSignInLink.token(in: URL(string: "pointman://finish-sign-in#short")!))
+        // or the words core sent back instead
+        XCTAssertEqual(FinishSignInLink.error(in: URL(string: "pointman://finish-sign-in?error=The%20user%20denied%20it")!),
+                       "The user denied it")
+        XCTAssertNil(FinishSignInLink.error(in: URL(string: "pointman://finish-sign-in#\(token)")!))
+    }
+
+    /// Only this board's go link opens in the system's sign-in window (MB-820): never a provider's link, another host's
+    /// go link, or the board's callback.
+    @MainActor func testOnlyThisBoardsGoLinksOpenInTheSignInWindow() {
+        let board = URL(string: "https://james.pointman.network")!
+        let hash = String(repeating: "ab12", count: 16)
+        XCTAssertTrue(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/go/\(hash)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/go/\(hash)")!, board: nil))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://evil.example/oauth/go/\(hash)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "http://james.pointman.network/oauth/go/\(hash)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/go/\(hash)?x=1")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://james.pointman.network/oauth/callback?state=s&code=c")!,
+                                             board: board))
+        let back = "https%3A%2F%2Fjames.pointman.network%2Foauth%2Fcallback"
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://evil.example/x?redirect_uri=\(back)")!, board: board))
+        XCTAssertFalse(SignInWindow.isSignIn(URL(string: "https://accounts.google.com/auth?redirect_uri=\(back)")!, board: board))
+    }
+
     /// Typing past a command's last argument doesn't crash the suggestions (it did for /secrets).
     func testTypingPastTheArguments() {
         XCTAssertNil(CommandInput.typing("/secrets add KEY value more", commands: [CommandSuggestions.secrets()]))

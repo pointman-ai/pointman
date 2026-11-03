@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -238,6 +238,7 @@ class OAuthStateIn(BaseModel):
     person: str
     machine: str
     started_by: str | None = None
+    url: str | None = None      # the provider's link, which core's go link 302s to (MB-820): memory only
 
 
 class OAuthCodeIn(BaseModel):
@@ -267,7 +268,9 @@ class _NoOAuthCodes(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) > 2:
             path = str(args[2]).split("?", 1)[0]
-            if path in self.PATHS:
+            if path.startswith("/oauth/go/"):          # a sign-in's go link opens its provider page: not written down
+                path = "/oauth/go/…"
+            if path in self.PATHS or path == "/oauth/go/…":
                 record.args = (*args[:2], path, *args[3:])
         return True
 
@@ -2640,7 +2643,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 oauth.register(conn, state=body.state, extension=body.extension, machine=body.machine,
-                               person_id=person_row["id"], started_by=started["id"] if started else None)
+                               person_id=person_row["id"], started_by=started["id"] if started else None,
+                               url=body.url)
                 audit.by(conn, p, "oauth.sign_in", f"{body.extension}@{body.machine}",
                          {"person": person_row["handle"], "started_by": started["handle"] if started else None})
         except oauth.OAuthError as e:
@@ -2741,12 +2745,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return req
             await asyncio.sleep(0.4)
 
-    @app.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/oauth/callback", include_in_schema=False)
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
         """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
-        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py). The
-        code goes to the machine that started it, from memory; this page then says how it went."""
+        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py).
+        Whose browser this is isn't known, so it finishes nothing (MB-820, login CSRF): the code is held in memory under
+        a one-time token, and this answers a redirect to `pointman://finish-sign-in#<token>`, which the app's own
+        sign-in window (ASWebAuthenticationSession) catches and finishes as its signed-in person (FinishSignIn), only
+        if they're the sign-in's. Anything else goes back as `pointman://finish-sign-in?error=<words>`."""
         said = error_description or error
 
         def hand_over():
@@ -2756,37 +2763,38 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     back = sign_ins.came_back(c, state, code, said)
                     if back is not None or said:
                         return back
-                    return oauth.callback(c, state, code, iss)
+                    return oauth.came_back(c, state, code, iss)
             finally:
                 c.close()
 
         try:
             out = await asyncio.to_thread(hand_over)
         except (oauth.OAuthError, sign_ins.SignInError) as e:
-            return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
+            return _back_to_app(error=str(e))
         if out is None or out.get("error"):         # the provider's words (or no code came back)
-            return _sign_in_page("Sign-in didn't finish", out["error"] if out else said, ok=False)
-        req = await _request_when_done(out["request_id"], oauth.CALLBACK_WAIT)
-        name = out["extension"].capitalize()
-        if req["status"] == "done":
-            usable = f"{out['item']} is in the vault now" if out.get("item") else \
-                f"@{out['person']}'s agents on {out['machine']} can use it now"
-            return _sign_in_page(f"Signed in to {name}", f"{usable}. You can close this.")
-        if req["status"] == "failed":
-            return _sign_in_page("Sign-in didn't finish", req["message"] or "the machine couldn't finish it", ok=False)
-        return _sign_in_page(f"Finishing on {out['machine']}…",
-                             f"{out['machine']} hasn't finished signing in yet (is it on?). You can close this.")
+            return _back_to_app(error=out["error"] if out else said)
+        return _back_to_app(token=out["token"])
 
-    def _sign_in_page(title: str, text: str, ok: bool = True) -> HTMLResponse:
-        from html import escape
+    @app.get("/oauth/go/{h}", include_in_schema=False)
+    def oauth_go(h: str, conn=Depends(get_db)):
+        """A sign-in's go link (MB-820): `<board>/oauth/go/<sha256 of its state>`, the only link the apps open in their
+        sign-in window. It 302s to the provider's page, which core holds in memory only, while the sign-in waits; else
+        back to the app with why not."""
+        page = sign_ins.page(conn, h) or oauth.page(conn, h)
+        if page is None:
+            return _back_to_app(error="This sign-in link has been used or has expired. Start the sign-in again "
+                                      "from Pointman.")
+        return RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
+                                                                "Referrer-Policy": "no-referrer"})
 
-        mark = "✓" if ok else "!"
-        return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport"
-content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:16px/1.5 -apple-system,
-system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#1d1d1f}}@media(prefers-color-scheme:
-dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div class="m">{mark}</div>
-<h1>{escape(title)}</h1><p>{escape(text)}</p>""", status_code=200 if ok else 400,
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    def _back_to_app(token: str | None = None, error: str | None = None) -> RedirectResponse:
+        """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log
+        line or a referrer), or the words saying why not."""
+        where = f"pointman://finish-sign-in#{token}" if token else \
+            "pointman://finish-sign-in?" + urlencode({"error": (error or "the sign-in didn't finish")[:300]},
+                                                     quote_via=quote)      # (spaces as %20: the apps read no +)
+        return RedirectResponse(where, status_code=302, headers={"Cache-Control": "no-store",
+                                                                 "Referrer-Policy": "no-referrer"})
 
     # the vault, for people (the apps): names, access, versions and every use, never a value
 
