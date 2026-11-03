@@ -435,8 +435,9 @@ def _groups(x, moved: dict) -> None:
             member_ws, rank = (member, ws), None
         if (member, old) != seen:
             seen, rank, crank = (member, old), between(rank, None), None
-            group = x("""INSERT INTO groups (workspace_id, member_id, name, rank, folded) VALUES (%s, %s, %s, %s, %s)
-                         RETURNING id""", (ws, member, name or "", rank, (member, old) in folded)).fetchone()[0]
+            group = x("""INSERT INTO groups (workspace_id, member_id, name, rank, folded)
+                         VALUES (%s, %s, %s, %s, CAST(%s AS BIGINT) <> 0) RETURNING id""",
+                      (ws, member, name or "", rank, int((member, old) in folded))).fetchone()[0]
             groups += 1
         crank = between(crank, None)
         x("INSERT INTO group_channels (member_id, channel_id, group_id, rank) VALUES (%s, %s, %s, %s)",
