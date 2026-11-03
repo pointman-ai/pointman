@@ -77,6 +77,9 @@ def test_an_old_channel_becomes_its_name():
 def test_an_old_dm_channel_becomes_its_dm():
     assert rewrite("pointman://channel/40") == "pointman://channel/30210"
     assert rewrite("[our DM](messageboard://channel/40)") == "[our DM](messageboard://channel/30210)"
+    assert rewrite("pointman://channel/40?post=30215") == "pointman://channel/30210?post=30215"
+    assert rewrite("[x](pointman://channel/40?post=1)") == "[x](pointman://channel/30210?post=1)"
+    assert rewrite("pointman://channel/5?post=1") == "#board-eng"          # a named one is plain text now
 
 
 def test_what_it_writes_is_never_read_again():

@@ -65,7 +65,8 @@ def _id(value: str | None) -> int | None:
 # one pass over the text, so nothing a rewrite writes is read again: a Markdown link to an old channel (which becomes
 # plain text), an old thread or channel link, and a bare thread id
 _OLD = re.compile(
-    rf"\[(?P<label>[^\]\n]{{1,300}})\]\((?P<md>(?P<md_scheme>{_SCHEME})://channel/(?P<md_n>{_ID})/?(?:\?{_QUERY})?)\)"
+    rf"\[(?P<label>[^\]\n]{{1,300}})\]\((?P<md>(?P<md_scheme>{_SCHEME})://channel/(?P<md_n>{_ID})/?"
+    rf"(?:\?(?P<md_query>{_QUERY}))?)\)"
     rf"|(?P<scheme>{_SCHEME})://(?P<host>thread|channel)/(?P<n>{_ID})/?(?![\w-])(?:\?(?P<query>{_QUERY}))?"
     rf"|(?<!\w)thr_(?P<thr>{_ID})(?!\w)")
 
@@ -79,16 +80,16 @@ def rewrite_board_links(text: str, *, merged: dict[int, int], thread_of: dict[in
       side reply's side_of, and the old thread of a merged DM thread's later posts.
     - `old_channels`: an old channel's id -> its name. Its link becomes the plain text `#name`, since the channel it
       named is gone.
-    - `old_dms`: an old DM channel's id -> its DM channel's id. Its link becomes that DM's.
+    - `old_dms`: an old DM channel's id -> its DM channel's id. Its link becomes that DM's, its query kept.
 
     `thread/N` becomes `channel/N`, or `channel/D?thread=N` for an old DM thread merged into DM D's thread; `?post=M`
     stays, with `thread=` the thread M is a reply in, when it's one; `&side=1` becomes `thread=` M's thread. A bare
     `thr_N` becomes `ch_N` (`ch_D` when merged). An old channel in neither map is left as written."""
     old_dms = old_dms or {}
 
-    def old_channel(n: int, scheme: str) -> str | None:
+    def old_channel(n: int, scheme: str, query: str | None) -> str | None:
         if n in old_dms:
-            return channel_link(old_dms[n], scheme=scheme)
+            return channel_link(old_dms[n], scheme=scheme) + (f"?{query}" if query else "")
         return f"#{old_channels[n]}" if old_channels.get(n) else None
 
     def thread(scheme: str, n: int, query: str | None) -> str:
@@ -109,7 +110,7 @@ def rewrite_board_links(text: str, *, merged: dict[int, int], thread_of: dict[in
         if m["thr"]:
             return f"ch_{merged.get(int(m['thr']), int(m['thr']))}"
         if m["md"]:
-            got = old_channel(int(m["md_n"]), m["md_scheme"])
+            got = old_channel(int(m["md_n"]), m["md_scheme"], m["md_query"])
             if got is None:
                 return m[0]
             if not got.startswith("#"):
@@ -117,7 +118,7 @@ def rewrite_board_links(text: str, *, merged: dict[int, int], thread_of: dict[in
             # plain text now: the label, with the name after it when the label doesn't say it already
             return got if m["label"] in (got, got[1:], m["md"]) else f"{m['label']} ({got})"
         if m["host"] == "channel":
-            got = old_channel(int(m["n"]), m["scheme"])
+            got = old_channel(int(m["n"]), m["scheme"], m["query"])
             return m[0] if got is None else got
         return thread(m["scheme"], int(m["n"]), m["query"])
 
