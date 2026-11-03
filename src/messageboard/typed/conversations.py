@@ -431,13 +431,13 @@ def TapAction(req: ps.TapActionRequest, x: Call) -> ps.TapActionResponse:
 
 
 IMPLS = {
+    # (ListChannelMembers and SetChannelGroup wait for a door: their resources have no path yet)
     **{f"ChannelService.{fn.__name__}": fn for fn in (ListChannels, BrowseChannels, GetChannel, CreateChannel,
                                                        UpdateChannel, ArchiveChannel, RestoreChannel, JoinChannel,
-                                                       LeaveChannel, ListChannelMembers)},
+                                                       LeaveChannel)},
     "DmService.OpenDm": OpenDm,
     "ThreadService.GetThread": GetThread,
-    **{f"GroupService.{fn.__name__}": fn for fn in (ListGroups, CreateGroup, UpdateGroup, DeleteGroup,
-                                                     SetChannelGroup)},
+    **{f"GroupService.{fn.__name__}": fn for fn in (ListGroups, CreateGroup, UpdateGroup, DeleteGroup)},
     "ChannelPinService.ListChannelPins": ListChannelPins,
     "ChannelFileService.ListChannelFiles": ListChannelFiles,
     "CommandService.ListCommands": ListCommands,
