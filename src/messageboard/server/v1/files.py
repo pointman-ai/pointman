@@ -170,10 +170,11 @@ def list_files(request: Request, kind: str | None = None, project: str | None = 
 
 
 def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit: int,
-                 filters: dict[str, str] | None = None) -> list[FileOut]:
+                 filters: dict[str, str] | None = None, channel_id: int | None = None) -> list[FileOut]:
     """Files you can see whose name or path has every word, the most recently changed first. With a search's
-    filters (from:, in:, is:, before:, after:), only files a post that meets them attaches: they were left out, so
-    "from:@dawn footer" listed files nobody but Loupe had posted, and "is:decision" every file (macaudit, thread 9175)."""
+    filters (from:, is:, before:, after:) or its channel, only files a post that meets them attaches: they were left
+    out, so "from:@dawn footer" listed files nobody but Loupe had posted, and "is:decision" every file (macaudit,
+    thread 9175)."""
     terms = [t for t in words.split() if t][:8]
     if not terms:
         return []
@@ -181,8 +182,8 @@ def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit:
     where = " AND ".join([f"({core_db.contains('a.title')} OR {core_db.contains('a.path')})"] * len(terms))
     likes = [f"%{core_db.like_escape(t)}%" for t in terms]
     posted, posted_args = "", ()
-    if {k for k in (filters or {}) if k != "has"}:
-        m_where, m_args = board.search_where(p.member_id, filters or {}, w.id)
+    if {k for k in (filters or {}) if k != "has"} or channel_id is not None:
+        m_where, m_args = board.search_where(p.member_id, filters or {}, w.id, channel_id)
         posted = (" AND EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id"
                   f" JOIN channels c ON c.id = m.channel_id WHERE x.asset_id = a.id AND {m_where})")
         posted_args = tuple(m_args)
